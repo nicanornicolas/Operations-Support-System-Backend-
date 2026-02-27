@@ -1,0 +1,5 @@
+spring:
+  datasource:
+    url: jdbc:postgresql://uat-db:5432/ibs_uat
+    username: uatuser
+    password: uatpass

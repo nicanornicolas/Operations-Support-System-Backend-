@@ -1,0 +1,5 @@
+spring:
+  datasource:
+    url: jdbc:postgresql://prod-db:5432/ibs_prod
+    username: produser
+    password: prodpass
