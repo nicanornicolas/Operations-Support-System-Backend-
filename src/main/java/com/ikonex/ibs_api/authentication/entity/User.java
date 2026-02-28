@@ -1,15 +1,8 @@
 package com.ikonex.ibs_api.authentication.entity;
 
-import java.time.LocalDateTime;
-
-import jakarta.persistence.Column;
-import jakarta.persistence.Entity;
-import jakarta.persistence.GeneratedValue;
-import jakarta.persistence.GenerationType;
-import jakarta.persistence.Id;
-import jakarta.persistence.PrePersist;
-import jakarta.persistence.Table;
+import jakarta.persistence.*;
 import lombok.*;
+import java.time.LocalDateTime;
 
 @Entity
 @Table(name = "users")
@@ -22,31 +15,44 @@ public class User {
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
+    @Column(name = "idxno")
     private Long idxno;
 
-    @Column(unique = true, nullable = false, length = 100)
+    @Column(name = "username", nullable = false, unique = true, length = 50)
     private String username;
 
-    @Column(nullable = false)
+    @Column(name = "userid", nullable = false, length = 20)
+    private String userId;
+
+    @Column(name = "password", nullable = false, columnDefinition = "TEXT")
     private String password;
 
-    @Column(length = 150)
+    @Column(name = "role", nullable = false, length = 20)
+    private String role;
+
+    @Column(name = "created_at", insertable = false, updatable = false)
+    private LocalDateTime createdAt;
+ 
+    @Column(name = "isactive")
+    private Boolean isactive = true;
+   
+    @Column(name = "fname", nullable = false, length = 50)
+    private String fname;
+
+    @Column(name = "middle_name", length = 50)
+    private String middleName;
+
+    @Column(name = "other_name", length = 50)
+    private String otherName;
+
+    @Column(name = "full_name", insertable = false, updatable = false)
     private String fullName;
 
-    @Column(nullable = false, length = 50)
-    private String role;   // ROLE_ADMIN / ROLE_USER
+    @Column(name = "email", unique = true, length = 100)
+    private String email;
 
-    @Column(nullable = false)
-    private Boolean enabled = true;
-
-    @Column(nullable = false)
-    private Boolean accountNonLocked = true;
-
-    @Column(nullable = false)
-    private LocalDateTime createdAt;
-
-    @PrePersist
-    protected void onCreate() {
-        this.createdAt = LocalDateTime.now();
-    }
+    @Column(name = "phone_number", unique = true, length = 20)
+    private String phoneNumber;
+    
+   
 }
