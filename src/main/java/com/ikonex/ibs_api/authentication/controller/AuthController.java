@@ -1,9 +1,8 @@
 package com.ikonex.ibs_api.authentication.controller;
 
-import org.springframework.http.HttpStatus;
+
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
-
 import com.ikonex.ibs_api.authentication.dto.AuthResponse;
 import com.ikonex.ibs_api.authentication.dto.LoginRequest;
 import com.ikonex.ibs_api.authentication.dto.RegisterRequest;

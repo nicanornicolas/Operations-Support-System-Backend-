@@ -2,18 +2,12 @@ spring:
   application:
     name: ibs-api
 
-  profiles:
-    active: dev
-
   jpa:
     hibernate:
       ddl-auto: none
+    show-sql: false
 
   flyway:
     enabled: true
     baseline-on-migrate: true
-
-
-springdoc:
-  packages-to-scan: com.ikonex.ibs_api
-  packages-to-exclude: com.ikonex.ibs_api.common.exception
+    locations: classpath:db/migration
