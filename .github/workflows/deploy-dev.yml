@@ -7,7 +7,7 @@ on:
 
 env:
   REGISTRY: ghcr.io
-  IMAGE_NAME: ${{ github.repository }}
+  IMAGE_NAME: internet-billing-systemb
 
 jobs:
   build-and-deploy:
@@ -33,7 +33,7 @@ jobs:
         with:
           context: .
           push: true
-          tags: ghcr.io/${{ github.repository }}:dev
+          tags: ghcr.io/${{ github.repository_owner }}/internet-billing-systemb:dev
 
       - name: Deploy to server
         uses: appleboy/ssh-action@v1.0.3
@@ -44,15 +44,10 @@ jobs:
           script: |
             cd /opt/ibs-api
 
-            # Login to GitHub Container Registry
             echo ${{ secrets.GITHUB_TOKEN }} | docker login ghcr.io -u ${{ github.actor }} --password-stdin
 
-            # Pull the latest image
             docker compose pull
-
-            # Restart containers with new image
             docker compose down
             docker compose up -d
 
-            # Clean up old images
             docker image prune -f
