@@ -1,0 +1,96 @@
+package com.ikonex.ibs_api.systemsetup.service;
+
+import com.ikonex.ibs_api.systemsetup.dto.*;
+import com.ikonex.ibs_api.systemsetup.entity.*;
+import com.ikonex.ibs_api.systemsetup.repository.*;
+import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.util.*;
+import java.util.stream.Collectors;
+
+@Service
+@RequiredArgsConstructor
+public class RoleMenuService {
+
+    private final RoleRepository roleRepository;
+    private final MenuItemRepository menuRepository;
+    private final RoleMenuPermissionRepository permissionRepository;
+
+    public List<RoleMenuResponse> getMenusByRoleCode(String roleCode) {
+
+        Role role = roleRepository.findByRoleCode(roleCode)
+                .orElseThrow(() -> new RuntimeException("Role not found"));
+
+        List<MenuItem> menus =
+                menuRepository.findByIsActiveTrueOrderBySortOrderAsc();
+
+        List<RoleMenuPermission> permissions =
+                permissionRepository.findByRoleId(role.getIdxno());
+
+        Map<Long, RoleMenuPermission> permissionMap =
+                permissions.stream()
+                        .collect(Collectors.toMap(
+                                RoleMenuPermission::getMenuItemId,
+                                p -> p
+                        ));
+
+        Map<Long, List<MenuItem>> grouped =
+                menus.stream()
+                        .collect(Collectors.groupingBy(
+                                m -> m.getParentId() == null ? 0L : m.getParentId()
+                        ));
+
+        List<MenuItem> roots = grouped.get(0L);
+        if (roots == null) return Collections.emptyList();
+
+        return roots.stream()
+                .map(root -> buildTree(root, grouped, permissionMap))
+                .toList();
+    }
+
+    private RoleMenuResponse buildTree(
+            MenuItem menu,
+            Map<Long, List<MenuItem>> grouped,
+            Map<Long, RoleMenuPermission> permissionMap
+    ) {
+
+        RoleMenuPermission perm = permissionMap.get(menu.getIdxno());
+        List<MenuItem> children = grouped.get(menu.getIdxno());
+
+        return RoleMenuResponse.builder()
+                .label(menu.getLabel())
+                .route(menu.getRoute())
+                .icon(menu.getIcon())
+                .sortOrder(menu.getSortOrder())
+                .canView(perm != null && Boolean.TRUE.equals(perm.getCanView()))
+                .canCreate(perm != null && Boolean.TRUE.equals(perm.getCanCreate()))
+                .canEdit(perm != null && Boolean.TRUE.equals(perm.getCanEdit()))
+                .canDelete(perm != null && Boolean.TRUE.equals(perm.getCanDelete()))
+                .children(children == null
+                        ? Collections.emptyList()
+                        : children.stream()
+                            .map(child -> buildTree(child, grouped, permissionMap))
+                            .toList())
+                .build();
+    }
+
+    @Transactional
+    public void savePermission(String roleCode, RoleMenuPermissionRequest request) {
+
+        Role role = roleRepository.findByRoleCode(roleCode)
+                .orElseThrow(() -> new RuntimeException("Role not found"));
+
+        RoleMenuPermission permission = RoleMenuPermission.builder()
+                .roleId(role.getIdxno())
+                .menuItemId(request.getMenuItemId())
+                .canView(request.getCanView())
+                .canCreate(request.getCanCreate())
+                .canEdit(request.getCanEdit())
+                .canDelete(request.getCanDelete())
+                .build();
+
+        permissionRepository.save(permission);
+    }
+}

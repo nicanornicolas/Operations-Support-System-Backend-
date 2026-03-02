@@ -31,7 +31,8 @@ public class AuthController {
         return ResponseFactory.created("User created successfully",authService.register(request)
         );
     }
-
+    
+    
     //system users login
     @Operation(summary = "User Login",security = {})
     @PostMapping("/userlogin")
