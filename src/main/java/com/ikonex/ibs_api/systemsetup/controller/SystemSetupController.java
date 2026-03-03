@@ -14,6 +14,9 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+import com.ikonex.ibs_api.authentication.dto.AuthResponse;
+import com.ikonex.ibs_api.authentication.dto.RegisterRequest;
+import com.ikonex.ibs_api.authentication.service.AuthService;
 import com.ikonex.ibs_api.common.response.ApiResponse;
 import com.ikonex.ibs_api.common.response.ResponseFactory;
 import com.ikonex.ibs_api.systemsetup.dto.CreateRoleRequest;
@@ -28,6 +31,7 @@ import com.ikonex.ibs_api.systemsetup.service.RoleService;
 
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
+import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 
 @RestController
@@ -37,10 +41,18 @@ import lombok.RequiredArgsConstructor;
 public class SystemSetupController {
 	  private final MenuItemService service;
 	  private final RoleService roleService;
-	  private final RoleMenuService rservice;
-	 
-	 
-//    1. Menu Items
+	  private final RoleMenuService rservice; 
+	  private final AuthService authService;
+
+
+// Add System Users
+	  @Operation(summary = "Add System User",security = @SecurityRequirement(name = "bearerAuth"))
+	    @PostMapping("user/register")
+	    public ResponseEntity<ApiResponse<AuthResponse>> register(@Valid @RequestBody RegisterRequest request) {
+	        return ResponseFactory.created("User created successfully", authService.register(request));
+	    }
+	    
+// 1. Menu Items
 	  
 	    @Operation(summary = "All Menus",security = @SecurityRequirement(name = "bearerAuth"))
 	    @GetMapping("/all-menus")

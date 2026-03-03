@@ -4,6 +4,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 
 import java.time.LocalDateTime;
+import java.util.Map;
 
 public class ResponseFactory {
 
@@ -21,12 +22,17 @@ public class ResponseFactory {
         return build(status, false, message, null);
     }
 
+
+    public static ResponseEntity<ApiResponse<Map<String, String>>> error(
+            HttpStatus status, String message, Map<String, String> fieldErrors) {
+        return build(status, false, message, fieldErrors);
+    }
+
     private static <T> ResponseEntity<ApiResponse<T>> build(
             HttpStatus status,
             boolean success,
             String message,
             T data) {
-
         return ResponseEntity.status(status)
                 .body(
                         ApiResponse.<T>builder()

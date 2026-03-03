@@ -28,13 +28,7 @@ import lombok.RequiredArgsConstructor;
 public class AuthController {
 
     private final AuthService authService;
-
-    @Operation(summary = "Add User",security = @SecurityRequirement(name = "bearerAuth"))
-    @PostMapping("user/register")
-    public ResponseEntity<ApiResponse<AuthResponse>> register(@Valid @RequestBody RegisterRequest request) {
-        return ResponseFactory.created("User created successfully", authService.register(request));
-    }
-    
+  
     //system users login
     @Operation(summary = "User Login",security = {})
     @PostMapping("/userlogin")
@@ -44,14 +38,7 @@ public class AuthController {
         );
     }
     
-   
-    @Operation(summary = "Customer Login", security = {})
-    @PostMapping("/custlogin")
-    public ResponseEntity<ApiResponse<AuthResponse>> custLogin(@RequestBody LoginRequest request) {
-        return ResponseFactory.success("Login successful", authService.custLogin(request));
-    }   
-    
-    
+     
     @Operation(summary = "User Reset own password")
     @PostMapping("/reset-password")
     public ResponseEntity<ApiResponse<Void>> resetPassword(
@@ -71,20 +58,39 @@ public class AuthController {
     }
 
  
-    @Operation(summary = "Customer reset own password")
-    @PostMapping("/customer/reset-password")
-    public ResponseEntity<ApiResponse<Void>> resetCustomerPassword(
-            @Valid @RequestBody ResetPasswordRequest request) {
-        authService.resetCustomerPassword(request);
-        return ResponseFactory.success("Password reset successfully", null);
-    }
-
-    @Operation(summary = "Admin reset customer password")
-    @PostMapping("/admin/reset-customer-password/{idxno}")
-    public ResponseEntity<ApiResponse<Void>> adminResetCustomerPassword(
-            @PathVariable Long idxno,
-            @Valid @RequestBody AdminResetPasswordRequest request) {
-        authService.adminResetCustomerPassword(idxno, request);
-        return ResponseFactory.success("Password reset successfully", null);
-    }
+    /*
+		    @Operation(summary = "Customer reset own password")
+		    @PostMapping("/customer/reset-password")
+		    public ResponseEntity<ApiResponse<Void>> resetCustomerPassword(
+		            @Valid @RequestBody ResetPasswordRequest request) {
+		        authService.resetCustomerPassword(request);
+		        return ResponseFactory.success("Password reset successfully", null);
+		    }
+		    
+		    
+		    @Operation(summary = "Admin reset customer password")
+		    @PostMapping("/admin/reset-customer-password/{idxno}")
+		    public ResponseEntity<ApiResponse<Void>> adminResetCustomerPassword(
+		            @PathVariable Long idxno,
+		            @Valid @RequestBody AdminResetPasswordRequest request) {
+		        authService.adminResetCustomerPassword(idxno, request);
+		        return ResponseFactory.success("Password reset successfully", null);
+		    }
+		    
+		      
+		    @Operation(summary = "Add User",security = @SecurityRequirement(name = "bearerAuth"))
+		    @PostMapping("user/register")
+		    public ResponseEntity<ApiResponse<AuthResponse>> register(@Valid @RequestBody RegisterRequest request) {
+		        return ResponseFactory.created("User created successfully", authService.register(request));
+		    }
+		    
+		    
+		        
+		    @Operation(summary = "Customer Login", security = {})
+		    @PostMapping("/custlogin")
+		    public ResponseEntity<ApiResponse<AuthResponse>> custLogin(@RequestBody LoginRequest request) {
+		        return ResponseFactory.success("Login successful", authService.custLogin(request));
+		    }  
+    
+    */
 }

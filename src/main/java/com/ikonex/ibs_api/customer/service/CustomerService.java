@@ -2,141 +2,196 @@ package com.ikonex.ibs_api.customer.service;
 
 import com.ikonex.ibs_api.customer.dto.CustomerRequest;
 import com.ikonex.ibs_api.customer.dto.CustomerResponse;
-import com.ikonex.ibs_api.customer.entity.Customer;
-import com.ikonex.ibs_api.customer.repository.CustomerRepository;
+import com.ikonex.ibs_api.customer.entity.CustomerUser;
+import com.ikonex.ibs_api.customer.entity.Subscriber;
+import com.ikonex.ibs_api.customer.repository.CustomerUserRepository;
+import com.ikonex.ibs_api.customer.repository.SubscriberRepository;
 import com.ikonex.ibs_api.common.exception.ApiException;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.*;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
-import java.util.List;
-import java.util.stream.Collectors;
+import java.util.UUID;
 
 @Service
 @RequiredArgsConstructor
 public class CustomerService {
 
-    private final CustomerRepository customerRepository;
+    private final CustomerUserRepository customerUserRepository;
+    private final SubscriberRepository subscriberRepository;
     private final PasswordEncoder passwordEncoder;
 
-
+    // ─────────────────────────────────────────────────────────────
+    // CREATE
+    // ─────────────────────────────────────────────────────────────
+    @Transactional
     public CustomerResponse create(CustomerRequest request) {
-        if (customerRepository.existsByUsername(request.getUsername()))
+
+        if (customerUserRepository.existsByUsername(request.getUsername()))
             throw new ApiException("Username already exists", HttpStatus.CONFLICT);
-        if (request.getEmail() != null && customerRepository.existsByEmail(request.getEmail()))
+        if (request.getEmail() != null && customerUserRepository.existsByEmail(request.getEmail()))
             throw new ApiException("Email already exists", HttpStatus.CONFLICT);
-        if (request.getPhoneNumber() != null && customerRepository.existsByPhoneNumber(request.getPhoneNumber()))
+        if (request.getPhoneNumber() != null && customerUserRepository.existsByPhoneNumber(request.getPhoneNumber()))
             throw new ApiException("Phone number already exists", HttpStatus.CONFLICT);
 
-        Customer customer = Customer.builder()
+        CustomerUser user = CustomerUser.builder()
                 .username(request.getUsername())
+                .userid(generateUserId())
                 .password(passwordEncoder.encode(request.getPassword()))
                 .firstname(request.getFirstname())
-                .lname(request.getLname())
+                .otherName(request.getLname())
                 .email(request.getEmail())
                 .phoneNumber(request.getPhoneNumber())
+                .role("05")
+                .isActive(Boolean.TRUE.equals(request.getIsActive()))
+                .build();
+
+        customerUserRepository.saveAndFlush(user);
+        CustomerUser savedUser = customerUserRepository.findById(user.getIdxno()).orElse(user);
+
+        Subscriber subscriber = Subscriber.builder()
                 .acno(request.getAcno())
                 .accesspoint(request.getAccesspoint())
                 .ip(request.getIp())
                 .packageName(request.getPackageName())
                 .custtype(request.getCusttype())
-                .role(request.getRole())
-                .roleId(request.getRoleId())
-                .isActive(request.getIsActive())
-                .isSubActive(request.getIsSubActive())
-                .canLogin(request.getCanLogin())
+                .isSubActive(Boolean.TRUE.equals(request.getIsSubActive()))
+                .userIdxno(savedUser.getIdxno())
                 .build();
 
-        return toResponse(customerRepository.save(customer));
+        Subscriber savedSubscriber = subscriberRepository.save(subscriber);
+
+        return toResponse(savedUser, savedSubscriber);
     }
 
-  
+    // ─────────────────────────────────────────────────────────────
+    // READ ALL (paginated)
+    // ─────────────────────────────────────────────────────────────
     public Page<CustomerResponse> getAll(int page, int size) {
-        Pageable pageable = PageRequest.of(page, size, Sort.by("dateCreated").descending());
-        return customerRepository.findAll(pageable).map(this::toResponse);
+        Pageable pageable = PageRequest.of(page, size, Sort.by("createdAt").descending());
+        return customerUserRepository.findAll(pageable).map(user -> {
+            Subscriber sub = subscriberRepository.findByUserIdxno(user.getIdxno()).orElse(null);
+            return toResponse(user, sub);
+        });
     }
 
-   
-    public CustomerResponse getById(Long idxno) {
-        return toResponse(findOrThrow(idxno));
+    // ─────────────────────────────────────────────────────────────
+    // READ ONE
+    // ─────────────────────────────────────────────────────────────
+    public CustomerResponse getById(Long userIdxno) {
+        CustomerUser user = findUserOrThrow(userIdxno);
+        Subscriber sub = subscriberRepository.findByUserIdxno(userIdxno).orElse(null);
+        return toResponse(user, sub);
     }
 
-  
-    public CustomerResponse update(Long idxno, CustomerRequest request) {
-        Customer customer = findOrThrow(idxno);
+    // ─────────────────────────────────────────────────────────────
+    // UPDATE
+    // ─────────────────────────────────────────────────────────────
+    @Transactional
+    public CustomerResponse update(Long userIdxno, CustomerRequest request) {
+        CustomerUser user = findUserOrThrow(userIdxno);
 
-        if (customerRepository.existsByUsernameAndIdxnoNot(request.getUsername(), idxno))
+        if (customerUserRepository.existsByUsernameAndIdxnoNot(request.getUsername(), userIdxno))
             throw new ApiException("Username already exists", HttpStatus.CONFLICT);
-        if (request.getEmail() != null && customerRepository.existsByEmailAndIdxnoNot(request.getEmail(), idxno))
+        if (request.getEmail() != null && customerUserRepository.existsByEmailAndIdxnoNot(request.getEmail(), userIdxno))
             throw new ApiException("Email already exists", HttpStatus.CONFLICT);
-        if (request.getPhoneNumber() != null && customerRepository.existsByPhoneNumberAndIdxnoNot(request.getPhoneNumber(), idxno))
+        if (request.getPhoneNumber() != null && customerUserRepository.existsByPhoneNumberAndIdxnoNot(request.getPhoneNumber(), userIdxno))
             throw new ApiException("Phone number already exists", HttpStatus.CONFLICT);
 
-        customer.setUsername(request.getUsername());
-        customer.setFirstname(request.getFirstname());
-        customer.setLname(request.getLname());
-        customer.setEmail(request.getEmail());
-        customer.setPhoneNumber(request.getPhoneNumber());
-        customer.setAcno(request.getAcno());
-        customer.setAccesspoint(request.getAccesspoint());
-        customer.setIp(request.getIp());
-        customer.setPackageName(request.getPackageName());
-        customer.setCusttype(request.getCusttype());
-        customer.setRole(request.getRole());
-        customer.setRoleId(request.getRoleId());
-        customer.setIsActive(request.getIsActive());
-        customer.setIsSubActive(request.getIsSubActive());
-        customer.setCanLogin(request.getCanLogin());
+        user.setUsername(request.getUsername());
+        user.setFirstname(request.getFirstname());
+        user.setOtherName(request.getLname());
+        user.setEmail(request.getEmail());
+        user.setPhoneNumber(request.getPhoneNumber());
+        user.setIsActive(Boolean.TRUE.equals(request.getIsActive()));
 
-   
         if (request.getPassword() != null && !request.getPassword().isBlank()) {
-            customer.setPassword(passwordEncoder.encode(request.getPassword()));
+            user.setPassword(passwordEncoder.encode(request.getPassword()));
         }
 
-        return toResponse(customerRepository.save(customer));
+        customerUserRepository.saveAndFlush(user);
+        CustomerUser savedUser = customerUserRepository.findById(user.getIdxno()).orElse(user);
+
+        Subscriber subscriber = subscriberRepository.findByUserIdxno(userIdxno)
+                .orElse(Subscriber.builder().userIdxno(userIdxno).build());
+
+        subscriber.setAcno(request.getAcno());
+        subscriber.setAccesspoint(request.getAccesspoint());
+        subscriber.setIp(request.getIp());
+        subscriber.setPackageName(request.getPackageName());
+        subscriber.setCusttype(request.getCusttype());
+        subscriber.setIsSubActive(Boolean.TRUE.equals(request.getIsSubActive()));
+
+        Subscriber savedSubscriber = subscriberRepository.save(subscriber);
+
+        return toResponse(savedUser, savedSubscriber);
     }
 
-  
-    public void delete(Long idxno) {
-        customerRepository.delete(findOrThrow(idxno));
+    // ─────────────────────────────────────────────────────────────
+    // DELETE
+    // ─────────────────────────────────────────────────────────────
+    @Transactional
+    public void delete(Long userIdxno) {
+        CustomerUser user = findUserOrThrow(userIdxno);
+        subscriberRepository.findByUserIdxno(userIdxno).ifPresent(subscriberRepository::delete);
+        customerUserRepository.delete(user);
     }
 
-  
-    public CustomerResponse toggleActive(Long idxno) {
-        Customer customer = findOrThrow(idxno);
-        customer.setIsActive(!Boolean.TRUE.equals(customer.getIsActive()));
-        return toResponse(customerRepository.save(customer));
+    // ─────────────────────────────────────────────────────────────
+    // TOGGLE ACTIVE
+    // ─────────────────────────────────────────────────────────────
+    @Transactional
+    public CustomerResponse toggleActive(Long userIdxno) {
+        CustomerUser user = findUserOrThrow(userIdxno);
+        user.setIsActive(!Boolean.TRUE.equals(user.getIsActive()));
+        customerUserRepository.saveAndFlush(user);
+        CustomerUser saved = customerUserRepository.findById(user.getIdxno()).orElse(user);
+        Subscriber sub = subscriberRepository.findByUserIdxno(userIdxno).orElse(null);
+        return toResponse(saved, sub);
     }
 
-   
-    private Customer findOrThrow(Long idxno) {
-        return customerRepository.findById(idxno)
+    // ─────────────────────────────────────────────────────────────
+    // Helpers
+    // ─────────────────────────────────────────────────────────────
+
+    private CustomerUser findUserOrThrow(Long idxno) {
+        return customerUserRepository.findById(idxno)
                 .orElseThrow(() -> new ApiException("Customer not found", HttpStatus.NOT_FOUND));
     }
 
-    private CustomerResponse toResponse(Customer c) {
-        return CustomerResponse.builder()
-                .idxno(c.getIdxno())
-                .username(c.getUsername())
-                .firstname(c.getFirstname())
-                .lname(c.getLname())
-                .fullName(c.getFullName())
-                .email(c.getEmail())
-                .phoneNumber(c.getPhoneNumber())
-                .acno(c.getAcno())
-                .accesspoint(c.getAccesspoint())
-                .ip(c.getIp())
-                .packageName(c.getPackageName())
-                .custtype(c.getCusttype())
-                .role(c.getRole())
-                .roleId(c.getRoleId())
-                .isActive(c.getIsActive())
-                .isSubActive(c.getIsSubActive())
-                .canLogin(c.getCanLogin())
-                .dateCreated(c.getDateCreated())
-                .lastActiveDate(c.getLastActiveDate())
-                .build();
+    private String generateUserId() {
+        return "U-" + UUID.randomUUID().toString().substring(0, 6).toUpperCase();
+    }
+
+    private CustomerResponse toResponse(CustomerUser u, Subscriber s) {
+        CustomerResponse.CustomerResponseBuilder builder = CustomerResponse.builder()
+                .userIdxno(u.getIdxno())
+                .username(u.getUsername())
+                .firstname(u.getFirstname())
+                .lname(u.getOtherName())
+                .fullName(u.getFullName())
+                .email(u.getEmail())
+                .phoneNumber(u.getPhoneNumber())
+                .role(u.getRole())
+                .isActive(u.getIsActive())
+                .canLogin(u.getIsActive())
+                .createdAt(u.getCreatedAt());
+
+        if (s != null) {
+            builder
+                    .subscriberIdxno(s.getIdxno())
+                    .acno(s.getAcno())
+                    .accesspoint(s.getAccesspoint())
+                    .ip(s.getIp())
+                    .packageName(s.getPackageName())
+                    .custtype(s.getCusttype())
+                    .isSubActive(s.getIsSubActive())
+                    .lastActiveDate(s.getLastActiveDate());
+        }
+
+        return builder.build();
     }
 }
