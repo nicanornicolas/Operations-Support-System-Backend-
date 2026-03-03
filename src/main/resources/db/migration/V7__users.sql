@@ -11,4 +11,3 @@ CREATE TABLE IF NOT EXISTS public.subscribers (
 );
 
 
-ALTER TABLE public.subscribers ADD COLUMN user_idxno BIGINT;
