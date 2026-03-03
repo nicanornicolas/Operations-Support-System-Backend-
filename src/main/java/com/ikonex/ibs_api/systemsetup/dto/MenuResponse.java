@@ -9,6 +9,7 @@ import java.util.List;
 @Builder
 public class MenuResponse {
 
+	private Long idxno;   
     private String label;
     private String route;
     private String icon;

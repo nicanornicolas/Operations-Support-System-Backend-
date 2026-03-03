@@ -1,0 +1,71 @@
+package com.ikonex.ibs_api.customer.controller;
+
+import com.ikonex.ibs_api.customer.dto.CustomerRequest;
+import com.ikonex.ibs_api.customer.dto.CustomerResponse;
+import com.ikonex.ibs_api.customer.service.CustomerService;
+import com.ikonex.ibs_api.common.response.ApiResponse;
+import com.ikonex.ibs_api.common.response.ResponseFactory;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.security.SecurityRequirement;
+import jakarta.validation.Valid;
+import lombok.RequiredArgsConstructor;
+import org.springframework.data.domain.Page;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.*;
+
+@RestController
+@RequestMapping("/api/v1/customers")
+@RequiredArgsConstructor
+@SecurityRequirement(name = "bearerAuth")
+public class CustomerController {
+
+    private final CustomerService customerService;
+
+    @Operation(summary = "Create customer")
+    @PostMapping
+    public ResponseEntity<ApiResponse<CustomerResponse>> create(
+            @Valid @RequestBody CustomerRequest request) {
+        return ResponseFactory.created("Customer created successfully",
+                customerService.create(request));
+    }
+
+    @Operation(summary = "Get all customers (paginated)")
+    @GetMapping
+    public ResponseEntity<ApiResponse<Page<CustomerResponse>>> getAll(
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "10") int size) {
+        return ResponseFactory.success("Customers retrieved",  
+                customerService.getAll(page, size));
+    }
+
+    @Operation(summary = "Get customer by ID")
+    @GetMapping("/{idxno}")
+    public ResponseEntity<ApiResponse<CustomerResponse>> getById(
+            @PathVariable Long idxno) {
+        return ResponseFactory.success("Customer retrieved",    
+                customerService.getById(idxno));
+    }
+
+    @Operation(summary = "Update customer")
+    @PutMapping("/{idxno}")
+    public ResponseEntity<ApiResponse<CustomerResponse>> update(
+            @PathVariable Long idxno,
+            @Valid @RequestBody CustomerRequest request) {
+        return ResponseFactory.success("Customer updated successfully", 
+                customerService.update(idxno, request));
+    }
+
+    @Operation(summary = "Delete customer")
+    @DeleteMapping("/{idxno}")
+    public ResponseEntity<ApiResponse<Void>> delete(
+            @PathVariable Long idxno) {
+        customerService.delete(idxno);
+        return ResponseFactory.success("Customer deleted successfully", null);  
+    }
+
+    @Operation(summary = "Toggle customer active status")
+    @PatchMapping("/{idxno}/toggle-active")
+    public ResponseEntity<ApiResponse<CustomerResponse>> toggleActive(@PathVariable Long idxno) {
+        return ResponseFactory.success("Status updated", customerService.toggleActive(idxno));
+    }
+}

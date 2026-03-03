@@ -17,38 +17,33 @@ public class MenuItemService {
 
     public List<MenuResponse> getFullMenuTree() {
 
-        // Load all active menus sorted
         List<MenuItem> allMenus =
                 repository.findByIsActiveTrueOrderBySortOrderAsc();
 
         if (allMenus.isEmpty()) {
             return Collections.emptyList();
         }
-
-        // Group by parent_id (treat null as 0)
+     
         Map<Long, List<MenuItem>> grouped =
                 allMenus.stream()
                         .collect(Collectors.groupingBy(menu ->
                                 menu.getParentId() == null ? 0L : menu.getParentId()
                         ));
 
-        // Root menus are those with parent_id = 0
         List<MenuItem> rootMenus = grouped.get(0L);
 
         if (rootMenus == null) {
             return Collections.emptyList();
         }
-
-        // Build full recursive tree
+  
         return rootMenus.stream()
                 .map(root -> buildTree(root, grouped))
                 .sorted(Comparator.comparing(MenuResponse::getSortOrder))
                 .toList();
     }
 
-    private MenuResponse buildTree(MenuItem parent,
-                                   Map<Long, List<MenuItem>> grouped) {
-
+    private MenuResponse buildTree(MenuItem parent,Map<Long, List<MenuItem>> grouped)
+    {
         List<MenuItem> children = grouped.get(parent.getIdxno());
 
         List<MenuResponse> childResponses = Collections.emptyList();
@@ -61,6 +56,7 @@ public class MenuItemService {
         }
 
         return MenuResponse.builder()
+                .idxno(parent.getIdxno())  
                 .label(parent.getLabel())
                 .route(parent.getRoute())
                 .icon(parent.getIcon())
