@@ -47,17 +47,13 @@ public class AuthController {
         return ResponseFactory.success("Password reset successfully", null);
     }
 
- 
     @Operation(summary = "Admin reset staff password")
     @PostMapping("/admin/reset-password/{idxno}")
-    public ResponseEntity<ApiResponse<Void>> adminResetPassword(
-            @PathVariable Long idxno,
-            @Valid @RequestBody AdminResetPasswordRequest request) {
+    public ResponseEntity<ApiResponse<Void>> adminResetPassword(@PathVariable Long idxno,@Valid @RequestBody AdminResetPasswordRequest request) {
         authService.adminResetPassword(idxno, request);
         return ResponseFactory.success("Password reset successfully", null);
     }
 
- 
     /*
 		    @Operation(summary = "Customer reset own password")
 		    @PostMapping("/customer/reset-password")

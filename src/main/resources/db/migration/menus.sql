@@ -42,10 +42,11 @@ INSERT INTO menu_items (idxno, parent_id, menu_id, label, route, icon, sort_orde
 (33, 8, '33', 'Internet Packages',           '/system/packages',       'speed',            1, true),
 (34, 8, '34', 'Roles & Menu Access',         '/system/access',         'lock',             2, true),
 (35, 8, '35', 'Audit Logs',                  '/system/audit',          'history',          3, true),
-(36, 9, '36', 'Internet Usage Per Package',  '/reports/usage',         'data_usage',       1, true),
-(37, 9, '37', 'Revenue Reports',             '/reports/revenue',       'trending_up',      2, true),
-(38, 9, '38', 'Income Reports',              '/reports/income',        'account_balance',  3, true),
-(39, 9, '39', 'Peak Hours Analytics',        '/reports/peak-hours',    'schedule',         4, true)
+(35, 8, '36', 'System Users',                  '/system/users',         'users',          3, true),
+(36, 9, '37', 'Internet Usage Per Package',  '/reports/usage',         'data_usage',       1, true),
+(37, 9, '38', 'Revenue Reports',             '/reports/revenue',       'trending_up',      2, true),
+(38, 9, '39', 'Income Reports',              '/reports/income',        'account_balance',  3, true),
+(39, 9, '40', 'Peak Hours Analytics',        '/reports/peak-hours',    'schedule',         4, true)
 ON CONFLICT (idxno) DO NOTHING;   -- ✅ skips rows that already exist
 
 -- Re-enable FK check

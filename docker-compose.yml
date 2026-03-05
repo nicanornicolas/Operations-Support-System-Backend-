@@ -5,7 +5,7 @@ services:
     image: ghcr.io/alexkemboi/internet-billing-systemb:dev
     container_name: ibs-api
     ports:
-      - "8080:8080"
+      - "8381:8381"
     environment:
       - SPRING_PROFILES_ACTIVE=dev
       - SPRING_DATASOURCE_URL=jdbc:postgresql://db:5432/ibsdb
@@ -36,7 +36,7 @@ services:
     image: nginx:alpine
     container_name: ibs-nginx
     ports:
-      - "80:80"
+      - "30:30"
     volumes:
       - ./nginx/nginx.conf:/etc/nginx/conf.d/default.conf
     depends_on:
