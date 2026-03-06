@@ -63,7 +63,7 @@ public class AuthService {
         userRepository.save(user);
 
         return AuthResponse.builder()
-             //  .username(user.getUsername())
+               .username(user.getUsername())
               //  .role(user.getRole())
                 .build();
     }
@@ -84,7 +84,7 @@ public class AuthService {
         String token = jwtUtil.generateToken(user.getUsername(), user.getRole()); // ✅
 
         return AuthResponse.builder()
-              //  .username(user.getUsername())
+                .username(user.getUsername())
               //  .role(user.getRole())
                 .token(token)                  
                 .build();
