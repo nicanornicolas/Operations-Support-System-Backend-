@@ -76,21 +76,24 @@ public class RoleMenuService {
                 .build();
     }
 
+    
     @Transactional
     public void savePermission(String roleCode, RoleMenuPermissionRequest request) {
 
         Role role = roleRepository.findByRoleCode(roleCode)
                 .orElseThrow(() -> new RuntimeException("Role not found"));
 
-        RoleMenuPermission permission = RoleMenuPermission.builder()
-                .roleId(role.getIdxno())
-                .menuItemId(request.getMenuItemId())
-                .canView(request.getCanView())
-                .canCreate(request.getCanCreate())
-                .canEdit(request.getCanEdit())
-                .canDelete(request.getCanDelete())
-                .build();
+        List<RoleMenuPermission> permissions = request.getPermissions().stream()
+                .map(p -> RoleMenuPermission.builder()
+                        .roleId(role.getIdxno())
+                        .menuItemId(p.getMenuItemId())
+                        .canView(p.getCanView())
+                        .canCreate(p.getCanCreate())
+                        .canEdit(p.getCanEdit())
+                        .canDelete(p.getCanDelete())
+                        .build())
+                .collect(Collectors.toList());
 
-        permissionRepository.save(permission);
+        permissionRepository.saveAll(permissions);
     }
 }
