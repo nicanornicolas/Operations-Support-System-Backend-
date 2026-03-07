@@ -6,6 +6,8 @@ import java.util.stream.Collectors;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import java.util.Collections;
+import java.util.Optional;
 
 import com.ikonex.ibs_api.common.exception.ApiException;
 import com.ikonex.ibs_api.systemsetup.dto.CreateRoleRequest;
@@ -88,10 +90,13 @@ public class RoleService {
     //get users per role:
     public List<UserResponse> getUsersByRoleCode(String roleCode) {
 
-        Role role = roleRepository.findByRoleCode(roleCode)
-                .orElseThrow(() -> new RuntimeException("Role not found: " + roleCode));
+        Optional<Role> role = roleRepository.findByRoleCode(roleCode);
 
-        return userRepository.findByRole(role.getRoleCode()).stream()
+        if (role.isEmpty()) {
+            return Collections.emptyList();
+        }
+
+        return userRepository.findByRole(role.get().getRoleCode()).stream()
                 .map(user -> {
                     UserResponse dto = new UserResponse();
                     dto.setIdxno(user.getIdxno());
