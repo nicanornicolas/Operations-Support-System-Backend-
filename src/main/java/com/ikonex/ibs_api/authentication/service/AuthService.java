@@ -64,7 +64,7 @@ public class AuthService {
 
         return AuthResponse.builder()
                .username(user.getUsername())
-              //  .role(user.getRole())
+                .role(user.getRole())
                 .build();
     }
 
@@ -85,7 +85,7 @@ public class AuthService {
 
         return AuthResponse.builder()
                 .username(user.getUsername())
-              //  .role(user.getRole())
+                .role(user.getRole())
                 .token(token)                  
                 .build();
     }
