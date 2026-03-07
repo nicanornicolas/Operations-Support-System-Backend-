@@ -1,20 +1,30 @@
 package com.ikonex.ibs_api.systemsetup.service;
 
-import com.ikonex.ibs_api.common.exception.ApiException;
-import com.ikonex.ibs_api.systemsetup.dto.CreateRoleRequest;
-import com.ikonex.ibs_api.systemsetup.dto.UpdateRoleRequest;
-import com.ikonex.ibs_api.systemsetup.entity.Role;
-import com.ikonex.ibs_api.systemsetup.repository.RoleRepository;
-import lombok.RequiredArgsConstructor;
+import java.util.List;
+import java.util.stream.Collectors;
+
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 
-import java.util.List;
+import com.ikonex.ibs_api.common.exception.ApiException;
+import com.ikonex.ibs_api.systemsetup.dto.CreateRoleRequest;
+import com.ikonex.ibs_api.systemsetup.dto.UpdateRoleRequest;
+import com.ikonex.ibs_api.systemsetup.dto.UserResponse;
+import com.ikonex.ibs_api.systemsetup.entity.Role;
+import com.ikonex.ibs_api.systemsetup.repository.RoleRepository;
+import com.ikonex.ibs_api.systemsetup.repository.SystemUserRepository;
+
+import lombok.RequiredArgsConstructor;
 
 @Service
 @RequiredArgsConstructor
 public class RoleService {
 
+  
+    @Autowired
+    private SystemUserRepository userRepository;
+    
     private final RoleRepository roleRepository;
 
     public Role create(CreateRoleRequest request) {
@@ -72,5 +82,33 @@ public class RoleService {
     public void delete(Long id) {
         Role role = getById(id);
         roleRepository.delete(role);
+    }
+    
+    
+    //get users per role:
+    public List<UserResponse> getUsersByRoleCode(String roleCode) {
+
+        Role role = roleRepository.findByRoleCode(roleCode)
+                .orElseThrow(() -> new RuntimeException("Role not found: " + roleCode));
+
+        return userRepository.findByRole(role.getRoleCode()).stream()
+                .map(user -> {
+                    UserResponse dto = new UserResponse();
+                    dto.setIdxno(user.getIdxno());
+                    dto.setUsername(user.getUsername());
+                    dto.setUserId(user.getUserId());
+                    dto.setRole(user.getRole());
+                    dto.setCreatedAt(user.getCreatedAt());
+                    dto.setIsActive(user.getIsactive());
+                    dto.setFname(user.getFname());
+                    dto.setMiddleName(user.getMiddleName());
+                    dto.setOtherName(user.getOtherName());
+                    dto.setFullName(user.getFullName());
+                    dto.setEmail(user.getEmail());
+                    dto.setPhoneNumber(user.getPhoneNumber());
+                    dto.setCanLogin(user.getCanLogin());
+                    return dto;
+                })
+                .collect(Collectors.toList());
     }
 }

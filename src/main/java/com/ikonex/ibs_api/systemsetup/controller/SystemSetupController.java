@@ -24,6 +24,7 @@ import com.ikonex.ibs_api.systemsetup.dto.MenuResponse;
 import com.ikonex.ibs_api.systemsetup.dto.RoleMenuPermissionRequest;
 import com.ikonex.ibs_api.systemsetup.dto.RoleMenuResponse;
 import com.ikonex.ibs_api.systemsetup.dto.UpdateRoleRequest;
+import com.ikonex.ibs_api.systemsetup.dto.UserResponse;
 import com.ikonex.ibs_api.systemsetup.entity.Role;
 import com.ikonex.ibs_api.systemsetup.service.MenuItemService;
 import com.ikonex.ibs_api.systemsetup.service.RoleMenuService;
@@ -146,5 +147,25 @@ public class SystemSetupController {
 	                        .timestamp(LocalDateTime.now())
 	                        .build()
 	        );
-	    }    
+	    }   
+	    
+	    
+	    
+	    @Operation(summary = "Get Users By Role Code", security = @SecurityRequirement(name = "bearerAuth"))
+	    @GetMapping("/{roleCode}/users")
+	    public ResponseEntity<ApiResponse<List<UserResponse>>> getUsersByRole(
+	            @PathVariable String roleCode) {
+
+	    	List<UserResponse> users = roleService.getUsersByRoleCode(roleCode);
+
+	        return ResponseEntity.ok(
+	                ApiResponse.<List<UserResponse>>builder()
+	                        .status(200)
+	                        .success(true)
+	                        .message("Users fetched successfully")
+	                        .data(users)
+	                        .timestamp(LocalDateTime.now())
+	                        .build()
+	        );
+	    }
 }
