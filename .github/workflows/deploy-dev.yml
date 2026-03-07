@@ -42,12 +42,11 @@ jobs:
           username: ${{ secrets.SSH_USER }}
           key: ${{ secrets.SSH_PRIVATE_KEY }}
           script: |
-            cd /opt/ibs-api
+            cd /home/kipsreality/ibs-api
 
             echo ${{ secrets.GITHUB_TOKEN }} | docker login ghcr.io -u ${{ github.actor }} --password-stdin
 
             docker compose pull
             docker compose down
             docker compose up -d
-
             docker image prune -f
