@@ -19,4 +19,7 @@ public class ResetPasswordRequest {
 
     @NotBlank(message = "Confirm password is required")
     private String confirmPassword;
+    
+    @NotBlank(message = "Please Enter Email To Revcive OTP")
+    private String Email;
 }

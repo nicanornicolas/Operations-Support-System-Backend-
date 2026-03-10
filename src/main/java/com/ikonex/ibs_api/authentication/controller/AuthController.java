@@ -1,25 +1,23 @@
 package com.ikonex.ibs_api.authentication.controller;
 
-
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
-import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-import com.ikonex.ibs_api.authentication.dto.AdminResetPasswordRequest;
 import com.ikonex.ibs_api.authentication.dto.AuthResponse;
 import com.ikonex.ibs_api.authentication.dto.LoginRequest;
-import com.ikonex.ibs_api.authentication.dto.RegisterRequest;
-import com.ikonex.ibs_api.authentication.dto.ResetPasswordRequest;
+import com.ikonex.ibs_api.authentication.dto.ForgotPasswordRequest;
+import com.ikonex.ibs_api.authentication.dto.ResetPasswordWithOtpRequest;
+import com.ikonex.ibs_api.authentication.dto.VerifyOtpRequest;
 import com.ikonex.ibs_api.authentication.service.AuthService;
+import com.ikonex.ibs_api.authentication.service.OtpService;
 import com.ikonex.ibs_api.common.response.ApiResponse;
 import com.ikonex.ibs_api.common.response.ResponseFactory;
 
 import io.swagger.v3.oas.annotations.Operation;
-import io.swagger.v3.oas.annotations.security.SecurityRequirement;
-import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 
 @RestController
@@ -28,65 +26,45 @@ import lombok.RequiredArgsConstructor;
 public class AuthController {
 
     private final AuthService authService;
-  
-    //system users login
-    @Operation(summary = "User Login",security = {})
+    private final OtpService otpService;
+
+    // ── Login ────────────────────────────────────────────────────────────────
+    @Operation(summary = "User Login", security = {})
     @PostMapping("/userlogin")
-    public ResponseEntity<ApiResponse<AuthResponse>> login(@RequestBody LoginRequest request) 
-    {
-        return ResponseFactory.success("Login successful",authService.login(request)
-        );
+    public ResponseEntity<ApiResponse<AuthResponse>> login(@RequestBody LoginRequest request) {
+        return ResponseFactory.success("Login successful", authService.login(request));
     }
-    
-     
-    @Operation(summary = "User Reset own password")
+
+    // ── STEP 1: Request OTP ──────────────────────────────────────────────────
+    @PostMapping("/forgot-password")
+    public ResponseEntity<ApiResponse<Void>> forgotPassword(@RequestBody ForgotPasswordRequest request) {
+        try {
+            otpService.sendOtp(request);
+            return ResponseFactory.success("OTP sent to " + request.getEmail() + ". Valid for 10 minutes.", null);
+        } catch (RuntimeException e) {
+            return ResponseFactory.error(HttpStatus.BAD_REQUEST, e.getMessage());
+        }
+    }
+
+    // ── STEP 2: Verify OTP ───────────────────────────────────────────────────
+    @PostMapping("/verify-otp")
+    public ResponseEntity<ApiResponse<Void>> verifyOtp(@RequestBody VerifyOtpRequest request) {
+        try {
+            otpService.verifyOtp(request);
+            return ResponseFactory.success("OTP verified successfully.", null);
+        } catch (RuntimeException e) {
+            return ResponseFactory.error(HttpStatus.BAD_REQUEST, e.getMessage());
+        }
+    }
+
+    // ── STEP 3: Reset Password ───────────────────────────────────────────────
     @PostMapping("/reset-password")
-    public ResponseEntity<ApiResponse<Void>> resetPassword(
-            @Valid @RequestBody ResetPasswordRequest request) {
-        authService.resetPassword(request);
-        return ResponseFactory.success("Password reset successfully", null);
+    public ResponseEntity<ApiResponse<Void>> resetPassword(@RequestBody ResetPasswordWithOtpRequest request) {
+        try {
+            otpService.resetPassword(request);
+            return ResponseFactory.success("Password reset successfully.", null);
+        } catch (RuntimeException e) {
+            return ResponseFactory.error(HttpStatus.BAD_REQUEST, e.getMessage());
+        }
     }
-
-    @Operation(summary = "Admin reset staff password")
-    @PostMapping("/admin/reset-password/{idxno}")
-    public ResponseEntity<ApiResponse<Void>> adminResetPassword(@PathVariable Long idxno,@Valid @RequestBody AdminResetPasswordRequest request) {
-        authService.adminResetPassword(idxno, request);
-        return ResponseFactory.success("Password reset successfully", null);
-    }
-
-    /*
-		    @Operation(summary = "Customer reset own password")
-		    @PostMapping("/customer/reset-password")
-		    public ResponseEntity<ApiResponse<Void>> resetCustomerPassword(
-		            @Valid @RequestBody ResetPasswordRequest request) {
-		        authService.resetCustomerPassword(request);
-		        return ResponseFactory.success("Password reset successfully", null);
-		    }
-		    
-		    
-		    @Operation(summary = "Admin reset customer password")
-		    @PostMapping("/admin/reset-customer-password/{idxno}")
-		    public ResponseEntity<ApiResponse<Void>> adminResetCustomerPassword(
-		            @PathVariable Long idxno,
-		            @Valid @RequestBody AdminResetPasswordRequest request) {
-		        authService.adminResetCustomerPassword(idxno, request);
-		        return ResponseFactory.success("Password reset successfully", null);
-		    }
-		    
-		      
-		    @Operation(summary = "Add User",security = @SecurityRequirement(name = "bearerAuth"))
-		    @PostMapping("user/register")
-		    public ResponseEntity<ApiResponse<AuthResponse>> register(@Valid @RequestBody RegisterRequest request) {
-		        return ResponseFactory.created("User created successfully", authService.register(request));
-		    }
-		    
-		    
-		        
-		    @Operation(summary = "Customer Login", security = {})
-		    @PostMapping("/custlogin")
-		    public ResponseEntity<ApiResponse<AuthResponse>> custLogin(@RequestBody LoginRequest request) {
-		        return ResponseFactory.success("Login successful", authService.custLogin(request));
-		    }  
-    
-    */
 }
