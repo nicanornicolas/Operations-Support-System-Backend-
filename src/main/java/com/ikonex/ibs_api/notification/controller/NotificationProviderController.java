@@ -15,7 +15,7 @@ import java.time.LocalDateTime;
 import java.util.List;
 
 @RestController
-@RequestMapping("/api/notification-providers")
+@RequestMapping("/api/v1/notification-providers")
 public class NotificationProviderController {
 
     @Autowired

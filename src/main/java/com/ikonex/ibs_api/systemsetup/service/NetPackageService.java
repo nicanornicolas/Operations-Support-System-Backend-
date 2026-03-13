@@ -1,0 +1,155 @@
+package com.ikonex.ibs_api.systemsetup.service;
+
+import com.ikonex.ibs_api.common.exception.ApiException;
+import com.ikonex.ibs_api.systemsetup.dto.NetPackagePatchRequest;
+import com.ikonex.ibs_api.systemsetup.dto.NetPackageRequest;
+import com.ikonex.ibs_api.systemsetup.dto.NetPackageResponse;
+import com.ikonex.ibs_api.systemsetup.entity.NetPackage;
+import com.ikonex.ibs_api.systemsetup.repository.NetPackageRepository;
+
+import lombok.RequiredArgsConstructor;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+
+import java.util.List;
+import java.util.stream.Collectors;
+
+@Service
+@RequiredArgsConstructor
+public class NetPackageService {
+
+    private final NetPackageRepository netPackageRepository;
+
+    // ── CREATE ────────────────────────────────────────────────────────────────
+    public NetPackageResponse create(NetPackageRequest request) {
+
+        if (netPackageRepository.existsByPackageNameIgnoreCase(request.getPackageName())) {
+            throw new ApiException("Package name already exists", HttpStatus.CONFLICT);
+        }
+
+        NetPackage pkg = NetPackage.builder()
+                .packageName(request.getPackageName())
+                .price(request.getPrice())
+                .packageCategory(request.getPackageCategory())
+                .validityType(request.getValidityType())
+                .validityValue(request.getValidityValue())
+                .bandwidthType(request.getBandwidthType())
+                .activeStatus(request.getActiveStatus() != null ? request.getActiveStatus() : true)
+                .speedDownload(request.getSpeedDownload())
+                .speedUpload(request.getSpeedUpload())
+                .enableBurst(request.getEnableBurst() != null ? request.getEnableBurst() : false)
+                .rateLimit(request.getRateLimit())
+                .burstLimit(request.getBurstLimit())
+                .burstThreshold(request.getBurstThreshold())
+                .burstTime(request.getBurstTime())
+                .createdBy(request.getCreatedBy())
+                .isApproved(false)
+                .build();
+
+        return toResponse(netPackageRepository.save(pkg));
+    }
+
+    // ── GET ALL ───────────────────────────────────────────────────────────────
+    public List<NetPackageResponse> getAll() {
+        return netPackageRepository.findAll()
+                .stream()
+                .map(this::toResponse)
+                .collect(Collectors.toList());
+    }
+
+    // ── GET ACTIVE ONLY ───────────────────────────────────────────────────────
+    public List<NetPackageResponse> getAllActive() {
+        return netPackageRepository.findByActiveStatusTrue()
+                .stream()
+                .map(this::toResponse)
+                .collect(Collectors.toList());
+    }
+
+    // ── GET BY CATEGORY ───────────────────────────────────────────────────────
+    public List<NetPackageResponse> getByCategory(String category) {
+        return netPackageRepository.findByPackageCategory(category)
+                .stream()
+                .map(this::toResponse)
+                .collect(Collectors.toList());
+    }
+
+    // ── GET BY ID ─────────────────────────────────────────────────────────────
+    public NetPackageResponse getById(Long idxno) {
+        return toResponse(findOrThrow(idxno));
+    }
+
+    // ── PATCH (Partial Update) ────────────────────────────────────────────────
+    public NetPackageResponse patch(Long idxno, NetPackagePatchRequest request) {
+
+        NetPackage pkg = findOrThrow(idxno);
+
+        // Only update fields that are not null in the request
+        if (request.getPackageName() != null) {
+            if (!request.getPackageName().equalsIgnoreCase(pkg.getPackageName())
+                    && netPackageRepository.existsByPackageNameIgnoreCase(request.getPackageName())) {
+                throw new ApiException("Package name already exists", HttpStatus.CONFLICT);
+            }
+            pkg.setPackageName(request.getPackageName());
+        }
+        if (request.getPrice() != null)          pkg.setPrice(request.getPrice());
+        if (request.getPackageCategory() != null) pkg.setPackageCategory(request.getPackageCategory());
+        if (request.getValidityType() != null)    pkg.setValidityType(request.getValidityType());
+        if (request.getValidityValue() != null)   pkg.setValidityValue(request.getValidityValue());
+        if (request.getBandwidthType() != null)   pkg.setBandwidthType(request.getBandwidthType());
+        if (request.getActiveStatus() != null)    pkg.setActiveStatus(request.getActiveStatus());
+        if (request.getSpeedDownload() != null)   pkg.setSpeedDownload(request.getSpeedDownload());
+        if (request.getSpeedUpload() != null)     pkg.setSpeedUpload(request.getSpeedUpload());
+        if (request.getEnableBurst() != null)     pkg.setEnableBurst(request.getEnableBurst());
+        if (request.getRateLimit() != null)       pkg.setRateLimit(request.getRateLimit());
+        if (request.getBurstLimit() != null)      pkg.setBurstLimit(request.getBurstLimit());
+        if (request.getBurstThreshold() != null)  pkg.setBurstThreshold(request.getBurstThreshold());
+        if (request.getBurstTime() != null)       pkg.setBurstTime(request.getBurstTime());
+        if (request.getApprovedBy() != null)      pkg.setApprovedBy(request.getApprovedBy());
+        if (request.getIsApproved() != null)      pkg.setIsApproved(request.getIsApproved());
+
+        return toResponse(netPackageRepository.save(pkg));
+    }
+
+    // ── DELETE ────────────────────────────────────────────────────────────────
+    public void delete(Long idxno) {
+        NetPackage pkg = findOrThrow(idxno);
+        netPackageRepository.delete(pkg);
+    }
+
+    // ── SOFT DELETE (Deactivate) ──────────────────────────────────────────────
+    public NetPackageResponse deactivate(Long idxno) {
+        NetPackage pkg = findOrThrow(idxno);
+        pkg.setActiveStatus(false);
+        return toResponse(netPackageRepository.save(pkg));
+    }
+
+    // ── Internal helpers ──────────────────────────────────────────────────────
+    private NetPackage findOrThrow(Long idxno) {
+        return netPackageRepository.findById(idxno)
+                .orElseThrow(() -> new ApiException("Package not found with id: " + idxno, HttpStatus.NOT_FOUND));
+    }
+
+    private NetPackageResponse toResponse(NetPackage pkg) {
+        return NetPackageResponse.builder()
+                .idxno(pkg.getIdxno())
+                .packageName(pkg.getPackageName())
+                .price(pkg.getPrice())
+                .packageCategory(pkg.getPackageCategory())
+                .validityType(pkg.getValidityType())
+                .validityValue(pkg.getValidityValue())
+                .bandwidthType(pkg.getBandwidthType())
+                .activeStatus(pkg.getActiveStatus())
+                .speedDownload(pkg.getSpeedDownload())
+                .speedUpload(pkg.getSpeedUpload())
+                .enableBurst(pkg.getEnableBurst())
+                .rateLimit(pkg.getRateLimit())
+                .burstLimit(pkg.getBurstLimit())
+                .burstThreshold(pkg.getBurstThreshold())
+                .burstTime(pkg.getBurstTime())
+                .dateCreated(pkg.getDateCreated())
+                .createdBy(pkg.getCreatedBy())
+                .approvedBy(pkg.getApprovedBy())
+                .isApproved(pkg.getIsApproved())
+                .build();
+    }
+}
