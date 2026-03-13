@@ -46,7 +46,7 @@ public class AuthController {
         }
     }
 
-    // ── STEP 2: Verify OTP ───────────────────────────────────────────────────
+    /*── STEP 2: Verify OTP ───────────────────────────────────────────────────
     @PostMapping("/verify-otp")
     public ResponseEntity<ApiResponse<Void>> verifyOtp(@RequestBody VerifyOtpRequest request) {
         try {
@@ -56,6 +56,7 @@ public class AuthController {
             return ResponseFactory.error(HttpStatus.BAD_REQUEST, e.getMessage());
         }
     }
+    */
 
     // ── STEP 3: Reset Password ───────────────────────────────────────────────
     @PostMapping("/reset-password")
