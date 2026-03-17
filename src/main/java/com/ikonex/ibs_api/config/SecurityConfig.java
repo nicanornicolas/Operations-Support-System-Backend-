@@ -24,7 +24,8 @@ public class SecurityConfig {
                         "/swagger-ui/**",
                         "/v3/api-docs/**",
                         "/swagger-ui.html",
-                        "/api/auth/**"
+                        "/api/auth/**",
+                        "/api/payments/mpesa/callback"
                 ).permitAll()
                 .anyRequest().permitAll()
             )
