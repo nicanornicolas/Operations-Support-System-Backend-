@@ -140,7 +140,12 @@ public class NetworkDeviceService {
         try {
             mikrotikClient.connect(ip, port, username, password);
         } catch (Exception e) {
-            throw new RuntimeException("Cannot reach MikroTik at " + ip + ":" + port + " — " + e.getMessage());
+            String root = e.getMessage() != null ? e.getMessage() : "connection refused";
+            if (root.contains(" — ")) root = root.substring(root.lastIndexOf(" — ") + 3);
+            throw new RuntimeException(
+                    "Cannot reach MikroTik at " + ip + ":" + port + ". " +
+                    "Ensure the device is online, API is enabled on port " + port + ", " +
+                    "and credentials are correct. Detail: " + root);
         } finally {
             mikrotikClient.disconnect();
         }
