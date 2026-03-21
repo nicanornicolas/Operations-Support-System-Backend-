@@ -1,6 +1,7 @@
 package com.ikonex.ibs_api.paymentintegration.service;
 
 import com.ikonex.ibs_api.common.exception.ApiException;
+import com.ikonex.ibs_api.networkdevice.service.HotspotSessionService;
 import com.ikonex.ibs_api.paymentintegration.dto.MpesaCallbackDto;
 import com.ikonex.ibs_api.paymentintegration.dto.StkPushResponseDto;
 import com.ikonex.ibs_api.paymentintegration.dto.TriggerPaymentRequest;
@@ -9,12 +10,11 @@ import com.ikonex.ibs_api.paymentintegration.entity.TriggerPayment;
 import com.ikonex.ibs_api.paymentintegration.repository.TriggerPaymentRepository;
 import com.ikonex.ibs_api.systemsetup.entity.NetPackage;
 import com.ikonex.ibs_api.systemsetup.repository.NetPackageRepository;
-
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
-
+import java.math.BigDecimal;
 import java.util.List;
 import java.util.stream.Collectors;
 
@@ -26,66 +26,54 @@ public class TriggerPaymentService {
     private final TriggerPaymentRepository triggerPaymentRepository;
     private final NetPackageRepository netPackageRepository;
     private final MpesaService mpesaService;
+    private final HotspotSessionService hotspotSessionService; // only new injection
 
-    // ── Trigger Payment + STK Push ────────────────────────────────────────────
     public TriggerPaymentResponse triggerPayment(TriggerPaymentRequest request) {
-
-        // 1. Validate package exists
         NetPackage netPackage = netPackageRepository.findById(request.getPackageId())
-                .orElseThrow(() -> new ApiException(
-                        "Package not found with id: " + request.getPackageId(),
-                        HttpStatus.NOT_FOUND));
-
-        // 2. Validate package is active
+                .orElseThrow(() -> new ApiException("Package not found with id: " + request.getPackageId(), HttpStatus.NOT_FOUND));
         if (!Boolean.TRUE.equals(netPackage.getActiveStatus())) {
             throw new ApiException("Package is inactive", HttpStatus.BAD_REQUEST);
         }
-
-        // 3. Get price from package — amount from net_packages.price
         String amount = netPackage.getPrice().toBigInteger().toString();
-
-        // 4. Save payment record as pending
         TriggerPayment payment = TriggerPayment.builder()
                 .packageId(request.getPackageId().intValue())
                 .customerNumber(request.getCustomerNumber())
                 .paymentmode("mpesa")
                 .issuccessfull(false)
                 .build();
-
         TriggerPayment saved = triggerPaymentRepository.save(payment);
-
-        // 5. Trigger STK Push — sends prompt to customer phone
         try {
             StkPushResponseDto stkResponse = mpesaService.initiateStkPush(
-                    request.getCustomerNumber(),
-                    amount,
-                    netPackage.getPackageName()
-            );
+                    request.getCustomerNumber(), amount, netPackage.getPackageName());
             log.info("STK Push sent. CheckoutRequestID: {}", stkResponse.getCheckoutRequestID());
         } catch (Exception e) {
             log.error("STK Push failed: {}", e.getMessage());
         }
-
         return toResponse(saved, netPackage.getPackageName());
     }
 
-    // ── Handle M-Pesa Callback ────────────────────────────────────────────────
     public void handleCallback(MpesaCallbackDto callbackDto) {
-
         var stkCallback = callbackDto.getBody().getStkCallback();
         int resultCode = stkCallback.getResultCode();
         boolean isSuccessful = resultCode == 0;
+        log.info("M-Pesa Callback - ResultCode: {} Desc: {}", resultCode, stkCallback.getResultDesc());
 
-        log.info("M-Pesa Callback - ResultCode: {} Desc: {}",
-                resultCode, stkCallback.getResultDesc());
+        String mpesaRef = null;
+        String phone = null;
+        BigDecimal amount = BigDecimal.ZERO;
 
         if (isSuccessful && stkCallback.getCallbackMetadata() != null) {
-            stkCallback.getCallbackMetadata().getItem()
-                    .forEach(item -> log.info("  {} = {}", item.getName(), item.getValue()));
+            for (var item : stkCallback.getCallbackMetadata().getItem()) {
+                log.info("  {} = {}", item.getName(), item.getValue());
+                switch (item.getName()) {
+                    case "MpesaReceiptNumber" -> mpesaRef = String.valueOf(item.getValue());
+                    case "PhoneNumber"        -> phone    = normalizePhone(String.valueOf(item.getValue()));
+                    case "Amount"             -> amount   = new BigDecimal(String.valueOf(item.getValue()));
+                }
+            }
         }
 
-        // Update most recent pending payment
-        // TODO: store CheckoutRequestID on payment record for exact matching
+        // Update existing payment record — unchanged from your original
         triggerPaymentRepository.findAll().stream()
                 .filter(p -> !Boolean.TRUE.equals(p.getIssuccessfull()))
                 .findFirst()
@@ -94,24 +82,27 @@ public class TriggerPaymentService {
                     triggerPaymentRepository.save(p);
                     log.info("Payment {} marked issuccessfull={}", p.getIdxno(), isSuccessful);
                 });
+
+        // Activate hotspot session — new addition
+        if (isSuccessful && phone != null && mpesaRef != null) {
+            try {
+                hotspotSessionService.activateSession(phone, mpesaRef, amount);
+                log.info("Hotspot session activated for phone: {}, ref: {}", phone, mpesaRef);
+            } catch (Exception e) {
+                log.warn("Hotspot activation failed for phone {}: {}", phone, e.getMessage());
+            }
+        }
     }
 
-    // ── GET ALL with optional filters ─────────────────────────────────────────
     public List<TriggerPaymentResponse> getPayments(String paymentmode, Boolean issuccessfull) {
-        return triggerPaymentRepository
-                .findByFilters(paymentmode, issuccessfull)
-                .stream()
+        return triggerPaymentRepository.findByFilters(paymentmode, issuccessfull).stream()
                 .map(payment -> {
-                    String packageName = netPackageRepository
-                            .findById(payment.getPackageId().longValue())
-                            .map(NetPackage::getPackageName)
-                            .orElse("Unknown Package");
+                    String packageName = netPackageRepository.findById(payment.getPackageId().longValue())
+                            .map(NetPackage::getPackageName).orElse("Unknown Package");
                     return toResponse(payment, packageName);
-                })
-                .collect(Collectors.toList());
+                }).collect(Collectors.toList());
     }
 
-    // ── Internal ──────────────────────────────────────────────────────────────
     private TriggerPaymentResponse toResponse(TriggerPayment payment, String packageName) {
         return TriggerPaymentResponse.builder()
                 .idxno(payment.getIdxno())
@@ -122,5 +113,12 @@ public class TriggerPaymentService {
                 .issuccessfull(payment.getIssuccessfull())
                 .datecreated(payment.getDatecreated())
                 .build();
+    }
+
+    private String normalizePhone(String phone) {
+        if (phone == null) return null;
+        if (phone.startsWith("254"))  return "0" + phone.substring(3);
+        if (phone.startsWith("+254")) return "0" + phone.substring(4);
+        return phone;
     }
 }

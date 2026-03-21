@@ -1,14 +1,17 @@
+
+/*
 package com.ikonex.ibs_api.paymentintegration.controller;
 
+import com.ikonex.ibs_api.common.audit.AuditModules;
 import com.ikonex.ibs_api.common.response.ApiResponse;
 import com.ikonex.ibs_api.paymentintegration.dto.MpesaCallbackDto;
 import com.ikonex.ibs_api.paymentintegration.dto.TriggerPaymentRequest;
 import com.ikonex.ibs_api.paymentintegration.dto.TriggerPaymentResponse;
 import com.ikonex.ibs_api.paymentintegration.service.TriggerPaymentService;
+import com.ikonex.ibs_api.systemsetup.service.AuditLogService;
 
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
-import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -23,35 +26,45 @@ import java.util.List;
 
 @Slf4j
 @RestController
-@RequestMapping("/api/payments")
+@RequestMapping("/api/v1/payments")
 @RequiredArgsConstructor
 @Tag(name = "Payment Integration", description = "Trigger and manage M-Pesa payments")
 public class TriggerPaymentController {
 
     private final TriggerPaymentService triggerPaymentService;
+    private final AuditLogService auditLogService;
 
-    // ── POST: Trigger STK Push ────────────────────────────────────────────────
-    @Operation(summary = "Trigger M-Pesa STK Push payment for a package",
-               security = @SecurityRequirement(name = "bearerAuth"))
+  
+    @Operation(summary = "Trigger M-Pesa STK Push payment for a package (no auth required)")
     @PostMapping("/trigger")
     public ResponseEntity<ApiResponse<TriggerPaymentResponse>> triggerPayment(
             @Valid @RequestBody TriggerPaymentRequest request) {
+
+        TriggerPaymentResponse response = triggerPaymentService.triggerPayment(request);
+
+        auditLogService.log(
+                request.getCustomerNumber(),
+                AuditModules.PAYMENT_INTEGRATION,
+                AuditModules.Sub.PAYMENT_INITIATE,
+                AuditModules.Action.POST,
+                "STK Push triggered for customer number: " + request.getCustomerNumber(),
+                "/api/payments/trigger",
+                true
+        );
 
         return ResponseEntity.status(HttpStatus.CREATED).body(
                 ApiResponse.<TriggerPaymentResponse>builder()
                         .status(201)
                         .success(true)
                         .message("STK Push sent to " + request.getCustomerNumber() + ". Please enter your M-Pesa PIN.")
-                        .data(triggerPaymentService.triggerPayment(request))
+                        .data(response)
                         .timestamp(LocalDateTime.now())
                         .build()
         );
     }
 
-    // ── GET: All payments with optional filters ───────────────────────────────
     @Operation(
         summary = "Get all payments with optional filters",
-        security = @SecurityRequirement(name = "bearerAuth"),
         parameters = {
             @Parameter(name = "paymentmode",   description = "Filter by payment mode e.g. mpesa (optional)"),
             @Parameter(name = "issuccessfull", description = "Filter by success true/false (optional)")
@@ -65,6 +78,17 @@ public class TriggerPaymentController {
         List<TriggerPaymentResponse> results =
                 triggerPaymentService.getPayments(paymentmode, issuccessfull);
 
+        auditLogService.log(
+                "anonymous",
+                AuditModules.PAYMENT_INTEGRATION,
+                AuditModules.Sub.PAYMENT_STATUS,
+                AuditModules.Action.GET,
+                "Fetched payments — mode: " + paymentmode + ", successful: " + issuccessfull
+                        + " (" + results.size() + " records)",
+                "/api/payments",
+                true
+        );
+
         return ResponseEntity.ok(
                 ApiResponse.<List<TriggerPaymentResponse>>builder()
                         .status(200)
@@ -77,14 +101,25 @@ public class TriggerPaymentController {
         );
     }
 
-    // ── POST: M-Pesa Callback (called by Safaricom) ───────────────────────────
-    // NOTE: This endpoint must be PUBLIC (no auth) so Safaricom can reach it
-    // Make sure to whitelist it in your Spring Security config
+  
     @Operation(summary = "M-Pesa payment callback from Safaricom (no auth required)")
     @PostMapping("/mpesa/callback")
     public ResponseEntity<String> mpesaCallback(@RequestBody MpesaCallbackDto callbackDto) {
         log.info("M-Pesa callback received");
         triggerPaymentService.handleCallback(callbackDto);
+
+        auditLogService.log(
+                "SAFARICOM",
+                AuditModules.PAYMENT_INTEGRATION,
+                AuditModules.Sub.PAYMENT_CALLBACK,
+                AuditModules.Action.POST,
+                "M-Pesa callback received from Safaricom",
+                "/api/payments/mpesa/callback",
+                true
+        );
         return ResponseEntity.ok("OK");
     }
 }
+
+-----wait kidogo: we will use this later: 21-03-2026
+*/

@@ -9,7 +9,6 @@ import java.util.List;
 
 public interface UsersRepository extends JpaRepository<SystemUser, Long> {
 
-    // Get all users whose role code is NOT the specified one
     @Query("SELECT u FROM SystemUser u WHERE u.role != :roleCode")
     List<SystemUser> findAllExcludingRoleCode(@Param("roleCode") String roleCode);
 }
