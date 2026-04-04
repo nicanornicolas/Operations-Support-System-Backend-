@@ -6,7 +6,7 @@ import lombok.*;
 import java.time.LocalDateTime;
 
 @Entity
-@Table(name = "subscribers", schema = "public")
+@Table(name = "subscribers")
 @Getter
 @Setter
 @NoArgsConstructor
@@ -47,4 +47,7 @@ public class Subscriber {
      */
     @Column(name = "user_idxno")
     private Long userIdxno;
+    
+    @Column(name = "expiry_date")
+    private LocalDateTime expiryDate;
 }

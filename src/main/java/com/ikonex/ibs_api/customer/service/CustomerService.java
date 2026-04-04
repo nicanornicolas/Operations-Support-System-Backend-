@@ -1,20 +1,23 @@
 package com.ikonex.ibs_api.customer.service;
 
-import com.ikonex.ibs_api.customer.dto.CustomerRequest;
-import com.ikonex.ibs_api.customer.dto.CustomerResponse;
-import com.ikonex.ibs_api.customer.entity.CustomerUser;
-import com.ikonex.ibs_api.customer.entity.Subscriber;
-import com.ikonex.ibs_api.customer.repository.CustomerUserRepository;
-import com.ikonex.ibs_api.customer.repository.SubscriberRepository;
-import com.ikonex.ibs_api.common.exception.ApiException;
-import lombok.RequiredArgsConstructor;
+import java.time.LocalDateTime;
+import java.util.UUID;
+
 import org.springframework.data.domain.*;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.util.UUID;
+import com.ikonex.ibs_api.common.exception.ApiException;
+import com.ikonex.ibs_api.customer.dto.CustomerRequest;
+import com.ikonex.ibs_api.customer.dto.CustomerResponse;
+import com.ikonex.ibs_api.customer.entity.CustomerUser;
+import com.ikonex.ibs_api.customer.entity.Subscriber;
+import com.ikonex.ibs_api.customer.repository.CustomerUserRepository;
+import com.ikonex.ibs_api.customer.repository.SubscriberRepository;
+
+import lombok.RequiredArgsConstructor;
 
 @Service
 @RequiredArgsConstructor
@@ -23,19 +26,16 @@ public class CustomerService {
     private final CustomerUserRepository customerUserRepository;
     private final SubscriberRepository subscriberRepository;
     private final PasswordEncoder passwordEncoder;
+    private final RadiusUserService radiusUserService;
 
-    // ─────────────────────────────────────────────────────────────
+    // ─────────────────────────────────────────
     // CREATE
-    // ─────────────────────────────────────────────────────────────
+    // ─────────────────────────────────────────
     @Transactional
     public CustomerResponse create(CustomerRequest request) {
 
         if (customerUserRepository.existsByUsername(request.getUsername()))
             throw new ApiException("Username already exists", HttpStatus.CONFLICT);
-        if (request.getEmail() != null && customerUserRepository.existsByEmail(request.getEmail()))
-            throw new ApiException("Email already exists", HttpStatus.CONFLICT);
-        if (request.getPhoneNumber() != null && customerUserRepository.existsByPhoneNumber(request.getPhoneNumber()))
-            throw new ApiException("Phone number already exists", HttpStatus.CONFLICT);
 
         CustomerUser user = CustomerUser.builder()
                 .username(request.getUsername())
@@ -46,119 +46,107 @@ public class CustomerService {
                 .email(request.getEmail())
                 .phoneNumber(request.getPhoneNumber())
                 .role("05")
-                .isActive(Boolean.TRUE.equals(request.getIsActive()))
+                .isActive(true)
                 .build();
 
-        customerUserRepository.saveAndFlush(user);
-        CustomerUser savedUser = customerUserRepository.findById(user.getIdxno()).orElse(user);
+        customerUserRepository.save(user);
 
-        Subscriber subscriber = Subscriber.builder()
+        LocalDateTime expiryDate = calculateExpiry(request.getDuration(), request.getUnit());
+
+        Subscriber sub = Subscriber.builder()
                 .acno(request.getAcno())
-                .accesspoint(request.getAccesspoint())
-                .ip(request.getIp())
                 .packageName(request.getPackageName())
-                .custtype(request.getCusttype())
-                .isSubActive(Boolean.TRUE.equals(request.getIsSubActive()))
-                .userIdxno(savedUser.getIdxno())
+                .custtype("pppoe")
+                .expiryDate(expiryDate)
+                .isSubActive(true)
+                .userIdxno(user.getIdxno())
                 .build();
 
-        Subscriber savedSubscriber = subscriberRepository.save(subscriber);
+        subscriberRepository.save(sub);
 
-        return toResponse(savedUser, savedSubscriber);
-    }
+        radiusUserService.createUser(
+                user.getUsername(),
+                request.getPassword(),
+                request.getPackageName(),
+                expiryDate
+        );
 
-    // ─────────────────────────────────────────────────────────────
-    // READ ALL (paginated)
-    // ─────────────────────────────────────────────────────────────
-    public Page<CustomerResponse> getAll(int page, int size) {
-        Pageable pageable = PageRequest.of(page, size, Sort.by("createdAt").descending());
-        return customerUserRepository.findAll(pageable).map(user -> {
-            Subscriber sub = subscriberRepository.findByUserIdxno(user.getIdxno()).orElse(null);
-            return toResponse(user, sub);
-        });
-    }
-
-    // ─────────────────────────────────────────────────────────────
-    // READ ONE
-    // ─────────────────────────────────────────────────────────────
-    public CustomerResponse getById(Long userIdxno) {
-        CustomerUser user = findUserOrThrow(userIdxno);
-        Subscriber sub = subscriberRepository.findByUserIdxno(userIdxno).orElse(null);
         return toResponse(user, sub);
     }
 
-    // ─────────────────────────────────────────────────────────────
-    // UPDATE
-    // ─────────────────────────────────────────────────────────────
+    // ─────────────────────────────────────────
+    // RENEW
+    // ─────────────────────────────────────────
     @Transactional
-    public CustomerResponse update(Long userIdxno, CustomerRequest request) {
+    public CustomerResponse renew(Long userIdxno, Integer duration, String unit) {
+
         CustomerUser user = findUserOrThrow(userIdxno);
 
-        if (customerUserRepository.existsByUsernameAndIdxnoNot(request.getUsername(), userIdxno))
-            throw new ApiException("Username already exists", HttpStatus.CONFLICT);
-        if (request.getEmail() != null && customerUserRepository.existsByEmailAndIdxnoNot(request.getEmail(), userIdxno))
-            throw new ApiException("Email already exists", HttpStatus.CONFLICT);
-        if (request.getPhoneNumber() != null && customerUserRepository.existsByPhoneNumberAndIdxnoNot(request.getPhoneNumber(), userIdxno))
-            throw new ApiException("Phone number already exists", HttpStatus.CONFLICT);
+        Subscriber sub = subscriberRepository.findByUserIdxno(userIdxno)
+                .orElseThrow(() -> new ApiException("Subscriber not found", HttpStatus.NOT_FOUND));
 
-        user.setUsername(request.getUsername());
-        user.setFirstname(request.getFirstname());
-        user.setOtherName(request.getLname());
-        user.setEmail(request.getEmail());
-        user.setPhoneNumber(request.getPhoneNumber());
-        user.setIsActive(Boolean.TRUE.equals(request.getIsActive()));
+        LocalDateTime newExpiry = calculateExpiry(duration, unit);
+        sub.setExpiryDate(newExpiry);
 
-        if (request.getPassword() != null && !request.getPassword().isBlank()) {
-            user.setPassword(passwordEncoder.encode(request.getPassword()));
-        }
+        subscriberRepository.save(sub);
 
-        customerUserRepository.saveAndFlush(user);
-        CustomerUser savedUser = customerUserRepository.findById(user.getIdxno()).orElse(user);
+        radiusUserService.createUser(
+                user.getUsername(),
+                null,
+                sub.getPackageName(),
+                newExpiry
+        );
 
-        Subscriber subscriber = subscriberRepository.findByUserIdxno(userIdxno)
-                .orElse(Subscriber.builder().userIdxno(userIdxno).build());
-
-        subscriber.setAcno(request.getAcno());
-        subscriber.setAccesspoint(request.getAccesspoint());
-        subscriber.setIp(request.getIp());
-        subscriber.setPackageName(request.getPackageName());
-        subscriber.setCusttype(request.getCusttype());
-        subscriber.setIsSubActive(Boolean.TRUE.equals(request.getIsSubActive()));
-
-        Subscriber savedSubscriber = subscriberRepository.save(subscriber);
-
-        return toResponse(savedUser, savedSubscriber);
+        return toResponse(user, sub);
     }
 
-    // ─────────────────────────────────────────────────────────────
-    // DELETE
-    // ─────────────────────────────────────────────────────────────
-    @Transactional
-    public void delete(Long userIdxno) {
-        CustomerUser user = findUserOrThrow(userIdxno);
-        subscriberRepository.findByUserIdxno(userIdxno).ifPresent(subscriberRepository::delete);
-        customerUserRepository.delete(user);
-    }
-
-    // ─────────────────────────────────────────────────────────────
+    // ─────────────────────────────────────────
     // TOGGLE ACTIVE
-    // ─────────────────────────────────────────────────────────────
+    // ─────────────────────────────────────────
     @Transactional
     public CustomerResponse toggleActive(Long userIdxno) {
+
         CustomerUser user = findUserOrThrow(userIdxno);
-        user.setIsActive(!Boolean.TRUE.equals(user.getIsActive()));
-        customerUserRepository.saveAndFlush(user);
-        CustomerUser saved = customerUserRepository.findById(user.getIdxno()).orElse(user);
+        user.setIsActive(!user.getIsActive());
+
+        customerUserRepository.save(user);
+
         Subscriber sub = subscriberRepository.findByUserIdxno(userIdxno).orElse(null);
-        return toResponse(saved, sub);
+
+        return toResponse(user, sub);
     }
 
-    // ─────────────────────────────────────────────────────────────
-    // Helpers
-    // ─────────────────────────────────────────────────────────────
+    // ─────────────────────────────────────────
+    // READ
+    // ─────────────────────────────────────────
+    public Page<CustomerResponse> getAll(int page, int size) {
+        Pageable pageable = PageRequest.of(page, size);
+        return customerUserRepository.findAll(pageable).map(u ->
+                toResponse(u, subscriberRepository.findByUserIdxno(u.getIdxno()).orElse(null))
+        );
+    }
 
-    private CustomerUser findUserOrThrow(Long idxno) {
-        return customerUserRepository.findById(idxno)
+    public CustomerResponse getById(Long id) {
+        CustomerUser u = findUserOrThrow(id);
+        Subscriber s = subscriberRepository.findByUserIdxno(id).orElse(null);
+        return toResponse(u, s);
+    }
+
+    // ─────────────────────────────────────────
+    // DELETE
+    // ─────────────────────────────────────────
+    @Transactional
+    public void delete(Long id) {
+        subscriberRepository.findByUserIdxno(id).ifPresent(subscriberRepository::delete);
+        customerUserRepository.deleteById(id);
+    }
+
+    // ─────────────────────────────────────────
+    // HELPERS
+    // ─────────────────────────────────────────
+
+    private CustomerUser findUserOrThrow(Long id) {
+        return customerUserRepository.findById(id)
                 .orElseThrow(() -> new ApiException("Customer not found", HttpStatus.NOT_FOUND));
     }
 
@@ -166,7 +154,22 @@ public class CustomerService {
         return "U-" + UUID.randomUUID().toString().substring(0, 6).toUpperCase();
     }
 
+    private LocalDateTime calculateExpiry(Integer duration, String unit) {
+
+        LocalDateTime now = LocalDateTime.now();
+
+        switch (unit.toUpperCase()) {
+            case "MINUTES": return now.plusMinutes(duration);
+            case "HOURS": return now.plusHours(duration);
+            case "DAYS": return now.plusDays(duration);
+            case "WEEKS": return now.plusWeeks(duration);
+            case "MONTHS": return now.plusMonths(duration);
+            default: throw new ApiException("Invalid unit", HttpStatus.BAD_REQUEST);
+        }
+    }
+
     private CustomerResponse toResponse(CustomerUser u, Subscriber s) {
+
         CustomerResponse.CustomerResponseBuilder builder = CustomerResponse.builder()
                 .userIdxno(u.getIdxno())
                 .username(u.getUsername())
@@ -184,14 +187,100 @@ public class CustomerService {
             builder
                     .subscriberIdxno(s.getIdxno())
                     .acno(s.getAcno())
-                    .accesspoint(s.getAccesspoint())
-                    .ip(s.getIp())
                     .packageName(s.getPackageName())
                     .custtype(s.getCusttype())
                     .isSubActive(s.getIsSubActive())
-                    .lastActiveDate(s.getLastActiveDate());
+                    .expiryDate(s.getExpiryDate());
         }
 
         return builder.build();
     }
+    
+    
+ // ─────────────────────────────────────────
+ // UPDATE (FULL)
+ // ─────────────────────────────────────────
+ @Transactional
+ public CustomerResponse update(Long userIdxno, CustomerRequest request) {
+
+     CustomerUser user = findUserOrThrow(userIdxno);
+
+     // 🔹 UPDATE USER DETAILS
+     user.setUsername(request.getUsername());
+     user.setFirstname(request.getFirstname());
+     user.setOtherName(request.getLname());
+     user.setEmail(request.getEmail());
+     user.setPhoneNumber(request.getPhoneNumber());
+     user.setIsActive(Boolean.TRUE.equals(request.getIsActive()));
+
+     // 🔥 PASSWORD UPDATE (optional)
+     if (request.getPassword() != null && !request.getPassword().isBlank()) {
+         user.setPassword(passwordEncoder.encode(request.getPassword()));
+
+         // update RADIUS password
+         radiusUserService.createUser(
+                 request.getUsername(),
+                 request.getPassword(),
+                 null,
+                 null
+         );
+     }
+
+     customerUserRepository.save(user);
+
+     // 🔹 GET OR CREATE SUBSCRIBER
+     Subscriber sub = subscriberRepository.findByUserIdxno(userIdxno)
+             .orElse(Subscriber.builder().userIdxno(userIdxno).build());
+
+     sub.setAcno(request.getAcno());
+     sub.setPackageName(request.getPackageName());
+     sub.setCusttype("pppoe");
+     sub.setIsSubActive(Boolean.TRUE.equals(request.getIsSubActive()));
+
+     // 🔥 OPTIONAL: UPDATE EXPIRY (if provided)
+     if (request.getDuration() != null && request.getUnit() != null) {
+
+         LocalDateTime newExpiry = calculateExpiry(
+                 request.getDuration(),
+                 request.getUnit()
+         );
+
+         sub.setExpiryDate(newExpiry);
+
+         // update RADIUS expiry
+         radiusUserService.createUser(
+                 user.getUsername(),
+                 request.getPassword(),
+                 request.getPackageName(),
+                 newExpiry
+         );
+     }
+
+     Subscriber savedSub = subscriberRepository.save(sub);
+
+     return toResponse(user, savedSub);
+ }
+ 
+//─────────────────────────────────────────
+//CHANGE PASSWORD (PPPoE)
+//─────────────────────────────────────────
+@Transactional
+public void changePassword(Long userIdxno, String newPassword) {
+
+  if (newPassword == null || newPassword.isBlank()) {
+      throw new ApiException("New password cannot be empty", HttpStatus.BAD_REQUEST);
+  }
+
+  CustomerUser user = findUserOrThrow(userIdxno);
+
+  user.setPassword(passwordEncoder.encode(newPassword));
+  customerUserRepository.save(user);
+
+  radiusUserService.createUser(
+          user.getUsername(),
+          newPassword,
+          null,
+          null
+  );
+}
 }

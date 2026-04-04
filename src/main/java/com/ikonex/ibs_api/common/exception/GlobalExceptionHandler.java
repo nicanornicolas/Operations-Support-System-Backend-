@@ -38,7 +38,7 @@ public class GlobalExceptionHandler {
 
         log.error("Runtime error: {}", message);
 
-        // MikroTik / network device errors → 503 with full message
+      
         if (message.contains("Cannot reach MikroTik")
                 || message.contains("MikroTik")
                 || message.contains("timeout")

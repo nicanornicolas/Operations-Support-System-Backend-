@@ -9,7 +9,7 @@ import java.time.LocalDateTime;
 @Builder
 public class CustomerResponse {
 
-    // ── from users ───────────────────────────────────────────────
+    // ── USERS ───────────────────────────────
     private Long userIdxno;
     private String username;
     private String firstname;
@@ -22,13 +22,15 @@ public class CustomerResponse {
     private Boolean canLogin;
     private LocalDateTime createdAt;
 
-    // ── from subscribers ─────────────────────────────────────────
+    // ── SUBSCRIBER ──────────────────────────
     private Long subscriberIdxno;
     private String acno;
-    private String accesspoint;
-    private String ip;
     private String packageName;
     private String custtype;
     private Boolean isSubActive;
+
+    // 🔥 IMPORTANT (NEW)
+    private LocalDateTime expiryDate;
+
     private LocalDateTime lastActiveDate;
 }

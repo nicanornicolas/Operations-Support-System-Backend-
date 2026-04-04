@@ -1,8 +1,9 @@
 version: '3.8'
 
 services:
+
   ibs-api:
-    image: ghcr.io/alexkemboi/internet-billing-systemb:dev
+    build: .
     container_name: ibs-api
     ports:
       - "8381:8381"
@@ -30,6 +31,19 @@ services:
       interval: 10s
       timeout: 5s
       retries: 5
+    restart: unless-stopped
+
+  radius:
+    image: freeradius/freeradius-server:latest
+    container_name: ibs-radius
+    ports:
+      - "1812:1812/udp"
+      - "1813:1813/udp"
+    volumes:
+      - ./radius:/etc/freeradius/3.0
+    depends_on:
+      db:
+        condition: service_healthy
     restart: unless-stopped
 
   nginx:

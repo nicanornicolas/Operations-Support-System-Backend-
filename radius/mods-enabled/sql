@@ -1,0 +1,12 @@
+sql {
+    driver = "rlm_sql_postgresql"
+    dialect = "postgresql"
+
+    server = "db"
+    port = 5432
+    login = "ibsuser"
+    password = "ibspass"
+    radius_db = "ibsdb"
+
+    read_clients = yes
+}

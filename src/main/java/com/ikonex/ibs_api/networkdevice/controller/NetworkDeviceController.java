@@ -24,13 +24,13 @@ import java.util.Map;
 @RestController
 @RequestMapping("/api/v1/network-devices")
 @RequiredArgsConstructor
-@Tag(name = "Network Devices", description = "Manage MikroTik devices")
-class NetworkDeviceController {
+@Tag(name = "Network Devices", description = "Manage Network devices")
+public class NetworkDeviceController {
 
     private final NetworkDeviceService deviceService;
     private final AuditLogService auditLogService;
 
-    @Operation(summary = "Add a new MikroTik device", security = @SecurityRequirement(name = "bearerAuth"))
+    @Operation(summary = "Add a new Network device", security = @SecurityRequirement(name = "bearerAuth"))
     @PostMapping
     public ResponseEntity<ApiResponse<DeviceResponse>> addDevice(
             @RequestBody AddDeviceRequest request) {

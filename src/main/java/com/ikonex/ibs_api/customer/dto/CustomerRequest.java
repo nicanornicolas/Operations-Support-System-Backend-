@@ -5,22 +5,25 @@ import lombok.Data;
 @Data
 public class CustomerRequest {
 
-    // ── users table ──────────────────────────────────────────────
     private String username;
     private String password;
+
     private String firstname;
-    private String lname;        // maps to other_name (last name)
+    private String lname;
+
     private String email;
     private String phoneNumber;
 
     private Boolean isActive;
-    private Boolean canLogin;    // stored as isActive on User (canLogin == isActive here)
+    private Boolean canLogin;
 
-    // ── subscribers table ────────────────────────────────────────
     private String acno;
-    private String accesspoint;
-    private String ip;
     private String packageName;
+
     private String custtype;
     private Boolean isSubActive;
+
+    // 🔥 ADD THESE (FIX ERROR)
+    private Integer duration;
+    private String unit;
 }
