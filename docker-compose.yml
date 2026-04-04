@@ -2,6 +2,30 @@ version: '3.8'
 
 services:
 
+  wireguard:
+    image: lscr.io/linuxserver/wireguard:latest
+    container_name: ibs-wireguard
+    cap_add:
+      - NET_ADMIN
+      - SYS_MODULE
+    environment:
+      - PUID=1000
+      - PGID=1000
+      - TZ=Indian/Mauritius
+      - SERVERURL=your.public.ip.here        # ← put your server's public IP
+      - SERVERPORT=51820
+      - PEERS=mikrotik1,mikrotik2,mikrotik3  # ← name your MikroTiks
+      - PEERDNS=auto
+      - INTERNAL_SUBNET=10.8.0.0
+    volumes:
+      - ./wireguard/config:/config
+      - /lib/modules:/lib/modules:ro
+    ports:
+      - "51820:51820/udp"
+    sysctls:
+      - net.ipv4.conf.all.src_valid_mark=1
+    restart: unless-stopped
+
   ibs-api:
     build: .
     container_name: ibs-api
@@ -15,6 +39,11 @@ services:
     depends_on:
       db:
         condition: service_healthy
+      wireguard:               # ← wait for wireguard to be up
+        condition: service_started
+    networks:
+      - default
+      - vpn-net               # ← join the VPN network
     restart: unless-stopped
 
   db:
@@ -56,6 +85,11 @@ services:
     depends_on:
       - ibs-api
     restart: unless-stopped
+
+networks:
+  default:
+  vpn-net:
+    driver: bridge
 
 volumes:
   postgres_data:

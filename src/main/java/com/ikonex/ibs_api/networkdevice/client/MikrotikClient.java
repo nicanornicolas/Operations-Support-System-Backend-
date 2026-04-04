@@ -1,22 +1,18 @@
 package com.ikonex.ibs_api.networkdevice.client;
 
-import org.springframework.stereotype.Component;
-
-import java.io.*;
+import java.io.EOFException;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
-import java.util.*;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Component;
 
-/**
- * Low-level RouterOS API client.
- * Connects to MikroTik on port 8728 using the RouterOS API protocol.
- *
- * Usage:
- *   MikrotikClient client = new MikrotikClient("192.168.0.100", 8728, "admin", "password");
- *   client.connect();
- *   List<Map<String,String>> result = client.executeCommand("/ip/address/print");
- *   client.disconnect();
- */
 @Component
 public class MikrotikClient {
 
@@ -25,9 +21,21 @@ public class MikrotikClient {
     private OutputStream outputStream;
     private static final int TIMEOUT_MS = 10_000;
 
+    private String lastHost;
+    private int lastPort;
+    private String lastUsername;
+    private String lastPassword;
+
+    @Value("${wireguard.server.ip:disabled}")
+    private String wireguardServerIp;
+
     // ── Connect & Login ────────────────────────────────────────────────────
 
     public void connect(String host, int port, String username, String password) {
+        this.lastHost     = host;
+        this.lastPort     = port;
+        this.lastUsername = username;
+        this.lastPassword = password;
         try {
             socket = new Socket(host, port);
             socket.setSoTimeout(TIMEOUT_MS);
@@ -39,17 +47,19 @@ public class MikrotikClient {
         }
     }
 
+    private void reconnect() {
+        try { socket.close(); } catch (Exception ignored) {}
+        connect(lastHost, lastPort, lastUsername, lastPassword);
+    }
+
     private void login(String username, String password) throws Exception {
-        // Step 1: send /login with username
         sendWord("/login");
         sendWord("=name=" + username);
         sendWord("=password=" + password);
-        sendWord(""); // end of sentence
+        sendWord("");
 
         List<Map<String, String>> response = readResponse();
 
-        // RouterOS v6 uses challenge-response MD5; v7 accepts plain password above
-        // If we get a !trap it means login failed
         for (Map<String, String> sentence : response) {
             if ("!trap".equals(sentence.get("type"))) {
                 throw new RuntimeException("MikroTik login failed: " + sentence.getOrDefault("=message", "Invalid credentials"));
@@ -59,20 +69,13 @@ public class MikrotikClient {
 
     // ── Execute command ────────────────────────────────────────────────────
 
-    /**
-     * Execute a RouterOS API command and return list of result rows.
-     * Each row is a Map of key → value pairs.
-     *
-     * @param command  e.g. "/ip/hotspot/active/print"
-     * @param params   optional extra words e.g. "=comment=test"
-     */
     public List<Map<String, String>> executeCommand(String command, String... params) {
         try {
             sendWord(command);
             for (String param : params) {
                 sendWord(param);
             }
-            sendWord(""); // end of sentence
+            sendWord("");
             return readResponse();
         } catch (Exception e) {
             throw new RuntimeException("Failed to execute command: " + command + " — " + e.getMessage(), e);
@@ -93,6 +96,42 @@ public class MikrotikClient {
 
     public boolean isConnected() {
         return socket != null && socket.isConnected() && !socket.isClosed();
+    }
+
+    // ── WireGuard configuration ────────────────────────────────────────────
+
+    public boolean isVpnEnabled() {
+        return wireguardServerIp != null && !"disabled".equals(wireguardServerIp);
+    }
+
+    public void configureWireguard(String serverPublicKey, String vpnIp) {
+
+        if (!isVpnEnabled()) return; // skip silently if VPN not configured
+
+        // Step 1 - Create WireGuard interface
+        executeCommand("/interface/wireguard/add",
+                "=name=wg-ibs",
+                "=listen-port=51820"
+        );
+
+        // Step 2 - Reconnect after interface creation
+        reconnect();
+
+        // Step 3 - Add server as peer
+        executeCommand("/interface/wireguard/peers/add",
+                "=interface=wg-ibs",
+                "=public-key=" + serverPublicKey,
+                "=endpoint-address=" + wireguardServerIp,
+                "=endpoint-port=51820",
+                "=allowed-address=10.8.0.0/24",
+                "=persistent-keepalive=25"
+        );
+
+        // Step 4 - Assign VPN IP
+        executeCommand("/ip/address/add",
+                "=address=" + vpnIp + "/24",
+                "=interface=wg-ibs"
+        );
     }
 
     // ── Protocol internals ─────────────────────────────────────────────────
@@ -135,12 +174,10 @@ public class MikrotikClient {
             String word = readWord();
 
             if (word.isEmpty()) {
-                // end of sentence
                 if (!current.isEmpty()) {
                     sentences.add(current);
                     current = new LinkedHashMap<>();
                 }
-                // if last sentence was !done or !trap, stop reading
                 String type = sentences.isEmpty() ? "" : sentences.get(sentences.size() - 1).getOrDefault("type", "");
                 if ("!done".equals(type) || "!trap".equals(type) || "!fatal".equals(type)) {
                     break;
@@ -178,7 +215,6 @@ public class MikrotikClient {
         if ((b & 0xC0) == 0x80) return ((b & 0x3F) << 8) | inputStream.read();
         if ((b & 0xE0) == 0xC0) return ((b & 0x1F) << 16) | (inputStream.read() << 8) | inputStream.read();
         if ((b & 0xF0) == 0xE0) return ((b & 0x0F) << 24) | (inputStream.read() << 16) | (inputStream.read() << 8) | inputStream.read();
-        // 0xF0 — next 4 bytes are the length
         return (inputStream.read() << 24) | (inputStream.read() << 16) | (inputStream.read() << 8) | inputStream.read();
     }
 }
