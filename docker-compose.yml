@@ -12,9 +12,9 @@ services:
       - PUID=1000
       - PGID=1000
       - TZ=Indian/Mauritius
-      - SERVERURL=your.public.ip.here        # ← put your server's public IP
+      - SERVERURL=your.public.ip.here
       - SERVERPORT=51820
-      - PEERS=mikrotik1,mikrotik2,mikrotik3  # ← name your MikroTiks
+      - PEERS=mikrotik1,mikrotik2,mikrotik3
       - PEERDNS=auto
       - INTERNAL_SUBNET=10.8.0.0
     volumes:
@@ -29,21 +29,17 @@ services:
   ibs-api:
     build: .
     container_name: ibs-api
-    ports:
-      - "8381:8381"
+    network_mode: "host"   # ✅ FIX: allow access to VPN (wg0)
     environment:
       - SPRING_PROFILES_ACTIVE=dev
-      - SPRING_DATASOURCE_URL=jdbc:postgresql://db:5432/ibsdb
+      - SPRING_DATASOURCE_URL=jdbc:postgresql://localhost:5432/ibsdb  # ✅ FIX
       - SPRING_DATASOURCE_USERNAME=ibsuser
       - SPRING_DATASOURCE_PASSWORD=ibspass
     depends_on:
       db:
         condition: service_healthy
-      wireguard:               # ← wait for wireguard to be up
+      wireguard:
         condition: service_started
-    networks:
-      - default
-      - vpn-net               # ← join the VPN network
     restart: unless-stopped
 
   db:
@@ -88,8 +84,6 @@ services:
 
 networks:
   default:
-  vpn-net:
-    driver: bridge
 
 volumes:
   postgres_data:
