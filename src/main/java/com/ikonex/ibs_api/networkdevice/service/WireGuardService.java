@@ -17,22 +17,18 @@ import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.time.LocalDateTime;
 import java.util.LinkedHashMap;
-import java.util.List;
 import java.util.Map;
 
 // ═══════════════════════════════════════════════════════════════════════════
 // WIREGUARD SERVICE
-// Handles peer registration for both dev (Windows mock) and prod (Linux real)
-// No sudo needed — Docker container has NET_ADMIN capability
+// Strategy: container writes wg0.conf via volume mount
+//           host cron job runs wg syncconf every 10s
+//           no direct wg commands from container needed
 // ═══════════════════════════════════════════════════════════════════════════
 @Service
 public class WireGuardService {
 
     private static final Logger log = LoggerFactory.getLogger(WireGuardService.class);
-
-    // true on Windows dev, false on Linux/Docker prod
-    private static final boolean IS_WINDOWS =
-            System.getProperty("os.name").toLowerCase().contains("win");
 
     @Value("${wireguard.mock:true}")
     private boolean mockMode;
@@ -58,17 +54,7 @@ public class WireGuardService {
         this.deviceRepository = deviceRepository;
     }
 
-    // ── Build wg command — no sudo needed, Docker NET_ADMIN handles it ────
-    private List<String> wgCommand(String... args) {
-        List<String> cmd = new java.util.ArrayList<>();
-        cmd.add("wg");  // no sudo — NET_ADMIN cap_add in docker-compose handles permissions
-        for (String arg : args) {
-            cmd.add(arg);
-        }
-        return cmd;
-    }
-
-    // ── Called by WireGuardController (manual key exchange flow) ──────────
+    // ── Called by WireGuardController ─────────────────────────────────────
     public boolean peerExists(String publicKey) {
         return deviceRepository.existsByWireguardPublicKey(publicKey);
     }
@@ -78,30 +64,31 @@ public class WireGuardService {
         String deviceName = request.getDeviceName();
         String tunnelIp = tunnelIpAllocator.assignNextTunnelIp();
 
-        log.info("[WireGuard] OS: {} | mockMode: {} | Registering peer: {} → tunnelIp: {}",
-                IS_WINDOWS ? "Windows" : "Linux", mockMode, deviceName, tunnelIp);
+        log.info("[WireGuard] Registering peer: {} → tunnelIp: {}", deviceName, tunnelIp);
 
         if (mockMode) {
-            log.info("[WireGuard][MOCK] Would append peer {} with tunnelIp {}", publicKey, tunnelIp);
+            log.info("[WireGuard][MOCK] Would write peer {} to config", publicKey);
         } else {
+            // Only write to config file — host cron handles wg syncconf
             appendPeerToConfig(publicKey, tunnelIp, deviceName);
-            hotReloadWireGuard(publicKey, tunnelIp);
         }
 
         savePendingPeer(publicKey, deviceName, tunnelIp);
         return buildCommandResponse(publicKey, tunnelIp);
     }
 
-    // ── Called by NetworkDeviceService (automatic LAN flow) ───────────────
+    // ── Called by NetworkDeviceService ────────────────────────────────────
     public WgPeerResponse createPeer(String deviceName) {
         String tunnelIp = tunnelIpAllocator.assignNextTunnelIp();
 
         log.info("[WireGuard] Auto-creating peer for: {} → tunnelIp: {}", deviceName, tunnelIp);
 
-        if (mockMode) {
-            log.info("[WireGuard][MOCK] Would create peer for {} with tunnelIp {}", deviceName, tunnelIp);
-        } else {
-            appendPeerToConfig("PENDING_" + deviceName.replaceAll("\\s+", "_"), tunnelIp, deviceName);
+        if (!mockMode) {
+            appendPeerToConfig(
+                "PENDING_" + deviceName.replaceAll("\\s+", "_"),
+                tunnelIp,
+                deviceName
+            );
         }
 
         WgPeerResponse response = new WgPeerResponse();
@@ -117,11 +104,9 @@ public class WireGuardService {
             return;
         }
         try {
-            new ProcessBuilder(wgCommand("set", "wg0", "peer", publicKey, "remove"))
-                    .redirectErrorStream(true).start().waitFor();
             removeFromConfig(publicKey);
-            log.info("[WireGuard] Removed peer: {}", publicKey);
-        } catch (IOException | InterruptedException e) {
+            log.info("[WireGuard] Removed peer {} from config. Host cron will sync.", publicKey);
+        } catch (IOException e) {
             log.error("[WireGuard] Failed to remove peer {}: {}", publicKey, e.getMessage());
         }
     }
@@ -130,58 +115,13 @@ public class WireGuardService {
     private void appendPeerToConfig(String publicKey, String tunnelIp, String deviceName) {
         try {
             String peerBlock = String.format(
-                    "%n# %s — added %s%n[Peer]%nPublicKey = %s%nAllowedIPs = %s/32%nPersistentKeepalive = 25%n",
-                    deviceName, LocalDateTime.now(), publicKey, tunnelIp
+                "%n# %s — added %s%n[Peer]%nPublicKey = %s%nAllowedIPs = %s/32%nPersistentKeepalive = 25%n",
+                deviceName, LocalDateTime.now(), publicKey, tunnelIp
             );
             Files.writeString(Path.of(configPath), peerBlock, StandardOpenOption.APPEND);
-            log.info("[WireGuard] Appended peer {} to {}", publicKey, configPath);
-
-            // Sync config to live WireGuard without dropping existing tunnels
-            syncConfig();
-
+            log.info("[WireGuard] Written peer {} to {}. Host cron will sync within 10s.", publicKey, configPath);
         } catch (IOException e) {
             throw new RuntimeException("Failed to write peer to wg0.conf: " + e.getMessage(), e);
-        }
-    }
-
-    // ── Private: hot reload single peer without dropping existing tunnels ──
-    private void hotReloadWireGuard(String publicKey, String tunnelIp) {
-        try {
-            int exit = new ProcessBuilder(
-                    wgCommand("set", "wg0",
-                            "peer", publicKey,
-                            "allowed-ips", tunnelIp + "/32",
-                            "persistent-keepalive", "25")
-            ).redirectErrorStream(true).start().waitFor();
-
-            if (exit != 0) {
-                throw new RuntimeException("wg set command failed with exit code: " + exit);
-            }
-            log.info("[WireGuard] Hot reloaded peer {} → {}", publicKey, tunnelIp);
-        } catch (IOException | InterruptedException e) {
-            throw new RuntimeException("Failed to reload WireGuard: " + e.getMessage(), e);
-        }
-    }
-
-    // ── Private: sync wg0.conf to live WireGuard ──────────────────────────
-    private void syncConfig() {
-        try {
-            List<String> cmd = new java.util.ArrayList<>();
-            cmd.add("wg");          // no sudo — NET_ADMIN handles it
-            cmd.add("syncconf");
-            cmd.add("wg0");
-            cmd.add(configPath);
-
-            int exit = new ProcessBuilder(cmd)
-                    .redirectErrorStream(true).start().waitFor();
-
-            if (exit != 0) {
-                log.warn("[WireGuard] syncconf exited with code: {}", exit);
-            } else {
-                log.info("[WireGuard] syncconf completed successfully");
-            }
-        } catch (IOException | InterruptedException e) {
-            log.warn("[WireGuard] syncconf failed: {}", e.getMessage());
         }
     }
 
@@ -190,14 +130,14 @@ public class WireGuardService {
         Path path = Path.of(configPath);
         String content = Files.readString(path);
         String cleaned = content.replaceAll(
-                "(?s)#[^\n]*\n\\[Peer\\]\nPublicKey = " +
-                java.util.regex.Pattern.quote(publicKey) + ".*?(?=\n#|\n\\[|$)",
-                ""
+            "(?s)#[^\n]*\n\\[Peer\\]\nPublicKey = " +
+            java.util.regex.Pattern.quote(publicKey) + ".*?(?=\n#|\n\\[|$)",
+            ""
         ).trim();
         Files.writeString(path, cleaned);
     }
 
-    // ── Private: save placeholder to reserve tunnel IP in DB ──────────────
+    // ── Private: save placeholder to DB ──────────────────────────────────
     private void savePendingPeer(String publicKey, String deviceName, String tunnelIp) {
         if (!deviceRepository.existsByWireguardPublicKey(publicKey)) {
             NetworkDevice placeholder = new NetworkDevice();
@@ -251,7 +191,7 @@ public class WireGuardService {
 
         WireGuardCommandResponse response = new WireGuardCommandResponse();
         response.setStatus("PEER_REGISTERED");
-        response.setMessage("Peer registered. Paste commands into MikroTik terminal IN ORDER.");
+        response.setMessage("Peer registered. Config written. Tunnel active within 10 seconds. Paste commands into MikroTik terminal IN ORDER.");
         response.setTunnelIp(tunnelIp);
         response.setServerPublicKey(serverPublicKey);
         response.setCommands(commands);
