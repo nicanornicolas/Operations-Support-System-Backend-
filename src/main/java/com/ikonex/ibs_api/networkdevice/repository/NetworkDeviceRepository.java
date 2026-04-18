@@ -15,4 +15,11 @@ public interface NetworkDeviceRepository extends JpaRepository<NetworkDevice, Lo
     Optional<NetworkDevice> findByIpAddress(String ipAddress);
 
     boolean existsByIpAddress(String ipAddress);
+    Optional<NetworkDevice> findByIpAddressAndWireguardStatus(String ipAddress, String wireguardStatus);
+    
+    Optional<NetworkDevice> findTopByVpnIpNotNullOrderByVpnIpDesc();
+    
+    boolean existsByWireguardPublicKey(String wireguardPublicKey);
+ 
+    Optional<NetworkDevice> findByWireguardPublicKey(String wireguardPublicKey);
 }

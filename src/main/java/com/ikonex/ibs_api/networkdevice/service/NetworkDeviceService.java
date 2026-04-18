@@ -4,14 +4,15 @@ import com.ikonex.ibs_api.networkdevice.client.MikrotikClient;
 import com.ikonex.ibs_api.networkdevice.dto.AddDeviceRequest;
 import com.ikonex.ibs_api.networkdevice.dto.DeviceResponse;
 import com.ikonex.ibs_api.networkdevice.dto.DeviceStatusResponse;
+import com.ikonex.ibs_api.networkdevice.dto.WgPeerResponse;
 import com.ikonex.ibs_api.networkdevice.entity.NetworkDevice;
 import com.ikonex.ibs_api.networkdevice.repository.NetworkDeviceRepository;
 import com.ikonex.ibs_api.networkdevice.util.AesEncryptionUtil;
-import com.ikonex.ibs_api.networkdevice.dto.WgPeerResponse;
 import org.springframework.stereotype.Service;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.stream.Collectors;
 
 @Service
@@ -20,17 +21,16 @@ public class NetworkDeviceService {
     private final NetworkDeviceRepository deviceRepository;
     private final AesEncryptionUtil aesEncryptionUtil;
     private final MikrotikClient mikrotikClient;
-    private final WireguardService wireguardService;
+    private final WireGuardService wireGuardService;
 
     public NetworkDeviceService(NetworkDeviceRepository deviceRepository,
                                 AesEncryptionUtil aesEncryptionUtil,
                                 MikrotikClient mikrotikClient,
-                                WireguardService wireguardService)
-    {
+                                WireGuardService wireGuardService) {
         this.deviceRepository = deviceRepository;
         this.aesEncryptionUtil = aesEncryptionUtil;
         this.mikrotikClient = mikrotikClient;
-        this.wireguardService = wireguardService;
+        this.wireGuardService = wireGuardService;
     }
 
     // ── Connect to device — tries VPN first, falls back to LAN ────────────
@@ -41,44 +41,58 @@ public class NetworkDeviceService {
         if (vpnIp != null) {
             try {
                 mikrotikClient.connect(vpnIp, device.getPort(), device.getUsername(), password);
-                return; // VPN worked
+                return;
             } catch (Exception ignored) {}
         }
 
-        // Fall back to LAN
         mikrotikClient.connect(lanIp, device.getPort(), device.getUsername(), password);
     }
 
     // ── Add Device ─────────────────────────────────────────────────────────
     public DeviceResponse addDevice(AddDeviceRequest request) {
 
-        if (deviceRepository.existsByIpAddress(request.getIpAddress())) {
-            throw new RuntimeException("Device with IP already exists: " + request.getIpAddress());
-        }
+        // ── Check if a PENDING placeholder already exists for this IP ──────
+        // This happens when:
+        //   1. Technician called POST /wireguard/register → placeholder created with tunnel IP
+        //   2. Admin now calls POST /network-devices with the same tunnel IP
+        // Instead of rejecting, we UPDATE the placeholder with full details
+        Optional<NetworkDevice> existingPlaceholder = deviceRepository
+                .findByIpAddressAndWireguardStatus(request.getIpAddress(), "PENDING");
 
-        NetworkDevice device = new NetworkDevice();
+        NetworkDevice device = existingPlaceholder.orElseGet(() -> {
 
+            // No placeholder — check for true duplicate
+            if (deviceRepository.existsByIpAddress(request.getIpAddress())) {
+                throw new RuntimeException("Device with IP already exists: " + request.getIpAddress());
+            }
+
+            return new NetworkDevice();
+        });
+
+        // ── MikroTik specific logic ────────────────────────────────────────
         if ("MIKROTIK".equalsIgnoreCase(request.getDeviceType())) {
 
-            boolean lanReachable = false;
+            // Try to connect via the provided IP (could be tunnel IP or LAN IP)
+            boolean reachable = false;
             try {
                 mikrotikClient.connect(
                         request.getIpAddress(),
-                        request.getPort(),
+                        request.getPort() != null ? request.getPort() : 8728,
                         request.getUsername(),
                         request.getPassword()
                 );
                 mikrotikClient.disconnect();
-                lanReachable = true;
+                reachable = true;
             } catch (Exception ignored) {}
 
-            if (lanReachable) {
+            // If reachable and no VPN yet — try to auto-configure WireGuard
+            if (reachable && device.getVpnIp() == null) {
                 try {
-                    WgPeerResponse peer = wireguardService.createPeer(request.getName());
+                    WgPeerResponse peer = wireGuardService.createPeer(request.getName());
 
                     mikrotikClient.connect(
                             request.getIpAddress(),
-                            request.getPort(),
+                            request.getPort() != null ? request.getPort() : 8728,
                             request.getUsername(),
                             request.getPassword()
                     );
@@ -88,18 +102,20 @@ public class NetworkDeviceService {
                     device.setVpnIp(peer.getVpnIp());
 
                 } catch (Exception ignored) {
-                    // WireGuard failed — device saved with LAN IP only
+                    // WireGuard auto-config failed — device saved with provided IP only
                 }
             }
         }
 
+        // ── Populate all fields ────────────────────────────────────────────
         device.setName(request.getName());
         device.setIpAddress(request.getIpAddress());
         device.setPort(request.getPort() != null ? request.getPort() : 8728);
-        device.setDeviceType(request.getDeviceType());
+        device.setDeviceType(request.getDeviceType().toUpperCase());
 
         device.setUsername(request.getUsername());
-        device.setPassword(request.getPassword() != null ? aesEncryptionUtil.encrypt(request.getPassword()) : null);
+        device.setPassword(request.getPassword() != null
+                ? aesEncryptionUtil.encrypt(request.getPassword()) : null);
 
         device.setSnmpCommunity(request.getSnmpCommunity());
         device.setSnmpVersion(request.getSnmpVersion() != null ? request.getSnmpVersion() : "v2c");
@@ -108,13 +124,14 @@ public class NetworkDeviceService {
         device.setRegion(request.getRegion());
         device.setLocation(request.getLocation());
 
-        device.setActive(true);
-        device.setOnline(false);
-
         device.setMaxSessions(request.getMaxSessions());
         device.setCurrentSessions(0);
-
         device.setDescription(request.getDescription());
+
+        // ── Mark as fully registered ───────────────────────────────────────
+        device.setActive(true);
+        device.setOnline(false);
+        device.setWireguardStatus("REGISTERED");
 
         NetworkDevice saved = deviceRepository.save(device);
         return toResponse(saved);
@@ -165,7 +182,6 @@ public class NetworkDeviceService {
         try {
             String password = aesEncryptionUtil.decrypt(device.getPassword());
 
-            // single connect — tries VPN first, falls back to LAN
             connectToDevice(device, password);
 
             List<Map<String, String>> identity =
@@ -180,14 +196,10 @@ public class NetworkDeviceService {
 
             if (!resource.isEmpty()) {
                 Map<String, String> res = resource.get(0);
-
                 status.setUptime(formatUptime(res.get("uptime")));
                 status.setVersion(res.get("version"));
                 status.setCpuLoad(res.get("cpu-load") + "%");
-
                 device.setCpuLoad(res.get("cpu-load") + "%");
-                status.setUptime(formatUptime(res.get("uptime")));
-
                 status.setFreeMemory(formatBytes(res.get("free-memory")));
                 status.setTotalMemory(formatBytes(res.get("total-memory")));
             }
@@ -206,7 +218,6 @@ public class NetworkDeviceService {
                             .collect(Collectors.toList())
             );
 
-            // ── set online BEFORE finally saves ───────────────────────────
             status.setOnline(true);
             device.setOnline(true);
 
@@ -227,11 +238,8 @@ public class NetworkDeviceService {
 
         try {
             String password = aesEncryptionUtil.decrypt(device.getPassword());
-
             connectToDevice(device, password);
-
             return mikrotikClient.executeCommand("/interface/print");
-
         } finally {
             mikrotikClient.disconnect();
         }
@@ -239,7 +247,6 @@ public class NetworkDeviceService {
 
     // ── Test Connection ────────────────────────────────────────────────────
     public void testMikrotikConnection(AddDeviceRequest request) {
-
         try {
             mikrotikClient.connect(
                     request.getIpAddress(),

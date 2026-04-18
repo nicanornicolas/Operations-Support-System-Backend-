@@ -1,5 +1,15 @@
 spring:
   datasource:
-    url: jdbc:postgresql://prod-db:5432/ibs_prod
-    username: produser
-    password: prodpass
+    url: jdbc:postgresql://ibs-postgres:5432/ibsdb
+    username: ibsuser
+    password: ibspass
+
+wireguard:
+  mock: false
+  config:
+    path: /etc/wireguard/wg0.conf
+  server:
+    public-key: ipSMIgS0Ol9mfSAUygLVjexMTHV3c0WVGbRCqML1vWI=
+    endpoint: 184.168.21.114:51820
+  tunnel:
+    base-ip: 10.8.0

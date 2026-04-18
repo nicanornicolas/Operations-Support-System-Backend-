@@ -21,18 +21,18 @@ public class NetworkDevice {
     @Column
     private Integer port;
 
-    // DEVICE TYPE (IMPORTANT)
+    // DEVICE TYPE
     @Column(name = "device_type", length = 20)
     private String deviceType; // MIKROTIK / SWITCH / ROUTER
 
-    // AUTH (only for MikroTik)
+    // AUTH (MikroTik API)
     @Column(length = 100)
     private String username;
 
     @Column(columnDefinition = "TEXT")
     private String password;
 
-    // SNMP (only for switches)
+    // SNMP (switches/routers)
     @Column(name = "snmp_community", length = 100)
     private String snmpCommunity;
 
@@ -81,15 +81,27 @@ public class NetworkDevice {
     @Column(columnDefinition = "TEXT")
     private String description;
 
-    // CREATED
+    // TIMESTAMPS
     @Column(name = "created_at")
     private LocalDateTime createdAt = LocalDateTime.now();
 
- // In NetworkDevice.java
-    @Column(name = "vpn_ip")
+    // ── WIREGUARD ────────────────────────────────────────────────────────────
+    // vpnIp: the WireGuard tunnel IP assigned to this device (e.g. 10.20.20.2)
+    // This is the IP your server uses to reach the MikroTik
+    @Column(name = "vpn_ip", length = 50)
     private String vpnIp;
 
-   
+    // The MikroTik's WireGuard public key — used as unique peer identifier
+    @Column(name = "wireguard_public_key", length = 100, unique = true)
+    private String wireguardPublicKey;
+
+    // PENDING   → key registered, tunnel not yet confirmed
+    // REGISTERED → tunnel confirmed, device fully added
+    // REMOVED   → peer removed from WireGuard
+    @Column(name = "wireguard_status", length = 20)
+    private String wireguardStatus;
+
+    // ── GETTERS AND SETTERS ──────────────────────────────────────────────────
 
     public Long getId() { return id; }
     public void setId(Long id) { this.id = id; }
@@ -156,7 +168,13 @@ public class NetworkDevice {
 
     public LocalDateTime getCreatedAt() { return createdAt; }
     public void setCreatedAt(LocalDateTime createdAt) { this.createdAt = createdAt; }
-    
+
     public String getVpnIp() { return vpnIp; }
     public void setVpnIp(String vpnIp) { this.vpnIp = vpnIp; }
+
+    public String getWireguardPublicKey() { return wireguardPublicKey; }
+    public void setWireguardPublicKey(String wireguardPublicKey) { this.wireguardPublicKey = wireguardPublicKey; }
+
+    public String getWireguardStatus() { return wireguardStatus; }
+    public void setWireguardStatus(String wireguardStatus) { this.wireguardStatus = wireguardStatus; }
 }

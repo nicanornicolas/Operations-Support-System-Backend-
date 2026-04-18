@@ -24,7 +24,7 @@ import java.util.List;
 public class HotspotController {
 
     private final HotspotSessionService sessionService;
-    private final NetPackageService netPackageService;   // your existing service
+    private final NetPackageService netPackageService;   
     private final AuditLogService auditLogService;
 
   
@@ -35,14 +35,12 @@ public class HotspotController {
             @RequestParam(required = false) String category) {
 
         List<NetPackageResponse> packages = category != null
-                ? netPackageService.getByCategory(category)
-                : netPackageService.getAllActive();
+                ? netPackageService.getByCategory(category): netPackageService.getAllActive();
 
         return ResponseFactory.success("Packages loaded", packages);
     }
 
-    // ── PUBLIC: Get saved devices for a phone number ──────────────────────
-
+  
     @Operation(summary = "Get saved devices for a phone number (public)")
     @GetMapping("/saved-devices/{phoneNumber}")
     public ResponseEntity<ApiResponse<List<SavedDeviceResponse>>> getSavedDevices(
