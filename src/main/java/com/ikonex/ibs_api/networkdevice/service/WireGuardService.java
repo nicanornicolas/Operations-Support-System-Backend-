@@ -23,14 +23,14 @@ import java.util.Map;
 // ═══════════════════════════════════════════════════════════════════════════
 // WIREGUARD SERVICE
 // Handles peer registration for both dev (Windows mock) and prod (Linux real)
-// OS-aware: uses sudo on Linux, skips it on Windows
+// No sudo needed — Docker container has NET_ADMIN capability
 // ═══════════════════════════════════════════════════════════════════════════
 @Service
 public class WireGuardService {
 
     private static final Logger log = LoggerFactory.getLogger(WireGuardService.class);
 
-    // true on Windows dev, false on Linux prod
+    // true on Windows dev, false on Linux/Docker prod
     private static final boolean IS_WINDOWS =
             System.getProperty("os.name").toLowerCase().contains("win");
 
@@ -58,13 +58,10 @@ public class WireGuardService {
         this.deviceRepository = deviceRepository;
     }
 
-    // ── Build wg command — adds sudo on Linux, not on Windows ────────────
+    // ── Build wg command — no sudo needed, Docker NET_ADMIN handles it ────
     private List<String> wgCommand(String... args) {
         List<String> cmd = new java.util.ArrayList<>();
-        if (!IS_WINDOWS) {
-            cmd.add("sudo"); // Linux needs sudo
-        }
-        cmd.add("wg");
+        cmd.add("wg");  // no sudo — NET_ADMIN cap_add in docker-compose handles permissions
         for (String arg : args) {
             cmd.add(arg);
         }
@@ -170,8 +167,7 @@ public class WireGuardService {
     private void syncConfig() {
         try {
             List<String> cmd = new java.util.ArrayList<>();
-            if (!IS_WINDOWS) cmd.add("sudo");
-            cmd.add("wg");
+            cmd.add("wg");          // no sudo — NET_ADMIN handles it
             cmd.add("syncconf");
             cmd.add("wg0");
             cmd.add(configPath);
