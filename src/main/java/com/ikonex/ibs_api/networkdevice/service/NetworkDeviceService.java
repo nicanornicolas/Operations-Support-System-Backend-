@@ -70,39 +70,47 @@ public class NetworkDeviceService {
         // ── Step 2: MikroTik specific logic ───────────────────────────────
         if ("MIKROTIK".equalsIgnoreCase(request.getDeviceType())) {
 
-            // Try to connect via provided IP
-            boolean reachable = false;
-            try {
-                mikrotikClient.connect(
-                        request.getIpAddress(),
-                        request.getPort() != null ? request.getPort() : 8728,
-                        request.getUsername(),
-                        request.getPassword()
-                );
-                mikrotikClient.disconnect();
-                reachable = true;
-            } catch (Exception ignored) {}
+            // If wireguardPublicKey is provided — device is tunnel-based
+            // Skip connection test — tunnel may not be fully up yet
+            boolean isTunnelBased = request.getWireguardPublicKey() != null
+                    && !request.getWireguardPublicKey().isBlank();
 
-            // If reachable on LAN and no VPN tunnel yet — auto configure WireGuard
-            if (reachable && device.getVpnIp() == null) {
+            if (!isTunnelBased) {
+                // Only try to connect if it's a direct LAN device
+                boolean reachable = false;
                 try {
-                    WgPeerResponse peer = wireGuardService.createPeer(request.getName());
-
                     mikrotikClient.connect(
                             request.getIpAddress(),
                             request.getPort() != null ? request.getPort() : 8728,
                             request.getUsername(),
                             request.getPassword()
                     );
-                    mikrotikClient.configureWireguard(peer.getPublicKey(), peer.getVpnIp());
                     mikrotikClient.disconnect();
+                    reachable = true;
+                } catch (Exception ignored) {}
 
-                    device.setVpnIp(peer.getVpnIp());
+                // If reachable on LAN and no VPN yet — auto configure WireGuard
+                if (reachable && device.getVpnIp() == null) {
+                    try {
+                        WgPeerResponse peer = wireGuardService.createPeer(request.getName());
 
-                } catch (Exception ignored) {
-                    // WireGuard auto-config failed — save with provided IP only
+                        mikrotikClient.connect(
+                                request.getIpAddress(),
+                                request.getPort() != null ? request.getPort() : 8728,
+                                request.getUsername(),
+                                request.getPassword()
+                        );
+                        mikrotikClient.configureWireguard(peer.getPublicKey(), peer.getVpnIp());
+                        mikrotikClient.disconnect();
+
+                        device.setVpnIp(peer.getVpnIp());
+
+                    } catch (Exception ignored) {
+                        // WireGuard auto-config failed — save with provided IP only
+                    }
                 }
             }
+            // Tunnel-based device — just save, scheduler will verify connectivity later
         }
 
         // ── Step 3: Populate all fields ───────────────────────────────────
