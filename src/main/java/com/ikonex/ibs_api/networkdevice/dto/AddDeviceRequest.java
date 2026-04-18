@@ -29,6 +29,9 @@ public class AddDeviceRequest {
     // META
     private String description;
 
+    // WIREGUARD (MikroTik only)
+    private String wireguardPublicKey;
+
     // ───── GETTERS & SETTERS ─────
 
     public String getName() { return name; }
@@ -69,4 +72,7 @@ public class AddDeviceRequest {
 
     public String getDescription() { return description; }
     public void setDescription(String description) { this.description = description; }
+
+    public String getWireguardPublicKey() { return wireguardPublicKey; }
+    public void setWireguardPublicKey(String wireguardPublicKey) { this.wireguardPublicKey = wireguardPublicKey; }
 }

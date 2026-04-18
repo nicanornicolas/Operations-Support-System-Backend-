@@ -51,28 +51,26 @@ public class NetworkDeviceService {
     // ── Add Device ─────────────────────────────────────────────────────────
     public DeviceResponse addDevice(AddDeviceRequest request) {
 
-        // ── Check if a PENDING placeholder already exists for this IP ──────
-        // This happens when:
-        //   1. Technician called POST /wireguard/register → placeholder created with tunnel IP
-        //   2. Admin now calls POST /network-devices with the same tunnel IP
-        // Instead of rejecting, we UPDATE the placeholder with full details
+        // ── Step 1: Check if PENDING placeholder exists for this IP ───────
+        // Flow A: Technician called /wireguard/register first
+        //         → placeholder exists with tunnel IP + PENDING status
+        //         → we UPDATE it with full device details
+        // Flow B: Direct device add (switch/router or LAN MikroTik)
+        //         → no placeholder → create fresh
         Optional<NetworkDevice> existingPlaceholder = deviceRepository
                 .findByIpAddressAndWireguardStatus(request.getIpAddress(), "PENDING");
 
         NetworkDevice device = existingPlaceholder.orElseGet(() -> {
-
-            // No placeholder — check for true duplicate
             if (deviceRepository.existsByIpAddress(request.getIpAddress())) {
                 throw new RuntimeException("Device with IP already exists: " + request.getIpAddress());
             }
-
             return new NetworkDevice();
         });
 
-        // ── MikroTik specific logic ────────────────────────────────────────
+        // ── Step 2: MikroTik specific logic ───────────────────────────────
         if ("MIKROTIK".equalsIgnoreCase(request.getDeviceType())) {
 
-            // Try to connect via the provided IP (could be tunnel IP or LAN IP)
+            // Try to connect via provided IP
             boolean reachable = false;
             try {
                 mikrotikClient.connect(
@@ -85,7 +83,7 @@ public class NetworkDeviceService {
                 reachable = true;
             } catch (Exception ignored) {}
 
-            // If reachable and no VPN yet — try to auto-configure WireGuard
+            // If reachable on LAN and no VPN tunnel yet — auto configure WireGuard
             if (reachable && device.getVpnIp() == null) {
                 try {
                     WgPeerResponse peer = wireGuardService.createPeer(request.getName());
@@ -102,12 +100,12 @@ public class NetworkDeviceService {
                     device.setVpnIp(peer.getVpnIp());
 
                 } catch (Exception ignored) {
-                    // WireGuard auto-config failed — device saved with provided IP only
+                    // WireGuard auto-config failed — save with provided IP only
                 }
             }
         }
 
-        // ── Populate all fields ────────────────────────────────────────────
+        // ── Step 3: Populate all fields ───────────────────────────────────
         device.setName(request.getName());
         device.setIpAddress(request.getIpAddress());
         device.setPort(request.getPort() != null ? request.getPort() : 8728);
@@ -128,10 +126,22 @@ public class NetworkDeviceService {
         device.setCurrentSessions(0);
         device.setDescription(request.getDescription());
 
-        // ── Mark as fully registered ───────────────────────────────────────
+        // ── Step 4: Handle WireGuard public key ───────────────────────────
+        // If provided in request (manual flow) — save it and mark registered
+        // If not provided — keep whatever was already on the placeholder
+        if (request.getWireguardPublicKey() != null
+                && !request.getWireguardPublicKey().isBlank()) {
+            device.setWireguardPublicKey(request.getWireguardPublicKey());
+            device.setWireguardStatus("REGISTERED");
+        } else if (device.getWireguardStatus() == null) {
+            // Non-MikroTik device or MikroTik without WireGuard
+            device.setWireguardStatus(null);
+        }
+        // else — keep existing wireguardStatus from placeholder
+
+        // ── Step 5: Mark as active ────────────────────────────────────────
         device.setActive(true);
         device.setOnline(false);
-        device.setWireguardStatus("REGISTERED");
 
         NetworkDevice saved = deviceRepository.save(device);
         return toResponse(saved);
