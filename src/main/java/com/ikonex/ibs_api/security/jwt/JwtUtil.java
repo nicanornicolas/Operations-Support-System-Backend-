@@ -25,7 +25,7 @@ public class JwtUtil {
     public String generateToken(String username, String roleCode) {
         return Jwts.builder()
                 .setSubject(username)
-                .claim("role", roleCode)          // ✅ role code embedded for frontend
+                .claim("role", roleCode)       
                 .setIssuedAt(new Date())
                 .setExpiration(new Date(System.currentTimeMillis() + expirationMs))
                 .signWith(getSigningKey(), SignatureAlgorithm.HS256)

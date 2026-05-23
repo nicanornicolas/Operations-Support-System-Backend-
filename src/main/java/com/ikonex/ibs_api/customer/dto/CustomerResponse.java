@@ -8,8 +8,7 @@ import java.time.LocalDateTime;
 @Data
 @Builder
 public class CustomerResponse {
-
-    // ── USERS ───────────────────────────────
+// this inserts to the users table: 30-04-2026
     private Long userIdxno;
     private String username;
     private String firstname;
@@ -22,15 +21,13 @@ public class CustomerResponse {
     private Boolean canLogin;
     private LocalDateTime createdAt;
 
-    // ── SUBSCRIBER ──────────────────────────
+    //this inserts into the subscribers table: 30-04-2026
     private Long subscriberIdxno;
     private String acno;
     private String packageName;
     private String custtype;
     private Boolean isSubActive;
 
-    // 🔥 IMPORTANT (NEW)
     private LocalDateTime expiryDate;
-
     private LocalDateTime lastActiveDate;
 }

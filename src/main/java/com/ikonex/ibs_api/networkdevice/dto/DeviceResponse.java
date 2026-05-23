@@ -12,7 +12,6 @@ public class DeviceResponse {
     private Boolean active;
     private LocalDateTime createdAt;
 
-    // NEW FIELDS
     private String deviceType;
     private String site;
     private String region;
@@ -40,8 +39,7 @@ public class DeviceResponse {
         this.uptime = uptime;
     }
 
-    // GETTERS
-
+   
     public Long getId() { return id; }
     public String getName() { return name; }
     public String getIpAddress() { return ipAddress; }

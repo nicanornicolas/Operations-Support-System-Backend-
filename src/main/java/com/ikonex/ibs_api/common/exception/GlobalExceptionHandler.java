@@ -46,23 +46,21 @@ public class GlobalExceptionHandler {
             return ResponseFactory.error(HttpStatus.SERVICE_UNAVAILABLE, message);
         }
 
-        // Not found errors → 404
         if (message.contains("not found") || message.contains("Not found")) {
             return ResponseFactory.error(HttpStatus.NOT_FOUND, message);
         }
 
-        // Already exists / conflict → 409
         if (message.contains("already exists")) {
             return ResponseFactory.error(HttpStatus.CONFLICT, message);
         }
 
-        // Bad input → 400
+     
         if (message.contains("cannot be") || message.contains("invalid")
                 || message.contains("MAC address") || message.contains("Cannot determine")) {
             return ResponseFactory.error(HttpStatus.BAD_REQUEST, message);
         }
 
-        // Everything else → 500 with actual message (not hidden)
+
         log.error("Unhandled runtime exception", ex);
         return ResponseFactory.error(HttpStatus.INTERNAL_SERVER_ERROR, message);
     }

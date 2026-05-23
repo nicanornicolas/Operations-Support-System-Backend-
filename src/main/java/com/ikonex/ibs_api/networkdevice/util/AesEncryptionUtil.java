@@ -2,7 +2,6 @@ package com.ikonex.ibs_api.networkdevice.util;
 
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
-
 import javax.crypto.Cipher;
 import javax.crypto.SecretKey;
 import javax.crypto.spec.GCMParameterSpec;
@@ -12,11 +11,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
 import java.util.Base64;
 
-/**
- * AES-256-GCM encryption for storing MikroTik device passwords.
- * Add to application.properties:
- *   mikrotik.encryption.key=your-32-char-secret-key-here!!
- */
+
 @Component
 public class AesEncryptionUtil {
 

@@ -81,7 +81,7 @@ public class AuthService {
             throw new ApiException("Account is inactive", HttpStatus.FORBIDDEN);
         }
 
-        String token = jwtUtil.generateToken(user.getUsername(), user.getRole()); // ✅
+        String token = jwtUtil.generateToken(user.getUsername(), user.getRole()); 
 
         return AuthResponse.builder()
                 .username(user.getUsername())
@@ -124,10 +124,9 @@ public class AuthService {
                 .build();
     }
     
- // 🔹 SELF PASSWORD RESET (user knows current password)
+
     public void resetPassword(ResetPasswordRequest request) {
 
-        // Validate new password matches confirm
         if (!request.getNewPassword().equals(request.getConfirmPassword())) {
             throw new ApiException("New password and confirm password do not match",
                     HttpStatus.BAD_REQUEST);
@@ -135,13 +134,11 @@ public class AuthService {
 
         User user = userRepository.findByUsername(request.getUsername())
                 .orElseThrow(() -> new ApiException("User not found", HttpStatus.NOT_FOUND));
-
-        // Verify current password
+    
         if (!passwordEncoder.matches(request.getCurrentPassword(), user.getPassword())) {
             throw new ApiException("Current password is incorrect", HttpStatus.BAD_REQUEST);
         }
-
-        // Prevent reusing same password
+       
         if (passwordEncoder.matches(request.getNewPassword(), user.getPassword())) {
             throw new ApiException("New password must be different from current password",
                     HttpStatus.BAD_REQUEST);
@@ -151,7 +148,7 @@ public class AuthService {
         userRepository.save(user);
     }
 
-    // 🔹 ADMIN PASSWORD RESET (admin resets any user by idxno)
+  
     public void adminResetPassword(Long idxno, AdminResetPasswordRequest request) {
 
         if (!request.getNewPassword().equals(request.getConfirmPassword())) {
@@ -165,7 +162,7 @@ public class AuthService {
         userRepository.save(user);
     }
 
-    // 🔹 CUSTOMER SELF PASSWORD RESET
+ 
     public void resetCustomerPassword(ResetPasswordRequest request) {
 
         if (!request.getNewPassword().equals(request.getConfirmPassword())) {
@@ -188,7 +185,7 @@ public class AuthService {
         customerRepository.save(customer);
     }
 
-    // 🔹 ADMIN RESET CUSTOMER PASSWORD
+ 
     public void adminResetCustomerPassword(Long idxno, AdminResetPasswordRequest request) {
 
         if (!request.getNewPassword().equals(request.getConfirmPassword())) {

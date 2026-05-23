@@ -3,7 +3,7 @@ package com.ikonex.ibs_api.systemsetup.dto;
 import lombok.Data;
 import java.math.BigDecimal;
 
-// All fields are optional — only provided fields will be updated (PATCH)
+
 @Data
 public class NetPackagePatchRequest {
 

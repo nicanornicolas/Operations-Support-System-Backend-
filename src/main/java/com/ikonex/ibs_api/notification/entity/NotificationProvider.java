@@ -49,6 +49,5 @@ public class NotificationProvider {
     private LocalDateTime createdAt;
 
     @Column(name = "updated_at")
-    private LocalDateTime updatedAt;
-    
+    private LocalDateTime updatedAt;   
 }

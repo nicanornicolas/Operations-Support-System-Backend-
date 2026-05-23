@@ -5,6 +5,7 @@ import com.ikonex.ibs_api.networkdevice.dto.WireGuardCommandResponse;
 import com.ikonex.ibs_api.networkdevice.dto.WireGuardRegisterRequest;
 import com.ikonex.ibs_api.networkdevice.entity.NetworkDevice;
 import com.ikonex.ibs_api.networkdevice.repository.NetworkDeviceRepository;
+import com.ikonex.ibs_api.networkdevice.util.AesEncryptionUtil;
 import com.ikonex.ibs_api.networkdevice.util.TunnelIpAllocator;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -19,12 +20,7 @@ import java.time.LocalDateTime;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
-// ═══════════════════════════════════════════════════════════════════════════
-// WIREGUARD SERVICE
-// Strategy: container writes wg0.conf via volume mount
-//           host cron job runs wg syncconf every 10s
-//           no direct wg commands from container needed
-// ═══════════════════════════════════════════════════════════════════════════
+
 @Service
 public class WireGuardService {
 
@@ -34,7 +30,10 @@ public class WireGuardService {
     private boolean mockMode;
 
     @Value("${wireguard.config.path:/etc/wireguard/wg0.conf}")
-    private String configPath;
+    private String wg0ConfigPath;
+
+    @Value("${wireguard.billing.config.path:/etc/wireguard/wg-billing.conf}")
+    private String wgBillingConfigPath;
 
     @Value("${wireguard.server.public-key:MOCK_SERVER_PUBLIC_KEY}")
     private String serverPublicKey;
@@ -42,54 +41,54 @@ public class WireGuardService {
     @Value("${wireguard.server.endpoint:184.168.21.114:51820}")
     private String serverEndpoint;
 
-    @Value("${wireguard.tunnel.base-ip:10.8.0}")
+    @Value("${wireguard.tunnel.base-ip:192.168.216}")
     private String baseTunnelIp;
+
+    @Value("${wireguard.tunnel.start-index:4}")
+    private int tunnelStartIndex;
 
     private final TunnelIpAllocator tunnelIpAllocator;
     private final NetworkDeviceRepository deviceRepository;
+    private final AesEncryptionUtil aesEncryptionUtil;
 
     public WireGuardService(TunnelIpAllocator tunnelIpAllocator,
-                            NetworkDeviceRepository deviceRepository) {
+                            NetworkDeviceRepository deviceRepository,
+                            AesEncryptionUtil aesEncryptionUtil) {
         this.tunnelIpAllocator = tunnelIpAllocator;
         this.deviceRepository = deviceRepository;
+        this.aesEncryptionUtil = aesEncryptionUtil;
     }
-
-    // ── Called by WireGuardController ─────────────────────────────────────
+  
     public boolean peerExists(String publicKey) {
         return deviceRepository.existsByWireguardPublicKey(publicKey);
     }
 
+    
     public WireGuardCommandResponse registerPeer(WireGuardRegisterRequest request) {
+
         String publicKey = request.getPublicKey();
         String deviceName = request.getDeviceName();
+        String vpnDnsName = request.getVpnDnsName();
+        int vpnPort = request.getVpnPort() != null ? request.getVpnPort() : 51224;
+
+       
         String tunnelIp = tunnelIpAllocator.assignNextTunnelIp();
 
-        log.info("[WireGuard] Registering peer: {} → tunnelIp: {}", deviceName, tunnelIp);
+        log.info("[WireGuard] Registering: {} → tunnelIp: {} via {}:{}",
+                deviceName, tunnelIp, vpnDnsName, vpnPort);
 
         if (mockMode) {
-            log.info("[WireGuard][MOCK] Would write peer {} to config", publicKey);
-        } else {
-            // Only write to config file — host cron handles wg syncconf
-            appendPeerToConfig(publicKey, tunnelIp, deviceName);
-        }
-
-        savePendingPeer(publicKey, deviceName, tunnelIp);
-        return buildCommandResponse(publicKey, tunnelIp);
+            log.info("[WireGuard][MOCK] Would add peer {} to wg-billing", publicKey);
+        } else {            
+            addPeerToWgBilling(publicKey, tunnelIp, vpnDnsName, vpnPort);
+        }     
+        saveDevice(request, publicKey, tunnelIp);    
+        return buildCommandResponse(publicKey, tunnelIp, vpnDnsName, vpnPort);
     }
-
-    // ── Called by NetworkDeviceService ────────────────────────────────────
+   
     public WgPeerResponse createPeer(String deviceName) {
         String tunnelIp = tunnelIpAllocator.assignNextTunnelIp();
-
         log.info("[WireGuard] Auto-creating peer for: {} → tunnelIp: {}", deviceName, tunnelIp);
-
-        if (!mockMode) {
-            appendPeerToConfig(
-                "PENDING_" + deviceName.replaceAll("\\s+", "_"),
-                tunnelIp,
-                deviceName
-            );
-        }
 
         WgPeerResponse response = new WgPeerResponse();
         response.setPublicKey(serverPublicKey);
@@ -97,36 +96,87 @@ public class WireGuardService {
         return response;
     }
 
-    // ── Remove peer ───────────────────────────────────────────────────────
     public void removePeer(String publicKey) {
         if (mockMode) {
             log.info("[WireGuard][MOCK] Would remove peer {}", publicKey);
             return;
         }
-        try {
-            removeFromConfig(publicKey);
-            log.info("[WireGuard] Removed peer {} from config. Host cron will sync.", publicKey);
-        } catch (IOException e) {
+        try {           
+            new ProcessBuilder("wg", "set", "wg-billing", "peer", publicKey, "remove")
+                    .redirectErrorStream(true).start().waitFor();
+           
+            removeFromConfig(wgBillingConfigPath, publicKey);
+
+            log.info("[WireGuard] Removed peer: {}", publicKey);
+        } catch (IOException | InterruptedException e) {
             log.error("[WireGuard] Failed to remove peer {}: {}", publicKey, e.getMessage());
         }
     }
+  
+    private void addPeerToWgBilling(String publicKey, String tunnelIp,
+                                     String vpnDnsName, int vpnPort) {
+        try {          
+            int exit = new ProcessBuilder(
+                    "wg", "set", "wg-billing",
+                    "peer", publicKey,
+                    "allowed-ips", tunnelIp + "/32",
+                    "endpoint", vpnDnsName + ":" + vpnPort,
+                    "persistent-keepalive", "15"
+            ).redirectErrorStream(true).start().waitFor();
 
-    // ── Private: write peer block to wg0.conf ─────────────────────────────
-    private void appendPeerToConfig(String publicKey, String tunnelIp, String deviceName) {
-        try {
+            if (exit != 0) {
+                log.warn("[WireGuard] wg set wg-billing exited with code: {}", exit);
+            }
+     
             String peerBlock = String.format(
-                "%n# %s — added %s%n[Peer]%nPublicKey = %s%nAllowedIPs = %s/32%nPersistentKeepalive = 25%n",
-                deviceName, LocalDateTime.now(), publicKey, tunnelIp
+                "%n# %s — added %s%n[Peer]%nPublicKey = %s%n" +
+                "AllowedIPs = %s/32%nEndpoint = %s:%d%nPersistentKeepalive = 15%n",
+                vpnDnsName, LocalDateTime.now(), publicKey, tunnelIp, vpnDnsName, vpnPort
             );
-            Files.writeString(Path.of(configPath), peerBlock, StandardOpenOption.APPEND);
-            log.info("[WireGuard] Written peer {} to {}. Host cron will sync within 10s.", publicKey, configPath);
-        } catch (IOException e) {
-            throw new RuntimeException("Failed to write peer to wg0.conf: " + e.getMessage(), e);
+            Files.writeString(Path.of(wgBillingConfigPath), peerBlock, StandardOpenOption.APPEND);
+
+            log.info("[WireGuard] Added peer {} to wg-billing → {}", publicKey, tunnelIp);
+
+        } catch (IOException | InterruptedException e) {
+            throw new RuntimeException("Failed to add peer to wg-billing: " + e.getMessage(), e);
         }
     }
 
-    // ── Private: remove peer block from wg0.conf ──────────────────────────
-    private void removeFromConfig(String publicKey) throws IOException {
+    private void saveDevice(WireGuardRegisterRequest request,
+                             String publicKey, String tunnelIp) {
+
+        if (deviceRepository.existsByWireguardPublicKey(publicKey)) {
+            log.info("[WireGuard] Peer already in DB, skipping save");
+            return;
+        }
+
+        NetworkDevice device = new NetworkDevice();
+        device.setName(request.getDeviceName());
+        device.setIpAddress(tunnelIp);         
+        device.setVpnIp(tunnelIp);
+        device.setPort(8728);                   
+        device.setDeviceType("MIKROTIK");
+        device.setWireguardPublicKey(publicKey);
+        device.setWireguardStatus("REGISTERED");
+
+        device.setUsername(request.getUsername() != null ? request.getUsername() : "pending");
+        device.setPassword(request.getPassword() != null
+                ? aesEncryptionUtil.encrypt(request.getPassword()) : "pending");
+   
+        device.setSite(request.getSite());
+        device.setRegion(request.getRegion());
+        device.setLocation(request.getLocation());
+        device.setMaxSessions(request.getMaxSessions());
+        device.setDescription(request.getDescription());
+
+        device.setActive(true);
+        device.setOnline(false);
+
+        deviceRepository.save(device);
+        log.info("[WireGuard] Device saved: {} → {}", request.getDeviceName(), tunnelIp);
+    }
+ 
+    private void removeFromConfig(String configPath, String publicKey) throws IOException {
         Path path = Path.of(configPath);
         String content = Files.readString(path);
         String cleaned = content.replaceAll(
@@ -137,61 +187,38 @@ public class WireGuardService {
         Files.writeString(path, cleaned);
     }
 
-    // ── Private: save placeholder to DB ──────────────────────────────────
-    private void savePendingPeer(String publicKey, String deviceName, String tunnelIp) {
-        if (!deviceRepository.existsByWireguardPublicKey(publicKey)) {
-            NetworkDevice placeholder = new NetworkDevice();
-            placeholder.setName(deviceName);
-            placeholder.setWireguardPublicKey(publicKey);
-            placeholder.setVpnIp(tunnelIp);
-            placeholder.setIpAddress(tunnelIp);
-            placeholder.setPort(8728);
-            placeholder.setDeviceType("MIKROTIK");
-            placeholder.setWireguardStatus("PENDING");
-            placeholder.setUsername("pending");
-            placeholder.setPassword("pending");
-            placeholder.setActive(false);
-            placeholder.setOnline(false);
-            deviceRepository.save(placeholder);
-        }
-    }
 
-    // ── Private: build response with copy-paste MikroTik commands ─────────
-    private WireGuardCommandResponse buildCommandResponse(String clientPublicKey, String tunnelIp) {
-        String[] parts = serverEndpoint.split(":");
-        String serverIp = parts[0];
-        String serverPort = parts.length > 1 ? parts[1] : "51820";
-
+    private WireGuardCommandResponse buildCommandResponse(String clientPublicKey,
+                                                           String tunnelIp,
+                                                           String vpnDnsName,
+                                                           int vpnPort) {
+        
         Map<String, String> commands = new LinkedHashMap<>();
-        commands.put("step1_createInterface",
-                "/interface/wireguard/add name=wg-billing listen-port=51820");
-        commands.put("step2_addPeer", String.format(
-                "/interface/wireguard/peers/add interface=wg-billing " +
-                "public-key=\"%s\" endpoint-address=\"%s\" endpoint-port=%s " +
-                "allowed-address=\"0.0.0.0/0\" persistent-keepalive=25",
-                serverPublicKey, serverIp, serverPort));
-        commands.put("step3_assignIp", String.format(
-                "/ip/address/add address=\"%s/24\" interface=wg-billing", tunnelIp));
-        commands.put("step4_firewallRule",
-                "/ip/firewall/filter/add chain=input protocol=udp dst-port=51820 " +
-                "action=accept place-before=0 comment=\"Allow wg-billing\"");
-        commands.put("step5_verify",
-                "/interface/wireguard/peers/print");
 
+        commands.put("step1_addServerPeer", String.format(
+            "/interface/wireguard/peers/add " +
+            "interface=back-to-home-vpn " +
+            "public-key=\"%s\" " +
+            "allowed-address=192.168.216.3/32 " +
+            "persistent-keepalive=15",
+            serverPublicKey));
+
+        commands.put("step2_verify",
+            "/interface/wireguard/peers/print");
+   
         Map<String, Object> nextBody = new LinkedHashMap<>();
-        nextBody.put("ipAddress", tunnelIp);
-        nextBody.put("deviceType", "MIKROTIK");
-        nextBody.put("port", 8728);
-        nextBody.put("wireguardPublicKey", clientPublicKey);
+        nextBody.put("tunnelIp", tunnelIp);
+        nextBody.put("message", "Device registered. " +
+            "If credentials were not provided, update via PATCH /api/v1/network-devices/{id}");
 
         WireGuardCommandResponse.NextStep next = new WireGuardCommandResponse.NextStep();
-        next.setMessage("Once tunnel is UP, complete device registration using:");
-        next.setEndpoint("POST /api/v1/network-devices");
+        next.setMessage("Device fully registered. Paste step1 command on MikroTik terminal.");
+        next.setEndpoint("GET /api/v1/network-devices");
         next.setBody(nextBody);
 
         WireGuardCommandResponse response = new WireGuardCommandResponse();
-        response.setStatus("PEER_REGISTERED");
-        response.setMessage("Peer registered. Config written. Tunnel active within 10 seconds. Paste commands into MikroTik terminal IN ORDER.");
+        response.setStatus("REGISTERED");
+        response.setMessage("Device registered successfully. Paste the command below on MikroTik terminal.");
         response.setTunnelIp(tunnelIp);
         response.setServerPublicKey(serverPublicKey);
         response.setCommands(commands);

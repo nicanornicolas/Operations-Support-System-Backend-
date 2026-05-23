@@ -87,7 +87,6 @@ public class RoleService {
     }
     
     
-    //get users per role:
     public List<UserResponse> getUsersByRoleCode(String roleCode) {
 
         Optional<Role> role = roleRepository.findByRoleCode(roleCode);

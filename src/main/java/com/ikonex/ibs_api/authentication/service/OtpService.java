@@ -24,28 +24,23 @@ public class OtpService {
 
     private static final int OTP_LENGTH       = 6;
     private static final int OTP_EXPIRY_MINS  = 10;
-
     private final OtpTokenRepository   otpTokenRepository;
     private final UserRepository       userRepository;
     private final EmailSenderService   emailSenderService;
     private final PasswordEncoder      passwordEncoder;
 
-    // ── STEP 1: Generate OTP and email it ────────────────────────────────────
+   
     @Transactional
     public void sendOtp(ForgotPasswordRequest request) {
         String email = request.getEmail().trim().toLowerCase();
 
-        // Verify user exists
-        userRepository.findByEmail(email)
-                .orElseThrow(() -> new RuntimeException("No account found for email: " + email));
-
-        // Invalidate any previous unused OTPs for this email
+        
+        userRepository.findByEmail(email).orElseThrow(() -> new RuntimeException("No account found for email: " + email));
+       
         otpTokenRepository.invalidateAllByEmail(email);
 
-        // Generate a new OTP
         String otp = generateOtp();
-
-        // Persist
+    
         OtpToken token = OtpToken.builder()
                 .email(email)
                 .otp(otp)
@@ -53,8 +48,7 @@ public class OtpService {
                 .used(false)
                 .build();
         otpTokenRepository.save(token);
-
-        // Send email using the active EMAIL provider from notification_providers
+  
         String subject = "Your Password Reset OTP";
         String body    = buildOtpEmailBody(otp);
         emailSenderService.send(email, subject, body, true);
@@ -62,24 +56,17 @@ public class OtpService {
         log.info("OTP sent to {}", email);
     }
 
-    // ── STEP 2: Verify OTP (optional standalone endpoint) ────────────────────
     public void verifyOtp(VerifyOtpRequest request) {
         validateOtp(request.getEmail().trim().toLowerCase(), request.getOtp());
     }
 
-    // ── STEP 3: Reset password after OTP verified ────────────────────────────
     @Transactional
     public void resetPassword(ResetPasswordWithOtpRequest request) {
-        String email = request.getEmail().trim().toLowerCase();
-
-        // Validate OTP
+        String email = request.getEmail().trim().toLowerCase();       
         OtpToken token = validateOtp(email, request.getOtp());
-
-        // Mark OTP as used
         token.setUsed(true);
         otpTokenRepository.save(token);
-
-        // Update password
+     
         User user = userRepository.findByEmail(email)
                 .orElseThrow(() -> new RuntimeException("User not found"));
 
@@ -89,7 +76,6 @@ public class OtpService {
         log.info("Password reset successfully for {}", email);
     }
 
-    // ── Internal: validate OTP and return the token ───────────────────────────
     private OtpToken validateOtp(String email, String otp) {
         OtpToken token = otpTokenRepository
                 .findTopByEmailAndUsedFalseOrderByCreatedAtDesc(email)
@@ -106,7 +92,6 @@ public class OtpService {
         return token;
     }
 
-    // ── Internal: generate a numeric OTP ─────────────────────────────────────
     private String generateOtp() {
         SecureRandom random = new SecureRandom();
         int bound = (int) Math.pow(10, OTP_LENGTH);
@@ -114,7 +99,7 @@ public class OtpService {
         return String.format("%0" + OTP_LENGTH + "d", value);
     }
 
-    // ── Internal: build HTML email body ──────────────────────────────────────
+
     private String buildOtpEmailBody(String otp) {
         return """
                 <html>

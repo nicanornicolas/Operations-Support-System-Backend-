@@ -20,7 +20,6 @@ public class NetPackageService {
 
     private final NetPackageRepository netPackageRepository;
 
-    // ── CREATE ────────────────────────────────────────────────────────────────
     public NetPackageResponse create(NetPackageRequest request) {
 
         if (netPackageRepository.existsByPackageNameIgnoreCase(request.getPackageName())) {
@@ -48,8 +47,7 @@ public class NetPackageService {
 
         return toResponse(netPackageRepository.save(pkg));
     }
-
-    // ── GET ALL ───────────────────────────────────────────────────────────────
+  
     public List<NetPackageResponse> getAll() {
         return netPackageRepository.findAll()
                 .stream()
@@ -57,7 +55,7 @@ public class NetPackageService {
                 .collect(Collectors.toList());
     }
 
-    // ── GET ACTIVE ONLY ───────────────────────────────────────────────────────
+ 
     public List<NetPackageResponse> getAllActive() {
         return netPackageRepository.findByActiveStatusTrue()
                 .stream()
@@ -65,7 +63,7 @@ public class NetPackageService {
                 .collect(Collectors.toList());
     }
 
-    // ── GET BY CATEGORY ───────────────────────────────────────────────────────
+   
     public List<NetPackageResponse> getByCategory(String category) {
         return netPackageRepository.findByPackageCategory(category)
                 .stream()
@@ -73,17 +71,16 @@ public class NetPackageService {
                 .collect(Collectors.toList());
     }
 
-    // ── GET BY ID ─────────────────────────────────────────────────────────────
+   
     public NetPackageResponse getById(Long idxno) {
         return toResponse(findOrThrow(idxno));
     }
 
-    // ── PATCH (Partial Update) ────────────────────────────────────────────────
+   
     public NetPackageResponse patch(Long idxno, NetPackagePatchRequest request) {
 
         NetPackage pkg = findOrThrow(idxno);
-
-        // Only update fields that are not null in the request
+   
         if (request.getPackageName() != null) {
             if (!request.getPackageName().equalsIgnoreCase(pkg.getPackageName())
                     && netPackageRepository.existsByPackageNameIgnoreCase(request.getPackageName())) {
@@ -110,20 +107,20 @@ public class NetPackageService {
         return toResponse(netPackageRepository.save(pkg));
     }
 
-    // ── DELETE ────────────────────────────────────────────────────────────────
+   
     public void delete(Long idxno) {
         NetPackage pkg = findOrThrow(idxno);
         netPackageRepository.delete(pkg);
     }
 
-    // ── SOFT DELETE (Deactivate) ──────────────────────────────────────────────
+   
     public NetPackageResponse deactivate(Long idxno) {
         NetPackage pkg = findOrThrow(idxno);
         pkg.setActiveStatus(false);
         return toResponse(netPackageRepository.save(pkg));
     }
 
-    // ── Internal helpers ──────────────────────────────────────────────────────
+   
     private NetPackage findOrThrow(Long idxno) {
         return netPackageRepository.findById(idxno)
                 .orElseThrow(() -> new ApiException("Package not found with id: " + idxno, HttpStatus.NOT_FOUND));

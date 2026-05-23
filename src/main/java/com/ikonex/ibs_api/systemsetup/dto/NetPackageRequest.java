@@ -14,16 +14,13 @@ public class NetPackageRequest {
     @DecimalMin(value = "0.0", inclusive = false, message = "Price must be greater than 0")
     private BigDecimal price;
 
-    // Hourly, Daily, Weekly, Monthly, Special Offers, Unlimited
     private String packageCategory;
 
-    // Min, hours, days, weeks, months
     private String validityType;
 
     @Min(value = 1, message = "Validity value must be at least 1")
     private Integer validityValue;
 
-    // kbps, mbps, gbps
     private String bandwidthType;
 
     private Boolean activeStatus = true;

@@ -20,7 +20,7 @@ public class EmailSenderService {
     private final NotificationProviderRepository providerRepository;
     private final EncryptionUtil encryptionUtil;
 
-    /**
+    /**-----very important to note: 21-03-2026: mogada
      * Send a plain-text or HTML email using the active EMAIL provider.
      *
      * @param toEmail   recipient address
@@ -29,21 +29,17 @@ public class EmailSenderService {
      * @param isHtml    true → body rendered as HTML
      */
     public void send(String toEmail, String subject, String body, boolean isHtml) {
-        // ── 1. Load active EMAIL provider from DB ────────────────────────────
         NotificationProvider provider = providerRepository
-                .findByChannelAndIsActiveTrue("EMAIL")          // see note below
+                .findByChannelAndIsActiveTrue("EMAIL")          
                 .stream()
                 .findFirst()
                 .orElseThrow(() -> new RuntimeException(
                         "No active EMAIL provider configured in notification_providers"));
-
-        // ── 2. Decrypt the SMTP password ─────────────────────────────────────
+     
         String smtpPassword = encryptionUtil.decrypt(provider.getApiSecret());
 
-        // ── 3. Build a dynamic JavaMailSender from DB values ─────────────────
         JavaMailSenderImpl mailSender = buildMailSender(provider, smtpPassword);
 
-        // ── 4. Compose & send ────────────────────────────────────────────────
         try {
             MimeMessage message = mailSender.createMimeMessage();
             MimeMessageHelper helper = new MimeMessageHelper(message, true, "UTF-8");
@@ -62,16 +58,9 @@ public class EmailSenderService {
         }
     }
 
-    // ── Helper: build JavaMailSender from NotificationProvider ───────────────
     private JavaMailSenderImpl buildMailSender(NotificationProvider provider, String password) {
         JavaMailSenderImpl sender = new JavaMailSenderImpl();
 
-        /*
-         * apiUrl  → expected format: "smtp.gmail.com:587"
-         *           or just "smtp.gmail.com" (defaults to port 587)
-         * apiKey  → SMTP username  (e.g. your Gmail address)
-         * apiSecret (decrypted) → SMTP password / app-password
-         */
         String apiUrl = provider.getApiUrl();
         if (apiUrl != null && apiUrl.contains(":")) {
             String[] parts = apiUrl.split(":");
@@ -79,11 +68,11 @@ public class EmailSenderService {
             sender.setPort(Integer.parseInt(parts[1].trim()));
         } else {
             sender.setHost(apiUrl);
-            sender.setPort(587);           // sensible default
+            sender.setPort(587);           
         }
 
-        sender.setUsername(provider.getApiKey());   // SMTP user
-        sender.setPassword(password);               // decrypted secret
+        sender.setUsername(provider.getApiKey());   
+        sender.setPassword(password);               
 
         Properties props = sender.getJavaMailProperties();
         props.put("mail.transport.protocol", "smtp");

@@ -30,7 +30,7 @@ public class Customer {
     private String lname;
 
     @Column(insertable = false, updatable = false, length = 150)
-    private String fullName;         // GENERATED column — never set manually
+    private String fullName;         
 
     @Column(unique = true, length = 100)
     private String email;

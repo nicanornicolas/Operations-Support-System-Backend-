@@ -24,19 +24,15 @@ public class NetPackage {
     @Column(nullable = false, precision = 10, scale = 2)
     private BigDecimal price;
 
-    // Hourly, Daily, Weekly, Monthly, Special Offers, Unlimited
     @Column(name = "package_category", length = 50)
     private String packageCategory;
 
-    // Min, hours, days, weeks, months
     @Column(name = "validity_type", length = 20)
     private String validityType;
 
-    // e.g 1, 2, 3
     @Column(name = "validity_value")
     private Integer validityValue;
 
-    // kbps, mbps, gbps
     @Column(name = "bandwidth_type", length = 50)
     private String bandwidthType;
 

@@ -14,7 +14,7 @@ public class NotificationProviderRequest {
 
     private String apiUrl;
     private String apiKey;
-    private String apiSecret;      // raw — will be encrypted before saving
+    private String apiSecret;      
     private String senderId;
     private String fromEmail;
     private String fromName;

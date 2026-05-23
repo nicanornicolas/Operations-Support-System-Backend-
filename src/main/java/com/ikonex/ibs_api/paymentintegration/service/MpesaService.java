@@ -26,7 +26,6 @@ public class MpesaService {
     private final MpesaConfig mpesaConfig;
     private final WebClient.Builder webClientBuilder;
 
-    // ── Step 1: Get OAuth Token ───────────────────────────────────────────────
     public String getAccessToken() {
         String credentials = mpesaConfig.getConsumerKey() + ":" + mpesaConfig.getConsumerSecret();
         String encodedCredentials = Base64.getEncoder()
@@ -56,9 +55,9 @@ public class MpesaService {
         }
     }
 
-    // ── Step 2: Initiate STK Push ─────────────────────────────────────────────
-    public StkPushResponseDto initiateStkPush(String phoneNumber, String amount, String accountRef) {
-
+   
+    public StkPushResponseDto initiateStkPush(String phoneNumber, String amount, String accountRef) 
+      {
         String token = getAccessToken();
         String timestamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMddHHmmss"));
         String password = generatePassword(timestamp);
@@ -96,8 +95,7 @@ public class MpesaService {
             log.info("STK Push Response: {}", response);
             return response;
 
-        } catch (WebClientResponseException e) {
-            // ── This logs the FULL Safaricom error message ────────────────────
+        } catch (WebClientResponseException e) {           
             log.error("STK Push failed - Status: {} Body: {}",
                     e.getStatusCode(),
                     e.getResponseBodyAsString());
@@ -105,13 +103,13 @@ public class MpesaService {
         }
     }
 
-    // ── Generate password ─────────────────────────────────────────────────────
+  
     private String generatePassword(String timestamp) {
         String raw = mpesaConfig.getShortcode() + mpesaConfig.getPasskey() + timestamp;
         return Base64.getEncoder().encodeToString(raw.getBytes(StandardCharsets.UTF_8));
     }
 
-    // ── Format phone to 2547XXXXXXXX ─────────────────────────────────────────
+   
     private String formatPhoneNumber(String phone) {
         phone = phone.trim();
         if (phone.startsWith("+")) phone = phone.substring(1);

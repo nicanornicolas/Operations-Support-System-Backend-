@@ -27,8 +27,7 @@ public class RegisterRequest {
     private String email;
 
     @Pattern(
-        regexp = "^\\+?[0-9]{7,15}$",
-        message = "Invalid phone number format"
+        regexp = "^\\+?[0-9]{7,15}$",message = "Invalid phone number format"
     )
     private String phoneNumber;
 }

@@ -29,7 +29,6 @@ public class MikrotikClient {
     @Value("${wireguard.server.ip:disabled}")
     private String wireguardServerIp;
 
-    // ── Connect & Login ────────────────────────────────────────────────────
 
     public void connect(String host, int port, String username, String password) {
         this.lastHost     = host;
@@ -67,8 +66,7 @@ public class MikrotikClient {
         }
     }
 
-    // ── Execute command ────────────────────────────────────────────────────
-
+ 
     public List<Map<String, String>> executeCommand(String command, String... params) {
         try {
             sendWord(command);
@@ -82,8 +80,7 @@ public class MikrotikClient {
         }
     }
 
-    // ── Disconnect ─────────────────────────────────────────────────────────
-
+  
     public void disconnect() {
         try {
             if (socket != null && !socket.isClosed()) {
@@ -98,44 +95,24 @@ public class MikrotikClient {
         return socket != null && socket.isConnected() && !socket.isClosed();
     }
 
-    // ── WireGuard configuration ────────────────────────────────────────────
-
+   
     public boolean isVpnEnabled() {
         return wireguardServerIp != null && !"disabled".equals(wireguardServerIp);
     }
 
     public void configureWireguard(String serverPublicKey, String vpnIp) {
-
-        if (!isVpnEnabled()) return; // skip silently if VPN not configured
-
-        // Step 1 - Create WireGuard interface
-        executeCommand("/interface/wireguard/add",
-                "=name=wg-ibs",
-                "=listen-port=51820"
-        );
-
-        // Step 2 - Reconnect after interface creation
+        if (!isVpnEnabled()) return; 
+    
+        executeCommand("/interface/wireguard/add","=name=wg-ibs","=listen-port=51820");
         reconnect();
-
-        // Step 3 - Add server as peer
-        executeCommand("/interface/wireguard/peers/add",
-                "=interface=wg-ibs",
-                "=public-key=" + serverPublicKey,
-                "=endpoint-address=" + wireguardServerIp,
-                "=endpoint-port=51820",
-                "=allowed-address=10.8.0.0/24",
-                "=persistent-keepalive=25"
+  
+        executeCommand("/interface/wireguard/peers/add","=interface=wg-ibs","=public-key=" + serverPublicKey,
+                         "=endpoint-address=" + wireguardServerIp,"=endpoint-port=51820",
+                         "=allowed-address=10.8.0.0/24","=persistent-keepalive=25"
         );
-
-        // Step 4 - Assign VPN IP
-        executeCommand("/ip/address/add",
-                "=address=" + vpnIp + "/24",
-                "=interface=wg-ibs"
-        );
+        executeCommand("/ip/address/add","=address=" + vpnIp + "/24","=interface=wg-ibs");
     }
-
-    // ── Protocol internals ─────────────────────────────────────────────────
-
+ 
     private void sendWord(String word) throws IOException {
         byte[] bytes = word.getBytes(StandardCharsets.UTF_8);
         writeLength(bytes.length);
@@ -172,7 +149,6 @@ public class MikrotikClient {
 
         while (true) {
             String word = readWord();
-
             if (word.isEmpty()) {
                 if (!current.isEmpty()) {
                     sentences.add(current);
@@ -191,7 +167,6 @@ public class MikrotikClient {
                 }
             }
         }
-
         return sentences;
     }
 

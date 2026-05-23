@@ -22,7 +22,6 @@ public class SwaggerConfig {
                     .name("Backend Team")
                     .email("dev@yourcompany.com")))
             
-           // .addSecurityItem(new SecurityRequirement().addList("bearerAuth"))
             .components(new Components()
                 .addSecuritySchemes("bearerAuth",
                     new SecurityScheme()

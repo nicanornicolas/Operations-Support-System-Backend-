@@ -8,7 +8,7 @@ import lombok.Data;
 public class TriggerPaymentRequest {
 
     @NotNull(message = "Package ID is required")
-    private Long packageId; // matches net_packages.idxno which is BIGINT
+    private Long packageId; 
 
     @NotBlank(message = "Customer number is required")
     private String customerNumber;

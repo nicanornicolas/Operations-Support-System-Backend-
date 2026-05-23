@@ -12,11 +12,7 @@ import org.springframework.stereotype.Component;
 import java.time.LocalDateTime;
 import java.util.List;
 
-/**
- * Runs every 2 minutes.
- * Pings every active MikroTik device and updates its online/offline status in the DB.
- * If a device was offline and comes back online, it triggers session recovery.
- */
+
 @Slf4j
 @Component
 @RequiredArgsConstructor
@@ -27,7 +23,7 @@ public class DeviceHealthScheduler {
     private final MikrotikClient mikrotikClient;
     private final SessionRecoveryService sessionRecoveryService;
 
-    @Scheduled(fixedDelay = 120_000) // every 2 minutes
+    @Scheduled(fixedDelay = 120_000) 
     public void checkAllDevices() {
         List<NetworkDevice> devices = deviceRepository.findByActiveTrue();
 
@@ -40,8 +36,7 @@ public class DeviceHealthScheduler {
         for (NetworkDevice device : devices) {
             boolean wasOnline = Boolean.TRUE.equals(device.getOnline());
             boolean isNowOnline = ping(device);
-
-            // Status changed — log it
+    
             if (wasOnline && !isNowOnline) {
                 log.warn("[HealthCheck] Device '{}' ({}) went OFFLINE", device.getName(), device.getIpAddress());
             } else if (!wasOnline && isNowOnline) {
@@ -49,8 +44,7 @@ public class DeviceHealthScheduler {
                         device.getName(), device.getIpAddress());
                 sessionRecoveryService.recoverSessions(device);
             }
-
-            // Update status in DB
+        
             device.setOnline(isNowOnline);
             device.setLastCheckedAt(LocalDateTime.now());
             deviceRepository.save(device);

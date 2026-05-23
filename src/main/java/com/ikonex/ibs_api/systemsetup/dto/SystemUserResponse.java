@@ -11,9 +11,9 @@ public class SystemUserResponse {
     private Long idxno;
     private String username;
     private String userId;
-    private String role;            // role code
-    private String roleName;        // from roles table
-    private String roleDescription; // from roles table
+    private String role;            
+    private String roleName;      
+    private String roleDescription; 
     private String fname;
     private String middleName;
     private String otherName;

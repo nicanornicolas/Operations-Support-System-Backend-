@@ -24,13 +24,13 @@ public class StkPushRequestDto {
     private String amount;
 
     @JsonProperty("PartyA")
-    private String partyA;       // Customer phone number
+    private String partyA;      
 
     @JsonProperty("PartyB")
-    private String partyB;       // Shortcode
+    private String partyB;      
 
     @JsonProperty("PhoneNumber")
-    private String phoneNumber;  // Customer phone number
+    private String phoneNumber;  
 
     @JsonProperty("CallBackURL")
     private String callBackURL;

@@ -8,8 +8,9 @@ wireguard:
   mock: false
   config:
     path: /etc/wireguard/wg0.conf
-  server:
-    public-key: ipSMIgS0Ol9mfSAUygLVjexMTHV3c0WVGbRCqML1vWI=
-    endpoint: 184.168.21.114:51820
+  billing:
+    config:
+      path: /etc/wireguard/wg-billing.conf
   tunnel:
-    base-ip: 10.8.0
+    base-ip: 192.168.216
+    start-index: 4

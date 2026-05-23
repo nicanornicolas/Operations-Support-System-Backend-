@@ -23,7 +23,6 @@ public class CustomerRequest {
     private String custtype;
     private Boolean isSubActive;
 
-    // 🔥 ADD THESE (FIX ERROR)
     private Integer duration;
     private String unit;
 }

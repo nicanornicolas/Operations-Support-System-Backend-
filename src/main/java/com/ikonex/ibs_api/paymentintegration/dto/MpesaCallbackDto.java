@@ -23,8 +23,7 @@ public class MpesaCallbackDto {
 
         @JsonProperty("CheckoutRequestID")
         private String checkoutRequestID;
-
-        // 0 = success, anything else = failed
+  
         @JsonProperty("ResultCode")
         private Integer resultCode;
 

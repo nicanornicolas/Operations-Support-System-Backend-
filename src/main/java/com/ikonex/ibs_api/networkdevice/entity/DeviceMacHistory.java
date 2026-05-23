@@ -19,10 +19,10 @@ public class DeviceMacHistory {
     private String macAddress;
 
     @Column(name = "device_name", length = 100)
-    private String deviceName;   // "Moses TV", "My Laptop"
+    private String deviceName;   
 
     @Column(name = "device_type", length = 20)
-    private String deviceType = "WIFI"; // WIFI, TV, LAPTOP, OTHER
+    private String deviceType = "WIFI";
 
     @Column(name = "last_used_at")
     private LocalDateTime lastUsedAt = LocalDateTime.now();
@@ -35,18 +35,25 @@ public class DeviceMacHistory {
 
     public Long getId() { return id; }
     public void setId(Long id) { this.id = id; }
+    
     public String getPhoneNumber() { return phoneNumber; }
     public void setPhoneNumber(String phoneNumber) { this.phoneNumber = phoneNumber; }
+    
     public String getMacAddress() { return macAddress; }
     public void setMacAddress(String macAddress) { this.macAddress = macAddress; }
+    
     public String getDeviceName() { return deviceName; }
     public void setDeviceName(String deviceName) { this.deviceName = deviceName; }
+    
     public String getDeviceType() { return deviceType; }
     public void setDeviceType(String deviceType) { this.deviceType = deviceType; }
+    
     public LocalDateTime getLastUsedAt() { return lastUsedAt; }
     public void setLastUsedAt(LocalDateTime lastUsedAt) { this.lastUsedAt = lastUsedAt; }
+    
     public Integer getTimesUsed() { return timesUsed; }
     public void setTimesUsed(Integer timesUsed) { this.timesUsed = timesUsed; }
+    
     public LocalDateTime getCreatedAt() { return createdAt; }
     public void setCreatedAt(LocalDateTime createdAt) { this.createdAt = createdAt; }
 }

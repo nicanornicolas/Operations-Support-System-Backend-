@@ -22,11 +22,9 @@ public class NotificationProviderService {
     @Autowired
     private EncryptionUtil encryptionUtil;
 
-    // CREATE
     @Transactional
     public NotificationProviderResponse create(NotificationProviderRequest request) {
-
-        // Check duplicate email
+     
         if (request.getFromEmail() != null && !request.getFromEmail().isBlank()) {
             repository.findByFromEmail(request.getFromEmail()).ifPresent(existing -> {
                 throw new RuntimeException("A provider with email '" + request.getFromEmail() + "' already exists");
@@ -50,28 +48,27 @@ public class NotificationProviderService {
         return toResponse(repository.save(provider));
     }
 
-    // READ ALL
     public List<NotificationProviderResponse> getAll() {
         return repository.findAll().stream()
                 .map(this::toResponse)
                 .collect(Collectors.toList());
     }
 
-    // READ BY ID
+
     public NotificationProviderResponse getById(Long id) {
         NotificationProvider provider = repository.findById(id)
                 .orElseThrow(() -> new RuntimeException("Provider not found with id: " + id));
         return toResponse(provider);
     }
 
-    // READ BY CHANNEL
+  
     public List<NotificationProviderResponse> getByChannel(String channel) {
         return repository.findByChannel(channel.toUpperCase()).stream()
                 .map(this::toResponse)
                 .collect(Collectors.toList());
     }
 
-    // UPDATE
+   
     @Transactional
     public NotificationProviderResponse update(Long id, NotificationProviderRequest request) {
         NotificationProvider provider = repository.findById(id)
@@ -86,8 +83,7 @@ public class NotificationProviderService {
         provider.setFromName(request.getFromName());
         provider.setIsActive(request.getIsActive());
         provider.setUpdatedAt(LocalDateTime.now());
-
-        // Only update secret if a new one is provided
+    
         if (request.getApiSecret() != null && !request.getApiSecret().isBlank()) {
             provider.setApiSecret(encryptionUtil.encrypt(request.getApiSecret()));
         }
@@ -95,7 +91,7 @@ public class NotificationProviderService {
         return toResponse(repository.save(provider));
     }
 
-    // DELETE
+    
     @Transactional
     public void delete(Long id) {
         if (!repository.existsById(id)) {
@@ -104,14 +100,14 @@ public class NotificationProviderService {
         repository.deleteById(id);
     }
 
-    // GET DECRYPTED SECRET — used internally when sending emails/SMS
+    
     public String getDecryptedSecret(Long id) {
         NotificationProvider provider = repository.findById(id)
                 .orElseThrow(() -> new RuntimeException("Provider not found with id: " + id));
         return encryptionUtil.decrypt(provider.getApiSecret());
     }
 
-    // MAPPER — never exposes apiSecret
+    
     private NotificationProviderResponse toResponse(NotificationProvider p) {
         NotificationProviderResponse dto = new NotificationProviderResponse();
         dto.setIdxno(p.getIdxno());

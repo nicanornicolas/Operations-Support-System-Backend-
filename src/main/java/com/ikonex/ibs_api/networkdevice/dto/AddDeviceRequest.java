@@ -2,37 +2,27 @@ package com.ikonex.ibs_api.networkdevice.dto;
 
 public class AddDeviceRequest {
 
-    // BASIC
     private String name;
     private String ipAddress;
     private Integer port;
 
-    // TYPE (IMPORTANT)
-    private String deviceType; // MIKROTIK / SWITCH / ROUTER
+    private String deviceType; 
 
-    // AUTH (for MikroTik)
     private String username;
     private String password;
 
-    // SNMP (for switches)
     private String snmpCommunity;
     private String snmpVersion;
 
-    // LOCATION
     private String site;
     private String region;
     private String location;
 
-    // CAPACITY
     private Integer maxSessions;
 
-    // META
     private String description;
 
-    // WIREGUARD (MikroTik only)
     private String wireguardPublicKey;
-
-    // ───── GETTERS & SETTERS ─────
 
     public String getName() { return name; }
     public void setName(String name) { this.name = name; }

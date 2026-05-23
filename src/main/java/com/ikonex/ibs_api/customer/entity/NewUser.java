@@ -42,7 +42,6 @@ public class NewUser {
     @Column(name = "other_name", length = 50)
     private String otherName;
 
-    // full_name is a GENERATED column — do NOT map it as insertable/updatable
     @Column(name = "full_name", insertable = false, updatable = false)
     private String fullName;
 

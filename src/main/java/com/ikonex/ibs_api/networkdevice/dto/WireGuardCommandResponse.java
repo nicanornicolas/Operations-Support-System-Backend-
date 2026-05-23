@@ -26,7 +26,6 @@ public class WireGuardCommandResponse {
         public void setBody(Map<String, Object> body) { this.body = body; }
     }
 
-    // Getters and Setters
     public String getStatus() { return status; }
     public void setStatus(String status) { this.status = status; }
 

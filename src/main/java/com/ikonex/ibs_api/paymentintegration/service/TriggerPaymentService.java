@@ -26,7 +26,7 @@ public class TriggerPaymentService {
     private final TriggerPaymentRepository triggerPaymentRepository;
     private final NetPackageRepository netPackageRepository;
     private final MpesaService mpesaService;
-    private final HotspotSessionService hotspotSessionService; // only new injection
+    private final HotspotSessionService hotspotSessionService;
 
     public TriggerPaymentResponse triggerPayment(TriggerPaymentRequest request) {
         NetPackage netPackage = netPackageRepository.findById(request.getPackageId())
@@ -73,7 +73,7 @@ public class TriggerPaymentService {
             }
         }
 
-        // Update existing payment record — unchanged from your original
+       
         triggerPaymentRepository.findAll().stream()
                 .filter(p -> !Boolean.TRUE.equals(p.getIssuccessfull()))
                 .findFirst()
@@ -82,8 +82,7 @@ public class TriggerPaymentService {
                     triggerPaymentRepository.save(p);
                     log.info("Payment {} marked issuccessfull={}", p.getIdxno(), isSuccessful);
                 });
-
-        // Activate hotspot session — new addition
+      
         if (isSuccessful && phone != null && mpesaRef != null) {
             try {
                 hotspotSessionService.activateSession(phone, mpesaRef, amount);

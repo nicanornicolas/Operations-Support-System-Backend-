@@ -16,5 +16,4 @@ public class NotificationProviderResponse {
     private Boolean isActive;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
-    // NOTE: apiSecret is intentionally excluded from response
 }

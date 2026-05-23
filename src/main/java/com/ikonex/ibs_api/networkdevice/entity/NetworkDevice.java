@@ -21,25 +21,24 @@ public class NetworkDevice {
     @Column
     private Integer port;
 
-    // DEVICE TYPE
+    
     @Column(name = "device_type", length = 20)
-    private String deviceType; // MIKROTIK / SWITCH / ROUTER
+    private String deviceType; 
 
-    // AUTH (MikroTik API)
     @Column(length = 100)
     private String username;
 
     @Column(columnDefinition = "TEXT")
     private String password;
 
-    // SNMP (switches/routers)
+   
     @Column(name = "snmp_community", length = 100)
     private String snmpCommunity;
 
     @Column(name = "snmp_version", length = 10)
     private String snmpVersion;
 
-    // LOCATION
+   
     @Column(length = 100)
     private String site;
 
@@ -49,59 +48,54 @@ public class NetworkDevice {
     @Column(length = 100)
     private String location;
 
-    // STATUS
+  
     @Column(nullable = false)
     private Boolean active = true;
 
     @Column(nullable = false)
     private Boolean online = false;
 
-    // MONITORING
+  
     @Column(name = "last_checked_at")
     private LocalDateTime lastCheckedAt;
 
     @Column(name = "last_seen_at")
     private LocalDateTime lastSeenAt;
 
-    // PERFORMANCE
+   
     @Column(name = "cpu_load", length = 10)
     private String cpuLoad;
 
     @Column(length = 50)
     private String uptime;
 
-    // CAPACITY
+  
     @Column(name = "max_sessions")
     private Integer maxSessions;
 
     @Column(name = "current_sessions")
     private Integer currentSessions;
 
-    // META
+  
     @Column(columnDefinition = "TEXT")
     private String description;
 
-    // TIMESTAMPS
+   
     @Column(name = "created_at")
     private LocalDateTime createdAt = LocalDateTime.now();
 
-    // ── WIREGUARD ────────────────────────────────────────────────────────────
-    // vpnIp: the WireGuard tunnel IP assigned to this device (e.g. 10.20.20.2)
-    // This is the IP your server uses to reach the MikroTik
     @Column(name = "vpn_ip", length = 50)
     private String vpnIp;
 
-    // The MikroTik's WireGuard public key — used as unique peer identifier
     @Column(name = "wireguard_public_key", length = 100, unique = true)
     private String wireguardPublicKey;
 
-    // PENDING   → key registered, tunnel not yet confirmed
-    // REGISTERED → tunnel confirmed, device fully added
-    // REMOVED   → peer removed from WireGuard
     @Column(name = "wireguard_status", length = 20)
     private String wireguardStatus;
 
-    // ── GETTERS AND SETTERS ──────────────────────────────────────────────────
+   
+    @Column(name = "hotspot_subnet", length = 20)
+    private String hotspotSubnet;
 
     public Long getId() { return id; }
     public void setId(Long id) { this.id = id; }
@@ -177,4 +171,7 @@ public class NetworkDevice {
 
     public String getWireguardStatus() { return wireguardStatus; }
     public void setWireguardStatus(String wireguardStatus) { this.wireguardStatus = wireguardStatus; }
+
+    public String getHotspotSubnet() { return hotspotSubnet; }
+    public void setHotspotSubnet(String hotspotSubnet) { this.hotspotSubnet = hotspotSubnet; }
 }

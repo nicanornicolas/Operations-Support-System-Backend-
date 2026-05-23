@@ -21,8 +21,7 @@ public class AuditLogService {
         this.jwtUtil = jwtUtil;
     }
 
-    // ── Fetch ──────────────────────────────────────────────────────────────
-
+   
     public List<AuditLogDTO> getAllAuditLogs() {
         return auditLogRepository.findAll()
                 .stream()

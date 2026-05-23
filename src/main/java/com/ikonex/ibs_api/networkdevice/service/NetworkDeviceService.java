@@ -23,17 +23,16 @@ public class NetworkDeviceService {
     private final MikrotikClient mikrotikClient;
     private final WireGuardService wireGuardService;
 
-    public NetworkDeviceService(NetworkDeviceRepository deviceRepository,
-                                AesEncryptionUtil aesEncryptionUtil,
-                                MikrotikClient mikrotikClient,
-                                WireGuardService wireGuardService) {
+    public NetworkDeviceService(NetworkDeviceRepository deviceRepository,AesEncryptionUtil aesEncryptionUtil,MikrotikClient mikrotikClient,
+                                WireGuardService wireGuardService) 
+    {
         this.deviceRepository = deviceRepository;
         this.aesEncryptionUtil = aesEncryptionUtil;
         this.mikrotikClient = mikrotikClient;
         this.wireGuardService = wireGuardService;
     }
 
-    // ── Connect to device — tries VPN first, falls back to LAN ────────────
+   
     private void connectToDevice(NetworkDevice device, String password) {
         String vpnIp = device.getVpnIp();
         String lanIp = device.getIpAddress();
@@ -42,23 +41,17 @@ public class NetworkDeviceService {
             try {
                 mikrotikClient.connect(vpnIp, device.getPort(), device.getUsername(), password);
                 return;
-            } catch (Exception ignored) {}
+            }
+            catch (Exception ignored) 
+            {  	
+            }
         }
-
         mikrotikClient.connect(lanIp, device.getPort(), device.getUsername(), password);
     }
 
-    // ── Add Device ─────────────────────────────────────────────────────────
-    public DeviceResponse addDevice(AddDeviceRequest request) {
 
-        // ── Step 1: Check if PENDING placeholder exists for this IP ───────
-        // Flow A: Technician called /wireguard/register first
-        //         → placeholder exists with tunnel IP + PENDING status
-        //         → we UPDATE it with full device details
-        // Flow B: Direct device add (switch/router or LAN MikroTik)
-        //         → no placeholder → create fresh
-        Optional<NetworkDevice> existingPlaceholder = deviceRepository
-                .findByIpAddressAndWireguardStatus(request.getIpAddress(), "PENDING");
+    public DeviceResponse addDevice(AddDeviceRequest request) {  
+        Optional<NetworkDevice> existingPlaceholder = deviceRepository.findByIpAddressAndWireguardStatus(request.getIpAddress(), "PENDING");
 
         NetworkDevice device = existingPlaceholder.orElseGet(() -> {
             if (deviceRepository.existsByIpAddress(request.getIpAddress())) {
@@ -66,17 +59,12 @@ public class NetworkDeviceService {
             }
             return new NetworkDevice();
         });
-
-        // ── Step 2: MikroTik specific logic ───────────────────────────────
+   
         if ("MIKROTIK".equalsIgnoreCase(request.getDeviceType())) {
 
-            // If wireguardPublicKey is provided — device is tunnel-based
-            // Skip connection test — tunnel may not be fully up yet
-            boolean isTunnelBased = request.getWireguardPublicKey() != null
-                    && !request.getWireguardPublicKey().isBlank();
+            boolean isTunnelBased = request.getWireguardPublicKey() != null && !request.getWireguardPublicKey().isBlank();
 
             if (!isTunnelBased) {
-                // Only try to connect if it's a direct LAN device
                 boolean reachable = false;
                 try {
                     mikrotikClient.connect(
@@ -88,8 +76,7 @@ public class NetworkDeviceService {
                     mikrotikClient.disconnect();
                     reachable = true;
                 } catch (Exception ignored) {}
-
-                // If reachable on LAN and no VPN yet — auto configure WireGuard
+          
                 if (reachable && device.getVpnIp() == null) {
                     try {
                         WgPeerResponse peer = wireGuardService.createPeer(request.getName());
@@ -105,49 +92,37 @@ public class NetworkDeviceService {
 
                         device.setVpnIp(peer.getVpnIp());
 
-                    } catch (Exception ignored) {
-                        // WireGuard auto-config failed — save with provided IP only
+                    } catch (Exception ignored) {              
                     }
                 }
-            }
-            // Tunnel-based device — just save, scheduler will verify connectivity later
+            }         
         }
-
-        // ── Step 3: Populate all fields ───────────────────────────────────
+       
         device.setName(request.getName());
         device.setIpAddress(request.getIpAddress());
         device.setPort(request.getPort() != null ? request.getPort() : 8728);
         device.setDeviceType(request.getDeviceType().toUpperCase());
 
         device.setUsername(request.getUsername());
-        device.setPassword(request.getPassword() != null
-                ? aesEncryptionUtil.encrypt(request.getPassword()) : null);
-
+        device.setPassword(request.getPassword() != null ? aesEncryptionUtil.encrypt(request.getPassword()) : null);
         device.setSnmpCommunity(request.getSnmpCommunity());
         device.setSnmpVersion(request.getSnmpVersion() != null ? request.getSnmpVersion() : "v2c");
-
         device.setSite(request.getSite());
         device.setRegion(request.getRegion());
         device.setLocation(request.getLocation());
-
         device.setMaxSessions(request.getMaxSessions());
         device.setCurrentSessions(0);
         device.setDescription(request.getDescription());
 
-        // ── Step 4: Handle WireGuard public key ───────────────────────────
-        // If provided in request (manual flow) — save it and mark registered
-        // If not provided — keep whatever was already on the placeholder
+      
         if (request.getWireguardPublicKey() != null
                 && !request.getWireguardPublicKey().isBlank()) {
             device.setWireguardPublicKey(request.getWireguardPublicKey());
             device.setWireguardStatus("REGISTERED");
-        } else if (device.getWireguardStatus() == null) {
-            // Non-MikroTik device or MikroTik without WireGuard
+        } else if (device.getWireguardStatus() == null) {        
             device.setWireguardStatus(null);
         }
-        // else — keep existing wireguardStatus from placeholder
-
-        // ── Step 5: Mark as active ────────────────────────────────────────
+     
         device.setActive(true);
         device.setOnline(false);
 
@@ -155,10 +130,9 @@ public class NetworkDeviceService {
         return toResponse(saved);
     }
 
-    // ── List Devices ───────────────────────────────────────────────────────
+ 
     public List<DeviceResponse> getAllDevices() {
-        return deviceRepository.findAll()
-                .stream()
+        return deviceRepository.findAll().stream()
                 .map(this::toResponse)
                 .collect(Collectors.toList());
     }
@@ -170,7 +144,7 @@ public class NetworkDeviceService {
                 .collect(Collectors.toList());
     }
 
-    // ── Device Status ──────────────────────────────────────────────────────
+ 
     public DeviceStatusResponse getDeviceStatus(Long deviceId) {
 
         NetworkDevice device = findById(deviceId);
@@ -194,7 +168,7 @@ public class NetworkDeviceService {
         return status;
     }
 
-    // ── MikroTik Status ────────────────────────────────────────────────────
+  
     private void loadMikrotikStatus(NetworkDevice device, DeviceStatusResponse status) {
 
         try {
@@ -245,7 +219,7 @@ public class NetworkDeviceService {
         }
     }
 
-    // ── Interfaces ─────────────────────────────────────────────────────────
+   
     public List<Map<String, String>> getDeviceInterfaces(Long deviceId) {
 
         NetworkDevice device = findById(deviceId);
@@ -262,8 +236,7 @@ public class NetworkDeviceService {
             mikrotikClient.disconnect();
         }
     }
-
-    // ── Test Connection ────────────────────────────────────────────────────
+ 
     public void testMikrotikConnection(AddDeviceRequest request) {
         try {
             mikrotikClient.connect(
@@ -278,8 +251,7 @@ public class NetworkDeviceService {
             mikrotikClient.disconnect();
         }
     }
-
-    // ── Helpers ────────────────────────────────────────────────────────────
+  
     public NetworkDevice findById(Long id) {
         return deviceRepository.findById(id)
                 .orElseThrow(() -> new RuntimeException("Device not found: " + id));

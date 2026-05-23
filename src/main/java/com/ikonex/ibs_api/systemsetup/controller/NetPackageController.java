@@ -26,8 +26,7 @@ import java.util.List;
 public class NetPackageController {
 
     private final NetPackageService netPackageService;
-
-    // ── POST: Create ──────────────────────────────────────────────────────────
+ 
     @Operation(summary = "Create a new internet package", security = @SecurityRequirement(name = "bearerAuth"))
     @PostMapping
     public ResponseEntity<ApiResponse<NetPackageResponse>> create(
@@ -44,7 +43,6 @@ public class NetPackageController {
         );
     }
 
-    // ── GET: All packages ─────────────────────────────────────────────────────
     @Operation(summary = "Get all packages", security = @SecurityRequirement(name = "bearerAuth"))
     @GetMapping
     public ResponseEntity<ApiResponse<List<NetPackageResponse>>> getAll() {
@@ -60,7 +58,7 @@ public class NetPackageController {
         );
     }
 
-    // ── GET: Active packages only ─────────────────────────────────────────────
+    
     @Operation(summary = "Get all active packages", security = @SecurityRequirement(name = "bearerAuth"))
     @GetMapping("/active")
     public ResponseEntity<ApiResponse<List<NetPackageResponse>>> getAllActive() {
@@ -76,7 +74,7 @@ public class NetPackageController {
         );
     }
 
-    // ── GET: By category ──────────────────────────────────────────────────────
+    
     @Operation(summary = "Get packages by category", security = @SecurityRequirement(name = "bearerAuth"))
     @GetMapping("/category/{category}")
     public ResponseEntity<ApiResponse<List<NetPackageResponse>>> getByCategory(
@@ -93,7 +91,7 @@ public class NetPackageController {
         );
     }
 
-    // ── GET: By ID ────────────────────────────────────────────────────────────
+   
     @Operation(summary = "Get a package by ID", security = @SecurityRequirement(name = "bearerAuth"))
     @GetMapping("/{idxno}")
     public ResponseEntity<ApiResponse<NetPackageResponse>> getById(
@@ -110,7 +108,7 @@ public class NetPackageController {
         );
     }
 
-    // ── PATCH: Partial update ─────────────────────────────────────────────────
+   
     @Operation(summary = "Partially update a package", security = @SecurityRequirement(name = "bearerAuth"))
     @PatchMapping("/{idxno}")
     public ResponseEntity<ApiResponse<NetPackageResponse>> patch(
@@ -128,7 +126,7 @@ public class NetPackageController {
         );
     }
 
-    // ── PATCH: Deactivate ─────────────────────────────────────────────────────
+    
     @Operation(summary = "Deactivate a package", security = @SecurityRequirement(name = "bearerAuth"))
     @PatchMapping("/{idxno}/deactivate")
     public ResponseEntity<ApiResponse<NetPackageResponse>> deactivate(
@@ -145,7 +143,7 @@ public class NetPackageController {
         );
     }
 
-    // ── DELETE: Hard delete ───────────────────────────────────────────────────
+   
     @Operation(summary = "Permanently delete a package", security = @SecurityRequirement(name = "bearerAuth"))
     @DeleteMapping("/{idxno}")
     public ResponseEntity<ApiResponse<Void>> delete(

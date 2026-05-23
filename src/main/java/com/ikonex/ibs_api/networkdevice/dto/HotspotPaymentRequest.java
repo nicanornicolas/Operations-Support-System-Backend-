@@ -2,15 +2,13 @@ package com.ikonex.ibs_api.networkdevice.dto;
 
 public class HotspotPaymentRequest {
 
-    private Long packageId;       // required — selected package
-    private String phone;         // required — who pays (STK push goes here)
-    private String paymentMode;   // required — "MPESA"
-    private String macAddress;    // optional — null for mobile/wifi packages
-                                  //            filled only for TV/fixed device packages
-
-    // Captured silently by the system from MikroTik redirect URL — not from client
-    private String clientMac;     // injected server-side from $(mac) in redirect URL
-    private String clientIp;      // injected server-side from $(ip) in redirect URL
+    private Long packageId;       
+    private String phone;         
+    private String paymentMode;   
+    private String macAddress;    
+                                  
+    private String clientMac;    
+    private String clientIp;    
 
     public Long getPackageId() { return packageId; }
     public void setPackageId(Long packageId) { this.packageId = packageId; }

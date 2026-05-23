@@ -28,7 +28,6 @@ public class AuditLogDTO {
         this.accessTo = accessTo;
     }
 
-    // Getters and Setters
 
     public Long getIdxno() { return idxno; }
     public void setIdxno(Long idxno) { this.idxno = idxno; }

@@ -33,18 +33,17 @@ public class CustomerUser {
     @Builder.Default
     private String role = "05";
 
-    // DB column is "fname"
+  
     @Column(name = "fname", nullable = false, length = 50)
     private String firstname;
 
     @Column(name = "middle_name", length = 50)
     private String middleName;
 
-    // lname stored in other_name column
+   
     @Column(name = "other_name", length = 50)
     private String otherName;
 
-    // GENERATED ALWAYS column — Postgres computes this; never insert/update
     @Column(name = "full_name", insertable = false, updatable = false, length = 200)
     private String fullName;
 
@@ -54,7 +53,6 @@ public class CustomerUser {
     @Column(name = "phone_number", unique = true, length = 20)
     private String phoneNumber;
 
-    // DB column is "isactive"
     @Column(name = "isactive")
     @Builder.Default
     private Boolean isActive = true;

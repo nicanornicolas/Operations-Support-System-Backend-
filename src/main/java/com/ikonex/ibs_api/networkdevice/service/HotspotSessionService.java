@@ -37,11 +37,9 @@ public class HotspotSessionService {
     private final MpesaService mpesaService;
 
     // ── STEP 1: Initiate payment — create PENDING session ─────────────────
-
     @Transactional
     public HotspotSession initiateSession(HotspotPaymentRequest request) {
 
-        // Use existing NetPackage
         NetPackage pkg = netPackageRepository.findById(request.getPackageId())
                 .orElseThrow(() -> new ApiException(
                         "Package not found: " + request.getPackageId(), HttpStatus.NOT_FOUND));
@@ -50,9 +48,7 @@ public class HotspotSessionService {
             throw new ApiException("Package is inactive", HttpStatus.BAD_REQUEST);
         }
 
-        // MAC resolution:
-        // TV/fixed: user manually enters macAddress
-        // WiFi/mobile: clientMac captured silently from MikroTik redirect URL by frontend
+        // MAC resolution
         String mac;
         if (request.getMacAddress() != null && !request.getMacAddress().isBlank()) {
             mac = normalizeMac(request.getMacAddress());
@@ -64,20 +60,20 @@ public class HotspotSessionService {
                     HttpStatus.BAD_REQUEST);
         }
 
-        // Resolve MikroTik device from client IP subnet
+        // Resolve MikroTik device — uses subnet matching for multi-device setups
         NetworkDevice device = resolveDeviceFromIp(request.getClientIp());
 
-        // Cancel any stale PENDING sessions for this MAC
+        // Cancel stale PENDING sessions for this MAC
         sessionRepository.findPendingByPayerPhone(request.getPhone())
                 .stream()
                 .filter(s -> mac.equals(s.getMacAddress()))
                 .forEach(s -> { s.setSessionStatus("FAILED"); sessionRepository.save(s); });
 
-        // Build duration in hours from NetPackage validity
         int durationHours = resolveDurationHours(pkg);
-
-        // Build MikroTik bandwidth profile from package speed fields
         String bandwidthProfile = resolveBandwidthProfile(pkg);
+
+        // Ensure the bandwidth profile exists on the MikroTik
+        ensureProfileExistsOnMikrotik(device, bandwidthProfile, pkg);
 
         HotspotSession session = new HotspotSession();
         session.setDevice(device);
@@ -95,7 +91,7 @@ public class HotspotSessionService {
 
         HotspotSession saved = sessionRepository.save(session);
 
-        // Trigger STK push to payer phone
+        // Trigger STK push
         try {
             mpesaService.initiateStkPush(
                     request.getPhone(),
@@ -104,22 +100,20 @@ public class HotspotSessionService {
             );
             log.info("[Hotspot] STK push sent to: {}", request.getPhone());
         } catch (Exception e) {
-            log.error("[Hotspot] STK push failed for phone {}: {}", request.getPhone(), e.getMessage());
+            log.error("[Hotspot] STK push failed for {}: {}", request.getPhone(), e.getMessage());
         }
 
-        // Save MAC to history for quick-select on next visit
         saveMacHistory(request.getPhone(), mac,
                 "TV".equals(pkg.getPackageCategory()) ? "TV Device" : null,
                 pkg.getPackageCategory());
 
-        log.info("[Hotspot] PENDING session — MAC: {}, phone: {}, package: {}, hours: {}",
-                mac, request.getPhone(), pkg.getPackageName(), durationHours);
+        log.info("[Hotspot] PENDING session — MAC: {}, phone: {}, package: {}, device: {}, hours: {}",
+                mac, request.getPhone(), pkg.getPackageName(), device.getName(), durationHours);
 
         return saved;
     }
 
     // ── STEP 2: Activate session — called from M-Pesa callback ────────────
-
     @Transactional
     public HotspotSession activateSession(String payerPhone,
                                           String mpesaReference,
@@ -128,7 +122,7 @@ public class HotspotSessionService {
         List<HotspotSession> pending = sessionRepository.findPendingByPayerPhone(payerPhone);
 
         if (pending.isEmpty()) {
-            log.warn("[Hotspot] Callback received but no PENDING session for phone: {}", payerPhone);
+            log.warn("[Hotspot] No PENDING session for phone: {}", payerPhone);
             throw new RuntimeException("No pending session found for phone: " + payerPhone);
         }
 
@@ -141,16 +135,20 @@ public class HotspotSessionService {
 
         sessionRepository.save(session);
 
+        // Create user on MikroTik
         createMikrotikHotspotUser(session);
 
-        log.info("[Hotspot] Session ACTIVATED — MAC: {}, ref: {}, expires: {}",
-                session.getMacAddress(), mpesaReference, session.getExpiresAt());
+        // Auto-login the MAC so customer gets internet immediately
+        loginMikrotikHotspotUser(session);
+
+        log.info("[Hotspot] ACTIVATED — MAC: {}, ref: {}, expires: {}, device: {}",
+                session.getMacAddress(), mpesaReference,
+                session.getExpiresAt(), session.getDevice().getName());
 
         return session;
     }
 
     // ── STEP 3: Reconnection check ─────────────────────────────────────────
-
     public ReconnectResponse checkReconnect(String macAddress, String ipAddress) {
         String mac = normalizeMac(macAddress);
         Optional<HotspotSession> activeSession =
@@ -170,7 +168,7 @@ public class HotspotSessionService {
             response.setMessage("Welcome back! You have " + minutesLeft + " minutes remaining.");
             response.setSession(toSessionResponse(session));
 
-            log.info("[Hotspot] Reconnection — MAC: {}, {} min remaining", mac, minutesLeft);
+            log.info("[Hotspot] Reconnect — MAC: {}, {} min left", mac, minutesLeft);
         } else {
             response.setHasActiveSession(false);
             response.setMessage("No active session. Please purchase a package.");
@@ -180,7 +178,6 @@ public class HotspotSessionService {
     }
 
     // ── Get saved devices for quick-select ────────────────────────────────
-
     public List<SavedDeviceResponse> getSavedDevices(String phoneNumber) {
         return macHistoryRepository
                 .findByPhoneNumberOrderByLastUsedAtDesc(phoneNumber)
@@ -190,7 +187,6 @@ public class HotspotSessionService {
     }
 
     // ── Get active sessions (admin) ───────────────────────────────────────
-
     public List<HotspotSessionResponse> getActiveSessions(Long deviceId) {
         return sessionRepository.findByDeviceIdOrderByCreatedAtDesc(deviceId)
                 .stream()
@@ -200,7 +196,6 @@ public class HotspotSessionService {
     }
 
     // ── Get session history for a MAC ─────────────────────────────────────
-
     public List<HotspotSessionResponse> getSessionsByMac(String mac) {
         return sessionRepository.findByMacAddressOrderByCreatedAtDesc(normalizeMac(mac))
                 .stream()
@@ -209,7 +204,6 @@ public class HotspotSessionService {
     }
 
     // ── Disconnect a session ──────────────────────────────────────────────
-
     @Transactional
     public void disconnectSession(Long sessionId) {
         HotspotSession session = sessionRepository.findById(sessionId)
@@ -218,11 +212,10 @@ public class HotspotSessionService {
         session.setEndedAt(LocalDateTime.now());
         sessionRepository.save(session);
         removeMikrotikUser(session);
-        log.info("[Hotspot] Session disconnected — MAC: {}", session.getMacAddress());
+        log.info("[Hotspot] Disconnected — MAC: {}", session.getMacAddress());
     }
 
     // ── Expire sessions (called by scheduler) ─────────────────────────────
-
     @Transactional
     public void expireOldSessions() {
         sessionRepository.findSessionsExpiringSoon(LocalDateTime.now())
@@ -231,15 +224,61 @@ public class HotspotSessionService {
                     session.setEndedAt(LocalDateTime.now());
                     sessionRepository.save(session);
                     removeMikrotikUser(session);
-                    log.info("[Hotspot] Session EXPIRED — MAC: {}", session.getMacAddress());
+                    log.info("[Hotspot] EXPIRED — MAC: {}", session.getMacAddress());
                 });
     }
 
-    // ── MikroTik operations ───────────────────────────────────────────────
+    // ── MikroTik: ensure bandwidth profile exists ──────────────────────────
+    private void ensureProfileExistsOnMikrotik(NetworkDevice device,
+                                                String profileName,
+                                                NetPackage pkg) {
+        if ("default".equals(profileName)) return; // default always exists
 
+        try {
+            connectToDevice(device);
+
+            // Check if profile already exists
+            List<Map<String, String>> profiles = mikrotikClient.executeCommand(
+                    "/ip/hotspot/user/profile/print",
+                    "?name=" + profileName);
+
+            boolean exists = profiles.stream()
+                    .anyMatch(p -> profileName.equals(p.get("name")));
+
+            if (!exists) {
+                // Create the profile with rate limit
+                mikrotikClient.executeCommand(
+                        "/ip/hotspot/user/profile/add",
+                        "=name=" + profileName,
+                        "=rate-limit=" + profileName,
+                        "=shared-users=1"
+                );
+                log.info("[MikroTik] Created hotspot profile: {} on {}", profileName, device.getName());
+            }
+        } catch (Exception e) {
+            log.warn("[MikroTik] Could not ensure profile {} on {}: {}",
+                    profileName, device.getName(), e.getMessage());
+        } finally {
+            mikrotikClient.disconnect();
+        }
+    }
+
+    // ── MikroTik: create hotspot user ─────────────────────────────────────
     private void createMikrotikHotspotUser(HotspotSession session) {
         try {
             connectToDevice(session.getDevice());
+
+            // Remove existing user if any (avoid duplicate error)
+            List<Map<String, String>> existing = mikrotikClient.executeCommand(
+                    "/ip/hotspot/user/print",
+                    "?name=" + session.getMacAddress());
+            existing.stream()
+                    .map(u -> u.get(".id"))
+                    .filter(id -> id != null)
+                    .forEach(id -> mikrotikClient.executeCommand(
+                            "/ip/hotspot/user/remove", "=.id=" + id));
+
+            // Add fresh user
             mikrotikClient.executeCommand(
                     "/ip/hotspot/user/add",
                     "=name=" + session.getMacAddress(),
@@ -248,15 +287,38 @@ public class HotspotSessionService {
                     "=mac-address=" + session.getMacAddress(),
                     "=comment=session-" + session.getId()
             );
-            log.info("[MikroTik] Hotspot user created for MAC: {}", session.getMacAddress());
+            log.info("[MikroTik] Hotspot user created — MAC: {} on {}",
+                    session.getMacAddress(), session.getDevice().getName());
         } catch (Exception e) {
-            log.error("[MikroTik] Failed to create hotspot user for MAC {}: {}",
+            log.error("[MikroTik] Failed to create user for MAC {}: {}",
                     session.getMacAddress(), e.getMessage());
         } finally {
             mikrotikClient.disconnect();
         }
     }
 
+    // ── MikroTik: auto-login the MAC so customer gets internet immediately ─
+    private void loginMikrotikHotspotUser(HotspotSession session) {
+        try {
+            connectToDevice(session.getDevice());
+            mikrotikClient.executeCommand(
+                    "/ip/hotspot/active/login",
+                    "=user=" + session.getMacAddress(),
+                    "=password=" + session.getMacAddress(),
+                    "=ip=" + session.getIpAddress(),
+                    "=mac-address=" + session.getMacAddress()
+            );
+            log.info("[MikroTik] Auto-logged in MAC: {} on {}",
+                    session.getMacAddress(), session.getDevice().getName());
+        } catch (Exception e) {
+            log.warn("[MikroTik] Auto-login failed for MAC {} — customer may need to refresh: {}",
+                    session.getMacAddress(), e.getMessage());
+        } finally {
+            mikrotikClient.disconnect();
+        }
+    }
+
+    // ── MikroTik: ensure user exists (reconnect) ───────────────────────────
     private void ensureMikrotikUserExists(HotspotSession session) {
         try {
             connectToDevice(session.getDevice());
@@ -264,15 +326,20 @@ public class HotspotSessionService {
                     "/ip/hotspot/user/print", "?name=" + session.getMacAddress());
             boolean exists = users.stream()
                     .anyMatch(u -> session.getMacAddress().equals(u.get("name")));
-            if (!exists) createMikrotikHotspotUser(session);
+            if (!exists) {
+                mikrotikClient.disconnect();
+                createMikrotikHotspotUser(session);
+                loginMikrotikHotspotUser(session);
+            }
         } catch (Exception e) {
             log.error("[MikroTik] Failed to check user for MAC {}: {}",
                     session.getMacAddress(), e.getMessage());
         } finally {
-            mikrotikClient.disconnect();
+            try { mikrotikClient.disconnect(); } catch (Exception ignored) {}
         }
     }
 
+    // ── MikroTik: remove hotspot user ─────────────────────────────────────
     private void removeMikrotikUser(HotspotSession session) {
         try {
             connectToDevice(session.getDevice());
@@ -283,6 +350,18 @@ public class HotspotSessionService {
                     .filter(id -> id != null)
                     .forEach(id -> mikrotikClient.executeCommand(
                             "/ip/hotspot/user/remove", "=.id=" + id));
+
+            // Also disconnect active session on MikroTik
+            mikrotikClient.executeCommand("/ip/hotspot/active/print",
+                    "?mac-address=" + session.getMacAddress())
+                    .stream()
+                    .map(u -> u.get(".id"))
+                    .filter(id -> id != null)
+                    .forEach(id -> mikrotikClient.executeCommand(
+                            "/ip/hotspot/active/remove", "=.id=" + id));
+
+            log.info("[MikroTik] Removed user — MAC: {} on {}",
+                    session.getMacAddress(), session.getDevice().getName());
         } catch (Exception e) {
             log.error("[MikroTik] Failed to remove user for MAC {}: {}",
                     session.getMacAddress(), e.getMessage());
@@ -291,13 +370,68 @@ public class HotspotSessionService {
         }
     }
 
+    // ── Connect to MikroTik device ────────────────────────────────────────
     private void connectToDevice(NetworkDevice device) {
         String password = aesEncryptionUtil.decrypt(device.getPassword());
         mikrotikClient.connect(device.getIpAddress(), device.getPort(),
                 device.getUsername(), password);
     }
 
- 
+    // ── Resolve which MikroTik device serves this client IP ───────────────
+    // For single device — always returns that device
+    // For multiple devices — matches client IP subnet to device hotspot subnet
+    private NetworkDevice resolveDeviceFromIp(String clientIp) {
+        List<NetworkDevice> devices = deviceRepository.findByActiveTrue()
+                .stream()
+                .filter(d -> "MIKROTIK".equalsIgnoreCase(d.getDeviceType()))
+                .collect(Collectors.toList());
+
+        if (devices.isEmpty()) {
+            throw new RuntimeException("No active MikroTik devices found");
+        }
+
+        // Single device — just return it
+        if (devices.size() == 1) return devices.get(0);
+
+        // Multiple devices — match by hotspot subnet
+        if (clientIp != null) {
+            for (NetworkDevice d : devices) {
+                // Try hotspot subnet match first (most accurate)
+                if (d.getHotspotSubnet() != null) {
+                    if (isIpInSubnet(clientIp, d.getHotspotSubnet())) return d;
+                }
+                // Fallback — simple prefix match with device IP
+                if (subnetPrefix(clientIp).equals(subnetPrefix(d.getIpAddress()))) return d;
+            }
+        }
+
+        // Last resort — return first active MikroTik
+        log.warn("[Hotspot] Could not match IP {} to a device — using first active device", clientIp);
+        return devices.get(0);
+    }
+
+    // ── Check if an IP belongs to a subnet (e.g. 10.5.50.5 in 10.5.50.0/24)
+    private boolean isIpInSubnet(String ip, String subnet) {
+        try {
+            String[] parts = subnet.split("/");
+            if (parts.length < 1) return false;
+            String subnetIp = parts[0];
+            // For /24 subnets — match first 3 octets
+            String clientPrefix = ip.substring(0, ip.lastIndexOf('.'));
+            String subnetPrefix = subnetIp.substring(0, subnetIp.lastIndexOf('.'));
+            return clientPrefix.equals(subnetPrefix);
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private String subnetPrefix(String ip) {
+        if (ip == null) return "";
+        int lastDot = ip.lastIndexOf('.');
+        return lastDot > 0 ? ip.substring(0, lastDot) : ip;
+    }
+
+    // ── Save MAC history ──────────────────────────────────────────────────
     private void saveMacHistory(String phone, String mac, String deviceName, String deviceType) {
         try {
             Optional<DeviceMacHistory> existing =
@@ -321,9 +455,9 @@ public class HotspotSessionService {
         }
     }
 
-   
+    // ── Duration resolution ───────────────────────────────────────────────
     private int resolveDurationHours(NetPackage pkg) {
-        if (pkg.getValidityValue() == null) return 24; // default 1 day
+        if (pkg.getValidityValue() == null) return 24;
         int value = pkg.getValidityValue();
         if (pkg.getValidityType() == null) return value;
         return switch (pkg.getValidityType().toLowerCase()) {
@@ -336,45 +470,28 @@ public class HotspotSessionService {
         };
     }
 
-    
+    // ── Bandwidth profile resolution ──────────────────────────────────────
     private String resolveBandwidthProfile(NetPackage pkg) {
         if (pkg.getRateLimit() != null && !pkg.getRateLimit().isBlank()) {
             return pkg.getRateLimit();
         }
         if (pkg.getSpeedUpload() != null && pkg.getSpeedDownload() != null) {
-            String unit = pkg.getBandwidthType() != null ? pkg.getBandwidthType().toLowerCase() : "mbps";
+            String unit = pkg.getBandwidthType() != null
+                    ? pkg.getBandwidthType().toLowerCase() : "mbps";
             String suffix = unit.contains("k") ? "K" : "M";
             return pkg.getSpeedUpload() + suffix + "/" + pkg.getSpeedDownload() + suffix;
         }
         return "default";
     }
 
-  
-    private NetworkDevice resolveDeviceFromIp(String clientIp) {
-        List<NetworkDevice> devices = deviceRepository.findByActiveTrue();
-        if (devices.size() == 1) return devices.get(0);
-        if (clientIp != null) {
-            String clientSubnet = subnetPrefix(clientIp);
-            for (NetworkDevice d : devices) {
-                if (clientSubnet.equals(subnetPrefix(d.getIpAddress()))) return d;
-            }
-        }
-        throw new RuntimeException("Cannot determine MikroTik device for IP: " + clientIp);
-    }
-
-    private String subnetPrefix(String ip) {
-        if (ip == null) return "";
-        int lastDot = ip.lastIndexOf('.');
-        return lastDot > 0 ? ip.substring(0, lastDot) : ip;
-    }
-
+    // ── Normalize MAC address ─────────────────────────────────────────────
     private String normalizeMac(String mac) {
         if (mac == null) return null;
         return mac.trim().toUpperCase().replace("-", ":");
     }
 
-   
-    private HotspotSessionResponse toSessionResponse(HotspotSession s) {
+    // ── Response mappers ──────────────────────────────────────────────────
+    public HotspotSessionResponse toSessionResponse(HotspotSession s) {
         HotspotSessionResponse r = new HotspotSessionResponse();
         r.setSessionId(s.getId());
         r.setMacAddress(s.getMacAddress());

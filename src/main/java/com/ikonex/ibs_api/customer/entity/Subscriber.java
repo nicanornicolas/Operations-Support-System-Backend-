@@ -27,7 +27,7 @@ public class Subscriber {
     @Column(nullable = false, columnDefinition = "TEXT")
     private String ip;
 
-    // "package" is a reserved word — must be quoted in the column name
+  
     @Column(name = "\"package\"", nullable = false, columnDefinition = "TEXT")
     private String packageName;
 
@@ -41,10 +41,7 @@ public class Subscriber {
     @Column(name = "lastactivedate")
     private LocalDateTime lastActiveDate;
 
-    /**
-     * FK reference to the users table — links this subscriber profile
-     * to its corresponding user account.
-     */
+   
     @Column(name = "user_idxno")
     private Long userIdxno;
     

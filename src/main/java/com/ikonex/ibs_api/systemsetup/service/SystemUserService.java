@@ -19,10 +19,10 @@ public class SystemUserService {
     private final UsersRepository systemUserRepository;
     private final RoleRepository roleRepository;
 
-    // ── Get all users excluding role code 05 ─────────────────────────────────
+  
     public List<SystemUserResponse> getUsersExcludingRole(String excludeRoleCode) {
 
-        // Load all roles into a map for quick lookup by roleCode
+       
         Map<String, Role> rolesMap = roleRepository.findAll()
                 .stream()
                 .collect(Collectors.toMap(Role::getRoleCode, r -> r));

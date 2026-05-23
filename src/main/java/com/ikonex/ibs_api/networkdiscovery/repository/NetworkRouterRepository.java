@@ -1,0 +1,20 @@
+package com.ikonex.ibs_api.networkdiscovery.repository;
+
+import java.util.List;
+import java.util.Optional;
+
+import org.springframework.data.jpa.repository.JpaRepository;
+
+import com.ikonex.ibs_api.networkdiscovery.entity.NetworkRouter;
+
+public interface NetworkRouterRepository extends JpaRepository<NetworkRouter, Long> {
+    Optional<NetworkRouter> findByMacAddress(String macAddress);
+
+    boolean existsByMacAddress(String macAddress);
+    List<NetworkRouter> findByDiscoveryStatus(String discoveryStatus);
+    List<NetworkRouter> findByParentRouterId(Long parentRouterId);
+    List<NetworkRouter>
+    findByParentMikrotikIdAndParentRouterIdIsNull(
+            Long parentMikrotikId
+    );
+}
