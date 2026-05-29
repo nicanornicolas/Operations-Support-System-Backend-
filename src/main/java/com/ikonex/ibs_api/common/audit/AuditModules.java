@@ -12,6 +12,8 @@ public final class AuditModules {
     public static final String NOTIFICATION         = "Notification";
     public static final String AUDIT_LOG            = "Audit Log";
     public static final String SYSTEM_USERS         = "System Users";
+    public static final String TICKETS              = "User Tickets";
+    
 
     public static final class Sub {
         private Sub() {}
@@ -36,6 +38,11 @@ public final class AuditModules {
         public static final String USER_UPDATE      = "Update User";
         public static final String USER_DELETE      = "Delete User"; 
         public static final String AUDIT_VIEW       = "View Audit Logs";
+        public static final String TICKET_ASSIGN    = "Assign tickets";
+        public static final String TICKET_STATUS_UPDATE  = "Update Ticket";
+        public static final String TICKET_COMMENT = "Add comments";
+        public static final String TICKET_VIEW = "view tickets" ;
+        public static final String TICKET_CREATE = "add ticket";
     }
 
 
@@ -47,5 +54,6 @@ public final class AuditModules {
         public static final String DELETE = "DELETE";
         public static final String LOGIN  = "LOGIN";
         public static final String LOGOUT = "LOGOUT";
+        public static final String PATCH = "Update";
     }
 }

@@ -15,6 +15,21 @@ import org.springframework.stereotype.Component;
 
 @Component
 public class MikrotikClient {
+	/*
+	 * Prod server keys: 
+	 * 
+	 * 
+	 * 
+	 * 
+	 * 
+	 * 
+	 * 
+	 * 
+	 * 
+	 * 
+	 * 
+	 * 
+	 */
 
     private Socket socket;
     private InputStream inputStream;
