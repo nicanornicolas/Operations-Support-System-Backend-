@@ -29,10 +29,10 @@ services:
   ibs-api:
     build: .
     container_name: ibs-api
-    network_mode: "host"   # ✅ FIX: allow access to VPN (wg0)
+    network_mode: "host"   
     environment:
       - SPRING_PROFILES_ACTIVE=dev
-      - SPRING_DATASOURCE_URL=jdbc:postgresql://localhost:5432/ibsdb  # ✅ FIX
+      - SPRING_DATASOURCE_URL=jdbc:postgresql://localhost:5432/ibsdb  
       - SPRING_DATASOURCE_USERNAME=ibsuser
       - SPRING_DATASOURCE_PASSWORD=ibspass
     depends_on:

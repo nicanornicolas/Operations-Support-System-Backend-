@@ -37,7 +37,8 @@ public class DeviceHealthScheduler {
             boolean wasOnline = Boolean.TRUE.equals(device.getOnline());
             boolean isNowOnline = ping(device);
     
-            if (wasOnline && !isNowOnline) {
+            if (wasOnline && !isNowOnline)
+            {
                 log.warn("[HealthCheck] Device '{}' ({}) went OFFLINE", device.getName(), device.getIpAddress());
             } else if (!wasOnline && isNowOnline) {
                 log.info("[HealthCheck] Device '{}' ({}) came back ONLINE — triggering session recovery",
@@ -51,7 +52,9 @@ public class DeviceHealthScheduler {
         }
     }
 
-    private boolean ping(NetworkDevice device) {
+    
+    private boolean ping(NetworkDevice device)
+     {
         try {
             String password = aesEncryptionUtil.decrypt(device.getPassword());
             mikrotikClient.connect(device.getIpAddress(), device.getPort(), device.getUsername(), password);

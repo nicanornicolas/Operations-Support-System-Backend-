@@ -36,8 +36,7 @@ public class NotificationProviderService {
                 .providerName(request.getProviderName())
                 .apiUrl(request.getApiUrl())
                 .apiKey(request.getApiKey())
-                .apiSecret(request.getApiSecret() != null
-                        ? encryptionUtil.encrypt(request.getApiSecret()) : null)
+                .apiSecret(request.getApiSecret() != null ? encryptionUtil.encrypt(request.getApiSecret()) : null)
                 .senderId(request.getSenderId())
                 .fromEmail(request.getFromEmail())
                 .fromName(request.getFromName())
@@ -56,16 +55,14 @@ public class NotificationProviderService {
 
 
     public NotificationProviderResponse getById(Long id) {
-        NotificationProvider provider = repository.findById(id)
-                .orElseThrow(() -> new RuntimeException("Provider not found with id: " + id));
+        NotificationProvider provider = repository.findById(id) .orElseThrow(() -> new RuntimeException("Provider not found with id: " + id));
         return toResponse(provider);
     }
 
   
     public List<NotificationProviderResponse> getByChannel(String channel) {
         return repository.findByChannel(channel.toUpperCase()).stream()
-                .map(this::toResponse)
-                .collect(Collectors.toList());
+                .map(this::toResponse) .collect(Collectors.toList());
     }
 
    
@@ -87,7 +84,6 @@ public class NotificationProviderService {
         if (request.getApiSecret() != null && !request.getApiSecret().isBlank()) {
             provider.setApiSecret(encryptionUtil.encrypt(request.getApiSecret()));
         }
-
         return toResponse(repository.save(provider));
     }
 
@@ -102,8 +98,7 @@ public class NotificationProviderService {
 
     
     public String getDecryptedSecret(Long id) {
-        NotificationProvider provider = repository.findById(id)
-                .orElseThrow(() -> new RuntimeException("Provider not found with id: " + id));
+        NotificationProvider provider = repository.findById(id) .orElseThrow(() -> new RuntimeException("Provider not found with id: " + id));
         return encryptionUtil.decrypt(provider.getApiSecret());
     }
 

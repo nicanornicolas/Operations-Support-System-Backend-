@@ -33,8 +33,7 @@ public class EmailSenderService {
                 .findByChannelAndIsActiveTrue("EMAIL")          
                 .stream()
                 .findFirst()
-                .orElseThrow(() -> new RuntimeException(
-                        "No active EMAIL provider configured in notification_providers"));
+                .orElseThrow(() -> new RuntimeException("No active EMAIL provider configured in notification_providers"));
      
         String smtpPassword = encryptionUtil.decrypt(provider.getApiSecret());
 

@@ -13,8 +13,9 @@ public class RadiusUserService {
 
     private final JdbcTemplate jdbcTemplate;
 
-    public void createUser(String username, String password, String rateLimit, LocalDateTime expiryDate) {
-    
+    public void createUser(String username, String password, String rateLimit, LocalDateTime expiryDate)
+    {
+   
         jdbcTemplate.update("DELETE FROM radcheck WHERE username = ?", username);
         jdbcTemplate.update("DELETE FROM radreply WHERE username = ?", username);
       

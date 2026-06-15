@@ -9,6 +9,7 @@ public interface NotificationProviderRepository extends JpaRepository<Notificati
     List<NotificationProvider> findByChannel(String channel);
     Optional<NotificationProvider> findByFromEmail(String fromEmail);
     Optional<NotificationProvider> findByChannelAndIsActiveTrue(String channel);
-    List<NotificationProvider> findAllByIsActiveTrue();
-   
+    List<NotificationProvider> findAllByIsActiveTrue(); 
+    Optional<NotificationProvider> findFirstByChannelAndIsActive(String channel,Boolean isActive);
+    Optional<NotificationProvider>findFirstByChannelAndProviderNameAndIsActive(String channel,String providerName,Boolean isActive);
 }

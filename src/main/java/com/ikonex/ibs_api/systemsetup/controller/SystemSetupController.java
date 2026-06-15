@@ -3,6 +3,7 @@ package com.ikonex.ibs_api.systemsetup.controller;
 
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Map;
 import java.util.Collections;
 
 import org.springframework.http.HttpStatus;
@@ -30,6 +31,7 @@ import com.ikonex.ibs_api.systemsetup.entity.Role;
 import com.ikonex.ibs_api.systemsetup.service.MenuItemService;
 import com.ikonex.ibs_api.systemsetup.service.RoleMenuService;
 import com.ikonex.ibs_api.systemsetup.service.RoleService;
+import com.ikonex.ibs_api.systemsetup.service.SystemParameterService;
 
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
@@ -45,7 +47,7 @@ public class SystemSetupController {
 	  private final RoleService roleService;
 	  private final RoleMenuService rservice; 
 	  private final AuthService authService;
-
+	  private final SystemParameterService systemParameterService;
 
 // Add System Users
 	  @Operation(summary = "Add System User",security = @SecurityRequirement(name = "bearerAuth"))
@@ -62,20 +64,14 @@ public class SystemSetupController {
 
 	        List<MenuResponse> menuTree = service.getFullMenuTree();
 
-	        ApiResponse<List<MenuResponse>> response =
-	                ApiResponse.<List<MenuResponse>>builder()
-	                        .status(HttpStatus.OK.value())
-	                        .success(true)
-	                        .message("Menu loaded successfully")
-	                        .data(menuTree)
-	                        .timestamp(LocalDateTime.now())
-	                        .build();
-
+	        ApiResponse<List<MenuResponse>> response = ApiResponse.<List<MenuResponse>>builder()
+	                        .status(HttpStatus.OK.value()).success(true)
+	                        .message("Menu loaded successfully").data(menuTree)
+	                        .timestamp(LocalDateTime.now()).build();
 	        return ResponseEntity.ok(response);
 	    }
 	
 
-	    
 //  2. Roles 
 	    
 	    @Operation(summary = "Create Role",security = @SecurityRequirement(name = "bearerAuth"))
@@ -117,36 +113,28 @@ public class SystemSetupController {
 	    
 	    @Operation(summary = "Get Menus By RoleCode",security = @SecurityRequirement(name = "bearerAuth"))
 	    @GetMapping("/{roleCode}/menus")
-	    public ResponseEntity<ApiResponse<List<RoleMenuResponse>>> getRoleMenus(
-	            @PathVariable String roleCode) {
-
+	    public ResponseEntity<ApiResponse<List<RoleMenuResponse>>> getRoleMenus(@PathVariable String roleCode) 
+	    {
 	        return ResponseEntity.ok(
 	                ApiResponse.<List<RoleMenuResponse>>builder()
-	                        .status(200)
-	                        .success(true)
-	                        .message("Role menus loaded")
-	                        .data(rservice.getMenusByRoleCode(roleCode))
-	                        .timestamp(LocalDateTime.now())
-	                        .build()
+	                        .status(200).success(true)
+	                        .message("Role menus loaded").data(rservice.getMenusByRoleCode(roleCode))
+	                        .timestamp(LocalDateTime.now()).build()
 	        );
 	    }
+	    
 
 	    @Operation(summary = "Assign Menu To RoleCode",security = @SecurityRequirement(name = "bearerAuth"))
 	    @PostMapping("/{roleCode}/menus")
-	    public ResponseEntity<ApiResponse<String>> assignPermission(
-	            @PathVariable String roleCode,
-	            @RequestBody RoleMenuPermissionRequest request) {
-
+	    public ResponseEntity<ApiResponse<String>> assignPermission(@PathVariable String roleCode,@RequestBody RoleMenuPermissionRequest request)
+	    {
 	        rservice.savePermission(roleCode, request);
 
 	        return ResponseEntity.ok(
 	                ApiResponse.<String>builder()
-	                        .status(200)
-	                        .success(true)
+	                        .status(200).success(true)
 	                        .message("Permission saved successfully")
-	                        .data("OK")
-	                        .timestamp(LocalDateTime.now())
-	                        .build()
+	                        .data("OK").timestamp(LocalDateTime.now()).build()
 	        );
 	    }   
 	    
@@ -154,31 +142,37 @@ public class SystemSetupController {
 	    
 	    @Operation(summary = "Get Users By Role Code", security = @SecurityRequirement(name = "bearerAuth"))
 	    @GetMapping("/{roleCode}/users")
-	    public ResponseEntity<ApiResponse<List<UserResponse>>> getUsersByRole(
-	            @PathVariable String roleCode) {
-
+	    public ResponseEntity<ApiResponse<List<UserResponse>>> getUsersByRole(@PathVariable String roleCode) 
+	    {
 	        List<UserResponse> users = roleService.getUsersByRoleCode(roleCode);
 
 	        if (users.isEmpty()) {
 	            return ResponseEntity.status(404).body(
 	                    ApiResponse.<List<UserResponse>>builder()
-	                            .status(404)
-	                            .success(false)
+	                            .status(404).success(false)
 	                            .message("No users found for role: " + roleCode)
-	                            .data(Collections.emptyList())
-	                            .timestamp(LocalDateTime.now())
-	                            .build()
+	                            .data(Collections.emptyList()).timestamp(LocalDateTime.now()).build()
 	            );
 	        }
 
 	        return ResponseEntity.ok(
 	                ApiResponse.<List<UserResponse>>builder()
-	                        .status(200)
-	                        .success(true)
-	                        .message("Users fetched successfully")
-	                        .data(users)
-	                        .timestamp(LocalDateTime.now())
-	                        .build()
+	                        .status(200).success(true)
+	                        .message("Users fetched successfully").data(users)
+	                        .timestamp(LocalDateTime.now()).build()
+	        );
+	    }
+	    
+	    
+	    @Operation(summary = "Get System Parameters",security = @SecurityRequirement(name = "bearerAuth"))
+	    @GetMapping("/parameters")
+	    public ResponseEntity<ApiResponse<Map<String, List<String>>>> getParameters() 
+	    {
+	        Map<String, List<String>> parameters = systemParameterService.getParameters();
+	        return ResponseEntity.ok(
+	                ApiResponse.<Map<String, List<String>>>builder()
+	                        .status(200).success(true).message("Parameters fetched successfully")
+	                        .data(parameters).timestamp(LocalDateTime.now()).build()
 	        );
 	    }
 }
