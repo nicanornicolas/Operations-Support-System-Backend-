@@ -45,12 +45,6 @@
 	        </dependency>
 	    </dependencies>
 	</dependencyManagement>
-	<repositories>
-	    <repository>
-	        <id>jitpack.io</id>
-	        <url>https://jitpack.io</url>
-	    </repository>
-	</repositories>
 	<dependencies>
 		<dependency>
 			<groupId>org.springframework.boot</groupId>
@@ -141,13 +135,7 @@
 		    <version>0.11.5</version>
 		    <scope>runtime</scope>
 		</dependency>	
-		
-	<dependency>
-	    <groupId>com.github.AfricasTalkingLtd.africastalking-java</groupId>
-	    <artifactId>core</artifactId>
-	    <version>v3.5.3</version>
-	</dependency>
-		
+	
 		<!-- HTTP Client for Daraja API calls -->
 		<dependency>
 		    <groupId>org.springframework.boot</groupId>
