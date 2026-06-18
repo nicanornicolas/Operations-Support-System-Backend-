@@ -33,6 +33,9 @@ public class HotspotSession {
     @Column(name = "mpesa_reference", length = 100)
     private String mpesaReference;
 
+    @Column(name = "voucher_code", length = 20)
+    private String voucherCode;
+
     @Column(name = "amount_paid", precision = 10, scale = 2)
     private BigDecimal amountPaid;
 
@@ -60,10 +63,22 @@ public class HotspotSession {
     @Column(name = "ended_at")
     private LocalDateTime endedAt;
 
+    @Column(name = "session_timeout")
+    private Long sessionTimeout;
+
+    @Column(name = "payment_id")
+    private Integer paymentId;
+
     @Column(name = "created_at")
     private LocalDateTime createdAt = LocalDateTime.now();
 
     public Long getId() { return id; }
+    
+    public Long getSessionTimeout() { return sessionTimeout; }
+    public void setSessionTimeout(Long sessionTimeout) { this.sessionTimeout = sessionTimeout; }
+    
+    public Integer getPaymentId() { return paymentId; }
+    public void setPaymentId(Integer paymentId) { this.paymentId = paymentId; }
     public void setId(Long id) { this.id = id; }
     
     public NetworkDevice getDevice() { return device; }
@@ -83,6 +98,9 @@ public class HotspotSession {
     
     public String getMpesaReference() { return mpesaReference; }
     public void setMpesaReference(String mpesaReference) { this.mpesaReference = mpesaReference; }
+    
+    public String getVoucherCode() { return voucherCode; }
+    public void setVoucherCode(String voucherCode) { this.voucherCode = voucherCode; }
     
     public BigDecimal getAmountPaid() { return amountPaid; }
     public void setAmountPaid(BigDecimal amountPaid) { this.amountPaid = amountPaid; }

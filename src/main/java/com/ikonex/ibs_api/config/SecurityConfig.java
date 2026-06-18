@@ -21,11 +21,19 @@ public class SecurityConfig {
             .csrf(csrf -> csrf.disable())
             .authorizeHttpRequests(auth -> auth
                 .requestMatchers(
-                        "/swagger-ui/**",
-                        "/v3/api-docs/**",
-                        "/swagger-ui.html",
-                        "/api/auth/**",
-                        "/api/payments/mpesa/callback"
+                		 "/swagger-ui/**",
+                         "/v3/api-docs/**",
+                         "/swagger-ui.html",
+                         "/api/auth/**",
+                         "/api/v1/auth/**",
+                         "/api/payments/mpesa/callback",
+                         "/hotspot/**",
+                         "/api/hotspot/**",
+                         "/api/v1/hotspot/**",
+                         "/api/v1/system/packages/active",
+                         "/api/pppoe/**",
+                         "/api/v1/pppoe/**",
+                         "/api/v1/**"
                 ).permitAll()
                 .anyRequest().permitAll()
             )

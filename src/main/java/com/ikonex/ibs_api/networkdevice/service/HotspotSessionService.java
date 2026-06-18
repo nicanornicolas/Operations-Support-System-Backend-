@@ -1,16 +1,20 @@
 package com.ikonex.ibs_api.networkdevice.service;
 
 import com.ikonex.ibs_api.common.exception.ApiException;
+import com.ikonex.ibs_api.customer.service.HotspotRadiusService;
 import com.ikonex.ibs_api.networkdevice.client.MikrotikClient;
 import com.ikonex.ibs_api.networkdevice.dto.*;
 import com.ikonex.ibs_api.networkdevice.entity.*;
 import com.ikonex.ibs_api.networkdevice.repository.*;
+import com.ikonex.ibs_api.paymentintegration.entity.TriggerPayment;
+import com.ikonex.ibs_api.paymentintegration.repository.TriggerPaymentRepository;
 import com.ikonex.ibs_api.networkdevice.util.AesEncryptionUtil;
 import com.ikonex.ibs_api.paymentintegration.service.MpesaService;
 import com.ikonex.ibs_api.systemsetup.entity.NetPackage;
 import com.ikonex.ibs_api.systemsetup.repository.NetPackageRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -21,6 +25,7 @@ import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.UUID;
 import java.util.stream.Collectors;
 
 @Slf4j
@@ -35,6 +40,12 @@ public class HotspotSessionService {
     private final MikrotikClient mikrotikClient;
     private final NetPackageRepository netPackageRepository;
     private final MpesaService mpesaService;
+    private final HotspotRadiusService hotspotRadiusService;
+
+    private final TriggerPaymentRepository triggerPaymentRepository;
+
+    @Value("${hotspot.radius.only:false}")
+    private boolean radiusOnlyMode;
 
     // ── STEP 1: Initiate payment — create PENDING session ─────────────────
     @Transactional
@@ -85,11 +96,21 @@ public class HotspotSessionService {
         session.setPackageName(pkg.getPackageName());
         session.setBandwidthProfile(bandwidthProfile);
         session.setDurationHours(durationHours);
+        session.setSessionTimeout((long) durationHours * 3600); // Convert hours to seconds
         session.setAmountPaid(pkg.getPrice());
         session.setSessionStatus("PENDING");
         session.setStartedAt(LocalDateTime.now());
 
         HotspotSession saved = sessionRepository.save(session);
+
+        // Create TriggerPayment record so the callback can find and activate this session
+        TriggerPayment payment = TriggerPayment.builder()
+                .packageId(pkg.getIdxno().intValue())
+                .customerNumber(request.getPhone())
+                .paymentmode("mpesa")
+                .issuccessfull(false)
+                .build();
+        triggerPaymentRepository.save(payment);
 
         // Trigger STK push
         try {
@@ -132,20 +153,77 @@ public class HotspotSessionService {
         session.setAmountPaid(amount);
         session.setStartedAt(LocalDateTime.now());
         session.setExpiresAt(LocalDateTime.now().plusHours(session.getDurationHours()));
+        
+        // Generate voucher code
+        String voucherCode = generateVoucherCode();
+        session.setVoucherCode(voucherCode);
 
         sessionRepository.save(session);
 
-        // Create user on MikroTik
-        createMikrotikHotspotUser(session);
+        // Create RADIUS user for the voucher
+        hotspotRadiusService.createHotspotUser(voucherCode, session.getBandwidthProfile(), session.getExpiresAt());
 
-        // Auto-login the MAC so customer gets internet immediately
-        loginMikrotikHotspotUser(session);
-
-        log.info("[Hotspot] ACTIVATED — MAC: {}, ref: {}, expires: {}, device: {}",
-                session.getMacAddress(), mpesaReference,
-                session.getExpiresAt(), session.getDevice().getName());
+        // Conditionally auto-login only if not in RADIUS-only mode
+        if (!radiusOnlyMode) {
+            createMikrotikHotspotUser(session);
+            loginMikrotikHotspotUser(session);
+            log.info("[Hotspot] ACTIVATED (HYBRID) — MAC: {}, voucher: {}, ref: {}, expires: {}, device: {}",
+                    session.getMacAddress(), voucherCode, mpesaReference,
+                    session.getExpiresAt(), session.getDevice().getName());
+        } else {
+            log.info("[Hotspot] ACTIVATED (RADIUS-ONLY) — MAC: {}, voucher: {}, ref: {}, expires: {}, device: {}",
+                    session.getMacAddress(), voucherCode, mpesaReference,
+                    session.getExpiresAt(), session.getDevice().getName());
+        }
 
         return session;
+    }
+
+    // ── Generate random voucher code ───────────────────────────────────────
+    private String generateVoucherCode() {
+        String uuid = UUID.randomUUID().toString().replace("-", "").toUpperCase();
+        return uuid.substring(0, 8);
+    }
+
+    // ── Provision MikroTik to use RADIUS for hotspot ──────────────────────
+    @Transactional
+    public void provisionHotspotRadius(Long deviceId, String radiusServerIp, String radiusSecret) {
+        NetworkDevice device = deviceRepository.findById(deviceId)
+                .orElseThrow(() -> new RuntimeException("Device not found: " + deviceId));
+                
+        try {
+            connectToDevice(device);
+            
+            // Add RADIUS server to MikroTik
+            List<Map<String, String>> existingRadius = mikrotikClient.executeCommand("/radius/print", "?service=hotspot");
+            existingRadius.stream()
+                    .map(r -> r.get(".id"))
+                    .filter(id -> id != null)
+                    .forEach(id -> mikrotikClient.executeCommand("/radius/remove", "=.id=" + id));
+            
+            mikrotikClient.executeCommand(
+                    "/radius/add",
+                    "=service=hotspot",
+                    "=address=" + radiusServerIp,
+                    "=secret=" + radiusSecret,
+                    "=authentication-port=1812",
+                    "=accounting-port=1813",
+                    "=timeout=3s"
+            );
+            
+            // Configure hotspot to use RADIUS
+            mikrotikClient.executeCommand("/ip/hotspot/set", "use-radius=yes");
+            
+            // Set RADIUS accounting
+            mikrotikClient.executeCommand("/ip/hotspot/set", "accounting=yes");
+            
+            log.info("[Hotspot-Radius] Provisioned RADIUS on MikroTik: {}", device.getName());
+        } catch (Exception e) {
+            log.error("[Hotspot-Radius] Failed to provision RADIUS on {}: {}", device.getName(), e.getMessage());
+            throw new RuntimeException("Failed to provision RADIUS: " + e.getMessage());
+        } finally {
+            mikrotikClient.disconnect();
+        }
     }
 
     // ── STEP 3: Reconnection check ─────────────────────────────────────────
@@ -211,6 +289,12 @@ public class HotspotSessionService {
         session.setSessionStatus("DISCONNECTED");
         session.setEndedAt(LocalDateTime.now());
         sessionRepository.save(session);
+        
+        // Delete RADIUS user
+        if (session.getVoucherCode() != null) {
+            hotspotRadiusService.deleteHotspotUser(session.getVoucherCode());
+        }
+        
         removeMikrotikUser(session);
         log.info("[Hotspot] Disconnected — MAC: {}", session.getMacAddress());
     }
@@ -223,6 +307,12 @@ public class HotspotSessionService {
                     session.setSessionStatus("EXPIRED");
                     session.setEndedAt(LocalDateTime.now());
                     sessionRepository.save(session);
+                    
+                    // Delete RADIUS user
+                    if (session.getVoucherCode() != null) {
+                        hotspotRadiusService.deleteHotspotUser(session.getVoucherCode());
+                    }
+                    
                     removeMikrotikUser(session);
                     log.info("[Hotspot] EXPIRED — MAC: {}", session.getMacAddress());
                 });
@@ -503,6 +593,7 @@ public class HotspotSessionService {
         r.setStartedAt(s.getStartedAt());
         r.setExpiresAt(s.getExpiresAt());
         r.setMpesaReference(s.getMpesaReference());
+        r.setVoucherCode(s.getVoucherCode());
         if (s.getExpiresAt() != null && "ACTIVE".equals(s.getSessionStatus())) {
             r.setMinutesRemaining(Math.max(0,
                     ChronoUnit.MINUTES.between(LocalDateTime.now(), s.getExpiresAt())));

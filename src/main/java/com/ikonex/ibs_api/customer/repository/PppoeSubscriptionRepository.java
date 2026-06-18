@@ -1,0 +1,19 @@
+package com.ikonex.ibs_api.customer.repository;
+
+import com.ikonex.ibs_api.customer.entity.PppoeSubscription;
+import com.ikonex.ibs_api.customer.enums.PppoeSubscriptionStatus;
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.stereotype.Repository;
+
+import java.time.LocalDate;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+
+@Repository
+public interface PppoeSubscriptionRepository extends JpaRepository<PppoeSubscription, UUID> {
+    List<PppoeSubscription> findByCustomerIdAndStatus(UUID customerId, PppoeSubscriptionStatus status);
+    List<PppoeSubscription> findByExpiryDateLessThanEqualAndStatus(LocalDate date, PppoeSubscriptionStatus status);
+    List<PppoeSubscription> findByExpiryDateBetweenAndStatus(LocalDate start, LocalDate end, PppoeSubscriptionStatus status);
+    List<PppoeSubscription> findByCustomerId(UUID customerId);
+}

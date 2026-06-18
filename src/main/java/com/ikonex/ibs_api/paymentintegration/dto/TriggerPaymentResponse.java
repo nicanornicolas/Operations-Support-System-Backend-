@@ -15,4 +15,5 @@ public class TriggerPaymentResponse {
     private String paymentmode;
     private Boolean issuccessfull;
     private LocalDateTime datecreated;
+    private String voucherCode;
 }

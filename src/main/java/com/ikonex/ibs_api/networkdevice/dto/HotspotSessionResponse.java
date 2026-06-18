@@ -16,6 +16,7 @@ public class HotspotSessionResponse {
     private LocalDateTime expiresAt;
     private long minutesRemaining;
     private String mpesaReference;
+    private String voucherCode;
 
     public Long getSessionId() { return sessionId; }
     public void setSessionId(Long sessionId) { this.sessionId = sessionId; }
@@ -49,4 +50,7 @@ public class HotspotSessionResponse {
     
     public String getMpesaReference() { return mpesaReference; }
     public void setMpesaReference(String mpesaReference) { this.mpesaReference = mpesaReference; }
+    
+    public String getVoucherCode() { return voucherCode; }
+    public void setVoucherCode(String voucherCode) { this.voucherCode = voucherCode; }
 }

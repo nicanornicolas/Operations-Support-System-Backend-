@@ -7,6 +7,7 @@ public class HotspotConnectRequest {
     private String password;
     private String profile;
     private String macAddress;
+    private String clientIp;
     private String paymentReference;
 
     public Long getDeviceId() { return deviceId; }
@@ -23,6 +24,9 @@ public class HotspotConnectRequest {
 
     public String getMacAddress() { return macAddress; }
     public void setMacAddress(String macAddress) { this.macAddress = macAddress; }
+
+    public String getClientIp() { return clientIp; }
+    public void setClientIp(String clientIp) { this.clientIp = clientIp; }
 
     public String getPaymentReference() { return paymentReference; }
     public void setPaymentReference(String paymentReference) { this.paymentReference = paymentReference; }

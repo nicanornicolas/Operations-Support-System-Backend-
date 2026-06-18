@@ -32,7 +32,7 @@ public class TriggerPaymentService {
         NetPackage netPackage = netPackageRepository.findById(request.getPackageId())
                 .orElseThrow(() -> new ApiException("Package not found with id: " + request.getPackageId(), HttpStatus.NOT_FOUND));
         if (!Boolean.TRUE.equals(netPackage.getActiveStatus())) {
-            throw new ApiException("Package is inactive", HttpStatus.BAD_REQUEST);
+             throw new ApiException("Package is inactive", HttpStatus.BAD_REQUEST);
         }
         String amount = netPackage.getPrice().toBigInteger().toString();
         TriggerPayment payment = TriggerPayment.builder()
@@ -58,39 +58,47 @@ public class TriggerPaymentService {
         boolean isSuccessful = resultCode == 0;
         log.info("M-Pesa Callback - ResultCode: {} Desc: {}", resultCode, stkCallback.getResultDesc());
 
-        String mpesaRef = null;
-        String phone = null;
-        BigDecimal amount = BigDecimal.ZERO;
+        String mpesaRefTemp = null;
+        String phoneTemp = null;
+        BigDecimal amountTemp = BigDecimal.ZERO;
 
         if (isSuccessful && stkCallback.getCallbackMetadata() != null) {
             for (var item : stkCallback.getCallbackMetadata().getItem()) {
                 log.info("  {} = {}", item.getName(), item.getValue());
                 switch (item.getName()) {
-                    case "MpesaReceiptNumber" -> mpesaRef = String.valueOf(item.getValue());
-                    case "PhoneNumber"        -> phone    = normalizePhone(String.valueOf(item.getValue()));
-                    case "Amount"             -> amount   = new BigDecimal(String.valueOf(item.getValue()));
+                    case "MpesaReceiptNumber" -> mpesaRefTemp = String.valueOf(item.getValue());
+                    case "PhoneNumber"        -> phoneTemp    = normalizePhone(String.valueOf(item.getValue()));
+                    case "Amount"             -> amountTemp   = new BigDecimal(String.valueOf(item.getValue()));
                 }
             }
         }
 
-       
+        final String finalMpesaRef = mpesaRefTemp;
+        final String finalPhone = phoneTemp;
+        final BigDecimal finalAmount = amountTemp;
+
         triggerPaymentRepository.findAll().stream()
                 .filter(p -> !Boolean.TRUE.equals(p.getIssuccessfull()))
+                .filter(p -> finalPhone != null && p.getCustomerNumber().contains(finalPhone.substring(Math.max(0, finalPhone.length() - 9)))) // Match last 9 digits to be safer
                 .findFirst()
                 .ifPresent(p -> {
                     p.setIssuccessfull(isSuccessful);
                     triggerPaymentRepository.save(p);
                     log.info("Payment {} marked issuccessfull={}", p.getIdxno(), isSuccessful);
+               
+                    if (isSuccessful && finalPhone != null) {
+                        try {
+                            var session = hotspotSessionService.activateSession(finalPhone, finalMpesaRef, finalAmount);
+                            p.setVoucherCode(session.getVoucherCode());
+                            session.setPaymentId(p.getIdxno());
+                            triggerPaymentRepository.save(p);
+                            log.info("Hotspot session activated — voucher: {}, phone: {}, ref: {}",
+                                    session.getVoucherCode(), finalPhone, finalMpesaRef);
+                        } catch (Exception e) {
+                            log.error("Failed to activate hotspot session: {}", e.getMessage(), e);
+                        }
+                    }
                 });
-      
-        if (isSuccessful && phone != null && mpesaRef != null) {
-            try {
-                hotspotSessionService.activateSession(phone, mpesaRef, amount);
-                log.info("Hotspot session activated for phone: {}, ref: {}", phone, mpesaRef);
-            } catch (Exception e) {
-                log.warn("Hotspot activation failed for phone {}: {}", phone, e.getMessage());
-            }
-        }
     }
 
     public List<TriggerPaymentResponse> getPayments(String paymentmode, Boolean issuccessfull) {
@@ -111,6 +119,7 @@ public class TriggerPaymentService {
                 .paymentmode(payment.getPaymentmode())
                 .issuccessfull(payment.getIssuccessfull())
                 .datecreated(payment.getDatecreated())
+                .voucherCode(payment.getVoucherCode())
                 .build();
     }
 
