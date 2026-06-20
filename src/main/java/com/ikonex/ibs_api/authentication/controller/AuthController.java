@@ -138,7 +138,7 @@ public class AuthController {
         }
     }
     
-    @Operation(summary = "view", security = {}) 
+    @Operation(summary = "view -admin", security = {}) 
     @GetMapping("/active")
     public ResponseEntity<ApiResponse<String>> generatePassword(@RequestParam String password)
     {

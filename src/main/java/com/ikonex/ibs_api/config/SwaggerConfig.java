@@ -22,7 +22,7 @@ public class SwaggerConfig {
                 .description("Internet Billing System")
                 .version("v1.0.0")
                 .contact(new Contact()
-                    .name("Backend Team")
+                    .name("Backend Team -IBS")
                     .email("info@ikonexsystems.com")
                     .url("https://www.ikonexsystems.com")
                 )
