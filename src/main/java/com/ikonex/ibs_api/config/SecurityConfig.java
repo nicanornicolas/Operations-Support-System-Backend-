@@ -1,7 +1,6 @@
 package com.ikonex.ibs_api.config;
 
 import java.util.List;
-
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
@@ -30,7 +29,6 @@ public class SecurityConfig {
         http
             .cors(cors -> cors.configurationSource(corsConfigurationSource()))
             .csrf(csrf -> csrf.disable())
-
             .sessionManagement(session ->
                     session.sessionCreationPolicy(
                             SessionCreationPolicy.STATELESS))
@@ -57,17 +55,12 @@ public class SecurityConfig {
                             "/api/v1/system/packages/active"
                     )
                     .permitAll()
-
                     .anyRequest()
                     .authenticated()
             )
 
-            .addFilterBefore(
-                    jwtAuthenticationFilter,
-                    UsernamePasswordAuthenticationFilter.class)
-
+            .addFilterBefore(jwtAuthenticationFilter,UsernamePasswordAuthenticationFilter.class)
             .formLogin(form -> form.disable());
-
         return http.build();
     }
 
@@ -75,7 +68,6 @@ public class SecurityConfig {
     public CorsConfigurationSource corsConfigurationSource() {
 
         CorsConfiguration config = new CorsConfiguration();
-
         config.setAllowedOriginPatterns(List.of("*"));
 
         config.setAllowedMethods(
