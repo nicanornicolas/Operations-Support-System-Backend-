@@ -76,16 +76,11 @@ public class NetworkDeviceController {
     	    );
     	}
 
-    @Operation(
-    	    summary = "Get interfaces and connected neighbors for a device",
-    	    security = @SecurityRequirement(name = "bearerAuth")
-    	)
-    	@GetMapping("/{id}/interfaces")
-    	public ResponseEntity<ApiResponse<List<Map<String, String>>>> getInterfaces(
-    	        @PathVariable Long id)
+    @Operation(summary = "Get interfaces and connected neighbors for a device",security = @SecurityRequirement(name = "bearerAuth"))
+    @GetMapping("/{id}/interfaces")
+    public ResponseEntity<ApiResponse<List<Map<String, String>>>> getInterfaces(@PathVariable Long id)
     	{
-    	    List<Map<String, String>> interfaces =
-    	            deviceService.getDeviceInterfacesNew(id);
+    	    List<Map<String, String>> interfaces = deviceService.getDeviceInterfacesNew(id);
 
     	    auditLogService.log(
     	            "anonymous",
