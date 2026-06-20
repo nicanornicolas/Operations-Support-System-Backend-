@@ -1,6 +1,7 @@
 package com.ikonex.ibs_api.authentication.controller;
 
 import org.springframework.http.HttpStatus;
+import java.util.Map;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -10,14 +11,20 @@ import com.ikonex.ibs_api.authentication.dto.AuthResponse;
 import com.ikonex.ibs_api.authentication.dto.LoginRequest;
 import com.ikonex.ibs_api.authentication.dto.ForgotPasswordRequest;
 import com.ikonex.ibs_api.authentication.dto.ResetPasswordWithOtpRequest;
+import com.ikonex.ibs_api.authentication.dto.SysAdminLoginRequest;
+import com.ikonex.ibs_api.authentication.dto.SysAdminOtpVerifyRequest;
 import com.ikonex.ibs_api.authentication.service.AuthService;
 import com.ikonex.ibs_api.authentication.service.OtpService;
+import com.ikonex.ibs_api.authentication.service.SysAdminAuthService;
 import com.ikonex.ibs_api.common.audit.AuditModules;
 import com.ikonex.ibs_api.common.response.ApiResponse;
 import com.ikonex.ibs_api.common.response.ResponseFactory;
 import com.ikonex.ibs_api.systemsetup.service.AuditLogService;
 import io.swagger.v3.oas.annotations.Operation;
 import lombok.RequiredArgsConstructor;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 
 @RestController
 @RequestMapping("/api/v1/auth")
@@ -27,6 +34,8 @@ public class AuthController {
     private final AuthService authService;
     private final OtpService otpService;
     private final AuditLogService auditLogService;
+    private final SysAdminAuthService sysAdminAuthService;
+    private final PasswordEncoder passwordEncoder;
 
     @Operation(summary = "User Login", security = {})
     @PostMapping("/userlogin")
@@ -103,4 +112,44 @@ public class AuthController {
             return ResponseFactory.error(HttpStatus.BAD_REQUEST, e.getMessage());
         }
     }
+    
+    @PostMapping("/sysadminlogin")
+    public ResponseEntity<?> sysAdminLogin(@RequestBody SysAdminLoginRequest request)
+    {
+        sysAdminAuthService.login(request);
+        return ResponseEntity.ok(Map.of("success", true,"message", "OTP sent successfully"));
+    }
+    
+     
+    @PostMapping("/sysadminlogin/verify")
+    public ResponseEntity<ApiResponse<AuthResponse>> verifySysAdminLogin(@RequestBody SysAdminOtpVerifyRequest request)
+    {
+        try
+        {
+            AuthResponse response = sysAdminAuthService.verify(request);
+           auditLogService.log(request.getUsername(),AuditModules.AUTHENTICATION,AuditModules.Sub.LOGIN,AuditModules.Action.LOGIN,
+                    "System administrator OTP verified successfully","/api/v1/auth/sysadminlogin/verify",true
+            );
+            return ResponseFactory.success("Login successful",response);
+        }
+        catch (RuntimeException ex)
+        {
+            return ResponseFactory.error(HttpStatus.BAD_REQUEST,ex.getMessage());
+        }
+    }
+    
+    @Operation(summary = "view", security = {}) 
+    @GetMapping("/active")
+    public ResponseEntity<ApiResponse<String>> generatePassword(@RequestParam String password)
+    {
+        try
+        {
+            String hash = passwordEncoder.encode(password);
+            return ResponseFactory.success("Proceed",hash);
+        }
+        catch (Exception ex)
+        {
+            return ResponseFactory.error(HttpStatus.BAD_REQUEST,ex.getMessage());
+        }
+    } 
 }
