@@ -34,7 +34,7 @@ public class NetworkDeviceController {
         DeviceResponse response = deviceService.addDevice(request);
 
         auditLogService.log("anonymous",AuditModules.SYSTEM_SETUP,"Add MikroTik Device",AuditModules.Action.POST,
-                "Added MikroTik device: " + request.getName() + " (" + request.getIpAddress() + ")","/api/v1/network-devices",true);
+          "Added MikroTik device: " + request.getName() + " (" + request.getIpAddress() + ")","/api/v1/network-devices",true);
         return ResponseFactory.created("Device added successfully", response);
     }
 
@@ -49,27 +49,58 @@ public class NetworkDeviceController {
         return ResponseFactory.success("Devices loaded successfully", devices);
     }
 
-    @Operation(summary = "Get live status of a MikroTik device", security = @SecurityRequirement(name = "bearerAuth"))
-    @GetMapping("/{id}/status")
-    public ResponseEntity<ApiResponse<DeviceStatusResponse>> getDeviceStatus(@PathVariable Long id)
-    {
-        DeviceStatusResponse status = deviceService.getDeviceStatus(id);
+    @Operation(
+    	    summary = "Get cached status of a MikroTik device",
+    	    security = @SecurityRequirement(name = "bearerAuth")
+    	)
+    	@GetMapping("/{id}/status")
+    	public ResponseEntity<ApiResponse<DeviceStatusResponse>> getDeviceStatus(
+    	        @PathVariable Long id)
+    	{
+    	    DeviceStatusResponse status = deviceService.getDeviceStatus(id);
 
-        auditLogService.log("anonymous",AuditModules.SYSTEM_SETUP,"View Device Status",AuditModules.Action.GET,
-                "Fetched live status for device ID: " + id + " — online: " + status.isOnline(),"/api/v1/network-devices/" + id + "/status",true);
-        return ResponseFactory.success("Device status loaded", status);
-    }
+    	    auditLogService.log(
+    	            "anonymous",
+    	            AuditModules.SYSTEM_SETUP,
+    	            "View Device Status",
+    	            AuditModules.Action.GET,
+    	            "Fetched cached status for device ID: " + id +
+    	                    " — online: " + status.isOnline(),
+    	            "/api/v1/network-devices/" + id + "/status",
+    	            true
+    	    );
 
-    @Operation(summary = "Get interfaces and connected neighbors for a device", security = @SecurityRequirement(name = "bearerAuth"))
-    @GetMapping("/{id}/interfaces")
-    public ResponseEntity<ApiResponse<List<Map<String, String>>>> getInterfaces(@PathVariable Long id)
-    {
-        List<Map<String, String>> interfaces = deviceService.getDeviceInterfaces(id);
+    	    return ResponseFactory.success(
+    	            "Device status loaded",
+    	            status
+    	    );
+    	}
 
-        auditLogService.log("anonymous",AuditModules.SYSTEM_SETUP,"View Device Interfaces",
-                AuditModules.Action.GET,"Fetched interfaces for device ID: " + id,"/api/v1/network-devices/" + id + "/interfaces",true
-        );
-        return ResponseFactory.success("Interfaces loaded successfully", interfaces);
-    }
+    @Operation(
+    	    summary = "Get interfaces and connected neighbors for a device",
+    	    security = @SecurityRequirement(name = "bearerAuth")
+    	)
+    	@GetMapping("/{id}/interfaces")
+    	public ResponseEntity<ApiResponse<List<Map<String, String>>>> getInterfaces(
+    	        @PathVariable Long id)
+    	{
+    	    List<Map<String, String>> interfaces =
+    	            deviceService.getDeviceInterfacesNew(id);
+
+    	    auditLogService.log(
+    	            "anonymous",
+    	            AuditModules.SYSTEM_SETUP,
+    	            "View Device Interfaces",
+    	            AuditModules.Action.GET,
+    	            "Fetched interfaces for device ID: " + id,
+    	            "/api/v1/network-devices/" + id + "/interfaces",
+    	            true
+    	    );
+
+    	    return ResponseFactory.success(
+    	            "Interfaces loaded successfully",
+    	            interfaces
+    	    );
+    	}
 }
 

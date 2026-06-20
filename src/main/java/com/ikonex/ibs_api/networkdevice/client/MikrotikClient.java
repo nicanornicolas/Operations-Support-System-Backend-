@@ -15,21 +15,6 @@ import org.springframework.stereotype.Component;
 
 @Component
 public class MikrotikClient {
-	/*
-	 * Prod server keys: 
-	 * 
-	 * 
-	 * 
-	 * 
-	 * 
-	 * 
-	 * 
-	 * 
-	 * 
-	 * 
-	 * 
-	 * 
-	 */
 
     private Socket socket;
     private InputStream inputStream;
@@ -50,13 +35,16 @@ public class MikrotikClient {
         this.lastPort     = port;
         this.lastUsername = username;
         this.lastPassword = password;
-        try {
+        try
+        {
             socket = new Socket(host, port);
             socket.setSoTimeout(TIMEOUT_MS);
             inputStream  = socket.getInputStream();
             outputStream = socket.getOutputStream();
             login(username, password);
-        } catch (Exception e) {
+        } 
+        catch (Exception e) 
+        {
             throw new RuntimeException("Failed to connect to MikroTik at " + host + ":" + port + " — " + e.getMessage(), e);
         }
     }
@@ -82,10 +70,13 @@ public class MikrotikClient {
     }
 
  
-    public List<Map<String, String>> executeCommand(String command, String... params) {
-        try {
+    public List<Map<String, String>> executeCommand(String command, String... params)
+    {
+        try
+           {
             sendWord(command);
-            for (String param : params) {
+            for (String param : params) 
+            {
                 sendWord(param);
             }
             sendWord("");
@@ -116,16 +107,49 @@ public class MikrotikClient {
     }
 
     public void configureWireguard(String serverPublicKey, String vpnIp) {
-        if (!isVpnEnabled()) return; 
-    
-        executeCommand("/interface/wireguard/add","=name=wg-ibs","=listen-port=51820");
-        reconnect();
+        if (!isVpnEnabled()) return;
   
-        executeCommand("/interface/wireguard/peers/add","=interface=wg-ibs","=public-key=" + serverPublicKey,
-                         "=endpoint-address=" + wireguardServerIp,"=endpoint-port=51820",
-                         "=allowed-address=10.8.0.0/24","=persistent-keepalive=25"
-        );
-        executeCommand("/ip/address/add","=address=" + vpnIp + "/24","=interface=wg-ibs");
+        List<Map<String, String>> existingInterfaces = executeCommand("/interface/wireguard/print", "?name=wg-ibs");
+
+        if (existingInterfaces.stream().noneMatch(s -> "!re".equals(s.get("type"))))
+        {
+            List<Map<String, String>> addResult = executeCommand("/interface/wireguard/add", "=name=wg-ibs", "=listen-port=51820");
+            checkForError(addResult, "create wg-ibs interface");
+        }
+       
+        List<Map<String, String>> existingPeers = executeCommand
+        		("/interface/wireguard/peers/print","?interface=wg-ibs", "?public-key=" + serverPublicKey);
+
+        if (existingPeers.stream().noneMatch(s -> "!re".equals(s.get("type")))) {
+            List<Map<String, String>> peerResult = executeCommand(
+                "/interface/wireguard/peers/add",
+                "=interface=wg-ibs",
+                "=public-key=" + serverPublicKey,
+                "=endpoint-address=" + wireguardServerIp,
+                "=endpoint-port=51820",
+                "=allowed-address=10.8.0.0/24",
+                "=persistent-keepalive=25s"
+            );
+            checkForError(peerResult, "add wireguard peer");
+        }
+ 
+        List<Map<String, String>> existingAddresses = executeCommand("/ip/address/print","?interface=wg-ibs", "?address=" + vpnIp + "/24");
+
+        if (existingAddresses.stream().noneMatch(s -> "!re".equals(s.get("type"))))
+        {
+            List<Map<String, String>> addrResult = executeCommand("/ip/address/add", "=address=" + vpnIp + "/24", "=interface=wg-ibs");
+            checkForError(addrResult, "assign tunnel address");
+        }
+    }
+
+    private void checkForError(List<Map<String, String>> response, String action) {
+        for (Map<String, String> sentence : response) {
+            if ("!trap".equals(sentence.get("type")) || "!fatal".equals(sentence.get("type"))) {
+                throw new RuntimeException(
+                    "Failed to " + action + ": " + sentence.getOrDefault("=message", "unknown error")
+                );
+            }
+        }
     }
  
     private void sendWord(String word) throws IOException {
@@ -138,7 +162,8 @@ public class MikrotikClient {
     }
 
     private void writeLength(int length) throws IOException {
-        if (length < 0x80) {
+        if (length < 0x80)
+        {
             outputStream.write(length);
         } else if (length < 0x4000) {
             length |= 0x8000;
@@ -157,7 +182,7 @@ public class MikrotikClient {
             outputStream.write(length & 0xFF);
         }
     }
-
+    
     private List<Map<String, String>> readResponse() throws IOException {
         List<Map<String, String>> sentences = new ArrayList<>();
         Map<String, String> current = new LinkedHashMap<>();
@@ -165,7 +190,8 @@ public class MikrotikClient {
         while (true) {
             String word = readWord();
             if (word.isEmpty()) {
-                if (!current.isEmpty()) {
+                if (!current.isEmpty())
+                {
                     sentences.add(current);
                     current = new LinkedHashMap<>();
                 }

@@ -11,7 +11,6 @@ public class NetworkDevice {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
-    // BASIC INFO
     @Column(nullable = false, length = 100)
     private String name;
 
@@ -96,6 +95,11 @@ public class NetworkDevice {
    
     @Column(name = "hotspot_subnet", length = 20)
     private String hotspotSubnet;
+    
+    @Column(columnDefinition = "jsonb")
+    private String jsonrecord;
+
+    private LocalDateTime lastStatusUpdate;
 
     public Long getId() { return id; }
     public void setId(Long id) { this.id = id; }
@@ -174,4 +178,13 @@ public class NetworkDevice {
 
     public String getHotspotSubnet() { return hotspotSubnet; }
     public void setHotspotSubnet(String hotspotSubnet) { this.hotspotSubnet = hotspotSubnet; }
+    
+    public String getJsonrecord() 
+    {
+        return jsonrecord;
+    }
+
+    public void setJsonrecord(String jsonrecord) {
+        this.jsonrecord = jsonrecord;
+    }
 }
