@@ -1,7 +1,6 @@
 package com.ikonex.ibs_api.tickets.controller;
 
 import com.ikonex.ibs_api.common.audit.AuditModules;
-import com.ikonex.ibs_api.common.response.ApiResponse;
 import com.ikonex.ibs_api.common.response.ResponseFactory;
 import com.ikonex.ibs_api.security.jwt.JwtUtil;
 import com.ikonex.ibs_api.systemsetup.service.AuditLogService;
@@ -14,6 +13,7 @@ import com.ikonex.ibs_api.tickets.service.TicketService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -33,7 +33,7 @@ public class TicketController {
     private final JwtUtil jwtUtil;
 
     @PostMapping
-    @Operation(summary = "Creates a new support ticket and assigns SLA based on priority")
+    @Operation(summary = "Creates a new support ticket and assigns SLA based on priority",security = @SecurityRequirement(name = "bearerAuth"))
     @ApiResponses({
         @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "200", description = "Ticket created successfully"),
         @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "400", description = "Invalid request data"),
@@ -53,13 +53,12 @@ public class TicketController {
     }
 
     @GetMapping
-    @Operation(summary = "Retrieves all support tickets in the system")
+    @Operation(summary = "Retrieves all support tickets in the system",security = @SecurityRequirement(name = "bearerAuth"))
     @ApiResponses({
         @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "200", description = "Tickets retrieved successfully")
     })
     public ResponseEntity<com.ikonex.ibs_api.common.response.ApiResponse<List<TicketResponse>>> getAllTickets(
             @Parameter(hidden = true) @RequestHeader(value = "Authorization", required = false) String token) {
-        
         List<TicketResponse> response = ticketService.getAllTickets();
         
         auditLogService.log(resolveUsername(token), AuditModules.TICKETS, AuditModules.Sub.TICKET_VIEW, 
@@ -70,7 +69,7 @@ public class TicketController {
     }
 
     @GetMapping("/{id}")
-    @Operation(summary = "Retrieves a single ticket by its internal ID")
+    @Operation(summary = "Retrieves a single ticket by its internal ID",security = @SecurityRequirement(name = "bearerAuth"))
     @ApiResponses({
         @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "200", description = "Ticket retrieved successfully"),
         @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "404", description = "Ticket not found")
@@ -89,7 +88,7 @@ public class TicketController {
     }
 
     @PatchMapping("/{id}/assign/{agentId}")
-    @Operation(summary = "Assigns an existing ticket to a support agent")
+    @Operation(summary = "Assigns an existing ticket to a support agent" ,security = @SecurityRequirement(name = "bearerAuth"))
     @ApiResponses({
         @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "200", description = "Ticket assigned successfully"),
         @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "400", description = "Ticket is not in OPEN status"),
@@ -110,7 +109,7 @@ public class TicketController {
     }
 
     @PatchMapping("/{id}/status")
-    @Operation(summary = "Updates the status of a ticket following the strict workflow")
+    @Operation(summary = "Updates the status of a ticket following the strict workflow",security = @SecurityRequirement(name = "bearerAuth"))
     @ApiResponses({
         @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "200", description = "Ticket status updated successfully"),
         @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "400", description = "Invalid status transition or ticket closed"),
@@ -131,7 +130,7 @@ public class TicketController {
     }
 
     @PostMapping("/{id}/comments")
-    @Operation(summary = "Adds a comment or internal note to a ticket")
+    @Operation(summary = "Adds a comment or internal note to a ticket" ,security = @SecurityRequirement(name = "bearerAuth"))
     @ApiResponses({
         @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "200", description = "Comment added successfully"),
         @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "400", description = "Ticket is closed"),
@@ -152,7 +151,7 @@ public class TicketController {
     }
 
     @GetMapping("/{id}/comments")
-    @Operation(summary = "Retrieves all comments associated with a specific ticket")
+    @Operation(summary = "Retrieves all comments associated with a specific ticket" ,security = @SecurityRequirement(name = "bearerAuth"))
     @ApiResponses({
         @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "200", description = "Comments retrieved successfully")
     })

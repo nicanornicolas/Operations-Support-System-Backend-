@@ -50,20 +50,18 @@ public class SystemSetupController {
 	  private final SystemParameterService systemParameterService;
 
 // Add System Users
-	  @Operation(summary = "Add System User",security = @SecurityRequirement(name = "bearerAuth"))
+	   @Operation(summary = "Add System User",security = @SecurityRequirement(name = "bearerAuth"))
 	    @PostMapping("user/register")
 	    public ResponseEntity<ApiResponse<AuthResponse>> register(@Valid @RequestBody RegisterRequest request) {
 	        return ResponseFactory.created("User created successfully", authService.register(request));
 	    }
 	    
-// 1. Menu Items
-	  
+// 1. Menu Items 
 	    @Operation(summary = "All Menus",security = @SecurityRequirement(name = "bearerAuth"))
 	    @GetMapping("/all-menus")
-	    public ResponseEntity<ApiResponse<List<MenuResponse>>> getMenuTree() {
-
+	    public ResponseEntity<ApiResponse<List<MenuResponse>>> getMenuTree()
+            {
 	        List<MenuResponse> menuTree = service.getFullMenuTree();
-
 	        ApiResponse<List<MenuResponse>> response = ApiResponse.<List<MenuResponse>>builder()
 	                        .status(HttpStatus.OK.value()).success(true)
 	                        .message("Menu loaded successfully").data(menuTree)

@@ -1,8 +1,10 @@
 package com.ikonex.ibs_api.config;
 
 import java.util.List;
+
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.http.HttpMethod;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
@@ -30,62 +32,45 @@ public class SecurityConfig {
             .cors(cors -> cors.configurationSource(corsConfigurationSource()))
             .csrf(csrf -> csrf.disable())
             .sessionManagement(session ->
-                    session.sessionCreationPolicy(
-                            SessionCreationPolicy.STATELESS))
+                session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
 
             .authorizeHttpRequests(auth -> auth
 
-                    .requestMatchers(
-                            "/swagger-ui/**",
-                            "/v3/api-docs/**",
-                            "/swagger-ui.html",
+                .requestMatchers(
+                    "/swagger-ui/**",
+                    "/v3/api-docs/**",
+                    "/swagger-ui.html",
+                    "/api/auth/**",
+                    "/api/v1/auth/**",
+                    "/api/payments/mpesa/callback",
+                    "/hotspot/**",
+                    "/api/hotspot/**",
+                    "/api/v1/hotspot/**",
+                    "/api/pppoe/**",
+                    "/api/v1/pppoe/**",
+                    "/api/v1/system/packages/active"
+                ).permitAll()
+      
+                .requestMatchers(HttpMethod.GET, "/api/v1/system/packages/**").permitAll()
 
-                            "/api/auth/**",
-                            "/api/v1/auth/**",
-
-                            "/api/payments/mpesa/callback",
-
-                            "/hotspot/**",
-                            "/api/hotspot/**",
-                            "/api/v1/hotspot/**",
-
-                            "/api/pppoe/**",
-                            "/api/v1/pppoe/**",
-
-                            "/api/v1/system/packages/active"
-                    )
-                    .permitAll()
-                    .anyRequest()
-                    .authenticated()
+                .anyRequest().authenticated()
             )
 
-            .addFilterBefore(jwtAuthenticationFilter,UsernamePasswordAuthenticationFilter.class)
+            .addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class)
             .formLogin(form -> form.disable());
+
         return http.build();
     }
 
     @Bean
     public CorsConfigurationSource corsConfigurationSource() {
-
         CorsConfiguration config = new CorsConfiguration();
         config.setAllowedOriginPatterns(List.of("*"));
-
-        config.setAllowedMethods(
-                List.of(
-                        "GET",
-                        "POST",
-                        "PUT",
-                        "DELETE",
-                        "PATCH",
-                        "OPTIONS"));
-
+        config.setAllowedMethods(List.of("GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"));
         config.setAllowedHeaders(List.of("*"));
-
         config.setAllowCredentials(true);
 
-        UrlBasedCorsConfigurationSource source =
-                new UrlBasedCorsConfigurationSource();
-
+        UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
         source.registerCorsConfiguration("/**", config);
 
         return source;
