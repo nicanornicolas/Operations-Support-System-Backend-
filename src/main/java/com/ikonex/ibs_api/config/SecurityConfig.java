@@ -56,18 +56,19 @@ public class SecurityConfig {
                      )
                      .permitAll()
                       .requestMatchers(org.springframework.http.HttpMethod.POST, "/api/v1/tickets").authenticated()
-                      .requestMatchers(
-                              "/api/v1/system/users/**",
-                              "/api/v1/finance/**",
-                              "/api/v1/pppoe/sessions/**",
-                              "/api/v1/pppoe/packages/**",
-                              "/api/v1/pppoe/accounts/**",
-                              "/api/v1/network-devices/**",
-                              "/api/v1/network-routers/**",
-                              "/api/v1/tickets/**",
-                              "/api/v1/tickets"
-                      )
-                      .hasAnyRole("SYSADMIN", "ADMIN")
+                     .requestMatchers(
+                             "/api/v1/system/users/**",
+                             "/api/v1/finance/**",
+                             "/api/v1/pppoe/sessions/**",
+                             "/api/v1/pppoe/packages/**",
+                             "/api/v1/pppoe/accounts/**",
+                             "/api/v1/network-devices/**",
+                             "/api/v1/network-routers/**",
+                             "/api/v1/tickets/**",
+                             "/api/v1/tickets"
+                     )
+                     // Legacy system-user logins store admin roles as numeric codes like "01".
+                     .hasAnyRole("SYSADMIN", "ADMIN", "01")
                       .anyRequest()
                       .authenticated()
              )
