@@ -18,4 +18,6 @@ public class UserResponse {
     private String email;
     private String phoneNumber;
     private Boolean canLogin;
+    private String stationId;
+    private String companyId;
 }

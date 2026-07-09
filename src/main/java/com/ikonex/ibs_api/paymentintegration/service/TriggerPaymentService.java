@@ -53,7 +53,13 @@ public class TriggerPaymentService {
     }
 
     public void handleCallback(MpesaCallbackDto callbackDto) {
+        if (callbackDto == null || callbackDto.getBody() == null || callbackDto.getBody().getStkCallback() == null) {
+            throw new ApiException("Invalid M-Pesa callback payload", HttpStatus.BAD_REQUEST);
+        }
         var stkCallback = callbackDto.getBody().getStkCallback();
+        if (stkCallback.getResultCode() == null) {
+            throw new ApiException("M-Pesa callback ResultCode is required", HttpStatus.BAD_REQUEST);
+        }
         int resultCode = stkCallback.getResultCode();
         boolean isSuccessful = resultCode == 0;
         log.info("M-Pesa Callback - ResultCode: {} Desc: {}", resultCode, stkCallback.getResultDesc());

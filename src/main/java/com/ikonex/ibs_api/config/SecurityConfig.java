@@ -5,6 +5,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.http.SessionCreationPolicy;
+import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.web.SecurityFilterChain;
@@ -19,6 +20,7 @@ import lombok.RequiredArgsConstructor;
 
 @Configuration
 @RequiredArgsConstructor
+@EnableMethodSecurity
 public class SecurityConfig {
 
     private final JwtAuthenticationFilter jwtAuthenticationFilter;
@@ -64,6 +66,9 @@ public class SecurityConfig {
                              "/api/v1/pppoe/accounts/**",
                              "/api/v1/network-devices/**",
                              "/api/v1/network-routers/**",
+                             "/api/v1/statements/**",
+                             "/api/v1/expenses/**",
+                             "/api/v1/analytics/**",
                              "/api/v1/tickets/**",
                              "/api/v1/tickets"
                      )

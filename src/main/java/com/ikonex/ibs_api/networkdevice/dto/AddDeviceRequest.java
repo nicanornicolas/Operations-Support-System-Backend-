@@ -24,6 +24,9 @@ public class AddDeviceRequest {
 
     private String wireguardPublicKey;
 
+    private String stationId;
+    private String companyId;
+
     public String getName() { return name; }
     public void setName(String name) { this.name = name; }
 
@@ -65,4 +68,10 @@ public class AddDeviceRequest {
 
     public String getWireguardPublicKey() { return wireguardPublicKey; }
     public void setWireguardPublicKey(String wireguardPublicKey) { this.wireguardPublicKey = wireguardPublicKey; }
+
+    public String getStationId() { return stationId; }
+    public void setStationId(String stationId) { this.stationId = stationId; }
+
+    public String getCompanyId() { return companyId; }
+    public void setCompanyId(String companyId) { this.companyId = companyId; }
 }

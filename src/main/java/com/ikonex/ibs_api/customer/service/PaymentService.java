@@ -1,21 +1,17 @@
 package com.ikonex.ibs_api.customer.service;
 
+import com.ikonex.ibs_api.common.exception.ApiException;
 import com.ikonex.ibs_api.customer.dto.PppoePaymentRequest;
-import com.ikonex.ibs_api.customer.entity.PppoePackage;
 import com.ikonex.ibs_api.customer.entity.PppoePayment;
-import com.ikonex.ibs_api.customer.entity.PppoeSubscription;
 import com.ikonex.ibs_api.customer.enums.PppoePaymentStatus;
-import com.ikonex.ibs_api.customer.enums.PppoeSubscriptionStatus;
-import com.ikonex.ibs_api.customer.repository.PppoePackageRepository;
 import com.ikonex.ibs_api.customer.repository.PppoePaymentRepository;
-import com.ikonex.ibs_api.customer.repository.PppoeSubscriptionRepository;
 import com.ikonex.ibs_api.paymentintegration.service.MpesaService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.time.LocalDate;
 import java.util.UUID;
 
 @Slf4j
@@ -23,11 +19,18 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class PaymentService {
     private final PppoePaymentRepository pppoePaymentRepository;
-    private final PppoeSubscriptionRepository pppoeSubscriptionRepository;
-    private final PppoePackageRepository pppoePackageRepository;
     private final MpesaService mpesaService;
+    private final SubscriptionService subscriptionService;
 
     public void initiateStkPush(PppoePaymentRequest request) {
+        if (request.getCustomerId() == null) {
+            throw new ApiException("Customer is required", HttpStatus.BAD_REQUEST);
+        }
+        if (request.getAmount() == null || request.getAmount().signum() <= 0) {
+            throw new ApiException("Payment amount must be greater than zero", HttpStatus.BAD_REQUEST);
+        }
+        subscriptionService.validatePppoeCustomer(request.getCustomerId());
+
         PppoePayment payment = PppoePayment.builder()
                 .customerId(request.getCustomerId())
                 .phoneNumber(request.getPhoneNumber())
@@ -54,39 +57,23 @@ public class PaymentService {
 
     @Transactional
     public void handleCallback(String mpesaReceipt) {
-        PppoePayment payment = pppoePaymentRepository.findByMpesaReceipt(mpesaReceipt).orElse(null);
-        if (payment != null) {
-            payment.setStatus(PppoePaymentStatus.COMPLETED);
-            payment.setMpesaReceipt(mpesaReceipt);
-            pppoePaymentRepository.save(payment);
-
-            // Renew or activate subscription on successful payment
-            renewOrActivateSubscription(payment.getCustomerId());
+        if (mpesaReceipt == null || mpesaReceipt.trim().isEmpty()) {
+            throw new ApiException("mpesaReceipt is required", HttpStatus.BAD_REQUEST);
         }
-    }
 
-    private void renewOrActivateSubscription(UUID customerId) {
-        var subscriptionOpt = pppoeSubscriptionRepository.findByCustomerId(customerId).stream()
-                .filter(s -> s.getStatus() != PppoeSubscriptionStatus.CANCELLED)
-                .findFirst();
+        PppoePayment payment = pppoePaymentRepository.findByMpesaReceipt(mpesaReceipt.trim())
+                .orElseThrow(() -> new ApiException("Payment not found for receipt: " + mpesaReceipt, HttpStatus.NOT_FOUND));
 
-        if (subscriptionOpt.isPresent()) {
-            PppoeSubscription subscription = subscriptionOpt.get();
-            PppoePackage pppoePackage = pppoePackageRepository.findById(subscription.getPackageId())
-                    .orElseThrow(() -> new RuntimeException("Package not found"));
+        subscriptionService.validatePppoeCustomer(payment.getCustomerId());
+        payment.setStatus(PppoePaymentStatus.COMPLETED);
+        payment.setMpesaReceipt(mpesaReceipt.trim());
+        pppoePaymentRepository.save(payment);
 
-            LocalDate newStartDate = LocalDate.now();
-            LocalDate newExpiryDate = newStartDate.plusDays(pppoePackage.getDurationDays());
-
-            subscription.setStartDate(newStartDate);
-            subscription.setExpiryDate(newExpiryDate);
-            subscription.setStatus(PppoeSubscriptionStatus.ACTIVE);
-            subscription.setIsActive(true);
-            pppoeSubscriptionRepository.save(subscription);
-        }
+        subscriptionService.renewOrReactivateSubscription(payment.getCustomerId());
     }
 
     @Transactional
     public void activateSubscription(UUID customerId) {
+        subscriptionService.renewOrReactivateSubscription(customerId);
     }
 }

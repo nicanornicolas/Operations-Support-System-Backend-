@@ -15,6 +15,13 @@ public class PppoeAccountResponse {
     private UUID id;
     private UUID customerId;
     private String username;
+    private String generatedPassword;
     private UUID routerId;
+    private Long networkDeviceId;
+    private String routerIp;
+    private String physicalLocation;
     private PppoeAccountStatus status;
+
+    private String stationId;
+    private String companyId;
 }

@@ -26,6 +26,10 @@ public class NetPackageService {
             throw new ApiException("Package name already exists", HttpStatus.CONFLICT);
         }
 
+        if (request.getMaxDevices() != null && request.getMaxDevices() < 1) {
+            throw new ApiException("maxDevices must be at least 1", HttpStatus.BAD_REQUEST);
+        }
+
         NetPackage pkg = NetPackage.builder()
                 .packageName(request.getPackageName())
                 .price(request.getPrice())
@@ -43,6 +47,7 @@ public class NetPackageService {
                 .burstTime(request.getBurstTime())
                 .createdBy(request.getCreatedBy())
                 .isApproved(false)
+                .maxDevices(request.getMaxDevices() != null ? request.getMaxDevices() : 1)
                 .build();
 
         return toResponse(netPackageRepository.save(pkg));
@@ -103,6 +108,12 @@ public class NetPackageService {
         if (request.getBurstTime() != null)       pkg.setBurstTime(request.getBurstTime());
         if (request.getApprovedBy() != null)      pkg.setApprovedBy(request.getApprovedBy());
         if (request.getIsApproved() != null)      pkg.setIsApproved(request.getIsApproved());
+        if (request.getMaxDevices() != null) {
+            if (request.getMaxDevices() < 1) {
+                throw new ApiException("maxDevices must be at least 1", HttpStatus.BAD_REQUEST);
+            }
+            pkg.setMaxDevices(request.getMaxDevices());
+        }
 
         return toResponse(netPackageRepository.save(pkg));
     }
@@ -147,6 +158,7 @@ public class NetPackageService {
                 .createdBy(pkg.getCreatedBy())
                 .approvedBy(pkg.getApprovedBy())
                 .isApproved(pkg.getIsApproved())
+                .maxDevices(pkg.getMaxDevices() != null ? pkg.getMaxDevices() : 1)
                 .build();
     }
 }

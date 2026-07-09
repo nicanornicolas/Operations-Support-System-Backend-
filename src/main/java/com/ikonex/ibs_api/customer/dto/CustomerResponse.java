@@ -30,4 +30,7 @@ public class CustomerResponse {
 
     private LocalDateTime expiryDate;
     private LocalDateTime lastActiveDate;
+
+    private String stationId;
+    private String companyId;
 }

@@ -1,6 +1,9 @@
 package com.ikonex.ibs_api.networkdevice.entity;
 
 import jakarta.persistence.*;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
+
 import java.time.LocalDateTime;
 
 @Entity
@@ -96,6 +99,7 @@ public class NetworkDevice {
     @Column(name = "hotspot_subnet", length = 20)
     private String hotspotSubnet;
     
+    @JdbcTypeCode(SqlTypes.JSON)
     @Column(columnDefinition = "jsonb")
     private String jsonrecord;
 
@@ -187,4 +191,16 @@ public class NetworkDevice {
     public void setJsonrecord(String jsonrecord) {
         this.jsonrecord = jsonrecord;
     }
+
+    @Column(name = "station_id", length = 50)
+    private String stationId;
+
+    @Column(name = "company_id", length = 50)
+    private String companyId;
+
+    public String getStationId() { return stationId; }
+    public void setStationId(String stationId) { this.stationId = stationId; }
+
+    public String getCompanyId() { return companyId; }
+    public void setCompanyId(String companyId) { this.companyId = companyId; }
 }

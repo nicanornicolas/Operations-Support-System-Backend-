@@ -10,4 +10,6 @@ import java.util.Optional;
 public interface SubscriberRepository extends JpaRepository<Subscriber, Long> {
     Optional<Subscriber> findByUserIdxno(Long userIdxno);
     Page<Subscriber> findAll(Pageable pageable);
+    java.util.List<Subscriber> findByStationIdAndCompanyId(String stationId, String companyId);
+    Page<Subscriber> findByStationIdAndCompanyId(String stationId, String companyId, Pageable pageable);
 }

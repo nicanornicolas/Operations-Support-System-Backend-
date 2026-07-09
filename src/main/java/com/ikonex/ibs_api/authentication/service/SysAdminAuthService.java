@@ -4,9 +4,11 @@ import java.security.SecureRandom;
 import java.time.LocalDateTime;
 
 import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.ikonex.ibs_api.common.exception.ApiException;
 import com.ikonex.ibs_api.authentication.dto.AuthResponse;
 import com.ikonex.ibs_api.authentication.dto.SysAdminLoginRequest;
 import com.ikonex.ibs_api.authentication.dto.SysAdminOtpVerifyRequest;
@@ -40,7 +42,7 @@ public void login(SysAdminLoginRequest request)
     ApiUser user = apiUserRepository
             .findByUsername(request.getUsername())
             .orElseThrow(() ->
-                    new RuntimeException("Invalid username or password"));
+                    new ApiException("Invalid username or password", HttpStatus.UNAUTHORIZED));
 
     if(Boolean.TRUE.equals(user.getLocked()))
     {
@@ -64,8 +66,8 @@ public void login(SysAdminLoginRequest request)
 
         apiUserRepository.save(user);
 
-        throw new RuntimeException(
-                "Invalid username or password");
+        throw new ApiException(
+                "Invalid username or password", HttpStatus.UNAUTHORIZED);
     }
 
     user.setLoginattempts(0);

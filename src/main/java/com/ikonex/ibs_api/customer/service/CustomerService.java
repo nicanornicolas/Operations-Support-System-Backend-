@@ -35,6 +35,9 @@ public class CustomerService {
         if (customerUserRepository.existsByUsername(request.getUsername()))
             throw new ApiException("Username already exists", HttpStatus.CONFLICT);
 
+        String stationId = request.getStationId() != null ? request.getStationId() : (com.ikonex.ibs_api.security.SecurityUtils.getCurrentUser() != null ? com.ikonex.ibs_api.security.SecurityUtils.getCurrentUser().getStationId() : null);
+        String companyId = request.getCompanyId() != null ? request.getCompanyId() : (com.ikonex.ibs_api.security.SecurityUtils.getCurrentUser() != null ? com.ikonex.ibs_api.security.SecurityUtils.getCurrentUser().getCompanyId() : null);
+
         CustomerUser user = CustomerUser.builder()
                 .username(request.getUsername())
                 .userid(generateUserId())
@@ -45,6 +48,8 @@ public class CustomerService {
                 .phoneNumber(request.getPhoneNumber())
                 .role("05")
                 .isActive(true)
+                .stationId(stationId)
+                .companyId(companyId)
                 .build();
 
         customerUserRepository.save(user);
@@ -58,6 +63,8 @@ public class CustomerService {
                 .expiryDate(expiryDate)
                 .isSubActive(true)
                 .userIdxno(user.getIdxno())
+                .stationId(stationId)
+                .companyId(companyId)
                 .build();
 
         subscriberRepository.save(sub);
@@ -111,7 +118,18 @@ public class CustomerService {
 
     public Page<CustomerResponse> getAll(int page, int size) {
         Pageable pageable = PageRequest.of(page, size);
-        return customerUserRepository.findAll(pageable).map(u ->
+        Page<CustomerUser> usersPage;
+        if (!com.ikonex.ibs_api.security.SecurityUtils.isSystemOrAdmin()) {
+            com.ikonex.ibs_api.security.jwt.UserPrincipal user = com.ikonex.ibs_api.security.SecurityUtils.getCurrentUser();
+            if (user != null && user.getStationId() != null && user.getCompanyId() != null) {
+                usersPage = customerUserRepository.findByStationIdAndCompanyId(user.getStationId(), user.getCompanyId(), pageable);
+            } else {
+                usersPage = customerUserRepository.findAll(pageable);
+            }
+        } else {
+            usersPage = customerUserRepository.findAll(pageable);
+        }
+        return usersPage.map(u ->
                 toResponse(u, subscriberRepository.findByUserIdxno(u.getIdxno()).orElse(null))
         );
     }
@@ -167,7 +185,9 @@ public class CustomerService {
                 .role(u.getRole())
                 .isActive(u.getIsActive())
                 .canLogin(u.getIsActive())
-                .createdAt(u.getCreatedAt());
+                .createdAt(u.getCreatedAt())
+                .stationId(u.getStationId())
+                .companyId(u.getCompanyId());
 
         if (s != null) {
             builder
@@ -209,13 +229,22 @@ public class CustomerService {
 
      customerUserRepository.save(user);
 
-     Subscriber sub = subscriberRepository.findByUserIdxno(userIdxno)
-             .orElse(Subscriber.builder().userIdxno(userIdxno).build());
+      Subscriber sub = subscriberRepository.findByUserIdxno(userIdxno)
+              .orElse(Subscriber.builder().userIdxno(userIdxno).build());
 
-     sub.setAcno(request.getAcno());
-     sub.setPackageName(request.getPackageName());
-     sub.setCusttype("pppoe");
-     sub.setIsSubActive(Boolean.TRUE.equals(request.getIsSubActive()));
+      if (request.getStationId() != null) {
+          user.setStationId(request.getStationId());
+          sub.setStationId(request.getStationId());
+      }
+      if (request.getCompanyId() != null) {
+          user.setCompanyId(request.getCompanyId());
+          sub.setCompanyId(request.getCompanyId());
+      }
+
+      sub.setAcno(request.getAcno());
+      sub.setPackageName(request.getPackageName());
+      sub.setCusttype("pppoe");
+      sub.setIsSubActive(Boolean.TRUE.equals(request.getIsSubActive()));
 
      if (request.getDuration() != null && request.getUnit() != null) {
 

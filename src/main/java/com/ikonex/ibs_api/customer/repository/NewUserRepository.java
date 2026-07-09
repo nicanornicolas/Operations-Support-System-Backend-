@@ -10,4 +10,6 @@ public interface NewUserRepository extends JpaRepository<NewUser, Long> {
     boolean existsByUsernameAndIdxnoNot(String username, Long idxno);
     boolean existsByEmailAndIdxnoNot(String email, Long idxno);
     boolean existsByPhoneNumberAndIdxnoNot(String phoneNumber, Long idxno);
+
+    java.util.List<NewUser> findByStationIdAndCompanyId(String stationId, String companyId);
 }

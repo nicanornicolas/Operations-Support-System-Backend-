@@ -5,6 +5,7 @@ import java.util.Map;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import com.ikonex.ibs_api.authentication.dto.AuthResponse;
@@ -39,7 +40,13 @@ public class AuthController {
 
     @Operation(summary = "User Login", security = {})
     @PostMapping("/userlogin")
-    public ResponseEntity<ApiResponse<AuthResponse>> login(@RequestBody LoginRequest request) {
+    public ResponseEntity<ApiResponse<AuthResponse>> login(
+            @RequestHeader(value = "X-Forwarded-For", required = false) String forwardedFor,
+            @RequestHeader(value = "User-Agent", required = false) String userAgent,
+            @RequestBody LoginRequest request) {
+        String ipAddress = forwardedFor != null && !forwardedFor.isBlank()
+                ? forwardedFor.split(",")[0].trim()
+                : "unknown";
         try {
             AuthResponse response = authService.login(request);
 
@@ -48,7 +55,7 @@ public class AuthController {
                     AuditModules.AUTHENTICATION,
                     AuditModules.Sub.LOGIN,
                     AuditModules.Action.LOGIN,
-                    "User '" + request.getUsername() + "' logged in successfully",
+                    "User '" + request.getUsername() + "' logged in successfully from IP " + ipAddress + " using " + userAgent,
                     "/api/v1/auth/userlogin",
                     true
             );
@@ -61,7 +68,7 @@ public class AuthController {
                     AuditModules.AUTHENTICATION,
                     AuditModules.Sub.LOGIN,
                     AuditModules.Action.LOGIN,
-                    "Failed login attempt for user '" + request.getUsername() + "': " + e.getMessage(),
+                    "Failed login attempt for user '" + request.getUsername() + "' from IP " + ipAddress + " using " + userAgent + ": " + e.getMessage(),
                     "/api/v1/auth/userlogin",
                     true
             );

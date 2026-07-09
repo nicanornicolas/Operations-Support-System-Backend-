@@ -23,4 +23,6 @@ public class SystemUserResponse {
     private Boolean isactive;
     private Boolean canLogin;
     private LocalDateTime createdAt;
+    private String stationId;
+    private String companyId;
 }

@@ -72,11 +72,16 @@ public class NetPackage {
     @Column(name = "is_approved")
     private Boolean isApproved = false;
 
+    @Column(name = "max_devices")
+    @Builder.Default
+    private Integer maxDevices = 1;
+
     @PrePersist
     public void prePersist() {
         if (dateCreated == null) dateCreated = LocalDateTime.now();
         if (activeStatus == null) activeStatus = true;
         if (enableBurst == null) enableBurst = false;
         if (isApproved == null) isApproved = false;
+        if (maxDevices == null) maxDevices = 1;
     }
 }

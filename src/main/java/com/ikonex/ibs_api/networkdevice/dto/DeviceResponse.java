@@ -18,11 +18,21 @@ public class DeviceResponse {
     private Boolean online;
     private String cpuLoad;
     private String uptime;
+    private String stationId;
+    private String companyId;
 
     public DeviceResponse(Long id, String name, String ipAddress, Integer port,
                           String location, Boolean active, LocalDateTime createdAt,
                           String deviceType, String site, String region,
                           Boolean online, String cpuLoad, String uptime) {
+        this(id, name, ipAddress, port, location, active, createdAt, deviceType, site, region, online, cpuLoad, uptime, null, null);
+    }
+
+    public DeviceResponse(Long id, String name, String ipAddress, Integer port,
+                          String location, Boolean active, LocalDateTime createdAt,
+                          String deviceType, String site, String region,
+                          Boolean online, String cpuLoad, String uptime,
+                          String stationId, String companyId) {
 
         this.id = id;
         this.name = name;
@@ -37,6 +47,8 @@ public class DeviceResponse {
         this.online = online;
         this.cpuLoad = cpuLoad;
         this.uptime = uptime;
+        this.stationId = stationId;
+        this.companyId = companyId;
     }
 
    
@@ -54,4 +66,6 @@ public class DeviceResponse {
     public Boolean getOnline() { return online; }
     public String getCpuLoad() { return cpuLoad; }
     public String getUptime() { return uptime; }
+    public String getStationId() { return stationId; }
+    public String getCompanyId() { return companyId; }
 }

@@ -38,6 +38,24 @@ public class NetworkDeviceController {
         return ResponseFactory.created("Device added successfully", response);
     }
 
+    @Operation(summary = "Bulk import network devices from JSON", security = @SecurityRequirement(name = "bearerAuth"))
+    @PostMapping("/bulk-import")
+    public ResponseEntity<ApiResponse<List<DeviceResponse>>> bulkImport(@RequestBody List<AddDeviceRequest> requests) {
+        List<DeviceResponse> response = deviceService.bulkImportJson(requests);
+        auditLogService.log("anonymous", AuditModules.SYSTEM_SETUP, "Bulk Import Devices", AuditModules.Action.POST,
+                "Imported network devices: " + response.size(), "/api/v1/network-devices/bulk-import", true);
+        return ResponseFactory.created("Devices imported successfully", response);
+    }
+
+    @Operation(summary = "Bulk import network devices from CSV", security = @SecurityRequirement(name = "bearerAuth"))
+    @PostMapping(value = "/bulk-import/csv", consumes = {"text/csv", "text/plain"})
+    public ResponseEntity<ApiResponse<List<DeviceResponse>>> bulkImportCsv(@RequestBody String csv) {
+        List<DeviceResponse> response = deviceService.bulkImportCsv(csv);
+        auditLogService.log("anonymous", AuditModules.SYSTEM_SETUP, "Bulk Import Devices CSV", AuditModules.Action.POST,
+                "Imported network devices from CSV: " + response.size(), "/api/v1/network-devices/bulk-import/csv", true);
+        return ResponseFactory.created("Devices imported successfully", response);
+    }
+
     @Operation(summary = "Get all MikroTik devices", security = @SecurityRequirement(name = "bearerAuth"))
     @GetMapping
     public ResponseEntity<ApiResponse<List<DeviceResponse>>> getAllDevices() {
@@ -47,6 +65,18 @@ public class NetworkDeviceController {
         auditLogService.log("anonymous",AuditModules.SYSTEM_SETUP,"View MikroTik Devices",AuditModules.Action.GET,
                 "Fetched all network devices (" + devices.size() + " records)","/api/v1/network-devices",true);
         return ResponseFactory.success("Devices loaded successfully", devices);
+    }
+
+    @Operation(summary = "Get device health dashboard data", security = @SecurityRequirement(name = "bearerAuth"))
+    @GetMapping("/health-summary")
+    public ResponseEntity<ApiResponse<DeviceHealthSummary>> getHealthSummary() {
+        return ResponseFactory.success("Device health summary loaded", deviceService.getHealthSummary());
+    }
+
+    @Operation(summary = "Get device activity timeline", security = @SecurityRequirement(name = "bearerAuth"))
+    @GetMapping("/{id}/activity")
+    public ResponseEntity<ApiResponse<List<DeviceActivityItem>>> getDeviceActivity(@PathVariable Long id) {
+        return ResponseFactory.success("Device activity loaded", deviceService.getDeviceActivityTimeline(id));
     }
 
     @Operation(
@@ -98,4 +128,3 @@ public class NetworkDeviceController {
     	    );
     	}
 }
-

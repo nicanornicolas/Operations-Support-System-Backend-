@@ -31,3 +31,9 @@ build/
 
 ### VS Code ###
 .vscode/
+
+### markdown files ###
+*.md
+.codex
+.trae
+.agents

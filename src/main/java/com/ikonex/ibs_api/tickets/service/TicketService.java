@@ -2,6 +2,9 @@ package com.ikonex.ibs_api.tickets.service;
 
 import com.ikonex.ibs_api.common.exception.ApiException;
 import com.ikonex.ibs_api.customer.entity.Customer;
+import com.ikonex.ibs_api.customer.entity.PppoeAccount;
+import com.ikonex.ibs_api.customer.repository.CustomerUserRepository;
+import com.ikonex.ibs_api.customer.repository.PppoeAccountRepository;
 import com.ikonex.ibs_api.customer.repository.CustomerRepository;
 import com.ikonex.ibs_api.networkdiscovery.repository.NetworkRouterRepository;
 import com.ikonex.ibs_api.notification.service.EmailSenderService;
@@ -16,6 +19,9 @@ import com.ikonex.ibs_api.tickets.repository.TicketRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -33,6 +39,8 @@ public class TicketService {
     private final TicketCommentRepository commentRepository;
     private final SystemUserRepository userRepository;
     private final CustomerRepository customerRepository;
+    private final CustomerUserRepository customerUserRepository;
+    private final PppoeAccountRepository pppoeAccountRepository;
     private final NetworkRouterRepository routerRepository;
     private final EmailSenderService emailService;
 
@@ -47,6 +55,11 @@ public class TicketService {
                 .slaDeadline(LocalDateTime.now().plusHours(request.getPriority().getSlaHours()))
                 .isEscalated(false)
                 .build();
+
+        String stationId = request.getStationId() != null ? request.getStationId() : (com.ikonex.ibs_api.security.SecurityUtils.getCurrentUser() != null ? com.ikonex.ibs_api.security.SecurityUtils.getCurrentUser().getStationId() : null);
+        String companyId = request.getCompanyId() != null ? request.getCompanyId() : (com.ikonex.ibs_api.security.SecurityUtils.getCurrentUser() != null ? com.ikonex.ibs_api.security.SecurityUtils.getCurrentUser().getCompanyId() : null);
+        ticket.setStationId(stationId);
+        ticket.setCompanyId(companyId);
 
         if (request.getCreatorUserId() != null) {
             SystemUser creator = userRepository.findById(request.getCreatorUserId())
@@ -69,6 +82,8 @@ public class TicketService {
         if (request.getRouterId() != null) {
             routerRepository.findById(request.getRouterId()).ifPresent(ticket::setRouter);
         }
+
+        resolvePppoeAccount(request, ticket).ifPresent(account -> attachPppoeContext(ticket, account));
 
         Ticket savedTicket = ticketRepository.save(ticket);
         
@@ -171,9 +186,97 @@ public class TicketService {
     }
 
     public List<TicketResponse> getAllTickets() {
-        return ticketRepository.findAll().stream()
+        List<Ticket> tickets;
+        if (!com.ikonex.ibs_api.security.SecurityUtils.isSystemOrAdmin()) {
+            com.ikonex.ibs_api.security.jwt.UserPrincipal user = com.ikonex.ibs_api.security.SecurityUtils.getCurrentUser();
+            if (user != null && user.getStationId() != null && user.getCompanyId() != null) {
+                tickets = ticketRepository.findByStationIdAndCompanyId(user.getStationId(), user.getCompanyId());
+            } else {
+                tickets = ticketRepository.findAll();
+            }
+        } else {
+            tickets = ticketRepository.findAll();
+        }
+        return tickets.stream()
                 .map(this::mapToResponse)
                 .collect(Collectors.toList());
+    }
+
+    public Page<TicketResponse> searchTickets(TicketStatus status,
+                                              com.ikonex.ibs_api.tickets.enums.TicketPriority priority,
+                                              Long assignedAgentId,
+                                              Long customerId,
+                                              Long routerId,
+                                              LocalDateTime startDate,
+                                              LocalDateTime endDate,
+                                              Pageable pageable) {
+        if (startDate != null && endDate != null && endDate.isBefore(startDate)) {
+            throw new ApiException("endDate cannot be before startDate", HttpStatus.BAD_REQUEST);
+        }
+        String stationId = null;
+        String companyId = null;
+        if (!com.ikonex.ibs_api.security.SecurityUtils.isSystemOrAdmin()) {
+            com.ikonex.ibs_api.security.jwt.UserPrincipal user = com.ikonex.ibs_api.security.SecurityUtils.getCurrentUser();
+            if (user != null) {
+                stationId = user.getStationId();
+                companyId = user.getCompanyId();
+            }
+        }
+        return ticketRepository.findAll(ticketSearchSpec(status, priority, assignedAgentId, customerId, routerId,
+                        startDate, endDate, stationId, companyId), pageable)
+                .map(this::mapToResponse);
+    }
+
+    private Specification<Ticket> ticketSearchSpec(TicketStatus status,
+                                                   com.ikonex.ibs_api.tickets.enums.TicketPriority priority,
+                                                   Long assignedAgentId,
+                                                   Long customerId,
+                                                   Long routerId,
+                                                   LocalDateTime startDate,
+                                                   LocalDateTime endDate,
+                                                   String stationId,
+                                                   String companyId) {
+        return (root, query, cb) -> {
+            java.util.List<jakarta.persistence.criteria.Predicate> predicates = new java.util.ArrayList<>();
+            if (status != null) {
+                predicates.add(cb.equal(root.get("status"), status));
+            }
+            if (priority != null) {
+                predicates.add(cb.equal(root.get("priority"), priority));
+            }
+            if (assignedAgentId != null) {
+                predicates.add(cb.equal(root.get("assignedAgent").get("idxno"), assignedAgentId));
+            }
+            if (customerId != null) {
+                predicates.add(cb.equal(root.get("customer").get("idxno"), customerId));
+            }
+            if (routerId != null) {
+                predicates.add(cb.equal(root.get("router").get("idxno"), routerId));
+            }
+            if (startDate != null) {
+                predicates.add(cb.greaterThanOrEqualTo(root.get("createdAt"), startDate));
+            }
+            if (endDate != null) {
+                predicates.add(cb.lessThanOrEqualTo(root.get("createdAt"), endDate));
+            }
+            if (stationId != null && !stationId.isBlank()) {
+                predicates.add(cb.equal(root.get("stationId"), stationId));
+            }
+            if (companyId != null && !companyId.isBlank()) {
+                predicates.add(cb.equal(root.get("companyId"), companyId));
+            }
+            return cb.and(predicates.toArray(jakarta.persistence.criteria.Predicate[]::new));
+        };
+    }
+
+    public TicketMetricsResponse getTicketMetrics() {
+        return TicketMetricsResponse.builder()
+                .totalOpen(ticketRepository.countByStatus(TicketStatus.OPEN))
+                .inProgress(ticketRepository.countByStatus(TicketStatus.IN_PROGRESS))
+                .resolved(ticketRepository.countByStatus(TicketStatus.RESOLVED))
+                .escalated(ticketRepository.countByIsEscalatedTrue())
+                .breachedSla(ticketRepository.countBreachedSla(LocalDateTime.now()))
+                .build();
     }
 
     public TicketResponse getTicket(Long id) {
@@ -226,10 +329,17 @@ public class TicketService {
                 .customerName(customerName)
                 .assignedAgentName(agentName)
                 .creatorName(creatorName)
+                .pppoeAccountId(ticket.getPppoeAccount() != null ? ticket.getPppoeAccount().getId() : null)
+                .pppoeUsername(ticket.getPppoeUsername())
+                .pppoeRouterIp(ticket.getPppoeRouterIp())
+                .pppoeNetworkDeviceId(ticket.getPppoeAccount() != null ? ticket.getPppoeAccount().getNetworkDeviceId() : null)
+                .pppoeAccountStatus(ticket.getPppoeAccountStatus())
                 .createdAt(ticket.getCreatedAt())
                 .updatedAt(ticket.getUpdatedAt())
                 .slaDeadline(ticket.getSlaDeadline())
                 .isEscalated(ticket.getIsEscalated())
+                .stationId(ticket.getStationId())
+                .companyId(ticket.getCompanyId())
                 .build();
     }
 
@@ -247,6 +357,39 @@ public class TicketService {
                 .comment(comment.getComment())
                 .createdAt(comment.getCreatedAt())
                 .build();
+    }
+
+    private java.util.Optional<PppoeAccount> resolvePppoeAccount(TicketRequest request, Ticket ticket) {
+        if (request.getPppoeAccountId() != null) {
+            return java.util.Optional.of(pppoeAccountRepository.findById(request.getPppoeAccountId())
+                    .orElseThrow(() -> new ApiException("PPPoE account not found", HttpStatus.NOT_FOUND)));
+        }
+
+        if (request.getPppoeUsername() != null && !request.getPppoeUsername().isBlank()) {
+            return java.util.Optional.of(pppoeAccountRepository.findByUsername(request.getPppoeUsername().trim())
+                    .orElseThrow(() -> new ApiException("PPPoE account not found", HttpStatus.NOT_FOUND)));
+        }
+
+        if (ticket.getCustomer() == null || ticket.getCustomer().getUsername() == null) {
+            return java.util.Optional.empty();
+        }
+
+        return customerUserRepository.findByUsername(ticket.getCustomer().getUsername())
+                .flatMap(customerUser -> {
+                    try {
+                        java.util.UUID customerUuid = java.util.UUID.fromString(customerUser.getUserid());
+                        return pppoeAccountRepository.findByCustomerId(customerUuid).stream().findFirst();
+                    } catch (IllegalArgumentException ignored) {
+                        return java.util.Optional.empty();
+                    }
+                });
+    }
+
+    private void attachPppoeContext(Ticket ticket, PppoeAccount account) {
+        ticket.setPppoeAccount(account);
+        ticket.setPppoeUsername(account.getUsername());
+        ticket.setPppoeRouterIp(account.getRouterIp());
+        ticket.setPppoeAccountStatus(account.getStatus() != null ? account.getStatus().name() : null);
     }
 
     private void notifyTicketCreation(Ticket ticket) {

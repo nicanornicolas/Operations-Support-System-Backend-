@@ -5,13 +5,16 @@ import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import java.math.BigDecimal;
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
-import java.util.UUID;
 
 public interface TriggerPaymentRepository extends JpaRepository<TriggerPayment, Integer> {
 
     Optional<TriggerPayment> findByIdxno(Integer idxno);
+
+    List<TriggerPayment> findByDatecreatedBetween(LocalDateTime start, LocalDateTime end);
 
     @Query(value = """
             SELECT * FROM triger_payments
@@ -22,6 +25,37 @@ public interface TriggerPaymentRepository extends JpaRepository<TriggerPayment, 
             @Param("paymentmode") String paymentmode,
             @Param("issuccessfull") Boolean issuccessfull
     );
+
+    @Query(value = """
+            SELECT COALESCE(SUM(np.price), 0)
+            FROM triger_payments tp
+            JOIN net_packages np ON np.idxno = tp.package_id
+            WHERE tp.issuccessfull = TRUE
+            AND tp.datecreated BETWEEN :start AND :end
+            """, nativeQuery = true)
+    BigDecimal sumSuccessfulRevenueBetween(@Param("start") LocalDateTime start,
+                                           @Param("end") LocalDateTime end);
+
+    @Query(value = """
+            SELECT COUNT(*)
+            FROM triger_payments tp
+            WHERE tp.issuccessfull = :successful
+            AND tp.datecreated BETWEEN :start AND :end
+            """, nativeQuery = true)
+    long countBySuccessAndDatecreatedBetween(@Param("successful") boolean successful,
+                                             @Param("start") LocalDateTime start,
+                                             @Param("end") LocalDateTime end);
+
+    @Query(value = """
+            SELECT COALESCE(np.package_category, 'HOTSPOT') AS category, COALESCE(SUM(np.price), 0) AS total
+            FROM triger_payments tp
+            JOIN net_packages np ON np.idxno = tp.package_id
+            WHERE tp.issuccessfull = TRUE
+            AND tp.datecreated BETWEEN :start AND :end
+            GROUP BY COALESCE(np.package_category, 'HOTSPOT')
+            """, nativeQuery = true)
+    List<Object[]> revenueByPackageCategoryBetween(@Param("start") LocalDateTime start,
+                                                   @Param("end") LocalDateTime end);
 }
 
 

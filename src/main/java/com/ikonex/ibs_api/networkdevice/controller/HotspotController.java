@@ -12,9 +12,13 @@ import com.ikonex.ibs_api.systemsetup.service.AuditLogService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
+import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
+import java.time.LocalDateTime;
 import java.util.List;
 
 
@@ -72,6 +76,35 @@ public class HotspotController {
         return ResponseFactory.success("Active sessions loaded", sessions);
     }
 
+    @Operation(summary = "Get active sessions dashboard")
+    @GetMapping("/sessions/active")
+    public ResponseEntity<ApiResponse<Page<HotspotSessionResponse>>> getActiveSessionsDashboard(Pageable pageable) {
+        return ResponseFactory.success("Active sessions loaded",
+                sessionService.searchSessions(null, null, "ACTIVE", null, null, pageable));
+    }
+
+    @Operation(summary = "Get session history with filters")
+    @GetMapping("/sessions/history")
+    public ResponseEntity<ApiResponse<Page<HotspotSessionResponse>>> getSessionHistory(
+            @RequestParam(required = false) String clientPhone,
+            @RequestParam(required = false) Long deviceId,
+            @RequestParam(required = false) String status,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime startDate,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime endDate,
+            Pageable pageable) {
+        return ResponseFactory.success("Session history loaded",
+                sessionService.searchSessions(clientPhone, deviceId, status, startDate, endDate, pageable));
+    }
+
+    @Operation(summary = "Get session statistics per device or customer phone")
+    @GetMapping("/sessions/statistics")
+    public ResponseEntity<ApiResponse<HotspotSessionStatsResponse>> getSessionStatistics(
+            @RequestParam(required = false) Long deviceId,
+            @RequestParam(required = false) String clientPhone) {
+        return ResponseFactory.success("Session statistics loaded",
+                sessionService.getSessionStats(deviceId, clientPhone));
+    }
+
     @Operation(summary = "Get session history by MAC address")
     @GetMapping("/sessions/mac/{macAddress}")
     public ResponseEntity<ApiResponse<List<HotspotSessionResponse>>> getSessionsByMac(@PathVariable String macAddress) {
@@ -84,6 +117,13 @@ public class HotspotController {
     public ResponseEntity<ApiResponse<Void>> disconnectSession(@PathVariable Long sessionId) {
         sessionService.disconnectSession(sessionId);
         return ResponseFactory.success("Session disconnected successfully", null);
+    }
+
+    @Operation(summary = "Receive RADIUS hotspot accounting event")
+    @PostMapping("/radius/accounting")
+    public ResponseEntity<ApiResponse<Void>> radiusAccounting(@RequestBody HotspotAccountingRequest request) {
+        sessionService.handleRadiusAccounting(request);
+        return ResponseFactory.success("RADIUS accounting processed", null);
     }
 
     @Operation(summary = "Hotspot payment callback (M-Pesa)")

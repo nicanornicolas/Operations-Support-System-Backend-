@@ -8,4 +8,12 @@ public class PppoeAccountRequest {
     private String username;
     private String password;
     private UUID routerId;
+    private Long networkDeviceId;
+    private String routerIp;
+    private String physicalLocation;
+    private String routerUsername;
+    private String routerPassword;
+
+    private String stationId;
+    private String companyId;
 }

@@ -60,4 +60,10 @@ public class CustomerUser {
     @Column(name = "created_at")
     @CreationTimestamp
     private LocalDateTime createdAt;
+
+    @Column(name = "station_id", length = 50)
+    private String stationId;
+
+    @Column(name = "company_id", length = 50)
+    private String companyId;
 }

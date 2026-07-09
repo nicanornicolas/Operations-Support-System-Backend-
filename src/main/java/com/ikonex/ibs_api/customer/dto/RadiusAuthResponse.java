@@ -13,4 +13,5 @@ public class RadiusAuthResponse {
     private String result;
     private String reason;
     private String mikrotikRateLimit;
+    private String routerIp;
 }

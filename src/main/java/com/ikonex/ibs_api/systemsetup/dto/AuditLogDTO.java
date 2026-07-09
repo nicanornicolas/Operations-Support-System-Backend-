@@ -12,12 +12,21 @@ public class AuditLogDTO {
     private String action;
     private LocalDateTime accessTime;
     private String accessTo;
+    private String stationId;
+    private String companyId;
 
     public AuditLogDTO() {}
 
     public AuditLogDTO(Long idxno, String username, String module, String subModule,
                        String actionDescription, String action,
                        LocalDateTime accessTime, String accessTo) {
+        this(idxno, username, module, subModule, actionDescription, action, accessTime, accessTo, null, null);
+    }
+
+    public AuditLogDTO(Long idxno, String username, String module, String subModule,
+                       String actionDescription, String action,
+                       LocalDateTime accessTime, String accessTo,
+                       String stationId, String companyId) {
         this.idxno = idxno;
         this.username = username;
         this.module = module;
@@ -26,6 +35,8 @@ public class AuditLogDTO {
         this.action = action;
         this.accessTime = accessTime;
         this.accessTo = accessTo;
+        this.stationId = stationId;
+        this.companyId = companyId;
     }
 
 
@@ -52,4 +63,10 @@ public class AuditLogDTO {
 
     public String getAccessTo() { return accessTo; }
     public void setAccessTo(String accessTo) { this.accessTo = accessTo; }
+
+    public String getStationId() { return stationId; }
+    public void setStationId(String stationId) { this.stationId = stationId; }
+
+    public String getCompanyId() { return companyId; }
+    public void setCompanyId(String companyId) { this.companyId = companyId; }
 }

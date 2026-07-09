@@ -14,6 +14,10 @@ import com.ikonex.ibs_api.systemsetup.entity.NetPackage;
 import com.ikonex.ibs_api.systemsetup.repository.NetPackageRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import jakarta.annotation.PreDestroy;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.domain.Specification;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -22,10 +26,13 @@ import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
+import java.math.BigInteger;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.stream.Collectors;
 
 @Slf4j
@@ -43,8 +50,9 @@ public class HotspotSessionService {
     private final HotspotRadiusService hotspotRadiusService;
 
     private final TriggerPaymentRepository triggerPaymentRepository;
+    private final ExecutorService mikrotikCleanupExecutor = Executors.newSingleThreadExecutor();
 
-    @Value("${hotspot.radius.only:false}")
+    @Value("${hotspot.radius.only:true}")
     private boolean radiusOnlyMode;
 
     // ── STEP 1: Initiate payment — create PENDING session ─────────────────
@@ -71,20 +79,27 @@ public class HotspotSessionService {
                     HttpStatus.BAD_REQUEST);
         }
 
+        // Concurrent device limit validation check
+        long activeCount = sessionRepository.countActiveSessionsForPhoneExcludingMac(
+                request.getPhone(), mac, LocalDateTime.now());
+
+        int maxAllowed = pkg.getMaxDevices() != null ? pkg.getMaxDevices() : 1;
+        if (activeCount + 1 > maxAllowed) {
+            throw new ApiException("Concurrent device limit exceeded for this package. Max allowed: " + maxAllowed, HttpStatus.BAD_REQUEST);
+        }
+
         // Resolve MikroTik device — uses subnet matching for multi-device setups
         NetworkDevice device = resolveDeviceFromIp(request.getClientIp());
 
         // Cancel stale PENDING sessions for this MAC
-        sessionRepository.findPendingByPayerPhone(request.getPhone())
-                .stream()
-                .filter(s -> mac.equals(s.getMacAddress()))
-                .forEach(s -> { s.setSessionStatus("FAILED"); sessionRepository.save(s); });
+        sessionRepository.markPendingSessionsFailedForPhoneAndMac(request.getPhone(), mac);
 
         int durationHours = resolveDurationHours(pkg);
         String bandwidthProfile = resolveBandwidthProfile(pkg);
 
-        // Ensure the bandwidth profile exists on the MikroTik
-        ensureProfileExistsOnMikrotik(device, bandwidthProfile, pkg);
+        if (!radiusOnlyMode) {
+            ensureProfileExistsOnMikrotik(device, bandwidthProfile, pkg);
+        }
 
         HotspotSession session = new HotspotSession();
         session.setDevice(device);
@@ -97,7 +112,24 @@ public class HotspotSessionService {
         session.setBandwidthProfile(bandwidthProfile);
         session.setDurationHours(durationHours);
         session.setSessionTimeout((long) durationHours * 3600); // Convert hours to seconds
+        session.setConcurrentUserLimit(resolveConcurrentUserLimit(pkg));
         session.setAmountPaid(pkg.getPrice());
+
+        String sessionStationId = null;
+        String sessionCompanyId = null;
+        if (device != null) {
+            sessionStationId = device.getStationId();
+            sessionCompanyId = device.getCompanyId();
+        }
+        if (sessionStationId == null || sessionCompanyId == null) {
+            com.ikonex.ibs_api.security.jwt.UserPrincipal currentUser = com.ikonex.ibs_api.security.SecurityUtils.getCurrentUser();
+            if (currentUser != null) {
+                if (sessionStationId == null) sessionStationId = currentUser.getStationId();
+                if (sessionCompanyId == null) sessionCompanyId = currentUser.getCompanyId();
+            }
+        }
+        session.setStationId(sessionStationId);
+        session.setCompanyId(sessionCompanyId);
         session.setSessionStatus("PENDING");
         session.setStartedAt(LocalDateTime.now());
 
@@ -157,24 +189,20 @@ public class HotspotSessionService {
         // Generate voucher code
         String voucherCode = generateVoucherCode();
         session.setVoucherCode(voucherCode);
+        session.setConcurrentUserLimit(resolveConcurrentUserLimit(session));
 
         sessionRepository.save(session);
 
         // Create RADIUS user for the voucher
-        hotspotRadiusService.createHotspotUser(voucherCode, session.getBandwidthProfile(), session.getExpiresAt());
+        hotspotRadiusService.createHotspotUser(
+                voucherCode,
+                session.getBandwidthProfile(),
+                session.getExpiresAt(),
+                session.getConcurrentUserLimit());
 
-        // Conditionally auto-login only if not in RADIUS-only mode
-        if (!radiusOnlyMode) {
-            createMikrotikHotspotUser(session);
-            loginMikrotikHotspotUser(session);
-            log.info("[Hotspot] ACTIVATED (HYBRID) — MAC: {}, voucher: {}, ref: {}, expires: {}, device: {}",
-                    session.getMacAddress(), voucherCode, mpesaReference,
-                    session.getExpiresAt(), session.getDevice().getName());
-        } else {
-            log.info("[Hotspot] ACTIVATED (RADIUS-ONLY) — MAC: {}, voucher: {}, ref: {}, expires: {}, device: {}",
-                    session.getMacAddress(), voucherCode, mpesaReference,
-                    session.getExpiresAt(), session.getDevice().getName());
-        }
+        log.info("[Hotspot] ACTIVATED (RADIUS) — MAC: {}, voucher: {}, ref: {}, expires: {}, device: {}",
+                session.getMacAddress(), voucherCode, mpesaReference,
+                session.getExpiresAt(), session.getDevice().getName());
 
         return session;
     }
@@ -239,8 +267,6 @@ public class HotspotSessionService {
             session.setIpAddress(ipAddress);
             sessionRepository.save(session);
 
-            ensureMikrotikUserExists(session);
-
             long minutesLeft = ChronoUnit.MINUTES.between(LocalDateTime.now(), session.getExpiresAt());
             response.setHasActiveSession(true);
             response.setMessage("Welcome back! You have " + minutesLeft + " minutes remaining.");
@@ -264,19 +290,117 @@ public class HotspotSessionService {
                 .collect(Collectors.toList());
     }
 
-    // ── Get active sessions (admin) ───────────────────────────────────────
     public List<HotspotSessionResponse> getActiveSessions(Long deviceId) {
-        return sessionRepository.findByDeviceIdOrderByCreatedAtDesc(deviceId)
-                .stream()
+        List<HotspotSession> sessions;
+        if (!com.ikonex.ibs_api.security.SecurityUtils.isSystemOrAdmin()) {
+            com.ikonex.ibs_api.security.jwt.UserPrincipal user = com.ikonex.ibs_api.security.SecurityUtils.getCurrentUser();
+            if (user != null && user.getStationId() != null && user.getCompanyId() != null) {
+                sessions = sessionRepository.findByStationIdAndCompanyId(user.getStationId(), user.getCompanyId());
+            } else {
+                sessions = sessionRepository.findByDeviceIdOrderByCreatedAtDesc(deviceId);
+            }
+        } else {
+            sessions = sessionRepository.findByDeviceIdOrderByCreatedAtDesc(deviceId);
+        }
+        return sessions.stream()
                 .filter(s -> "ACTIVE".equals(s.getSessionStatus()))
                 .map(this::toSessionResponse)
                 .collect(Collectors.toList());
     }
 
+    public Page<HotspotSessionResponse> searchSessions(String clientPhone,
+                                                       Long deviceId,
+                                                       String status,
+                                                       LocalDateTime startDate,
+                                                       LocalDateTime endDate,
+                                                       Pageable pageable) {
+        if (startDate != null && endDate != null && endDate.isBefore(startDate)) {
+            throw new ApiException("endDate cannot be before startDate", HttpStatus.BAD_REQUEST);
+        }
+        String stationId = null;
+        String companyId = null;
+        if (!com.ikonex.ibs_api.security.SecurityUtils.isSystemOrAdmin()) {
+            com.ikonex.ibs_api.security.jwt.UserPrincipal user = com.ikonex.ibs_api.security.SecurityUtils.getCurrentUser();
+            if (user != null) {
+                stationId = user.getStationId();
+                companyId = user.getCompanyId();
+            }
+        }
+        return sessionRepository.findAll(sessionSearchSpec(clientPhone, deviceId, normalizeStatus(status),
+                        startDate, endDate, stationId, companyId), pageable)
+                .map(this::toSessionResponse);
+    }
+
+    public HotspotSessionStatsResponse getSessionStats(Long deviceId, String clientPhone) {
+        long total = sessionRepository.count(sessionSearchSpec(clientPhone, deviceId, null, null, null, null, null));
+        Object[] usage = normalizeUsageResult(sessionRepository.sumUsage(deviceId, clientPhone));
+        return HotspotSessionStatsResponse.builder()
+                .totalSessions(total)
+                .activeSessions(countStatus(deviceId, clientPhone, "ACTIVE"))
+                .completedSessions(countStatus(deviceId, clientPhone, "DISCONNECTED") + countStatus(deviceId, clientPhone, "EXPIRED"))
+                .pendingSessions(countStatus(deviceId, clientPhone, "PENDING"))
+                .failedSessions(countStatus(deviceId, clientPhone, "FAILED"))
+                .totalUploadedBytes(toLong(usage[0]))
+                .totalDownloadedBytes(toLong(usage[1]))
+                .build();
+    }
+
+    private Object[] normalizeUsageResult(Object[] usage) {
+        if (usage == null) {
+            return new Object[] {0L, 0L};
+        }
+        if (usage.length == 1 && usage[0] instanceof Object[] nested) {
+            return nested;
+        }
+        return usage.length >= 2 ? usage : new Object[] {usage.length == 1 ? usage[0] : 0L, 0L};
+    }
+
+    private Specification<HotspotSession> sessionSearchSpec(String clientPhone,
+                                                            Long deviceId,
+                                                            String status,
+                                                            LocalDateTime startDate,
+                                                            LocalDateTime endDate,
+                                                            String stationId,
+                                                            String companyId) {
+        return (root, query, cb) -> {
+            java.util.List<jakarta.persistence.criteria.Predicate> predicates = new java.util.ArrayList<>();
+            if (clientPhone != null && !clientPhone.isBlank()) {
+                predicates.add(cb.equal(root.get("clientPhone"), clientPhone));
+            }
+            if (deviceId != null) {
+                predicates.add(cb.equal(root.get("device").get("id"), deviceId));
+            }
+            if (status != null && !status.isBlank()) {
+                predicates.add(cb.equal(root.get("sessionStatus"), status));
+            }
+            if (startDate != null) {
+                predicates.add(cb.greaterThanOrEqualTo(root.get("createdAt"), startDate));
+            }
+            if (endDate != null) {
+                predicates.add(cb.lessThanOrEqualTo(root.get("createdAt"), endDate));
+            }
+            if (stationId != null && !stationId.isBlank()) {
+                predicates.add(cb.equal(root.get("stationId"), stationId));
+            }
+            if (companyId != null && !companyId.isBlank()) {
+                predicates.add(cb.equal(root.get("companyId"), companyId));
+            }
+            return cb.and(predicates.toArray(jakarta.persistence.criteria.Predicate[]::new));
+        };
+    }
+
     // ── Get session history for a MAC ─────────────────────────────────────
     public List<HotspotSessionResponse> getSessionsByMac(String mac) {
-        return sessionRepository.findByMacAddressOrderByCreatedAtDesc(normalizeMac(mac))
-                .stream()
+        List<HotspotSession> sessions = sessionRepository.findByMacAddressOrderByCreatedAtDesc(normalizeMac(mac));
+        if (!com.ikonex.ibs_api.security.SecurityUtils.isSystemOrAdmin()) {
+            com.ikonex.ibs_api.security.jwt.UserPrincipal user = com.ikonex.ibs_api.security.SecurityUtils.getCurrentUser();
+            if (user != null && user.getStationId() != null && user.getCompanyId() != null) {
+                sessions = sessions.stream()
+                        .filter(s -> user.getStationId().equals(s.getStationId()) && user.getCompanyId().equals(s.getCompanyId()))
+                        .collect(Collectors.toList());
+            }
+        }
+        return sessions.stream()
                 .map(this::toSessionResponse)
                 .collect(Collectors.toList());
     }
@@ -295,7 +419,7 @@ public class HotspotSessionService {
             hotspotRadiusService.deleteHotspotUser(session.getVoucherCode());
         }
         
-        removeMikrotikUser(session);
+        queueMikrotikUserRemoval(session);
         log.info("[Hotspot] Disconnected — MAC: {}", session.getMacAddress());
     }
 
@@ -313,9 +437,45 @@ public class HotspotSessionService {
                         hotspotRadiusService.deleteHotspotUser(session.getVoucherCode());
                     }
                     
-                    removeMikrotikUser(session);
+                    queueMikrotikUserRemoval(session);
                     log.info("[Hotspot] EXPIRED — MAC: {}", session.getMacAddress());
                 });
+    }
+
+    @Transactional
+    public void handleRadiusAccounting(HotspotAccountingRequest request) {
+        if (request.getUsername() == null || request.getUsername().isBlank()) {
+            throw new ApiException("RADIUS accounting username is required", HttpStatus.BAD_REQUEST);
+        }
+
+        HotspotSession session = sessionRepository.findFirstByVoucherCodeOrderByCreatedAtDesc(request.getUsername())
+                .orElseThrow(() -> new ApiException("Hotspot session not found for voucher", HttpStatus.NOT_FOUND));
+
+        if (request.getFramedIpAddress() != null && !request.getFramedIpAddress().isBlank()) {
+            session.setIpAddress(request.getFramedIpAddress());
+        }
+        if (request.getCallingStationId() != null && !request.getCallingStationId().isBlank()) {
+            session.setMacAddress(normalizeMac(request.getCallingStationId()));
+        }
+        if (request.getAcctInputOctets() != null) {
+            session.setDataUploadedBytes(request.getAcctInputOctets());
+        }
+        if (request.getAcctOutputOctets() != null) {
+            session.setDataDownloadedBytes(request.getAcctOutputOctets());
+        }
+
+        String status = request.getAcctStatusType();
+        if ("Start".equalsIgnoreCase(status) || "Alive".equalsIgnoreCase(status) || "Interim-Update".equalsIgnoreCase(status)) {
+            if (!"ACTIVE".equals(session.getSessionStatus()) && session.getExpiresAt() != null
+                    && session.getExpiresAt().isAfter(LocalDateTime.now())) {
+                session.setSessionStatus("ACTIVE");
+            }
+        } else if ("Stop".equalsIgnoreCase(status)) {
+            session.setSessionStatus("DISCONNECTED");
+            session.setEndedAt(LocalDateTime.now());
+        }
+
+        sessionRepository.save(session);
     }
 
     // ── MikroTik: ensure bandwidth profile exists ──────────────────────────
@@ -460,6 +620,13 @@ public class HotspotSessionService {
         }
     }
 
+    private void queueMikrotikUserRemoval(HotspotSession session) {
+        if (radiusOnlyMode) {
+            return;
+        }
+        mikrotikCleanupExecutor.submit(() -> removeMikrotikUser(session));
+    }
+
     // ── Connect to MikroTik device ────────────────────────────────────────
     private void connectToDevice(NetworkDevice device) {
         String password = aesEncryptionUtil.decrypt(device.getPassword());
@@ -471,21 +638,10 @@ public class HotspotSessionService {
     // For single device — always returns that device
     // For multiple devices — matches client IP subnet to device hotspot subnet
     private NetworkDevice resolveDeviceFromIp(String clientIp) {
-        List<NetworkDevice> devices = deviceRepository.findByActiveTrue()
-                .stream()
-                .filter(d -> "MIKROTIK".equalsIgnoreCase(d.getDeviceType()))
-                .collect(Collectors.toList());
-
-        if (devices.isEmpty()) {
-            throw new RuntimeException("No active MikroTik devices found");
-        }
-
-        // Single device — just return it
-        if (devices.size() == 1) return devices.get(0);
-
-        // Multiple devices — match by hotspot subnet
         if (clientIp != null) {
-            for (NetworkDevice d : devices) {
+            List<NetworkDevice> candidates =
+                    deviceRepository.findActiveMikrotikCandidatesByIpPrefix(subnetPrefix(clientIp));
+            for (NetworkDevice d : candidates) {
                 // Try hotspot subnet match first (most accurate)
                 if (d.getHotspotSubnet() != null) {
                     if (isIpInSubnet(clientIp, d.getHotspotSubnet())) return d;
@@ -495,9 +651,17 @@ public class HotspotSessionService {
             }
         }
 
-        // Last resort — return first active MikroTik
-        log.warn("[Hotspot] Could not match IP {} to a device — using first active device", clientIp);
-        return devices.get(0);
+        return deviceRepository.findFirstByActiveTrueAndDeviceTypeIgnoreCaseOrderByIdAsc("MIKROTIK")
+                .map(device -> {
+                    log.warn("[Hotspot] Could not match IP {} to a device — using first active MikroTik", clientIp);
+                    return device;
+                })
+                .orElseThrow(() -> new RuntimeException("No active MikroTik devices found"));
+    }
+
+    @PreDestroy
+    void shutdownCleanupExecutor() {
+        mikrotikCleanupExecutor.shutdown();
     }
 
     // ── Check if an IP belongs to a subnet (e.g. 10.5.50.5 in 10.5.50.0/24)
@@ -574,10 +738,54 @@ public class HotspotSessionService {
         return "default";
     }
 
+    private Integer resolveConcurrentUserLimit(NetPackage pkg) {
+        Integer capacity = pkg.getMaxDevices();
+        return capacity != null && capacity > 0 ? capacity : 1;
+    }
+
+    private Integer resolveConcurrentUserLimit(HotspotSession session) {
+        if (session.getPackageId() != null) {
+            return netPackageRepository.findById(session.getPackageId())
+                    .map(this::resolveConcurrentUserLimit)
+                    .orElseGet(() -> resolveStoredConcurrentUserLimit(session));
+        }
+        return resolveStoredConcurrentUserLimit(session);
+    }
+
+    private Integer resolveStoredConcurrentUserLimit(HotspotSession session) {
+        Integer limit = session.getConcurrentUserLimit();
+        return limit != null && limit > 0 ? limit : 1;
+    }
+
     // ── Normalize MAC address ─────────────────────────────────────────────
     private String normalizeMac(String mac) {
         if (mac == null) return null;
         return mac.trim().toUpperCase().replace("-", ":");
+    }
+
+    private String normalizeStatus(String status) {
+        return status == null || status.isBlank() ? null : status.trim().toUpperCase();
+    }
+
+    private long countStatus(Long deviceId, String clientPhone, String status) {
+        if (deviceId != null && clientPhone != null && !clientPhone.isBlank()) {
+            return sessionRepository.count(sessionSearchSpec(clientPhone, deviceId, status, null, null, null, null));
+        }
+        if (deviceId != null) {
+            return sessionRepository.countByDeviceIdAndSessionStatus(deviceId, status);
+        }
+        if (clientPhone != null && !clientPhone.isBlank()) {
+            return sessionRepository.countByClientPhoneAndSessionStatus(clientPhone, status);
+        }
+        return sessionRepository.countBySessionStatus(status);
+    }
+
+    private long toLong(Object value) {
+        if (value == null) return 0L;
+        if (value instanceof Long longValue) return longValue;
+        if (value instanceof BigInteger bigInteger) return bigInteger.longValue();
+        if (value instanceof Number number) return number.longValue();
+        return 0L;
     }
 
     // ── Response mappers ──────────────────────────────────────────────────
@@ -594,9 +802,19 @@ public class HotspotSessionService {
         r.setExpiresAt(s.getExpiresAt());
         r.setMpesaReference(s.getMpesaReference());
         r.setVoucherCode(s.getVoucherCode());
+        r.setConcurrentUserLimit(s.getConcurrentUserLimit());
+        r.setIpAddress(s.getIpAddress());
+        r.setDataUploadedBytes(s.getDataUploadedBytes() != null ? s.getDataUploadedBytes() : 0L);
+        r.setDataDownloadedBytes(s.getDataDownloadedBytes() != null ? s.getDataDownloadedBytes() : 0L);
+        LocalDateTime durationEnd = s.getEndedAt() != null ? s.getEndedAt() : LocalDateTime.now();
+        if (s.getStartedAt() != null) {
+            r.setDurationSeconds(Math.max(0, ChronoUnit.SECONDS.between(s.getStartedAt(), durationEnd)));
+        }
+        r.setStationId(s.getStationId());
+        r.setCompanyId(s.getCompanyId());
         if (s.getExpiresAt() != null && "ACTIVE".equals(s.getSessionStatus())) {
             r.setMinutesRemaining(Math.max(0,
-                    ChronoUnit.MINUTES.between(LocalDateTime.now(), s.getExpiresAt())));
+                     ChronoUnit.MINUTES.between(LocalDateTime.now(), s.getExpiresAt())));
         }
         return r;
     }

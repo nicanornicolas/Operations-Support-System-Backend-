@@ -29,6 +29,7 @@ public class AuthService {
     private final PasswordEncoder passwordEncoder;
     private final JwtUtil jwtUtil; 
     private final CustomerRepository customerRepository;
+    private static final int MAX_FAILED_LOGIN_ATTEMPTS = 5;
 
     public AuthResponse register(RegisterRequest request) {
   
@@ -59,6 +60,8 @@ public class AuthService {
                 .email(request.getEmail())
                 .phoneNumber(request.getPhoneNumber())
                 .isactive(true)
+                .stationId(request.getStationId())
+                .companyId(request.getCompanyId())
                 .build();
 
         userRepository.save(user);
@@ -111,7 +114,17 @@ public class AuthService {
                 .orElseThrow(() ->
                         new ApiException("Invalid username or password", HttpStatus.UNAUTHORIZED));
 
+        if (Boolean.TRUE.equals(user.getAccountLocked())) {
+            throw new ApiException("Account locked. Contact administrator.", HttpStatus.FORBIDDEN);
+        }
+
         if (!passwordEncoder.matches(request.getPassword(), user.getPassword())) {
+            int attempts = user.getFailedLoginAttempts() == null ? 1 : user.getFailedLoginAttempts() + 1;
+            user.setFailedLoginAttempts(attempts);
+            if (attempts >= MAX_FAILED_LOGIN_ATTEMPTS) {
+                user.setAccountLocked(true);
+            }
+            userRepository.save(user);
             throw new ApiException("Invalid username or password", HttpStatus.UNAUTHORIZED);
         }
 
@@ -119,7 +132,11 @@ public class AuthService {
             throw new ApiException("Account is inactive", HttpStatus.FORBIDDEN);
         }
 
-        String token = jwtUtil.generateToken(user.getUsername(), user.getRole()); 
+        user.setFailedLoginAttempts(0);
+        user.setLastLoginAt(java.time.LocalDateTime.now());
+        userRepository.save(user);
+
+        String token = jwtUtil.generateToken(user.getUsername(), user.getRole(), user.getStationId(), user.getCompanyId()); 
 
         return AuthResponse.builder()
                 .username(user.getUsername())
@@ -155,7 +172,7 @@ public class AuthService {
             throw new ApiException("Subscription is inactive, please renew", HttpStatus.FORBIDDEN);
         }
 
-        String token = jwtUtil.generateToken(customer.getUsername(), customer.getRole());
+        String token = jwtUtil.generateToken(customer.getUsername(), customer.getRole(), customer.getStationId(), customer.getCompanyId());
 
         return AuthResponse.builder()           
                 .token(token)

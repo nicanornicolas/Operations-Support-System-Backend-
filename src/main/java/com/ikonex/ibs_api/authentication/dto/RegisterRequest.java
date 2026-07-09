@@ -30,4 +30,7 @@ public class RegisterRequest {
         regexp = "^\\+?[0-9]{7,15}$",message = "Invalid phone number format"
     )
     private String phoneNumber;
+
+    private String stationId;
+    private String companyId;
 }

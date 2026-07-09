@@ -25,4 +25,7 @@ public class CustomerRequest {
 
     private Integer duration;
     private String unit;
+
+    private String stationId;
+    private String companyId;
 }

@@ -12,4 +12,8 @@ public class SmsService {
         // In a real implementation, you'd call an SMS provider
         log.info("Sending expiry alert to {}: {} days remaining on subscription", phoneNumber, daysRemaining);
     }
+
+    public void sendPppoeNotification(String phoneNumber, String notificationType, String message) {
+        log.info("Sending PPPoE {} SMS to {}: {}", notificationType, phoneNumber, message);
+    }
 }

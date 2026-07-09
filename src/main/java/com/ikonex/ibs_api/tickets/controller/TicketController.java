@@ -8,6 +8,8 @@ import com.ikonex.ibs_api.tickets.dto.TicketCommentRequest;
 import com.ikonex.ibs_api.tickets.dto.TicketCommentResponse;
 import com.ikonex.ibs_api.tickets.dto.TicketRequest;
 import com.ikonex.ibs_api.tickets.dto.TicketResponse;
+import com.ikonex.ibs_api.tickets.dto.TicketMetricsResponse;
+import com.ikonex.ibs_api.tickets.enums.TicketPriority;
 import com.ikonex.ibs_api.tickets.enums.TicketStatus;
 import com.ikonex.ibs_api.tickets.service.TicketService;
 import io.swagger.v3.oas.annotations.Operation;
@@ -17,9 +19,13 @@ import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
+import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
+import java.time.LocalDateTime;
 import java.util.List;
 
 @RestController
@@ -66,6 +72,27 @@ public class TicketController {
                             "/api/v1/tickets", true);
         
         return ResponseFactory.success("Tickets retrieved successfully", response);
+    }
+
+    @GetMapping("/search")
+    @Operation(summary = "Search tickets with advanced filters, pagination, and sorting",security = @SecurityRequirement(name = "bearerAuth"))
+    public ResponseEntity<com.ikonex.ibs_api.common.response.ApiResponse<Page<TicketResponse>>> searchTickets(
+            @RequestParam(required = false) TicketStatus status,
+            @RequestParam(required = false) TicketPriority priority,
+            @RequestParam(required = false) Long assignedAgentId,
+            @RequestParam(required = false) Long customerId,
+            @RequestParam(required = false) Long routerId,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime startDate,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime endDate,
+            Pageable pageable) {
+        return ResponseFactory.success("Tickets retrieved successfully",
+                ticketService.searchTickets(status, priority, assignedAgentId, customerId, routerId, startDate, endDate, pageable));
+    }
+
+    @GetMapping("/metrics")
+    @Operation(summary = "Get ticket metrics dashboard data",security = @SecurityRequirement(name = "bearerAuth"))
+    public ResponseEntity<com.ikonex.ibs_api.common.response.ApiResponse<TicketMetricsResponse>> getTicketMetrics() {
+        return ResponseFactory.success("Ticket metrics retrieved successfully", ticketService.getTicketMetrics());
     }
 
     @GetMapping("/{id}")

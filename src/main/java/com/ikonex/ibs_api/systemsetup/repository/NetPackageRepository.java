@@ -12,4 +12,6 @@ public interface NetPackageRepository extends JpaRepository<NetPackage, Long> {
     List<NetPackage> findByPackageCategory(String packageCategory);
 
     boolean existsByPackageNameIgnoreCase(String packageName);
+
+    java.util.Optional<NetPackage> findByPackageNameIgnoreCase(String packageName);
 }

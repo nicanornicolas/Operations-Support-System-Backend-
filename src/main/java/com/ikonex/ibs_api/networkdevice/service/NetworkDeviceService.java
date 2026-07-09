@@ -1,11 +1,15 @@
 package com.ikonex.ibs_api.networkdevice.service;
 
+import com.ikonex.ibs_api.common.exception.ApiException;
 import com.ikonex.ibs_api.networkdevice.client.MikrotikClient;
 import com.ikonex.ibs_api.networkdevice.dto.AddDeviceRequest;
 import com.ikonex.ibs_api.networkdevice.dto.DeviceResponse;
 import com.ikonex.ibs_api.networkdevice.dto.DeviceStatusResponse;
+import com.ikonex.ibs_api.networkdevice.dto.DeviceActivityItem;
+import com.ikonex.ibs_api.networkdevice.dto.DeviceHealthSummary;
 import com.ikonex.ibs_api.networkdevice.dto.WgPeerResponse;
 import com.ikonex.ibs_api.networkdevice.entity.NetworkDevice;
+import com.ikonex.ibs_api.networkdevice.enums.DeviceType;
 import com.ikonex.ibs_api.networkdevice.repository.NetworkDeviceRepository;
 import com.ikonex.ibs_api.networkdevice.util.AesEncryptionUtil;
 import org.springframework.stereotype.Service;
@@ -13,9 +17,12 @@ import org.springframework.stereotype.Service;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.core.type.TypeReference;
+import org.springframework.http.HttpStatus;
 
 import com.ikonex.ibs_api.networkdevice.dto.DeviceCacheData;
 
+import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -60,6 +67,7 @@ public class NetworkDeviceService {
 
     public DeviceResponse addDevice(AddDeviceRequest request)
     {  
+        DeviceType deviceType = parseDeviceType(request.getDeviceType());
         Optional<NetworkDevice> existingPlaceholder = deviceRepository.findByIpAddressAndWireguardStatus(request.getIpAddress(), "PENDING");
 
         NetworkDevice device = existingPlaceholder.orElseGet(() -> {
@@ -69,7 +77,7 @@ public class NetworkDeviceService {
             return new NetworkDevice();
         });
    
-        if ("MIKROTIK".equalsIgnoreCase(request.getDeviceType())) {
+        if (deviceType == DeviceType.MIKROTIK) {
 
             boolean isTunnelBased = request.getWireguardPublicKey() != null && !request.getWireguardPublicKey().isBlank();
 
@@ -107,10 +115,13 @@ public class NetworkDeviceService {
             }         
         }
        
+        String stationId = request.getStationId() != null ? request.getStationId() : (com.ikonex.ibs_api.security.SecurityUtils.getCurrentUser() != null ? com.ikonex.ibs_api.security.SecurityUtils.getCurrentUser().getStationId() : null);
+        String companyId = request.getCompanyId() != null ? request.getCompanyId() : (com.ikonex.ibs_api.security.SecurityUtils.getCurrentUser() != null ? com.ikonex.ibs_api.security.SecurityUtils.getCurrentUser().getCompanyId() : null);
+
         device.setName(request.getName());
         device.setIpAddress(request.getIpAddress());
         device.setPort(request.getPort() != null ? request.getPort() : 8728);
-        device.setDeviceType(request.getDeviceType().toUpperCase());
+        device.setDeviceType(deviceType.name());
 
         device.setUsername(request.getUsername());
         device.setPassword(request.getPassword() != null ? aesEncryptionUtil.encrypt(request.getPassword()) : null);
@@ -122,6 +133,9 @@ public class NetworkDeviceService {
         device.setMaxSessions(request.getMaxSessions());
         device.setCurrentSessions(0);
         device.setDescription(request.getDescription());
+        device.setCreatedAt(LocalDateTime.now());
+        device.setStationId(stationId);
+        device.setCompanyId(companyId);
 
       
         if (request.getWireguardPublicKey() != null
@@ -139,18 +153,107 @@ public class NetworkDeviceService {
         return toResponse(saved);
     }
 
+    public List<DeviceResponse> bulkImportJson(List<AddDeviceRequest> requests) {
+        return requests.stream().map(this::addDevice).collect(Collectors.toList());
+    }
+
+    public List<DeviceResponse> bulkImportCsv(String csv) {
+        if (csv == null || csv.isBlank()) {
+            throw new RuntimeException("CSV content is required");
+        }
+        String[] lines = csv.split("\\R");
+        if (lines.length < 2) {
+            throw new RuntimeException("CSV must include a header row and at least one device row");
+        }
+        List<String> headers = parseCsvLine(lines[0]);
+        List<AddDeviceRequest> requests = new ArrayList<>();
+        for (int i = 1; i < lines.length; i++) {
+            if (lines[i].isBlank()) continue;
+            List<String> values = parseCsvLine(lines[i]);
+            AddDeviceRequest request = new AddDeviceRequest();
+            for (int c = 0; c < headers.size() && c < values.size(); c++) {
+                applyCsvValue(request, headers.get(c), values.get(c));
+            }
+            requests.add(request);
+        }
+        return bulkImportJson(requests);
+    }
+
+    public DeviceHealthSummary getHealthSummary() {
+        long total = deviceRepository.count();
+        long online = deviceRepository.countByOnlineTrue();
+        return DeviceHealthSummary.builder()
+                .totalDevices(total)
+                .activeDevices(deviceRepository.countByActiveTrue())
+                .onlineDevices(online)
+                .offlineDevices(total - online)
+                .mikrotikDevices(deviceRepository.countByDeviceTypeIgnoreCase(DeviceType.MIKROTIK.name()))
+                .ciscoDevices(deviceRepository.countByDeviceTypeIgnoreCase(DeviceType.CISCO.name()))
+                .ubiquitiDevices(deviceRepository.countByDeviceTypeIgnoreCase(DeviceType.UBIQUITI.name()))
+                .otherDevices(deviceRepository.countByDeviceTypeIgnoreCase(DeviceType.OTHER.name()))
+                .build();
+    }
+
+    public List<DeviceActivityItem> getDeviceActivityTimeline(Long deviceId) {
+        NetworkDevice device = findById(deviceId);
+        List<DeviceActivityItem> activity = new ArrayList<>();
+        if (device.getCreatedAt() != null) {
+            activity.add(DeviceActivityItem.builder()
+                    .timestamp(device.getCreatedAt())
+                    .type("CREATED")
+                    .description("Device added")
+                    .build());
+        }
+        if (device.getLastCheckedAt() != null) {
+            activity.add(DeviceActivityItem.builder()
+                    .timestamp(device.getLastCheckedAt())
+                    .type("HEALTH_CHECK")
+                    .description("Device health checked")
+                    .build());
+        }
+        if (device.getLastSeenAt() != null) {
+            activity.add(DeviceActivityItem.builder()
+                    .timestamp(device.getLastSeenAt())
+                    .type("LAST_SEEN")
+                    .description("Device was last seen online")
+                    .build());
+        }
+        return activity.stream()
+                .sorted((left, right) -> right.getTimestamp().compareTo(left.getTimestamp()))
+                .collect(Collectors.toList());
+    }
+
  
-    public List<DeviceResponse> getAllDevices()
-    {
-        return deviceRepository.findAll().stream()
+    public List<DeviceResponse> getAllDevices() {
+        List<NetworkDevice> devices;
+        if (!com.ikonex.ibs_api.security.SecurityUtils.isSystemOrAdmin()) {
+            com.ikonex.ibs_api.security.jwt.UserPrincipal user = com.ikonex.ibs_api.security.SecurityUtils.getCurrentUser();
+            if (user != null && user.getStationId() != null && user.getCompanyId() != null) {
+                devices = deviceRepository.findByStationIdAndCompanyId(user.getStationId(), user.getCompanyId());
+            } else {
+                devices = deviceRepository.findAll();
+            }
+        } else {
+            devices = deviceRepository.findAll();
+        }
+        return devices.stream()
                 .map(this::toResponse)
                 .collect(Collectors.toList());
     }
 
-    public List<DeviceResponse> getActiveDevices() 
-    {
-        return deviceRepository.findByActiveTrue()
-                .stream()
+    public List<DeviceResponse> getActiveDevices() {
+        List<NetworkDevice> devices;
+        if (!com.ikonex.ibs_api.security.SecurityUtils.isSystemOrAdmin()) {
+            com.ikonex.ibs_api.security.jwt.UserPrincipal user = com.ikonex.ibs_api.security.SecurityUtils.getCurrentUser();
+            if (user != null && user.getStationId() != null && user.getCompanyId() != null) {
+                devices = deviceRepository.findByActiveTrueAndStationIdAndCompanyId(user.getStationId(), user.getCompanyId());
+            } else {
+                devices = deviceRepository.findByActiveTrue();
+            }
+        } else {
+            devices = deviceRepository.findByActiveTrue();
+        }
+        return devices.stream()
                 .map(this::toResponse)
                 .collect(Collectors.toList());
     }
@@ -158,6 +261,10 @@ public class NetworkDeviceService {
     public DeviceStatusResponse getDeviceStatus(Long deviceId)
     {
         NetworkDevice device = findById(deviceId);
+
+        if (device.getJsonrecord() == null || device.getJsonrecord().isBlank()) {
+            return defaultOfflineStatus(device);
+        }
 
         try
         {
@@ -183,6 +290,22 @@ public class NetworkDeviceService {
         {
             throw new RuntimeException("Failed to read cached status for device " + deviceId,ex);
         }
+    }
+
+    private DeviceStatusResponse defaultOfflineStatus(NetworkDevice device) {
+        DeviceStatusResponse status = new DeviceStatusResponse();
+        status.setDeviceId(device.getId());
+        status.setName(device.getName());
+        status.setIpAddress(device.getIpAddress());
+        status.setDeviceType(device.getDeviceType());
+        status.setIdentity(device.getName());
+        status.setUptime("");
+        status.setVersion("");
+        status.setCpuLoad("");
+        status.setFreeMemory("");
+        status.setTotalMemory("");
+        status.setOnline(false);
+        return status;
     }
  
  
@@ -231,6 +354,66 @@ public class NetworkDeviceService {
         return deviceRepository.findById(id) .orElseThrow(() -> new RuntimeException("Device not found: " + id));
     }
 
+    private DeviceType parseDeviceType(String value) {
+        if (value == null || value.isBlank()) {
+            throw new RuntimeException("deviceType is required. Allowed values: MIKROTIK, CISCO, UBIQUITI, OTHER");
+        }
+        try {
+            return DeviceType.valueOf(value.trim().toUpperCase());
+        } catch (IllegalArgumentException ex) {
+            throw new RuntimeException("Invalid deviceType. Allowed values: MIKROTIK, CISCO, UBIQUITI, OTHER");
+        }
+    }
+
+    private List<String> parseCsvLine(String line) {
+        List<String> values = new ArrayList<>();
+        StringBuilder current = new StringBuilder();
+        boolean quoted = false;
+        for (int i = 0; i < line.length(); i++) {
+            char ch = line.charAt(i);
+            if (ch == '"') {
+                if (quoted && i + 1 < line.length() && line.charAt(i + 1) == '"') {
+                    current.append('"');
+                    i++;
+                } else {
+                    quoted = !quoted;
+                }
+            } else if (ch == ',' && !quoted) {
+                values.add(current.toString().trim());
+                current.setLength(0);
+            } else {
+                current.append(ch);
+            }
+        }
+        values.add(current.toString().trim());
+        return values;
+    }
+
+    private void applyCsvValue(AddDeviceRequest request, String rawHeader, String value) {
+        String header = rawHeader == null ? "" : rawHeader.trim().toLowerCase();
+        if (value != null && value.isBlank()) value = null;
+        switch (header) {
+            case "name" -> request.setName(value);
+            case "ipaddress", "ip_address" -> request.setIpAddress(value);
+            case "port" -> request.setPort(value != null ? Integer.valueOf(value) : null);
+            case "devicetype", "device_type" -> request.setDeviceType(value);
+            case "username" -> request.setUsername(value);
+            case "password" -> request.setPassword(value);
+            case "snmpcommunity", "snmp_community" -> request.setSnmpCommunity(value);
+            case "snmpversion", "snmp_version" -> request.setSnmpVersion(value);
+            case "site" -> request.setSite(value);
+            case "region" -> request.setRegion(value);
+            case "location" -> request.setLocation(value);
+            case "maxsessions", "max_sessions" -> request.setMaxSessions(value != null ? Integer.valueOf(value) : null);
+            case "description" -> request.setDescription(value);
+            case "wireguardpublickey", "wireguard_public_key" -> request.setWireguardPublicKey(value);
+            case "stationid", "station_id" -> request.setStationId(value);
+            case "companyid", "company_id" -> request.setCompanyId(value);
+            default -> {
+            }
+        }
+    }
+
     private String formatBytes(String bytesStr) {
         if (bytesStr == null) return null;
         long bytes = Long.parseLong(bytesStr);
@@ -260,13 +443,23 @@ public class NetworkDeviceService {
         return result.toString().trim();
     }
 
-    private DeviceResponse toResponse(NetworkDevice d) {
+    private DeviceResponse toResponse(NetworkDevice device) {
         return new DeviceResponse(
-                d.getId(),d.getName(),d.getIpAddress(),
-                d.getPort(),d.getLocation(),d.getActive(),
-                d.getCreatedAt(),d.getDeviceType(),
-                d.getSite(),d.getRegion(),
-                d.getOnline(),d.getCpuLoad(),d.getUptime()
+                device.getId(),
+                device.getName(),
+                device.getIpAddress(),
+                device.getPort(),
+                device.getLocation(),
+                device.getActive(),
+                device.getCreatedAt(),
+                device.getDeviceType(),
+                device.getSite(),
+                device.getRegion(),
+                device.getOnline(),
+                device.getCpuLoad(),
+                device.getUptime(),
+                device.getStationId(),
+                device.getCompanyId()
         );
     }
     
@@ -341,16 +534,29 @@ public class NetworkDeviceService {
     {
         NetworkDevice device = findById(deviceId);
 
+        if (!DeviceType.MIKROTIK.name().equalsIgnoreCase(device.getDeviceType())) {
+            throw new ApiException("Interfaces supported only for MikroTik devices", HttpStatus.BAD_REQUEST);
+        }
+
+        if (device.getJsonrecord() == null || device.getJsonrecord().isBlank()) {
+            return List.of();
+        }
+
         try
         {
             JsonNode root = objectMapper.readTree(device.getJsonrecord());
-            return objectMapper.convertValue(root.get("interfaces"),
+            JsonNode interfaces = root.get("interfaces");
+            if (interfaces == null || interfaces.isNull()) {
+                return List.of();
+            }
+            List<Map<String, String>> response = objectMapper.convertValue(interfaces,
                 new TypeReference<List<Map<String,String>>>() {}
             );
+            return response != null ? response : List.of();
         }
         catch(Exception ex)
         {
-            throw new RuntimeException(ex);
+            throw new ApiException("Failed to read cached interfaces for device " + deviceId, HttpStatus.BAD_REQUEST);
         }
     }
 }
