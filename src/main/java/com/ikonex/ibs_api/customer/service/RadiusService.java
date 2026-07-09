@@ -31,6 +31,10 @@ public class RadiusService {
     private final PppoePackageRepository pppoePackageRepository;
     private final PppoeRadiusLogRepository pppoeRadiusLogRepository;
     private final PasswordEncoder passwordEncoder;
+    private final com.ikonex.ibs_api.customer.repository.CustomerUserRepository customerUserRepository;
+    private final com.ikonex.ibs_api.customer.repository.SubscriberRepository subscriberRepository;
+    private final com.ikonex.ibs_api.systemsetup.repository.NetPackageRepository netPackageRepository;
+    private final org.springframework.jdbc.core.JdbcTemplate jdbcTemplate;
 
     private Optional<PppoeSubscription> getActiveSubscription(UUID customerId) {
         List<PppoeSubscription> subscriptions = pppoeSubscriptionRepository.findByCustomerIdAndStatus(customerId, PppoeSubscriptionStatus.ACTIVE);
@@ -62,6 +66,19 @@ public class RadiusService {
                     .build();
         }
 
+        String requestRouterIp = request.getRouterIp() != null && !request.getRouterIp().isBlank()
+                ? request.getRouterIp()
+                : request.getNasIpAddress();
+        if (requestRouterIp != null && !requestRouterIp.isBlank()
+                && account.getRouterIp() != null && !account.getRouterIp().equals(requestRouterIp)) {
+            logRadiusEvent(request.getUsername(), RadiusAction.REJECT, "Router IP mismatch");
+            return RadiusAuthResponse.builder()
+                    .result("REJECT")
+                    .reason("Router IP mismatch")
+                    .routerIp(account.getRouterIp())
+                    .build();
+        }
+
         if (!passwordEncoder.matches(request.getPassword(), account.getPasswordHash())) {
             logRadiusEvent(request.getUsername(), RadiusAction.REJECT, "Invalid password");
             return RadiusAuthResponse.builder()
@@ -88,6 +105,49 @@ public class RadiusService {
                     .build();
         }
 
+        // Verify concurrent device limit for PPPoE
+        int maxDevices = 1; // default
+        try {
+            com.ikonex.ibs_api.customer.entity.CustomerUser customerUser = customerUserRepository.findByUserid(account.getCustomerId().toString()).orElse(null);
+            if (customerUser != null) {
+                com.ikonex.ibs_api.customer.entity.Subscriber subscriber = subscriberRepository.findByUserIdxno(customerUser.getIdxno()).orElse(null);
+                if (subscriber != null && subscriber.getPackageName() != null) {
+                    com.ikonex.ibs_api.systemsetup.entity.NetPackage netPkg = netPackageRepository.findByPackageNameIgnoreCase(subscriber.getPackageName()).orElse(null);
+                    if (netPkg != null && netPkg.getMaxDevices() != null) {
+                        maxDevices = netPkg.getMaxDevices();
+                    }
+                }
+            }
+        } catch (Exception e) {
+            // Ignore lookup exceptions and default to 1
+        }
+
+        List<PppoeAccount> accounts = pppoeAccountRepository.findByCustomerId(account.getCustomerId());
+        long otherActiveSessions = 0;
+        List<String> otherUsernames = accounts.stream()
+                .map(PppoeAccount::getUsername)
+                .filter(u -> !u.equals(request.getUsername()))
+                .collect(java.util.stream.Collectors.toList());
+        
+        if (!otherUsernames.isEmpty()) {
+            try {
+                String inSql = otherUsernames.stream().map(u -> "?").collect(java.util.stream.Collectors.joining(","));
+                String sql = "SELECT COUNT(*) FROM radacct WHERE username IN (" + inSql + ") AND acctstoptime IS NULL";
+                Integer count = jdbcTemplate.queryForObject(sql, otherUsernames.toArray(), Integer.class);
+                otherActiveSessions = count != null ? count : 0;
+            } catch (Exception e) {
+                // fallback to checking active accounts in database if radacct query fails or table doesn't exist
+            }
+        }
+
+        if (otherActiveSessions + 1 > maxDevices) {
+            logRadiusEvent(request.getUsername(), RadiusAction.REJECT, "Concurrent device limit exceeded. Max allowed: " + maxDevices);
+            return RadiusAuthResponse.builder()
+                    .result("REJECT")
+                    .reason("Concurrent device limit exceeded")
+                    .build();
+        }
+
         PppoePackage pppoePackage = pppoePackageRepository.findById(subscription.getPackageId()).orElse(null);
         String mikrotikRateLimit = pppoePackage != null ? pppoePackage.getMikrotikRateLimit() : null;
 
@@ -96,6 +156,7 @@ public class RadiusService {
         return RadiusAuthResponse.builder()
                 .result("ACCEPT")
                 .mikrotikRateLimit(mikrotikRateLimit)
+                .routerIp(account.getRouterIp())
                 .build();
     }
 

@@ -28,4 +28,5 @@ public class NetPackageResponse {
     private String createdBy;
     private String approvedBy;
     private Boolean isApproved;
+    private Integer maxDevices;
 }

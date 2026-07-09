@@ -55,4 +55,16 @@ public class AuditLog {
 
     public String getAccessTo() { return accessTo; }
     public void setAccessTo(String accessTo) { this.accessTo = accessTo; }
+
+    @Column(name = "station_id", length = 50)
+    private String stationId;
+
+    @Column(name = "company_id", length = 50)
+    private String companyId;
+
+    public String getStationId() { return stationId; }
+    public void setStationId(String stationId) { this.stationId = stationId; }
+
+    public String getCompanyId() { return companyId; }
+    public void setCompanyId(String companyId) { this.companyId = companyId; }
 }

@@ -23,9 +23,15 @@ public class JwtUtil {
     }
 
     public String generateToken(String username, String roleCode) {
+        return generateToken(username, roleCode, null, null);
+    }
+
+    public String generateToken(String username, String roleCode, String stationId, String companyId) {
         return Jwts.builder()
                 .setSubject(username)
                 .claim("role", roleCode)       
+                .claim("stationId", stationId)       
+                .claim("companyId", companyId)       
                 .setIssuedAt(new Date())
                 .setExpiration(new Date(System.currentTimeMillis() + expirationMs))
                 .signWith(getSigningKey(), SignatureAlgorithm.HS256)
@@ -38,6 +44,14 @@ public class JwtUtil {
 
     public String extractRole(String token) {
         return getClaims(token).get("role", String.class);
+    }
+
+    public String extractStationId(String token) {
+        return getClaims(token).get("stationId", String.class);
+    }
+
+    public String extractCompanyId(String token) {
+        return getClaims(token).get("companyId", String.class);
     }
 
     public boolean isTokenValid(String token) {

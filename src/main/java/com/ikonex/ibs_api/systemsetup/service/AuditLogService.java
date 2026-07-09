@@ -23,8 +23,18 @@ public class AuditLogService {
 
    
     public List<AuditLogDTO> getAllAuditLogs() {
-        return auditLogRepository.findAll()
-                .stream()
+        List<AuditLog> logs;
+        if (!com.ikonex.ibs_api.security.SecurityUtils.isSystemOrAdmin()) {
+            com.ikonex.ibs_api.security.jwt.UserPrincipal user = com.ikonex.ibs_api.security.SecurityUtils.getCurrentUser();
+            if (user != null && user.getStationId() != null && user.getCompanyId() != null) {
+                logs = auditLogRepository.findByStationIdAndCompanyId(user.getStationId(), user.getCompanyId());
+            } else {
+                logs = auditLogRepository.findAll();
+            }
+        } else {
+            logs = auditLogRepository.findAll();
+        }
+        return logs.stream()
                 .map(this::toDTO)
                 .collect(Collectors.toList());
     }
@@ -37,7 +47,29 @@ public class AuditLogService {
                     String actionDescription,
                     String accessTo) {
 
-        String username = jwtUtil.extractUsername(bearerToken);
+        String username = null;
+        String stationId = null;
+        String companyId = null;
+
+        if (bearerToken != null && bearerToken.startsWith("Bearer ")) {
+            String token = bearerToken.substring(7);
+            if (jwtUtil.isTokenValid(token)) {
+                username = jwtUtil.extractUsername(token);
+                stationId = jwtUtil.extractStationId(token);
+                companyId = jwtUtil.extractCompanyId(token);
+            }
+        }
+
+        if (username == null) {
+            com.ikonex.ibs_api.security.jwt.UserPrincipal currentUser = com.ikonex.ibs_api.security.SecurityUtils.getCurrentUser();
+            if (currentUser != null) {
+                username = currentUser.getUsername();
+                stationId = currentUser.getStationId();
+                companyId = currentUser.getCompanyId();
+            } else {
+                username = "unknown";
+            }
+        }
 
         AuditLog entry = new AuditLog();
         entry.setUsername(username);
@@ -47,6 +79,8 @@ public class AuditLogService {
         entry.setActionDescription(actionDescription);
         entry.setAccessTo(accessTo);
         entry.setAccessTime(LocalDateTime.now());
+        entry.setStationId(stationId);
+        entry.setCompanyId(companyId);
 
         auditLogRepository.save(entry);
     }
@@ -60,6 +94,14 @@ public class AuditLogService {
                     String accessTo,
                     boolean usernameAlreadyResolved) {
 
+        String stationId = null;
+        String companyId = null;
+        com.ikonex.ibs_api.security.jwt.UserPrincipal currentUser = com.ikonex.ibs_api.security.SecurityUtils.getCurrentUser();
+        if (currentUser != null) {
+            stationId = currentUser.getStationId();
+            companyId = currentUser.getCompanyId();
+        }
+
         AuditLog entry = new AuditLog();
         entry.setUsername(username != null ? username : "unknown");
         entry.setModule(module);
@@ -68,6 +110,8 @@ public class AuditLogService {
         entry.setActionDescription(actionDescription);
         entry.setAccessTo(accessTo);
         entry.setAccessTime(LocalDateTime.now());
+        entry.setStationId(stationId);
+        entry.setCompanyId(companyId);
 
         auditLogRepository.save(entry);
     }
@@ -82,7 +126,9 @@ public class AuditLogService {
                 log.getActionDescription(),
                 log.getAction(),
                 log.getAccessTime(),
-                log.getAccessTo()
+                log.getAccessTo(),
+                log.getStationId(),
+                log.getCompanyId()
         );
     }
 }

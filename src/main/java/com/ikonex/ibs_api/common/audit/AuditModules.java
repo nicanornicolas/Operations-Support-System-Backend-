@@ -13,6 +13,8 @@ public final class AuditModules {
     public static final String AUDIT_LOG            = "Audit Log";
     public static final String SYSTEM_USERS         = "System Users";
     public static final String TICKETS              = "User Tickets";
+    public static final String FINANCE              = "Finance";
+    public static final String ANALYTICS            = "Analytics";
     
 
     public static final class Sub {

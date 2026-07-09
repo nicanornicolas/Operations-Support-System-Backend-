@@ -53,4 +53,19 @@ public class User {
 
     @Column(name = "phone_number", unique = true, length = 20)
     private String phoneNumber;     
+
+    @Column(name = "station_id", length = 50)
+    private String stationId;
+
+    @Column(name = "company_id", length = 50)
+    private String companyId;
+
+    @Column(name = "failed_login_attempts")
+    private Integer failedLoginAttempts = 0;
+
+    @Column(name = "account_locked")
+    private Boolean accountLocked = false;
+
+    @Column(name = "last_login_at")
+    private LocalDateTime lastLoginAt;
 }

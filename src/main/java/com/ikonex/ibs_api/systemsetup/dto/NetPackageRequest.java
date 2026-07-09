@@ -40,4 +40,6 @@ public class NetPackageRequest {
     private String burstTime;
 
     private String createdBy;
+
+    private Integer maxDevices;
 }

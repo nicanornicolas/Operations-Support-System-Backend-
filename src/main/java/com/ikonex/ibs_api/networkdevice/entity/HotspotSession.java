@@ -66,8 +66,17 @@ public class HotspotSession {
     @Column(name = "session_timeout")
     private Long sessionTimeout;
 
+    @Column(name = "concurrent_user_limit")
+    private Integer concurrentUserLimit;
+
     @Column(name = "payment_id")
     private Integer paymentId;
+
+    @Column(name = "data_uploaded_bytes")
+    private Long dataUploadedBytes = 0L;
+
+    @Column(name = "data_downloaded_bytes")
+    private Long dataDownloadedBytes = 0L;
 
     @Column(name = "created_at")
     private LocalDateTime createdAt = LocalDateTime.now();
@@ -76,9 +85,18 @@ public class HotspotSession {
     
     public Long getSessionTimeout() { return sessionTimeout; }
     public void setSessionTimeout(Long sessionTimeout) { this.sessionTimeout = sessionTimeout; }
+
+    public Integer getConcurrentUserLimit() { return concurrentUserLimit; }
+    public void setConcurrentUserLimit(Integer concurrentUserLimit) { this.concurrentUserLimit = concurrentUserLimit; }
     
     public Integer getPaymentId() { return paymentId; }
     public void setPaymentId(Integer paymentId) { this.paymentId = paymentId; }
+
+    public Long getDataUploadedBytes() { return dataUploadedBytes; }
+    public void setDataUploadedBytes(Long dataUploadedBytes) { this.dataUploadedBytes = dataUploadedBytes; }
+
+    public Long getDataDownloadedBytes() { return dataDownloadedBytes; }
+    public void setDataDownloadedBytes(Long dataDownloadedBytes) { this.dataDownloadedBytes = dataDownloadedBytes; }
     public void setId(Long id) { this.id = id; }
     
     public NetworkDevice getDevice() { return device; }
@@ -131,4 +149,16 @@ public class HotspotSession {
     
     public LocalDateTime getCreatedAt() { return createdAt; }
     public void setCreatedAt(LocalDateTime createdAt) { this.createdAt = createdAt; }
+
+    @Column(name = "station_id", length = 50)
+    private String stationId;
+
+    @Column(name = "company_id", length = 50)
+    private String companyId;
+
+    public String getStationId() { return stationId; }
+    public void setStationId(String stationId) { this.stationId = stationId; }
+
+    public String getCompanyId() { return companyId; }
+    public void setCompanyId(String companyId) { this.companyId = companyId; }
 }

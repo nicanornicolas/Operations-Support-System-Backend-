@@ -2,7 +2,7 @@ spring:
   datasource:
     url: jdbc:postgresql://localhost:5432/ibsv1
     username: postgres
-    password: pass@word1
+    password: Muchacho
 
 # application-dev.yml
 wireguard:

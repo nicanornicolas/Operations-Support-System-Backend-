@@ -73,4 +73,10 @@ public class Customer {
 
     @Column(name = "role_id", length = 50)
     private String roleId;
+
+    @Column(name = "station_id", length = 50)
+    private String stationId;
+
+    @Column(name = "company_id", length = 50)
+    private String companyId;
 }

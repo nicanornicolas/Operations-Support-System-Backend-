@@ -7,6 +7,7 @@ import lombok.Builder;
 import lombok.Data;
 
 import java.time.LocalDateTime;
+import java.util.UUID;
 
 @Data
 @Builder
@@ -39,6 +40,21 @@ public class TicketResponse {
     @Schema(description = "Name of the person who created the ticket", example = "System Admin")
     private String creatorName;
 
+    @Schema(description = "Linked PPPoE account ID")
+    private UUID pppoeAccountId;
+
+    @Schema(description = "PPPoE username attached to the ticket")
+    private String pppoeUsername;
+
+    @Schema(description = "Router IP mapped to the PPPoE account")
+    private String pppoeRouterIp;
+
+    @Schema(description = "NetworkDevice ID mapped to the PPPoE account")
+    private Long pppoeNetworkDeviceId;
+
+    @Schema(description = "PPPoE account status at ticket creation")
+    private String pppoeAccountStatus;
+
     @Schema(description = "Timestamp when the ticket was created")
     private LocalDateTime createdAt;
 
@@ -50,4 +66,10 @@ public class TicketResponse {
 
     @Schema(description = "Flag indicating if the ticket has breached SLA and been escalated")
     private Boolean isEscalated;
+
+    @Schema(description = "Station ID for multi-tenant isolation")
+    private String stationId;
+
+    @Schema(description = "Company ID for multi-tenant isolation")
+    private String companyId;
 }

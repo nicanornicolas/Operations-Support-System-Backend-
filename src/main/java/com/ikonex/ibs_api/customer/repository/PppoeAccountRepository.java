@@ -12,5 +12,7 @@ import java.util.UUID;
 public interface PppoeAccountRepository extends JpaRepository<PppoeAccount, UUID> {
     Optional<PppoeAccount> findByUsername(String username);
     List<PppoeAccount> findByCustomerId(UUID customerId);
-}
+    boolean existsByCustomerId(UUID customerId);
 
+    List<PppoeAccount> findByStationIdAndCompanyId(String stationId, String companyId);
+}

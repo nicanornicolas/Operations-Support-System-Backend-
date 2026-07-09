@@ -1,8 +1,13 @@
 package com.ikonex.ibs_api.networkdevice.repository;
 
 import com.ikonex.ibs_api.networkdevice.entity.HotspotSession;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
 import java.time.LocalDateTime;
@@ -10,7 +15,7 @@ import java.util.List;
 import java.util.Optional;
 
 @Repository
-public interface HotspotSessionRepository extends JpaRepository<HotspotSession, Long> {
+public interface HotspotSessionRepository extends JpaRepository<HotspotSession, Long>, JpaSpecificationExecutor<HotspotSession> {
 
     @Query("SELECT s FROM HotspotSession s WHERE s.macAddress = :mac " +
            "AND s.sessionStatus = 'ACTIVE' AND s.expiresAt > :now")
@@ -22,6 +27,8 @@ public interface HotspotSessionRepository extends JpaRepository<HotspotSession, 
 
     Optional<HotspotSession> findByMpesaReference(String mpesaReference);
 
+    Optional<HotspotSession> findFirstByVoucherCodeOrderByCreatedAtDesc(String voucherCode);
+
     List<HotspotSession> findByDeviceIdOrderByCreatedAtDesc(Long deviceId);
 
     List<HotspotSession> findByMacAddressOrderByCreatedAtDesc(String macAddress);
@@ -31,4 +38,32 @@ public interface HotspotSessionRepository extends JpaRepository<HotspotSession, 
     @Query("SELECT s FROM HotspotSession s WHERE s.sessionStatus = 'ACTIVE' " +
            "AND s.expiresAt <= :threshold")
     List<HotspotSession> findSessionsExpiringSoon(LocalDateTime threshold);
+
+    @Query("SELECT COUNT(s) FROM HotspotSession s WHERE s.sessionStatus = 'ACTIVE' " +
+           "AND s.clientPhone = :phone AND s.expiresAt > :now AND s.macAddress <> :mac")
+    long countActiveSessionsForPhoneExcludingMac(
+            @Param("phone") String phone,
+            @Param("mac") String mac,
+            @Param("now") LocalDateTime now);
+
+    @Modifying
+    @Query("UPDATE HotspotSession s SET s.sessionStatus = 'FAILED' " +
+           "WHERE s.sessionStatus = 'PENDING' AND s.payerPhone = :phone AND s.macAddress = :mac")
+    int markPendingSessionsFailedForPhoneAndMac(
+            @Param("phone") String phone,
+            @Param("mac") String mac);
+
+    List<HotspotSession> findByStationIdAndCompanyId(String stationId, String companyId);
+
+    long countBySessionStatus(String sessionStatus);
+    long countByDeviceIdAndSessionStatus(Long deviceId, String sessionStatus);
+    long countByClientPhoneAndSessionStatus(String clientPhone, String sessionStatus);
+
+    @Query("""
+            SELECT COALESCE(SUM(s.dataUploadedBytes), 0), COALESCE(SUM(s.dataDownloadedBytes), 0)
+            FROM HotspotSession s
+            WHERE (:deviceId IS NULL OR s.device.id = :deviceId)
+            AND (:clientPhone IS NULL OR s.clientPhone = :clientPhone)
+            """)
+    Object[] sumUsage(@Param("deviceId") Long deviceId, @Param("clientPhone") String clientPhone);
 }

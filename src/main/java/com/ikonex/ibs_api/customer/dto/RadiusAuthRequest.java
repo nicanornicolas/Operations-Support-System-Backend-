@@ -6,4 +6,6 @@ import lombok.Data;
 public class RadiusAuthRequest {
     private String username;
     private String password;
+    private String nasIpAddress;
+    private String routerIp;
 }

@@ -17,6 +17,11 @@ public class HotspotSessionResponse {
     private long minutesRemaining;
     private String mpesaReference;
     private String voucherCode;
+    private Integer concurrentUserLimit;
+    private Long durationSeconds;
+    private Long dataUploadedBytes;
+    private Long dataDownloadedBytes;
+    private String ipAddress;
 
     public Long getSessionId() { return sessionId; }
     public void setSessionId(Long sessionId) { this.sessionId = sessionId; }
@@ -53,4 +58,28 @@ public class HotspotSessionResponse {
     
     public String getVoucherCode() { return voucherCode; }
     public void setVoucherCode(String voucherCode) { this.voucherCode = voucherCode; }
+
+    public Integer getConcurrentUserLimit() { return concurrentUserLimit; }
+    public void setConcurrentUserLimit(Integer concurrentUserLimit) { this.concurrentUserLimit = concurrentUserLimit; }
+
+    public Long getDurationSeconds() { return durationSeconds; }
+    public void setDurationSeconds(Long durationSeconds) { this.durationSeconds = durationSeconds; }
+
+    public Long getDataUploadedBytes() { return dataUploadedBytes; }
+    public void setDataUploadedBytes(Long dataUploadedBytes) { this.dataUploadedBytes = dataUploadedBytes; }
+
+    public Long getDataDownloadedBytes() { return dataDownloadedBytes; }
+    public void setDataDownloadedBytes(Long dataDownloadedBytes) { this.dataDownloadedBytes = dataDownloadedBytes; }
+
+    public String getIpAddress() { return ipAddress; }
+    public void setIpAddress(String ipAddress) { this.ipAddress = ipAddress; }
+
+    private String stationId;
+    private String companyId;
+
+    public String getStationId() { return stationId; }
+    public void setStationId(String stationId) { this.stationId = stationId; }
+
+    public String getCompanyId() { return companyId; }
+    public void setCompanyId(String companyId) { this.companyId = companyId; }
 }

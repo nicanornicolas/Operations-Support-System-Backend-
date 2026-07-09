@@ -32,6 +32,21 @@ public class PppoeAccount {
     @Column(name = "router_id")
     private UUID routerId;
 
+    @Column(name = "network_device_id")
+    private Long networkDeviceId;
+
+    @Column(name = "router_ip", nullable = false, length = 100)
+    private String routerIp;
+
+    @Column(name = "physical_location", nullable = false, length = 255)
+    private String physicalLocation;
+
+    @Column(name = "router_username", length = 100)
+    private String routerUsername;
+
+    @Column(name = "router_password_encrypted", columnDefinition = "TEXT")
+    private String routerPasswordEncrypted;
+
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 50)
     private PppoeAccountStatus status;
@@ -50,6 +65,12 @@ public class PppoeAccount {
         createdAt = LocalDateTime.now();
         updatedAt = LocalDateTime.now();
     }
+
+    @Column(name = "station_id", length = 50)
+    private String stationId;
+
+    @Column(name = "company_id", length = 50)
+    private String companyId;
 
     @PreUpdate
     protected void onUpdate() {

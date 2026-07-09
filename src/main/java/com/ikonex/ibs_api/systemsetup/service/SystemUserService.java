@@ -31,8 +31,19 @@ public class SystemUserService {
                 .stream()
                 .collect(Collectors.toMap(Role::getRoleCode, r -> r));
 
-        return systemUserRepository.findAllExcludingRoleCode(excludeRoleCode)
-                .stream()
+        List<SystemUser> users;
+        if (!com.ikonex.ibs_api.security.SecurityUtils.isSystemOrAdmin()) {
+            com.ikonex.ibs_api.security.jwt.UserPrincipal user = com.ikonex.ibs_api.security.SecurityUtils.getCurrentUser();
+            if (user != null && user.getStationId() != null && user.getCompanyId() != null) {
+                users = systemUserRepository.findAllExcludingRoleCodeAndStationIdAndCompanyId(excludeRoleCode, user.getStationId(), user.getCompanyId());
+            } else {
+                users = systemUserRepository.findAllExcludingRoleCode(excludeRoleCode);
+            }
+        } else {
+            users = systemUserRepository.findAllExcludingRoleCode(excludeRoleCode);
+        }
+
+        return users.stream()
                 .map(user -> {
                     Role role = rolesMap.get(user.getRole());
                     return mapToResponse(user, role);
@@ -66,6 +77,12 @@ public class SystemUserService {
         }
         if (request.getCanLogin() != null) {
             user.setCanLogin(request.getCanLogin());
+        }
+        if (request.getStationId() != null) {
+            user.setStationId(request.getStationId());
+        }
+        if (request.getCompanyId() != null) {
+            user.setCompanyId(request.getCompanyId());
         }
 
         SystemUser savedUser = systemUserRepository.save(user);
@@ -103,6 +120,8 @@ public class SystemUserService {
                 .isactive(user.getIsactive())
                 .canLogin(user.getCanLogin())
                 .createdAt(user.getCreatedAt())
+                .stationId(user.getStationId())
+                .companyId(user.getCompanyId())
                 .build();
     }
 }

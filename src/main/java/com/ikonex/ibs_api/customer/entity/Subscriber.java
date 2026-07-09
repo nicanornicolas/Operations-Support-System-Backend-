@@ -47,4 +47,10 @@ public class Subscriber {
     
     @Column(name = "expiry_date")
     private LocalDateTime expiryDate;
+
+    @Column(name = "station_id", length = 50)
+    private String stationId;
+
+    @Column(name = "company_id", length = 50)
+    private String companyId;
 }

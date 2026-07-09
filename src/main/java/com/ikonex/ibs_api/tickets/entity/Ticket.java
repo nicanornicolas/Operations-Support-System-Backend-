@@ -1,6 +1,7 @@
 package com.ikonex.ibs_api.tickets.entity;
 
 import com.ikonex.ibs_api.customer.entity.Customer;
+import com.ikonex.ibs_api.customer.entity.PppoeAccount;
 import com.ikonex.ibs_api.networkdiscovery.entity.NetworkRouter;
 import com.ikonex.ibs_api.systemsetup.entity.SystemUser;
 import com.ikonex.ibs_api.tickets.enums.TicketPriority;
@@ -61,6 +62,10 @@ public class Ticket {
     @JoinColumn(name = "router_id")
     private NetworkRouter router;
 
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "pppoe_account_id")
+    private PppoeAccount pppoeAccount;
+
     @Column(name = "created_at", updatable = false)
     private LocalDateTime createdAt;
 
@@ -84,6 +89,15 @@ public class Ticket {
     @Builder.Default
     private Boolean isActive = true;
 
+    @Column(name = "pppoe_username", length = 100)
+    private String pppoeUsername;
+
+    @Column(name = "pppoe_router_ip", length = 100)
+    private String pppoeRouterIp;
+
+    @Column(name = "pppoe_account_status", length = 50)
+    private String pppoeAccountStatus;
+
     @Version
     @Column(name = "version")
     private Long version;
@@ -93,6 +107,12 @@ public class Ticket {
         createdAt = LocalDateTime.now();
         updatedAt = LocalDateTime.now();
     }
+
+    @Column(name = "station_id", length = 50)
+    private String stationId;
+
+    @Column(name = "company_id", length = 50)
+    private String companyId;
 
     @PreUpdate
     protected void onUpdate() {

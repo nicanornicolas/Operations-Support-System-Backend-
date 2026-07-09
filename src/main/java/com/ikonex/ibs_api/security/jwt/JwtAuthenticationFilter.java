@@ -42,14 +42,29 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter
 
         if (jwtUtil.isTokenValid(token))
         {
-            String username =
-                    jwtUtil.extractUsername(token);
+            String username = jwtUtil.extractUsername(token);
+            String role = jwtUtil.extractRole(token);
+            String stationId = jwtUtil.extractStationId(token);
+            String companyId = jwtUtil.extractCompanyId(token);
+
+            UserPrincipal principal = UserPrincipal.builder()
+                    .username(username)
+                    .role(role)
+                    .stationId(stationId)
+                    .companyId(companyId)
+                    .build();
+
+            java.util.List<org.springframework.security.core.GrantedAuthority> authorities = new java.util.ArrayList<>();
+            if (role != null) {
+                String roleName = role.startsWith("ROLE_") ? role : "ROLE_" + role;
+                authorities.add(new org.springframework.security.core.authority.SimpleGrantedAuthority(roleName));
+            }
 
             UsernamePasswordAuthenticationToken auth =
                     new UsernamePasswordAuthenticationToken(
-                            username,
+                            principal,
                             null,
-                            null);
+                            authorities);
 
             auth.setDetails(
                     new WebAuthenticationDetailsSource()

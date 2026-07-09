@@ -38,4 +38,6 @@ public class NetPackagePatchRequest {
     private String approvedBy;
 
     private Boolean isApproved;
+
+    private Integer maxDevices;
 }

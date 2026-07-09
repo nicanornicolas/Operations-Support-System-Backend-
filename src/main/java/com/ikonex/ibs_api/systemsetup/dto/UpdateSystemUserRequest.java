@@ -44,4 +44,10 @@ public class UpdateSystemUserRequest {
 
     @Schema(description = "Flag indicating if the user has login privileges", example = "true")
     private Boolean canLogin;
+
+    @Schema(description = "Station ID for multi-tenant isolation", example = "station-01")
+    private String stationId;
+
+    @Schema(description = "Company ID for multi-tenant isolation", example = "company-01")
+    private String companyId;
 }

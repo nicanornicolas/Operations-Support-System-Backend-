@@ -1,0 +1,216 @@
+package com.ikonex.ibs_api.finance.statement.service;
+
+import com.ikonex.ibs_api.common.exception.ApiException;
+import com.ikonex.ibs_api.customer.entity.PppoePayment;
+import com.ikonex.ibs_api.customer.enums.PppoePaymentStatus;
+import com.ikonex.ibs_api.customer.repository.PppoePaymentRepository;
+import com.ikonex.ibs_api.customer.repository.PppoeAccountRepository;
+import com.ikonex.ibs_api.finance.statement.dto.StatementLineItem;
+import com.ikonex.ibs_api.finance.statement.dto.StatementResponse;
+import com.ikonex.ibs_api.finance.statement.entity.Statement;
+import com.ikonex.ibs_api.finance.statement.repository.StatementRepository;
+import com.ikonex.ibs_api.security.SecurityUtils;
+import com.ikonex.ibs_api.security.jwt.UserPrincipal;
+import lombok.RequiredArgsConstructor;
+import org.apache.pdfbox.pdmodel.PDDocument;
+import org.apache.pdfbox.pdmodel.PDPage;
+import org.apache.pdfbox.pdmodel.PDPageContentStream;
+import org.apache.pdfbox.pdmodel.common.PDRectangle;
+import org.apache.pdfbox.pdmodel.font.PDType1Font;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.LocalTime;
+import java.time.YearMonth;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.UUID;
+
+@Service
+@RequiredArgsConstructor
+public class StatementService {
+
+    private final StatementRepository statementRepository;
+    private final PppoePaymentRepository pppoePaymentRepository;
+    private final PppoeAccountRepository pppoeAccountRepository;
+
+    @Transactional
+    public StatementResponse generateStatement(UUID customerId, LocalDate startDate, LocalDate endDate) {
+        validateDateRange(startDate, endDate);
+        validateCustomerExists(customerId);
+
+        List<StatementLineItem> lineItems = buildLineItems(customerId, startDate, endDate);
+        BigDecimal totalPayments = lineItems.stream()
+                .map(StatementLineItem::getPayment)
+                .reduce(BigDecimal.ZERO, BigDecimal::add)
+                .setScale(2, RoundingMode.HALF_UP);
+
+        BigDecimal totalCharges = lineItems.stream()
+                .map(StatementLineItem::getCharge)
+                .reduce(BigDecimal.ZERO, BigDecimal::add)
+                .setScale(2, RoundingMode.HALF_UP);
+
+        UserPrincipal currentUser = SecurityUtils.getCurrentUser();
+        Statement statement = Statement.builder()
+                .customerId(customerId)
+                .startDate(startDate)
+                .endDate(endDate)
+                .totalCharges(totalCharges)
+                .totalPayments(totalPayments)
+                .balanceDue(totalCharges.subtract(totalPayments).setScale(2, RoundingMode.HALF_UP))
+                .stationId(currentUser != null ? currentUser.getStationId() : null)
+                .companyId(currentUser != null ? currentUser.getCompanyId() : null)
+                .build();
+
+        Statement saved = statementRepository.save(statement);
+        saved.setPdfUrl("/api/v1/statements/" + saved.getId() + "/download");
+        saved = statementRepository.save(saved);
+
+        return toResponse(saved, lineItems);
+    }
+
+    @Transactional
+    public StatementResponse generateMonthlyStatement(UUID customerId, YearMonth yearMonth) {
+        if (yearMonth == null) {
+            throw new ApiException("yearMonth is required", HttpStatus.BAD_REQUEST);
+        }
+        return generateStatement(customerId, yearMonth.atDay(1), yearMonth.atEndOfMonth());
+    }
+
+    @Transactional(readOnly = true)
+    public byte[] downloadStatement(UUID statementId) {
+        Statement statement = statementRepository.findById(statementId)
+                .orElseThrow(() -> new ApiException("Statement not found", HttpStatus.NOT_FOUND));
+        return renderPdf(toResponse(statement, buildLineItems(statement.getCustomerId(), statement.getStartDate(), statement.getEndDate())));
+    }
+
+    @Transactional(readOnly = true)
+    public Page<StatementResponse> getStatementsByCustomer(UUID customerId, Pageable pageable) {
+        validateCustomerExists(customerId);
+        UserPrincipal currentUser = SecurityUtils.getCurrentUser();
+        Page<Statement> page;
+        if (!SecurityUtils.isSystemOrAdmin() && currentUser != null
+                && currentUser.getStationId() != null && currentUser.getCompanyId() != null) {
+            page = statementRepository.findByCustomerIdAndStationIdAndCompanyId(
+                    customerId, currentUser.getStationId(), currentUser.getCompanyId(), pageable);
+        } else {
+            page = statementRepository.findByCustomerId(customerId, pageable);
+        }
+        return page.map(statement -> toResponse(statement, null));
+    }
+
+    private List<StatementLineItem> buildLineItems(UUID customerId, LocalDate startDate, LocalDate endDate) {
+        LocalDateTime start = startDate.atStartOfDay();
+        LocalDateTime end = endDate.atTime(LocalTime.MAX);
+        List<PppoePayment> payments = pppoePaymentRepository.findByCustomerIdAndCreatedAtBetween(customerId, start, end);
+        List<StatementLineItem> items = new ArrayList<>();
+        for (PppoePayment payment : payments) {
+            BigDecimal amount = scale(payment.getAmount());
+            items.add(StatementLineItem.builder()
+                    .date(payment.getCreatedAt().toLocalDate())
+                    .description("PPPoE payment " + (payment.getMpesaReceipt() != null ? payment.getMpesaReceipt() : payment.getId()))
+                    .type(payment.getStatus().name())
+                    .charge(BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP))
+                    .payment(payment.getStatus() == PppoePaymentStatus.COMPLETED ? amount : BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP))
+                    .build());
+        }
+        return items;
+    }
+
+    private byte[] renderPdf(StatementResponse response) {
+        try (PDDocument document = new PDDocument(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            PDPage page = new PDPage(PDRectangle.LETTER);
+            document.addPage(page);
+            try (PDPageContentStream content = new PDPageContentStream(document, page)) {
+                float y = 740;
+                content.beginText();
+                content.setFont(PDType1Font.HELVETICA_BOLD, 16);
+                content.newLineAtOffset(50, y);
+                content.showText("Customer Statement");
+                content.endText();
+
+                y -= 30;
+                y = writeLine(content, y, "Statement ID: " + response.getId());
+                y = writeLine(content, y, "Customer ID: " + response.getCustomerId());
+                y = writeLine(content, y, "Period: " + response.getStartDate() + " to " + response.getEndDate());
+                y = writeLine(content, y, "Total charges: " + response.getTotalCharges());
+                y = writeLine(content, y, "Total payments: " + response.getTotalPayments());
+                y = writeLine(content, y, "Balance due: " + response.getBalanceDue());
+                y -= 15;
+                y = writeLine(content, y, "Date       Type       Charge       Payment       Description");
+                for (StatementLineItem item : response.getLineItems()) {
+                    if (y < 70) break;
+                    String line = "%s  %s  %s  %s  %s".formatted(
+                            item.getDate(), item.getType(), item.getCharge(), item.getPayment(), truncate(item.getDescription(), 45));
+                    y = writeLine(content, y, line);
+                }
+            }
+            document.save(out);
+            return out.toByteArray();
+        } catch (IOException ex) {
+            throw new ApiException("Failed to generate statement PDF", HttpStatus.INTERNAL_SERVER_ERROR);
+        }
+    }
+
+    private float writeLine(PDPageContentStream content, float y, String text) throws IOException {
+        content.beginText();
+        content.setFont(PDType1Font.HELVETICA, 10);
+        content.newLineAtOffset(50, y);
+        content.showText(text.replace('\n', ' '));
+        content.endText();
+        return y - 16;
+    }
+
+    private StatementResponse toResponse(Statement statement, List<StatementLineItem> lineItems) {
+        return StatementResponse.builder()
+                .id(statement.getId())
+                .customerId(statement.getCustomerId())
+                .startDate(statement.getStartDate())
+                .endDate(statement.getEndDate())
+                .pdfUrl(statement.getPdfUrl())
+                .totalCharges(scale(statement.getTotalCharges()))
+                .totalPayments(scale(statement.getTotalPayments()))
+                .balanceDue(scale(statement.getBalanceDue()))
+                .createdAt(statement.getCreatedAt())
+                .stationId(statement.getStationId())
+                .companyId(statement.getCompanyId())
+                .lineItems(lineItems)
+                .build();
+    }
+
+    private void validateDateRange(LocalDate startDate, LocalDate endDate) {
+        if (startDate == null || endDate == null) {
+            throw new ApiException("startDate and endDate are required", HttpStatus.BAD_REQUEST);
+        }
+        if (endDate.isBefore(startDate)) {
+            throw new ApiException("endDate cannot be before startDate", HttpStatus.BAD_REQUEST);
+        }
+    }
+
+    private void validateCustomerExists(UUID customerId) {
+        if (customerId == null) {
+            throw new ApiException("customerId is required", HttpStatus.BAD_REQUEST);
+        }
+        if (!pppoeAccountRepository.existsByCustomerId(customerId)) {
+            throw new ApiException("Customer not found for statement: " + customerId, HttpStatus.NOT_FOUND);
+        }
+    }
+
+    private BigDecimal scale(BigDecimal value) {
+        return (value == null ? BigDecimal.ZERO : value).setScale(2, RoundingMode.HALF_UP);
+    }
+
+    private String truncate(String value, int length) {
+        if (value == null || value.length() <= length) return value;
+        return value.substring(0, length - 3) + "...";
+    }
+}
