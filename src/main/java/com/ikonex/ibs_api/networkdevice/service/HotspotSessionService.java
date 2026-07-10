@@ -27,6 +27,7 @@ import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
 import java.math.BigInteger;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -193,24 +194,89 @@ public class HotspotSessionService {
 
         sessionRepository.save(session);
 
-        // Create RADIUS user for the voucher
-        hotspotRadiusService.createHotspotUser(
-                voucherCode,
-                session.getBandwidthProfile(),
-                session.getExpiresAt(),
-                session.getConcurrentUserLimit());
+        syncHotspotVoucherToRadius(session);
 
         log.info("[Hotspot] ACTIVATED (RADIUS) — MAC: {}, voucher: {}, ref: {}, expires: {}, device: {}",
                 session.getMacAddress(), voucherCode, mpesaReference,
-                session.getExpiresAt(), session.getDevice().getName());
+                session.getExpiresAt(), getDeviceName(session));
 
         return session;
+    }
+
+    @Transactional
+    public List<HotspotSession> createManualVouchers(ManualVoucherRequest request) {
+        if (request.getPackageId() == null) {
+            throw new ApiException("Package ID is required", HttpStatus.BAD_REQUEST);
+        }
+        if (request.getCount() == null || request.getCount() < 1) {
+            throw new ApiException("Voucher count must be at least 1", HttpStatus.BAD_REQUEST);
+        }
+
+        NetPackage pkg = netPackageRepository.findById(request.getPackageId())
+                .orElseThrow(() -> new ApiException(
+                        "Package not found: " + request.getPackageId(), HttpStatus.NOT_FOUND));
+
+        if (!Boolean.TRUE.equals(pkg.getActiveStatus())) {
+            throw new ApiException("Package is inactive", HttpStatus.BAD_REQUEST);
+        }
+
+        int durationHours = resolveDurationHours(pkg);
+        String bandwidthProfile = resolveBandwidthProfile(pkg);
+        Integer concurrentUserLimit = resolveConcurrentUserLimit(pkg);
+        NetworkDevice device = resolveManualVoucherDevice(request);
+        LocalDateTime now = LocalDateTime.now();
+
+        List<HotspotSession> created = new ArrayList<>(request.getCount());
+        for (int i = 0; i < request.getCount(); i++) {
+            String voucherCode = generateUniqueVoucherCode();
+            HotspotSession session = new HotspotSession();
+            session.setDevice(device);
+            session.setMacAddress(voucherCode);
+            session.setClientPhone("MANUAL");
+            session.setPayerPhone("MANUAL");
+            session.setPackageId(pkg.getIdxno());
+            session.setPackageName(pkg.getPackageName());
+            session.setBandwidthProfile(bandwidthProfile);
+            session.setDurationHours(durationHours);
+            session.setSessionTimeout((long) durationHours * 3600);
+            session.setConcurrentUserLimit(concurrentUserLimit);
+            session.setAmountPaid(BigDecimal.ZERO);
+            session.setSessionStatus("ACTIVE");
+            session.setStartedAt(now);
+            session.setExpiresAt(now.plusHours(durationHours));
+            session.setVoucherCode(voucherCode);
+            session.setStationId(resolveManualStationId(request, device));
+            session.setCompanyId(resolveManualCompanyId(request, device));
+
+            HotspotSession saved = sessionRepository.save(session);
+            syncHotspotVoucherToRadius(saved);
+            created.add(saved);
+        }
+
+        log.info("[Hotspot] Created {} manual vouchers for package: {}", created.size(), pkg.getPackageName());
+        return created;
     }
 
     // ── Generate random voucher code ───────────────────────────────────────
     private String generateVoucherCode() {
         String uuid = UUID.randomUUID().toString().replace("-", "").toUpperCase();
         return uuid.substring(0, 8);
+    }
+
+    private String generateUniqueVoucherCode() {
+        String voucherCode;
+        do {
+            voucherCode = generateVoucherCode();
+        } while (sessionRepository.findFirstByVoucherCodeOrderByCreatedAtDesc(voucherCode).isPresent());
+        return voucherCode;
+    }
+
+    private void syncHotspotVoucherToRadius(HotspotSession session) {
+        hotspotRadiusService.createHotspotUser(
+                session.getVoucherCode(),
+                session.getBandwidthProfile(),
+                session.getExpiresAt(),
+                session.getConcurrentUserLimit());
     }
 
     // ── Provision MikroTik to use RADIUS for hotspot ──────────────────────
@@ -657,6 +723,48 @@ public class HotspotSessionService {
                     return device;
                 })
                 .orElseThrow(() -> new RuntimeException("No active MikroTik devices found"));
+    }
+
+    private NetworkDevice resolveManualVoucherDevice(ManualVoucherRequest request) {
+        if (request.getStationId() != null && !request.getStationId().isBlank()
+                && request.getCompanyId() != null && !request.getCompanyId().isBlank()) {
+            Optional<NetworkDevice> tenantDevice = deviceRepository
+                    .findByActiveTrueAndStationIdAndCompanyId(request.getStationId(), request.getCompanyId())
+                    .stream()
+                    .filter(this::isMikrotikDevice)
+                    .findFirst();
+            if (tenantDevice.isPresent()) {
+                return tenantDevice.get();
+            }
+        }
+
+        return deviceRepository.findFirstByActiveTrueAndDeviceTypeIgnoreCaseOrderByIdAsc("MIKROTIK")
+                .orElseThrow(() -> new ApiException("No active MikroTik device found for manual vouchers",
+                        HttpStatus.NOT_FOUND));
+    }
+
+    private boolean isMikrotikDevice(NetworkDevice device) {
+        return device != null
+                && device.getDeviceType() != null
+                && "MIKROTIK".equalsIgnoreCase(device.getDeviceType());
+    }
+
+    private String resolveManualStationId(ManualVoucherRequest request, NetworkDevice device) {
+        if (request.getStationId() != null && !request.getStationId().isBlank()) {
+            return request.getStationId();
+        }
+        return device != null ? device.getStationId() : null;
+    }
+
+    private String resolveManualCompanyId(ManualVoucherRequest request, NetworkDevice device) {
+        if (request.getCompanyId() != null && !request.getCompanyId().isBlank()) {
+            return request.getCompanyId();
+        }
+        return device != null ? device.getCompanyId() : null;
+    }
+
+    private String getDeviceName(HotspotSession session) {
+        return session.getDevice() != null ? session.getDevice().getName() : null;
     }
 
     @PreDestroy

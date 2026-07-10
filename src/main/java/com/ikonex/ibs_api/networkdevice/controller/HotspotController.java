@@ -11,6 +11,7 @@ import com.ikonex.ibs_api.paymentintegration.service.TriggerPaymentService;
 import com.ikonex.ibs_api.systemsetup.service.AuditLogService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -53,6 +54,14 @@ public class HotspotController {
     ) {
         sessionService.provisionHotspotRadius(deviceId, radiusServerIp, radiusSecret);
         return ResponseFactory.success("MikroTik RADIUS provisioned successfully", null);
+    }
+
+    @Operation(summary = "Create manual hotspot vouchers in bulk")
+    @PostMapping("/vouchers/create")
+    public ResponseEntity<ApiResponse<List<HotspotSession>>> createManualVouchers(
+            @Valid @RequestBody ManualVoucherRequest request) {
+        List<HotspotSession> sessions = sessionService.createManualVouchers(request);
+        return ResponseFactory.created("Manual vouchers created successfully", sessions);
     }
 
     @Operation(summary = "Check reconnect status for a device (public)")
