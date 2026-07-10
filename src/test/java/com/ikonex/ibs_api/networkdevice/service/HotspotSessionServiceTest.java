@@ -1,6 +1,7 @@
 package com.ikonex.ibs_api.networkdevice.service;
 
 import com.ikonex.ibs_api.customer.service.HotspotRadiusService;
+import com.ikonex.ibs_api.networkdevice.dto.ManualVoucherRequest;
 import com.ikonex.ibs_api.networkdevice.client.MikrotikClient;
 import com.ikonex.ibs_api.networkdevice.entity.HotspotSession;
 import com.ikonex.ibs_api.networkdevice.entity.NetworkDevice;
@@ -26,6 +27,7 @@ import java.util.Optional;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -82,5 +84,48 @@ class HotspotSessionServiceTest {
                 eq("2M/5M"),
                 eq(activated.getExpiresAt()),
                 eq(5));
+    }
+
+    @Test
+    void createManualVouchersCreatesRadiusUsersForEachVoucher() {
+        ManualVoucherRequest request = new ManualVoucherRequest();
+        request.setPackageId(1L);
+        request.setCount(2);
+        request.setStationId("ST-001");
+        request.setCompanyId("CO-001");
+
+        NetworkDevice device = new NetworkDevice();
+        device.setName("Station Router");
+        device.setDeviceType("MIKROTIK");
+        device.setStationId("ST-001");
+        device.setCompanyId("CO-001");
+
+        NetPackage hotspotPackage = NetPackage.builder()
+                .idxno(1L)
+                .packageName("One Hour")
+                .price(BigDecimal.TEN)
+                .activeStatus(true)
+                .validityType("hours")
+                .validityValue(1)
+                .rateLimit("2M/5M")
+                .maxDevices(3)
+                .build();
+
+        when(netPackageRepository.findById(1L)).thenReturn(Optional.of(hotspotPackage));
+        when(deviceRepository.findByActiveTrueAndStationIdAndCompanyId("ST-001", "CO-001"))
+                .thenReturn(List.of(device));
+        when(sessionRepository.findFirstByVoucherCodeOrderByCreatedAtDesc(any()))
+                .thenReturn(Optional.empty());
+        when(sessionRepository.save(any(HotspotSession.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+        List<HotspotSession> vouchers = hotspotSessionService.createManualVouchers(request);
+
+        assertEquals(2, vouchers.size());
+        assertEquals("ACTIVE", vouchers.get(0).getSessionStatus());
+        assertEquals("ST-001", vouchers.get(0).getStationId());
+        assertEquals("CO-001", vouchers.get(0).getCompanyId());
+        assertEquals(8, vouchers.get(0).getVoucherCode().length());
+        assertEquals(3, vouchers.get(0).getConcurrentUserLimit());
+        verify(hotspotRadiusService, times(2)).createHotspotUser(any(), eq("2M/5M"), any(), eq(3));
     }
 }
