@@ -10,16 +10,24 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.locks.ReentrantLock;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 @Component
 public class MikrotikClient {
 
+    private static final Logger log = LoggerFactory.getLogger(MikrotikClient.class);
+    private static final int TIMEOUT_MS = 10_000;
+
+    private final ReentrantLock connectionLock = new ReentrantLock();
+
     private Socket socket;
     private InputStream inputStream;
     private OutputStream outputStream;
-    private static final int TIMEOUT_MS = 10_000;
 
     private String lastHost;
     private int lastPort;
@@ -31,26 +39,28 @@ public class MikrotikClient {
 
 
     public void connect(String host, int port, String username, String password) {
-        this.lastHost     = host;
-        this.lastPort     = port;
-        this.lastUsername = username;
-        this.lastPassword = password;
-        try
-        {
-            socket = new Socket(host, port);
-            socket.setSoTimeout(TIMEOUT_MS);
-            inputStream  = socket.getInputStream();
-            outputStream = socket.getOutputStream();
-            login(username, password);
-        } 
-        catch (Exception e) 
-        {
-            throw new RuntimeException("Failed to connect to MikroTik at " + host + ":" + port + " — " + e.getMessage(), e);
+        connectionLock.lock();
+        try {
+            this.lastHost     = host;
+            this.lastPort     = port;
+            this.lastUsername = username;
+            this.lastPassword = password;
+            try {
+                socket = new Socket(host, port);
+                socket.setSoTimeout(TIMEOUT_MS);
+                inputStream  = socket.getInputStream();
+                outputStream = socket.getOutputStream();
+                login(username, password);
+            } catch (Exception e) {
+                throw new RuntimeException("Failed to connect to MikroTik at " + host + ":" + port + " — " + e.getMessage(), e);
+            }
+        } finally {
+            connectionLock.unlock();
         }
     }
 
     private void reconnect() {
-        try { socket.close(); } catch (Exception ignored) {}
+        try { if (socket != null) socket.close(); } catch (Exception ignored) {}
         connect(lastHost, lastPort, lastUsername, lastPassword);
     }
 
@@ -72,33 +82,46 @@ public class MikrotikClient {
  
     public List<Map<String, String>> executeCommand(String command, String... params)
     {
-        try
-           {
+        connectionLock.lock();
+        try {
             sendWord(command);
-            for (String param : params) 
-            {
+            for (String param : params) {
                 sendWord(param);
             }
             sendWord("");
             return readResponse();
         } catch (Exception e) {
             throw new RuntimeException("Failed to execute command: " + command + " — " + e.getMessage(), e);
+        } finally {
+            connectionLock.unlock();
         }
     }
 
   
     public void disconnect() {
+        connectionLock.lock();
         try {
             if (socket != null && !socket.isClosed()) {
-                sendWord("/quit");
-                sendWord("");
-                socket.close();
+                try {
+                    sendWord("/quit");
+                    sendWord("");
+                } catch (Exception ignored) {}
+                try {
+                    socket.close();
+                } catch (Exception ignored) {}
             }
-        } catch (Exception ignored) {}
+        } finally {
+            connectionLock.unlock();
+        }
     }
 
     public boolean isConnected() {
-        return socket != null && socket.isConnected() && !socket.isClosed();
+        connectionLock.lock();
+        try {
+            return socket != null && socket.isConnected() && !socket.isClosed();
+        } finally {
+            connectionLock.unlock();
+        }
     }
 
    
