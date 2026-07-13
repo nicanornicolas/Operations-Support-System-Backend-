@@ -1,7 +1,6 @@
 
 
 CREATE SEQUENCE IF NOT EXISTS net_packages_idxno_seq;
-CREATE SEQUENCE IF NOT EXISTS net_packages_idxno_seq;
 CREATE TABLE IF NOT EXISTS net_packages (
     idxno BIGINT NOT NULL DEFAULT nextval('net_packages_idxno_seq'),
     package_name VARCHAR(150) NOT NULL,
