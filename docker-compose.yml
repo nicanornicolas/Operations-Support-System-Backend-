@@ -35,6 +35,12 @@ services:
       - SPRING_DATASOURCE_URL=jdbc:postgresql://localhost:5432/ibsdb  
       - SPRING_DATASOURCE_USERNAME=ibsuser
       - SPRING_DATASOURCE_PASSWORD=ibspass
+      - JWT_SECRET=${JWT_SECRET:-K7gNU3sdo+OL0wNhqoVWhr3g6s1xYv72ol/pe/Unols=}
+      - ENCRYPTION_SECRET_KEY=${ENCRYPTION_SECRET_KEY:-iBsS3cr3tK3y1234}
+      - MPESA_CONSUMER_KEY=${MPESA_CONSUMER_KEY:-}
+      - MPESA_CONSUMER_SECRET=${MPESA_CONSUMER_SECRET:-}
+      - MIKROTIK_ENCRYPTION_KEY=${MIKROTIK_ENCRYPTION_KEY:-ikonex-mikrotik-key-32chars!!!!!}
+      - CORS_ALLOWED_ORIGINS=${CORS_ALLOWED_ORIGINS:-*}
     depends_on:
       db:
         condition: service_healthy
