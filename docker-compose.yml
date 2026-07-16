@@ -31,7 +31,7 @@ services:
     container_name: ibs-api
     network_mode: "host"   
     environment:
-      - SPRING_PROFILES_ACTIVE=dev
+      - SPRING_PROFILES_ACTIVE=prod
       - SPRING_DATASOURCE_URL=jdbc:postgresql://localhost:5432/ibsdb  
       - SPRING_DATASOURCE_USERNAME=ibsuser
       - SPRING_DATASOURCE_PASSWORD=ibspass
@@ -51,6 +51,8 @@ services:
   db:
     image: postgres:16-alpine
     container_name: ibs-postgres
+    ports:
+      - "5432:5432"
     environment:
       - POSTGRES_DB=ibsdb
       - POSTGRES_USER=ibsuser
@@ -81,7 +83,9 @@ services:
     image: nginx:alpine
     container_name: ibs-nginx
     ports:
-      - "30:30"
+      - "30:80"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     volumes:
       - ./nginx/nginx.conf:/etc/nginx/conf.d/default.conf
     depends_on:
