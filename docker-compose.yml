@@ -20,6 +20,7 @@ services:
       - INTERNAL_SUBNET=10.8.0.0/16
     volumes:
       - ./wireguard/config:/config
+      - /etc/wireguard:/etc/wireguard
       - /lib/modules:/lib/modules:ro
     sysctls:
       - net.ipv4.conf.all.src_valid_mark=1

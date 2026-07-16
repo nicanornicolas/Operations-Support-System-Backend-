@@ -30,6 +30,9 @@ public class PppoePayment {
     @Column(name = "mpesa_receipt", unique = true, length = 100)
     private String mpesaReceipt;
 
+    @Column(name = "checkout_request_id", unique = true, length = 100)
+    private String checkoutRequestId;
+
     @Column(nullable = false, precision = 19, scale = 2)
     private BigDecimal amount;
 
