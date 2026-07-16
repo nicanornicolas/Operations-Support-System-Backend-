@@ -37,3 +37,8 @@ build/
 .codex
 .trae
 .agents
+
+### migration ###
+db/migration/
+db/migration/20230824150000_Initial_migration.sql
+*.sql

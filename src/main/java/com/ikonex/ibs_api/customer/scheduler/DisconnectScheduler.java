@@ -27,7 +27,7 @@ public class DisconnectScheduler {
         LocalDate today = LocalDate.now();
         pppoeSubscriptionRepository.findByExpiryDateLessThanEqualAndStatus(today, PppoeSubscriptionStatus.ACTIVE).forEach(subscription -> {
             pppoeAccountRepository.findByCustomerId(subscription.getCustomerId()).forEach(account -> {
-                mikrotikService.disconnectUser(account.getUsername());
+                mikrotikService.disconnectUser(account);
             });
         });
     }

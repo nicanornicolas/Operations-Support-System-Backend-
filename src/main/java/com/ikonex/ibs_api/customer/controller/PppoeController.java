@@ -20,6 +20,7 @@ import com.ikonex.ibs_api.customer.dto.PppoeAccountResponse;
 import com.ikonex.ibs_api.customer.dto.PppoePackageRequest;
 import com.ikonex.ibs_api.customer.dto.PppoePackageResponse;
 import com.ikonex.ibs_api.customer.dto.PppoePaymentRequest;
+import com.ikonex.ibs_api.customer.dto.PppoeSubscriptionResponse;
 import com.ikonex.ibs_api.customer.dto.RadiusAuthRequest;
 import com.ikonex.ibs_api.customer.dto.RadiusAuthResponse;
 import com.ikonex.ibs_api.customer.service.PaymentService;
@@ -27,6 +28,7 @@ import com.ikonex.ibs_api.customer.service.PppoeAccountService;
 import com.ikonex.ibs_api.customer.service.PppoePackageService;
 import com.ikonex.ibs_api.customer.service.RadiusService;
 import com.ikonex.ibs_api.customer.service.SubscriptionService;
+import com.ikonex.ibs_api.paymentintegration.dto.MpesaCallbackDto;
 
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
@@ -126,6 +128,14 @@ public class PppoeController {
         return ResponseFactory.success("Subscription renewed successfully", null);
     }
 
+    @Tag(name = "PPPoE Subscriptions")
+    @Operation(summary = "Get PPPoE subscriptions by customer ID", security = @SecurityRequirement(name = "bearerAuth"))
+    @GetMapping("/subscriptions/customer/{customerId}")
+    public ResponseEntity<ApiResponse<List<PppoeSubscriptionResponse>>> getSubscriptionsByCustomerId(@PathVariable UUID customerId) {
+        List<PppoeSubscriptionResponse> responses = subscriptionService.getSubscriptionsByCustomerId(customerId);
+        return ResponseFactory.success("PPPoE subscriptions fetched successfully", responses);
+    }
+
     // Payments
     @Tag(name = "PPPoE Payments")
     @Operation(summary = "Initiate M-Pesa STK Push", security = @SecurityRequirement(name = "bearerAuth"))
@@ -138,8 +148,8 @@ public class PppoeController {
     @Tag(name = "PPPoE Payments")
     @Operation(summary = "Process M-Pesa payment callback", security = {})
     @PostMapping("/payments/callback")
-    public ResponseEntity<ApiResponse<Void>> mpesaCallback(@RequestParam String mpesaReceipt) {
-        paymentService.handleCallback(mpesaReceipt);
+    public ResponseEntity<ApiResponse<Void>> mpesaCallback(@RequestBody MpesaCallbackDto callbackDto) {
+        paymentService.handleCallback(callbackDto);
         return ResponseFactory.success("Payment callback handled successfully", null);
     }
 

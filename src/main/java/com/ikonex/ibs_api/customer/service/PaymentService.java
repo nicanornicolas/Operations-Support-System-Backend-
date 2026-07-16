@@ -5,6 +5,7 @@ import com.ikonex.ibs_api.customer.dto.PppoePaymentRequest;
 import com.ikonex.ibs_api.customer.entity.PppoePayment;
 import com.ikonex.ibs_api.customer.enums.PppoePaymentStatus;
 import com.ikonex.ibs_api.customer.repository.PppoePaymentRepository;
+import com.ikonex.ibs_api.paymentintegration.dto.MpesaCallbackDto;
 import com.ikonex.ibs_api.paymentintegration.service.MpesaService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -22,6 +23,7 @@ public class PaymentService {
     private final MpesaService mpesaService;
     private final SubscriptionService subscriptionService;
 
+    @Transactional
     public void initiateStkPush(PppoePaymentRequest request) {
         if (request.getCustomerId() == null) {
             throw new ApiException("Customer is required", HttpStatus.BAD_REQUEST);
@@ -49,6 +51,10 @@ public class PaymentService {
                     request.getAmount().toBigInteger().toString(),
                     "PPPoE Package"
             );
+            if (stkResponse == null || stkResponse.getCheckoutRequestID() == null || stkResponse.getCheckoutRequestID().isBlank()) {
+                throw new ApiException("M-Pesa did not return a CheckoutRequestID", HttpStatus.BAD_GATEWAY);
+            }
+            savedPayment.setCheckoutRequestId(stkResponse.getCheckoutRequestID());
             log.info("STK Push sent successfully for payment {}: CheckoutRequestID: {}", savedPayment.getId(), stkResponse.getCheckoutRequestID());
         } catch (Exception e) {
             log.error("Failed to initiate STK Push for payment {}: {}", savedPayment.getId(), e.getMessage(), e);
@@ -56,20 +62,73 @@ public class PaymentService {
     }
 
     @Transactional
-    public void handleCallback(String mpesaReceipt) {
-        if (mpesaReceipt == null || mpesaReceipt.trim().isEmpty()) {
-            throw new ApiException("mpesaReceipt is required", HttpStatus.BAD_REQUEST);
+    public void handleCallback(MpesaCallbackDto callbackDto) {
+        MpesaCallbackDto.StkCallback stkCallback = extractStkCallback(callbackDto);
+        String checkoutRequestId = requireText(stkCallback.getCheckoutRequestID(), "CheckoutRequestID is required");
+
+        PppoePayment payment = pppoePaymentRepository.findByCheckoutRequestId(checkoutRequestId)
+                .orElseThrow(() -> new ApiException("Payment not found for checkout request: " + checkoutRequestId, HttpStatus.NOT_FOUND));
+
+        if (stkCallback.getResultCode() == null) {
+            throw new ApiException("M-Pesa callback ResultCode is required", HttpStatus.BAD_REQUEST);
         }
 
-        PppoePayment payment = pppoePaymentRepository.findByMpesaReceipt(mpesaReceipt.trim())
+        if (stkCallback.getResultCode() != 0) {
+            payment.setStatus(PppoePaymentStatus.FAILED);
+            pppoePaymentRepository.save(payment);
+            log.warn("PPPoE M-Pesa payment {} failed: {}", payment.getId(), stkCallback.getResultDesc());
+            return;
+        }
+
+        String mpesaReceipt = extractMetadataValue(stkCallback, "MpesaReceiptNumber");
+        completePayment(payment, mpesaReceipt);
+    }
+
+    @Transactional
+    public void handleCallback(String mpesaReceipt) {
+        String trimmedReceipt = requireText(mpesaReceipt, "mpesaReceipt is required");
+        PppoePayment payment = pppoePaymentRepository.findByMpesaReceipt(trimmedReceipt)
                 .orElseThrow(() -> new ApiException("Payment not found for receipt: " + mpesaReceipt, HttpStatus.NOT_FOUND));
+
+        completePayment(payment, trimmedReceipt);
+    }
+
+    private void completePayment(PppoePayment payment, String mpesaReceipt) {
+        String trimmedReceipt = requireText(mpesaReceipt, "MpesaReceiptNumber is required");
 
         subscriptionService.validatePppoeCustomer(payment.getCustomerId());
         payment.setStatus(PppoePaymentStatus.COMPLETED);
-        payment.setMpesaReceipt(mpesaReceipt.trim());
+        payment.setMpesaReceipt(trimmedReceipt);
         pppoePaymentRepository.save(payment);
 
         subscriptionService.renewOrReactivateSubscription(payment.getCustomerId());
+    }
+
+    private MpesaCallbackDto.StkCallback extractStkCallback(MpesaCallbackDto callbackDto) {
+        if (callbackDto == null || callbackDto.getBody() == null || callbackDto.getBody().getStkCallback() == null) {
+            throw new ApiException("Invalid M-Pesa callback payload", HttpStatus.BAD_REQUEST);
+        }
+        return callbackDto.getBody().getStkCallback();
+    }
+
+    private String extractMetadataValue(MpesaCallbackDto.StkCallback stkCallback, String name) {
+        if (stkCallback.getCallbackMetadata() == null || stkCallback.getCallbackMetadata().getItem() == null) {
+            return null;
+        }
+        return stkCallback.getCallbackMetadata().getItem().stream()
+                .filter(item -> name.equals(item.getName()))
+                .map(MpesaCallbackDto.CallbackItem::getValue)
+                .filter(value -> value != null)
+                .map(String::valueOf)
+                .findFirst()
+                .orElse(null);
+    }
+
+    private String requireText(String value, String message) {
+        if (value == null || value.trim().isEmpty()) {
+            throw new ApiException(message, HttpStatus.BAD_REQUEST);
+        }
+        return value.trim();
     }
 
     @Transactional
