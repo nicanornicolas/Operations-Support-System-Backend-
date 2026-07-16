@@ -18,6 +18,8 @@ import java.util.UUID;
 public interface PppoePaymentRepository extends JpaRepository<PppoePayment, UUID> {
     Optional<PppoePayment> findByMpesaReceipt(String mpesaReceipt);
 
+    Optional<PppoePayment> findByCheckoutRequestId(String checkoutRequestId);
+
     List<PppoePayment> findByCreatedAtBetween(LocalDateTime start, LocalDateTime end);
 
     List<PppoePayment> findByCustomerIdAndCreatedAtBetween(UUID customerId, LocalDateTime start, LocalDateTime end);

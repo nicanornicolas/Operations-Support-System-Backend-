@@ -2,6 +2,7 @@ package com.ikonex.ibs_api.customer.service;
 
 import com.ikonex.ibs_api.common.exception.ApiException;
 import com.ikonex.ibs_api.customer.dto.AssignPackageRequest;
+import com.ikonex.ibs_api.customer.dto.PppoeSubscriptionResponse;
 import com.ikonex.ibs_api.customer.entity.PppoeAccount;
 import com.ikonex.ibs_api.customer.entity.PppoePackage;
 import com.ikonex.ibs_api.customer.entity.PppoeSubscription;
@@ -15,6 +16,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.temporal.ChronoUnit;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Optional;
@@ -123,6 +125,33 @@ public class SubscriptionService {
         return getActiveSubscription(customerId)
                 .map(sub -> sub.getExpiryDate().isBefore(LocalDate.now()))
                 .orElse(true);
+    }
+
+    public List<PppoeSubscriptionResponse> getSubscriptionsByCustomerId(UUID customerId) {
+        validatePppoeCustomer(customerId);
+        return pppoeSubscriptionRepository.findByCustomerId(customerId).stream()
+                .map(this::toResponse)
+                .toList();
+    }
+
+    private PppoeSubscriptionResponse toResponse(PppoeSubscription subscription) {
+        String packageName = pppoePackageRepository.findById(subscription.getPackageId())
+                .map(PppoePackage::getName)
+                .orElse("Unknown Package");
+
+        return PppoeSubscriptionResponse.builder()
+                .id(subscription.getId())
+                .customerId(subscription.getCustomerId())
+                .packageId(subscription.getPackageId())
+                .packageName(packageName)
+                .startDate(subscription.getStartDate())
+                .expiryDate(subscription.getExpiryDate())
+                .daysRemaining(ChronoUnit.DAYS.between(LocalDate.now(), subscription.getExpiryDate()))
+                .status(subscription.getStatus())
+                .isActive(subscription.getIsActive())
+                .createdAt(subscription.getCreatedAt())
+                .updatedAt(subscription.getUpdatedAt())
+                .build();
     }
 
     private int resolveDurationDays(PppoePackage pppoePackage) {
