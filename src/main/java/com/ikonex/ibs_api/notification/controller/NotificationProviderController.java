@@ -4,7 +4,6 @@ import com.ikonex.ibs_api.common.response.ApiResponse;
 import com.ikonex.ibs_api.notification.dto.NotificationProviderRequest;
 import com.ikonex.ibs_api.notification.dto.NotificationProviderResponse;
 import com.ikonex.ibs_api.notification.service.NotificationProviderService;
-import com.ikonex.ibs_api.notification.service.SmsSenderService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import jakarta.validation.Valid;
@@ -21,9 +20,6 @@ public class NotificationProviderController {
 
     @Autowired
     private NotificationProviderService service;
-  
-    @Autowired
-    private SmsSenderService smsSenderService;
 
     @Operation(summary = "Create Notification Provider", security = @SecurityRequirement(name = "bearerAuth"))
     @PostMapping
@@ -88,13 +84,5 @@ public class NotificationProviderController {
                 .message("Provider deleted successfully")
                 .data("OK")
                 .timestamp(LocalDateTime.now()).build());
-    }
-    
-    @PostMapping("/test-sms")
-    public String testSms() 
-    {
-    	smsSenderService.sendSms("+265999475698","IBS SMS Test");
-
-        return "SMS sent";
     }
 }
