@@ -45,3 +45,6 @@ db/migration/20230824150000_Initial_migration.sql
 !src/main/resources/db/migration/V2026071701__create_customer_devices.sql
 !docs/
 !docs/*.md
+
+###Documentation###
+docs/
