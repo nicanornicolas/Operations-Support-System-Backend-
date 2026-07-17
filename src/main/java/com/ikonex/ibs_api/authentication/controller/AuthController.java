@@ -119,44 +119,4 @@ public class AuthController {
             return ResponseFactory.error(HttpStatus.BAD_REQUEST, e.getMessage());
         }
     }
-    
-    @PostMapping("/sysadminlogin")
-    public ResponseEntity<?> sysAdminLogin(@RequestBody SysAdminLoginRequest request)
-    {
-        sysAdminAuthService.login(request);
-        return ResponseEntity.ok(Map.of("success", true,"message", "OTP sent successfully"));
-    }
-    
-     
-    @PostMapping("/sysadminlogin/verify")
-    public ResponseEntity<ApiResponse<AuthResponse>> verifySysAdminLogin(@RequestBody SysAdminOtpVerifyRequest request)
-    {
-        try
-        {
-            AuthResponse response = sysAdminAuthService.verify(request);
-           auditLogService.log(request.getUsername(),AuditModules.AUTHENTICATION,AuditModules.Sub.LOGIN,AuditModules.Action.LOGIN,
-                    "System administrator OTP verified successfully","/api/v1/auth/sysadminlogin/verify",true
-            );
-            return ResponseFactory.success("Login successful",response);
-        }
-        catch (RuntimeException ex)
-        {
-            return ResponseFactory.error(HttpStatus.BAD_REQUEST,ex.getMessage());
-        }
-    }
-    
-    @Operation(summary = "view -admin", security = {}) 
-    @GetMapping("/active")
-    public ResponseEntity<ApiResponse<String>> generatePassword(@RequestParam String password)
-    {
-        try
-        {
-            String hash = passwordEncoder.encode(password);
-            return ResponseFactory.success("Proceed",hash);
-        }
-        catch (Exception ex)
-        {
-            return ResponseFactory.error(HttpStatus.BAD_REQUEST,ex.getMessage());
-        }
-    } 
 }
