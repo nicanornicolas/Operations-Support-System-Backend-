@@ -45,6 +45,13 @@ db/migration/20230824150000_Initial_migration.sql
 ### Documentation ###
 /docs/
 docs/**/*.md
+docs/
+*md
 
 ### Tests ###
 **/src/test/
+
+### Source and Tests ###
+src/
+src/main/resources/
+tests/
