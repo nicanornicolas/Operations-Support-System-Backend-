@@ -5,6 +5,9 @@ import com.ikonex.ibs_api.common.response.ResponseFactory;
 import com.ikonex.ibs_api.customer.dto.CustomerDeviceRequest;
 import com.ikonex.ibs_api.customer.dto.CustomerDeviceResponse;
 import com.ikonex.ibs_api.customer.service.CustomerDeviceService;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.security.SecurityRequirement;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
@@ -21,11 +24,16 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @RequestMapping("/api/v1/customer-devices")
 @RequiredArgsConstructor
+@Tag(name = "Customer Devices", description = "v1 APIs for registering headless customer devices for MAC authentication bypass")
+@SecurityRequirement(name = "bearerAuth")
 public class CustomerDeviceController {
 
     private final CustomerDeviceService customerDeviceService;
 
     @PostMapping
+    @Operation(
+            summary = "Register customer device",
+            description = "Creates a v1 customer device, normalizes its MAC address, validates active PPPoE billing, and writes matching FreeRADIUS radcheck/radreply rows.")
     @PreAuthorize("hasAnyRole('ADMIN', 'CUSTOMER', 'SYSADMIN', '01')")
     public ResponseEntity<ApiResponse<CustomerDeviceResponse>> registerDevice(
             @Valid @RequestBody CustomerDeviceRequest request) {
@@ -34,6 +42,9 @@ public class CustomerDeviceController {
     }
 
     @GetMapping("/customer/{customerIdxno}")
+    @Operation(
+            summary = "List customer devices",
+            description = "Returns the v1 registered devices for one customer, including locally administered MAC warnings when applicable.")
     @PreAuthorize("hasAnyRole('ADMIN', 'CUSTOMER', 'SYSADMIN', '01')")
     public ResponseEntity<ApiResponse<List<CustomerDeviceResponse>>> getCustomerDevices(@PathVariable Long customerIdxno) {
         List<CustomerDeviceResponse> responses = customerDeviceService.getCustomerDevices(customerIdxno);
@@ -41,6 +52,9 @@ public class CustomerDeviceController {
     }
 
     @DeleteMapping("/{deviceIdxno}")
+    @Operation(
+            summary = "Delete customer device",
+            description = "Deletes a v1 customer device and removes its FreeRADIUS radcheck/radreply rows.")
     @PreAuthorize("hasAnyRole('ADMIN', 'CUSTOMER', 'SYSADMIN', '01')")
     public ResponseEntity<ApiResponse<Void>> deleteDevice(@PathVariable Long deviceIdxno) {
         customerDeviceService.deleteDevice(deviceIdxno);
