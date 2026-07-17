@@ -42,3 +42,11 @@ build/
 db/migration/
 db/migration/20230824150000_Initial_migration.sql
 *.sql
+docs/
+docs/*.md
+
+###Documentation###
+docs/*.md
+
+###Tests###
+*/src/test
