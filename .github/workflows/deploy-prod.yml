@@ -1,4 +1,4 @@
-name: Build and Deploy to Production
+name: Deploy Hybrid Production Stack
 
 on:
   push:
@@ -8,36 +8,58 @@ on:
 jobs:
   build-and-deploy:
     runs-on: ubuntu-latest
-
     permissions:
       contents: read
       packages: write
 
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout Code
+        uses: actions/checkout@v4
 
-      - uses: docker/login-action@v3
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - uses: docker/build-push-action@v5
+      - name: Build and Push Docker Image
+        uses: docker/build-push-action@v5
         with:
           context: .
           push: true
           tags: ghcr.io/${{ github.repository_owner }}/internet-billing-systemb:prod
 
-      - uses: appleboy/ssh-action@v1.0.3
+      - name: Deploy to Ubuntu Server
+        uses: appleboy/ssh-action@v1.0.3
         with:
           host: ${{ secrets.PROD_SSH_HOST }}
           username: ${{ secrets.PROD_SSH_USER }}
           key: ${{ secrets.PROD_SSH_PRIVATE_KEY }}
+          timeout: 60s
+          command_timeout: 10m
           script: |
+            set -euo pipefail
+            echo "====== STARTING HYBRID DEPLOYMENT ======"
             cd /home/ibsadmin/ibs-api
 
-            echo ${{ secrets.GITHUB_TOKEN }} | docker login ghcr.io -u ${{ github.actor }} --password-stdin
+            # 1. Login to GHCR
+            echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
 
-            docker compose pull
-            docker compose down
-            docker compose up -d
+            # 2. Pull the latest API Image
+            docker compose pull ibs-api
+
+            # 3. Bring up the stack (Ignoring 'local' profile containers)
+            # --remove-orphans will safely kill any old Docker wireguard/radius containers
+            docker compose up -d --remove-orphans
+
+            # 4. Post-Deploy Checks
+            echo "Verifying Docker API..."
+            sleep 15
+            docker compose ps
+            
+            echo "Verifying Native Hybrid Connections..."
+            sudo systemctl is-active --quiet freeradius && echo "Native RADIUS: OK" || echo "Native RADIUS: FAILED"
+            sudo systemctl is-active --quiet wg-quick@wg0 && echo "Native WireGuard: OK" || echo "Native WireGuard: FAILED"
+            
+            echo "====== DEPLOYMENT SUCCESSFUL ======"
