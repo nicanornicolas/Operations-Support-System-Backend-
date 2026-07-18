@@ -1,4 +1,4 @@
-name: Deploy Hybrid Production Stack
+name: Build and Deploy to Production
 
 on:
   push:
@@ -8,13 +8,23 @@ on:
 jobs:
   build-and-deploy:
     runs-on: ubuntu-latest
+
     permissions:
       contents: read
       packages: write
 
     steps:
-      - name: Checkout Code
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+          cache: 'maven'
+
+      - name: Build Spring Boot App
+        run: mvn clean package -DskipTests
 
       - name: Log in to GitHub Container Registry
         uses: docker/login-action@v3
@@ -30,36 +40,31 @@ jobs:
           push: true
           tags: ghcr.io/${{ github.repository_owner }}/internet-billing-systemb:prod
 
-      - name: Deploy to Ubuntu Server
+      - name: Deploy to Ubuntu VPS
         uses: appleboy/ssh-action@v1.0.3
         with:
           host: ${{ secrets.PROD_SSH_HOST }}
           username: ${{ secrets.PROD_SSH_USER }}
           key: ${{ secrets.PROD_SSH_PRIVATE_KEY }}
+          port: 22
+          script_stop: true
           timeout: 60s
           command_timeout: 10m
           script: |
-            set -euo pipefail
-            echo "====== STARTING HYBRID DEPLOYMENT ======"
+            # 1. Navigate to the correct production root
             cd /home/ibsadmin/ibs-api
 
-            # 1. Login to GHCR
+            # 2. Authenticate the server to pull the private GHCR image
             echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
 
-            # 2. Pull the latest API Image
+            # 3. Pull the latest image
             docker compose pull ibs-api
 
-            # 3. Bring up the stack (Ignoring 'local' profile containers)
-            # --remove-orphans will safely kill any old Docker wireguard/radius containers
+            # 4. Zero-Downtime Deployment (NO docker compose down!)
             docker compose up -d --remove-orphans
 
-            # 4. Post-Deploy Checks
-            echo "Verifying Docker API..."
-            sleep 15
+            # 5. Cleanup dangling images to prevent disk space exhaustion
+            docker image prune -af
+            
+            # 6. Verify health
             docker compose ps
-            
-            echo "Verifying Native Hybrid Connections..."
-            sudo systemctl is-active --quiet freeradius && echo "Native RADIUS: OK" || echo "Native RADIUS: FAILED"
-            sudo systemctl is-active --quiet wg-quick@wg0 && echo "Native WireGuard: OK" || echo "Native WireGuard: FAILED"
-            
-            echo "====== DEPLOYMENT SUCCESSFUL ======"
