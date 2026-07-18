@@ -36,6 +36,7 @@ build/
 .codex
 .trae
 .agents
+.kilo
 
 ### migration ###
 db/migration/
