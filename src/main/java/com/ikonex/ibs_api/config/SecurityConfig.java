@@ -55,6 +55,8 @@ public class SecurityConfig {
                      )
                      .permitAll()
                       .requestMatchers(org.springframework.http.HttpMethod.POST, "/api/v1/tickets").authenticated()
+                     .requestMatchers("/api/v1/customer-devices/**")
+                     .hasAnyRole("SYSADMIN", "ADMIN", "CUSTOMER", "01")
                      .requestMatchers(
                              "/api/v1/system/users/**",
                              "/api/v1/finance/**",
