@@ -33,7 +33,26 @@ build/
 .vscode/
 
 ### markdown files ###
-*.md
 .codex
 .trae
 .agents
+.kilo
+
+### migration ###
+db/migration/
+db/migration/20230824150000_Initial_migration.sql
+*.sql
+
+### Documentation ###
+/docs/
+docs/**/*.md
+docs/
+*md
+
+### Tests ###
+**/src/test/
+
+### Source and Tests ###
+src/
+src/main/resources/
+tests/

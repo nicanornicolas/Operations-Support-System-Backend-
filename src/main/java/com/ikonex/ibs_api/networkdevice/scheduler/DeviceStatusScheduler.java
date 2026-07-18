@@ -5,6 +5,8 @@ import java.util.List;
 
 import jakarta.annotation.PostConstruct;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
@@ -15,6 +17,8 @@ import com.ikonex.ibs_api.networkdevice.service.NetworkDeviceService;
 @Component
 public class DeviceStatusScheduler
 {
+    private static final Logger log = LoggerFactory.getLogger(DeviceStatusScheduler.class);
+
     private final NetworkDeviceRepository deviceRepository;
     private final NetworkDeviceService networkDeviceService;
 
@@ -29,68 +33,47 @@ public class DeviceStatusScheduler
     @PostConstruct
     public void init()
     {
-        System.out.println("==================================================");
-        System.out.println("DeviceStatusScheduler LOADED");
-        System.out.println("==================================================");
+        log.info("DeviceStatusScheduler LOADED");
     }
 
     @Scheduled(initialDelay = 10000, fixedDelay = 30000)
     public void refreshDeviceStatus()
     {
-        System.out.println("==================================================");
-        System.out.println("DeviceStatusScheduler RUNNING : " + LocalDateTime.now());
-        System.out.println("==================================================");
+        log.info("DeviceStatusScheduler RUNNING : {}", LocalDateTime.now());
 
         try
         {
             List<NetworkDevice> devices = deviceRepository.findAll();
 
-            System.out.println("Found " + devices.size() + " device(s)");
+            log.info("Found {} device(s)", devices.size());
 
             for (NetworkDevice device : devices)
             {
                 try
                 {
-                    System.out.println(
-                            "Processing Device ID="
-                            + device.getId()
-                            + ", Name="
-                            + device.getName()
-                            + ", Type="
-                            + device.getDeviceType());
+                    log.debug("Processing Device ID={}, Name={}, Type={}",
+                            device.getId(), device.getName(), device.getDeviceType());
 
                     if ("MIKROTIK".equalsIgnoreCase(device.getDeviceType()))
                     {
                         networkDeviceService.refreshDeviceCache(device);
 
-                        System.out.println(
-                                "SUCCESS: Device "
-                                + device.getId()
-                                + " updated");
+                        log.info("SUCCESS: Device {} updated", device.getId());
                     }
                     else
                     {
-                        System.out.println(
-                                "SKIPPED: Device "
-                                + device.getId()
-                                + " is not MikroTik");
+                        log.debug("SKIPPED: Device {} is not MikroTik", device.getId());
                     }
                 }
                 catch (Exception ex)
                 {
-                    System.err.println(
-                            "FAILED: Device "
-                            + device.getId());
-
-                    ex.printStackTrace();
+                    log.error("FAILED: Device {}", device.getId(), ex);
                 }
             }
         }
         catch (Exception ex)
         {
-            System.err.println("Scheduler failed");
-
-            ex.printStackTrace();
+            log.error("Scheduler failed", ex);
         }
     }
 }
