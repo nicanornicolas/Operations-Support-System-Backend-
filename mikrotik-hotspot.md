@@ -1,7 +1,7 @@
 # MikroTik Hotspot Configuration Guide
 ## Integration with IBS Billing Portal
 
-This guide provides a configuration walkthrough for setting up your MikroTik router to serve as a Hotspot gateway. It explains the physical network topology, the step-by-step commands to group ports `ether2-10` into a single hotspot network, how to allow unauthenticated users to access your billing portal at the server URL `http://92.205.59.234:30/hotspot`, and how to redirect clients automatically.
+This guide provides a configuration walkthrough for setting up your MikroTik router to serve as a Hotspot gateway. It explains the physical network topology, the step-by-step commands to group ports `ether2-10` into a single hotspot network, how to allow unauthenticated users to access your external billing portal at `https://beesmartbedak.com/hotspot`, and how to redirect clients automatically.
 
 ---
 
@@ -122,7 +122,7 @@ add name=hotspot1 interface=bridge-hotspot address-pool=hs-pool-3 profile=hsprof
 ```
 
 ### Step E: Configure Walled Garden (CRITICAL)
-Before users authenticate, they cannot access the internet. You must whitelist your external portal's IP and port so their devices can load the packages page.
+Before users authenticate, they cannot access the internet. You must whitelist your external portal's domain and IP so their devices can load the packages page.
 
 ```routeros
 # Allow access to the production server IP address in the Walled Garden IP list
@@ -159,7 +159,7 @@ set hsprof1 use-radius=yes radius-accounting=yes
 
 ## 3. Configuring the External Redirect (login.html)
 
-When a phone connects to the network, MikroTik intercepts HTTP requests and displays the local file `login.html`. We must customize this file to redirect clients to the billing server portal at `http://92.205.59.234:30/hotspot`.
+When a phone connects to the network, MikroTik intercepts HTTP requests and displays the local file `login.html`. We must customize this file to redirect clients to the billing server portal at `https://beesmartbedak.com/hotspot`.
 
 ### The Custom `login.html` Code
 Replace the contents of the `login.html` file on the MikroTik router with the following code. It passes the user's IP, MAC address, and other variables to your external portal:
@@ -173,7 +173,7 @@ Replace the contents of the `login.html` file on the MikroTik router with the fo
     <meta http-equiv="pragma" content="no-cache" />
     <meta http-equiv="expires" content="-1" />
     <!-- Meta refresh fallback redirect -->
-    <meta http-equiv="refresh" content="0; url=http://92.205.59.234:30/hotspot?mac=$(mac)&ip=$(ip)&link-login=$(link-login-only)&link-orig=$(link-orig)&error=$(error)" />
+    <meta http-equiv="refresh" content="0; url=https://beesmartbedak.com/hotspot?mac=$(mac)&ip=$(ip)&link-login=$(link-login-only)&link-orig=$(link-orig)&error=$(error)" />
     <title>Internet Billing System - Redirecting</title>
     <style type="text/css">
         body {
@@ -212,7 +212,7 @@ Replace the contents of the `login.html` file on the MikroTik router with the fo
     <script type="text/javascript">
         // Immediate JavaScript redirect
         function doRedirect() {
-            var redirectUrl = "http://92.205.59.234:30/hotspot" +
+            var redirectUrl = "https://beesmartbedak.com/hotspot" +
                 "?mac=" + encodeURIComponent("$(mac)") +
                 "&ip=" + encodeURIComponent("$(ip)") +
                 "&link-login=" + encodeURIComponent("$(link-login-only)") +
@@ -241,17 +241,23 @@ Replace the contents of the `login.html` file on the MikroTik router with the fo
 
 ---
 
-## 4. End-to-End Client Workflow
+## 4. End-to-End Client Workflow & Session Expiry Lockout
 
 Here is how the application matches up with this hardware configuration:
 
 1. **Association**: A client connects to the WiFi network broadcast by one of your AP routers.
-2. **DHCP Request**: The client's phone broadcasts a DHCP request. The cascaded routers pass it through to the MikroTik LAN bridge. MikroTik allocates an IP (e.g., `10.5.50.15`) from `hs-pool-3`.
+2. **DHCP Request**: The client's phone broadcasts a DHCP request. The AP routers pass it through to the MikroTik LAN bridge. MikroTik allocates an IP (e.g., `10.5.50.15`) from `hs-pool-3`.
 3. **Intercept & Redirect**: The phone detects a captive portal and sends a background HTTP probe. MikroTik intercepts this probe and redirects the client to its local `login.html`.
-4. **External Portal Load**: The local `login.html` instantly redirects the phone to `http://92.205.59.234:30/hotspot?mac=AA:BB:CC:DD:EE:FF&ip=10.5.50.15...`. Because `92.205.59.234` is in the **Walled Garden**, the phone successfully connects and displays your package selection screen.
+4. **External Portal Load**: The local `login.html` instantly redirects the phone to `https://beesmartbedak.com/hotspot?mac=AA:BB:CC:DD:EE:FF&ip=10.5.50.15...`. Because `beesmartbedak.com` and `92.205.59.234` are in the **Walled Garden**, the phone successfully connects and displays your package selection screen.
 5. **Purchase**: The client selects a package, enters their phone number, and submits. Your API triggers the M-Pesa STK push.
 6. **Activation**:
    - Once the payment completes, the payment callback informs the application.
    - The application generates a voucher and adds it to the RADIUS database.
+   - The application also inserts the `'Session-Timeout'` parameter into the `radreply` table, set to the duration of the purchased package (in seconds).
    - If **Hybrid Mode** is active (`radiusOnlyMode = false`), the `HotspotSessionService` logs into the MikroTik API programmatically using the client's MAC address, granting internet access immediately without requiring the client to input any voucher code.
    - If **RADIUS-Only Mode** is active, the external portal redirects the browser back to the MikroTik hotspot using the parameter `$(link-login)` and submits the voucher credentials to authenticate.
+7. **Session Expiry & Immediate Lockout**:
+   - **Automatic Local Timeout**: The MikroTik router receives the `Session-Timeout` attribute from RADIUS and automatically terminates the user's active connection when this duration is reached.
+   - **Backend Expired Cleanup**: The Spring Boot application scheduler scans for expired sessions, updates their state to `EXPIRED`, and deletes their credentials from the RADIUS database (`radcheck`/`radreply`).
+   - **Immediate Force Disconnect (CoA / PoD)**: If a session is manually disconnected or suspended, the FreeRADIUS server sends a Disconnect-Request packet to the MikroTik router on port `3799` (RADIUS Incoming), forcing the MikroTik router to immediately kick the active user off the network.
+   - **Lockout Verification**: Once the credentials are deleted from the RADIUS database, any future attempt by the client device to authenticate using the same voucher code will be rejected by the RADIUS server, ensuring total lockout.
