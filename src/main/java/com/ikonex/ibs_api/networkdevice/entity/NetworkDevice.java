@@ -103,7 +103,7 @@ public class NetworkDevice {
     @Column(columnDefinition = "jsonb")
     private String jsonrecord;
 
-    private LocalDateTime lastStatusUpdate;
+   // private LocalDateTime lastStatusUpdate;
 
     public Long getId() { return id; }
     public void setId(Long id) { this.id = id; }
