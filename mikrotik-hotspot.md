@@ -1,7 +1,7 @@
 # MikroTik Hotspot Configuration Guide
 ## Integration with IBS Billing Portal
 
-This guide provides a configuration walkthrough for setting up your MikroTik router to serve as a Hotspot gateway. It explains the physical network topology, the step-by-step commands to group ports `ether2-10` into a single hotspot network, how to allow unauthenticated users to access your external billing portal at `https://beesmartbedak.com/hotspot`, and how to redirect clients automatically.
+This guide provides a configuration walkthrough for setting up your MikroTik router to serve as a Hotspot gateway integrated with the Internet Billing System (IBS). It explains the physical network topology, WireGuard VPN configuration, step-by-step Hotspot setup commands, RADIUS integration, and the client login redirect page.
 
 ---
 
@@ -44,7 +44,54 @@ Because the IBS Billing system authenticates users by their device's unique phys
 
 ---
 
-## 2. MikroTik Configuration Commands
+## 2. WireGuard VPN Configuration (Secure Tunnel)
+
+The IBS backend communicates with your MikroTik router securely over a WireGuard VPN tunnel. This tunnel allows the backend to perform API logins and routes RADIUS traffic safely.
+
+Run these commands on the MikroTik router to establish the VPN connection to the server:
+
+```routeros
+# 1. Create the WireGuard interface
+/interface wireguard
+add listen-port=51820 name=wg-ibs comment="IBS Secure Tunnel"
+
+# 2. Retrieve the MikroTik Router Public Key
+/interface wireguard print
+# Copy the generated "public-key" value. You will need to add it to the 
+# production server configuration under the peers section.
+
+# 3. Configure the WireGuard peer pointing to the production server IP
+# Replace <SERVER_PUBLIC_KEY> with the production server's WireGuard public key.
+/interface wireguard peers
+add allowed-address=192.168.216.0/24,10.8.0.0/24 interface=wg-ibs \
+    public-key="<SERVER_PUBLIC_KEY>" endpoint-address=92.205.59.234 \
+    endpoint-port=51820 persistent-keepalive=25s
+
+# 4. Assign the VPN IP address to the WireGuard interface
+# Replace 192.168.216.2 with your designated router VPN IP address
+/ip address
+add address=192.168.216.2/24 interface=wg-ibs comment="IBS VPN Interface IP"
+```
+
+### Enable RouterOS API
+To allow the billing system to perform automated client logins (if using Hybrid Mode), enable the API service and create a dedicated API user:
+
+```routeros
+# Enable API service restricted to the VPN subnets
+/ip service
+set api address=192.168.216.0/24,10.8.0.0/24 disabled=no
+
+# Create an API user group and user account
+/user group
+add name=ibs-api policy=read,write,api,test
+
+/user
+add name=ibsuser group=ibs-api password=ibspassword
+```
+
+---
+
+## 3. Hotspot Gateway Configuration
 
 Run the following commands in the MikroTik Terminal (CLI) or configure the equivalent settings in Winbox/Webfig.
 
@@ -141,9 +188,14 @@ add action=accept dst-host=beesmartbedak.com comment="Allow access to external b
 To enable FreeRADIUS integration to validate client vouchers and session accounting:
 
 ```routeros
-# Add RADIUS client pointing to the external server
+# Option 1: Point to RADIUS over the WireGuard VPN Interface (RECOMMENDED)
+# VPN Server Gateway is usually 192.168.216.1 (or 10.8.0.1). Set src-address to your router's VPN IP.
 /radius
-add service=hotspot address=92.205.59.234 secret=testing123 authentication-port=1812 accounting-port=1813 timeout=3s comment="IBS RADIUS Server"
+add service=hotspot address=192.168.216.1 secret=testing123 authentication-port=1812 accounting-port=1813 src-address=192.168.216.2 timeout=3s comment="IBS RADIUS via VPN"
+
+# Option 2: Point to RADIUS over the Server Public IP address (Alternative)
+# /radius
+# add service=hotspot address=92.205.59.234 secret=testing123 authentication-port=1812 accounting-port=1813 timeout=3s comment="IBS RADIUS via Public IP"
 
 # Enable RADIUS incoming (CoA / PoD) to allow immediate session termination from the backend
 /radius incoming
@@ -157,7 +209,7 @@ set hsprof1 use-radius=yes radius-accounting=yes
 
 ---
 
-## 3. Configuring the External Redirect (login.html)
+## 4. Configuring the External Redirect (login.html)
 
 When a phone connects to the network, MikroTik intercepts HTTP requests and displays the local file `login.html`. We must customize this file to redirect clients to the billing server portal at `https://beesmartbedak.com/hotspot`.
 
@@ -241,7 +293,7 @@ Replace the contents of the `login.html` file on the MikroTik router with the fo
 
 ---
 
-## 4. End-to-End Client Workflow & Session Expiry Lockout
+## 5. End-to-End Client Workflow & Session Expiry Lockout
 
 Here is how the application matches up with this hardware configuration:
 
