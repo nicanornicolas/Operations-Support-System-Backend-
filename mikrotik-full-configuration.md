@@ -80,7 +80,7 @@ To delegate authentication to the FreeRADIUS server running inside the Docker ne
 
    ```radius
    /radius
-   add service=ppp address=10.8.0.1 secret="12345" authentication-port=1812 accounting-port=1813 src-address=10.8.0.2
+   add service=ppp address=10.8.0.1 secret="testing123" authentication-port=1812 accounting-port=1813 src-address=10.8.0.2
    ```
 
 2. **Configure RADIUS Incoming Messages (PoD / CoA):**
@@ -95,7 +95,7 @@ To delegate authentication to the FreeRADIUS server running inside the Docker ne
 
    ```ppp-radius
    /ppp profile
-   set pppoe-profile use-radius=yes
+   set pppoe-profile use-radius=yes      (ikikataa use this: /ppp aaa set use-radius=yes accounting=yes interim-update=10m)
    ```
 
 ---
@@ -131,10 +131,14 @@ Use the Hotspot module to intercept device traffic and authenticate their MAC ad
    # Create Hotspot Profile
    /ip hotspot profile
    add name=hsprof-mab hotspot-address=192.168.200.1 login-by=mac,http-chap mac-auth-mode=password-as-mac use-radius=yes
-
+    
+    IKIKATAA USE THIS: add name=hsprof-mab hotspot-address=192.168.200.1 login-by=mac,http-chap mac-auth-mode=mac-as-username-and-password use-radius=yes 
+   
    # Define the exact MAC format expected by the FreeRADIUS SQL queries
    /ip hotspot profile
    set hsprof-mab mac-auth-format=XX:XX:XX:XX:XX:XX
+   
+   IKIKATAA USE THIS: set hsprof-mab radius-mac-format=XX:XX:XX:XX:XX:XX
 
    # Create Hotspot Server
    /ip hotspot
@@ -145,7 +149,7 @@ Use the Hotspot module to intercept device traffic and authenticate their MAC ad
 
    ```radius-hotspot
    /radius
-   add service=hotspot address=10.8.0.1 secret="12345" authentication-port=1812 accounting-port=1813 src-address=10.8.0.2
+   add service=hotspot address=10.8.0.1 secret="testing" authentication-port=1812 accounting-port=1813 src-address=10.8.0.2
    ```
 
 With this configuration, when a registered Smart TV (e.g. `AC:BB:CC:DD:EE:FF`) sends traffic, the MikroTik Hotspot service queries FreeRADIUS with the MAC address as the username and password. FreeRADIUS queries the SQL database populated by [CustomerDeviceService.java](file:///home/codetitan/backend/internet-billing-systemb/src/main/java/com/ikonex/ibs_api/customer/service/CustomerDeviceService.java) and authorizes access.
