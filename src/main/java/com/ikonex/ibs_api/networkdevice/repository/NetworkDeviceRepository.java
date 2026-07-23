@@ -16,6 +16,10 @@ public interface NetworkDeviceRepository extends JpaRepository<NetworkDevice, Lo
 
     Optional<NetworkDevice> findByIpAddress(String ipAddress);
 
+    List<NetworkDevice> findByIpAddressIn(List<String> ipAddresses);
+
+    List<NetworkDevice> findByNameIn(List<String> names);
+
     Optional<NetworkDevice> findFirstByActiveTrueAndDeviceTypeIgnoreCaseOrderByIdAsc(String deviceType);
 
     @Query("SELECT d FROM NetworkDevice d WHERE d.active = true " +

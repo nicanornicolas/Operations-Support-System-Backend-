@@ -1,0 +1,5 @@
+Username,"First name","Last name",Email,Phone,"Account #",Connection,Status,Package,NAS,"Last online",Expiry
+pppoe-user,Jane,Doe,jane@example.com,0700000001,ACC-1,PPPOE,Active,Home 10M,,2026-07-21 10:15:00,2026-08-21T10:15:00
+hotspot-user,John,Doe,john@example.com,0700000002,ACC-2,HOTSPOT,Inactive,,,2026-07-21T10:15:00,2026-08-21
+missing-connection,John,Doe,john2@example.com,0700000003,ACC-3,,Active,Home 10M,,,
+bad-package,John,Doe,john3@example.com,0700000004,ACC-4,PPPOE,Active,Missing Package,,,

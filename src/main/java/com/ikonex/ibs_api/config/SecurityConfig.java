@@ -15,6 +15,9 @@ import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.CorsConfigurationSource;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 
+import com.ikonex.ibs_api.security.SecurityUtils;
+import com.ikonex.ibs_api.security.jwt.JwtAccessDeniedHandler;
+import com.ikonex.ibs_api.security.jwt.JwtAuthenticationEntryPoint;
 import com.ikonex.ibs_api.security.jwt.JwtAuthenticationFilter;
 
 import lombok.RequiredArgsConstructor;
@@ -25,6 +28,8 @@ import lombok.RequiredArgsConstructor;
 public class SecurityConfig {
 
     private final JwtAuthenticationFilter jwtAuthenticationFilter;
+    private final JwtAuthenticationEntryPoint jwtAuthenticationEntryPoint;
+    private final JwtAccessDeniedHandler jwtAccessDeniedHandler;
 
     @Bean
     public SecurityFilterChain filterChain(HttpSecurity http) throws Exception {
@@ -35,6 +40,10 @@ public class SecurityConfig {
             .sessionManagement(session ->
                     session.sessionCreationPolicy(
                             SessionCreationPolicy.STATELESS))
+            .exceptionHandling(exceptionHandling -> exceptionHandling
+                    .authenticationEntryPoint(jwtAuthenticationEntryPoint)
+                    .accessDeniedHandler(jwtAccessDeniedHandler))
+            .anonymous(anonymous -> anonymous.disable())
 
             .authorizeHttpRequests(auth -> auth
  
@@ -54,9 +63,10 @@ public class SecurityConfig {
                              "/api/v1/system/packages/**"
                      )
                      .permitAll()
-                      .requestMatchers(org.springframework.http.HttpMethod.POST, "/api/v1/tickets").authenticated()
+                      .requestMatchers(org.springframework.http.HttpMethod.POST, "/api/v1/tickets")
+                     .hasAnyRole("SYSADMIN", "ADMIN", "CUSTOMER", "01", "02")
                      .requestMatchers("/api/v1/customer-devices/**")
-                     .hasAnyRole("SYSADMIN", "ADMIN", "CUSTOMER", "01")
+                     .hasAnyRole("SYSADMIN", "ADMIN", "CUSTOMER", "01", "02")
                      .requestMatchers(
                              "/api/v1/system/users/**",
                              "/api/v1/finance/**",
@@ -69,10 +79,10 @@ public class SecurityConfig {
                              "/api/v1/expenses/**",
                              "/api/v1/analytics/**",
                              "/api/v1/tickets/**",
-                             "/api/v1/tickets"
+                             "/api/v1/clients/**"
                      )
-                     // Legacy system-user logins store admin roles as numeric codes like "01".
-                     .hasAnyRole("SYSADMIN", "ADMIN", "01")
+                     // System-user logins store staff/admin roles as numeric codes like "01" and "02".
+                     .hasAnyRole(SecurityUtils.SYSTEM_OR_ADMIN_ROLES)
                       .anyRequest()
                       .authenticated()
              )
@@ -117,4 +127,3 @@ public class SecurityConfig {
         return new BCryptPasswordEncoder();
     }
 }
-
