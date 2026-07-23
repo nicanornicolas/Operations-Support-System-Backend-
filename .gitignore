@@ -37,6 +37,7 @@ build/
 .trae
 .agents
 .cursor
+.kilo
 
 ### migration ###
 db/migration/

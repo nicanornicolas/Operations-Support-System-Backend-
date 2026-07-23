@@ -1,75 +1,71 @@
-version: '3.8'
+version: "3.8"
 
 services:
-
-  wireguard:
-    image: lscr.io/linuxserver/wireguard:latest
-    container_name: ibs-wireguard
-    cap_add:
-      - NET_ADMIN
-      - SYS_MODULE
-    environment:
-      - PUID=1000
-      - PGID=1000
-      - TZ=Indian/Mauritius
-      - SERVERURL=your.public.ip.here
-      - SERVERPORT=51820
-      - PEERS=mikrotik1,mikrotik2,mikrotik3
-      - PEERDNS=auto
-      - INTERNAL_SUBNET=10.8.0.0
-    volumes:
-      - ./wireguard/config:/config
-      - /etc/wireguard:/etc/wireguard
-      - /lib/modules:/lib/modules:ro
-    ports:
-      - "51820:51820/udp"
-    sysctls:
-      - net.ipv4.conf.all.src_valid_mark=1
-    restart: unless-stopped
-
-  ibs-api:
-    build: .
-    container_name: ibs-api
-    network_mode: "host"   
-    environment:
-      - SPRING_PROFILES_ACTIVE=dev
-      - SPRING_DATASOURCE_URL=jdbc:postgresql://localhost:5432/ibsdb  
-      - SPRING_DATASOURCE_USERNAME=ibsuser
-      - SPRING_DATASOURCE_PASSWORD=ibspass
-    depends_on:
-      db:
-        condition: service_healthy
-      wireguard:
-        condition: service_started
-    restart: unless-stopped
-
   db:
     image: postgres:16-alpine
     container_name: ibs-postgres
+    ports:
+      - "5433:5432"
     environment:
-      - POSTGRES_DB=ibsdb
-      - POSTGRES_USER=ibsuser
-      - POSTGRES_PASSWORD=ibspass
+      POSTGRES_DB: ibsdb
+      POSTGRES_USER: ${DB_USERNAME:-ibsuser}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-ibspass}
     volumes:
-      - postgres_data:/var/lib/postgresql/data
+      - ./postgres/data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ibsuser -d ibsdb"]
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USERNAME:-ibsuser} -d ibsdb"]
       interval: 10s
       timeout: 5s
       retries: 5
+      start_period: 20s
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "20m"
+        max-file: "3"
     restart: unless-stopped
 
-  radius:
-    image: freeradius/freeradius-server:latest
-    container_name: ibs-radius
-    ports:
-      - "1812:1812/udp"
-      - "1813:1813/udp"
-    volumes:
-      - ./radius:/etc/freeradius/3.0
+  ibs-api:
+    image: ghcr.io/${GITHUB_REPOSITORY_OWNER:-alexkemboi}/internet-billing-systemb:prod
+    container_name: ibs-api
+    network_mode: "host"
+    cap_add:
+      - NET_ADMIN
     depends_on:
       db:
         condition: service_healthy
+    environment:
+      SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-prod}
+      SERVER_PORT: ${SERVER_PORT:-8381}
+      SPRING_DATASOURCE_URL: ${SPRING_DATASOURCE_URL:-jdbc:postgresql://127.0.0.1:5433/ibsdb}
+      SPRING_DATASOURCE_USERNAME: ${DB_USERNAME:-ibsuser}
+      SPRING_DATASOURCE_PASSWORD: ${DB_PASSWORD:-ibspass}
+      JWT_SECRET: ${JWT_SECRET}
+      JWT_EXPIRATION_MS: ${JWT_EXPIRATION_MS:-3600000}
+      ENCRYPTION_SECRET_KEY: ${ENCRYPTION_SECRET_KEY}
+      MPESA_CONSUMER_KEY: ${MPESA_CONSUMER_KEY}
+      MPESA_CONSUMER_SECRET: ${MPESA_CONSUMER_SECRET}
+      MPESA_SHORTCODE: ${MPESA_SHORTCODE:-174379}
+      MPESA_PASSKEY: ${MPESA_PASSKEY}
+      MPESA_AUTH_URL: ${MPESA_AUTH_URL}
+      MPESA_STK_PUSH_URL: ${MPESA_STK_PUSH_URL}
+      MPESA_CALLBACK_URL: ${MPESA_CALLBACK_URL}
+      WIREGUARD_SERVER_IP: ${WIREGUARD_SERVER_PUBLIC_IP:-92.205.59.234}
+      WIREGUARD_MOCK: ${WIREGUARD_MOCK:-false}
+      WIREGUARD_CONFIG_PATH: ${WIREGUARD_CONFIG_PATH:-/etc/wireguard/wg0.conf}
+      WIREGUARD_SERVER_PUBLIC_KEY: ${WIREGUARD_SERVER_PUBLIC_KEY}
+      WIREGUARD_SERVER_ENDPOINT: ${WIREGUARD_SERVER_PUBLIC_IP:-92.205.59.234}:51820
+      WIREGUARD_TUNNEL_BASE_SUBNET: ${WIREGUARD_TUNNEL_BASE_SUBNET:-10.8}
+      MIKROTIK_ENCRYPTION_KEY: ${MIKROTIK_ENCRYPTION_KEY}
+      MIKROTIK_CONNECTION_TIMEOUT: ${MIKROTIK_CONNECTION_TIMEOUT:-10000}
+      RADIUS_NAS_SECRET: ${RADIUS_SHARED_SECRET:-IBS_AAA_Secure_Secret_2026!}
+    volumes:
+      - /etc/wireguard:/etc/wireguard
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "50m"
+        max-file: "5"
     restart: unless-stopped
 
   nginx:
@@ -77,14 +73,48 @@ services:
     container_name: ibs-nginx
     ports:
       - "30:80"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     volumes:
-      - ./nginx/nginx.conf:/etc/nginx/conf.d/default.conf
+      - ./nginx/nginx.conf:/etc/nginx/conf.d/default.conf:ro
     depends_on:
       - ibs-api
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "20m"
+        max-file: "3"
     restart: unless-stopped
 
-networks:
-  default:
+  # --- LOCAL DEVELOPMENT ONLY (IGNORED IN PROD) ---
+  wireguard:
+    image: lscr.io/linuxserver/wireguard:latest
+    container_name: ibs-wireguard
+    profiles: ["local"]
+    cap_add:
+      - NET_ADMIN
+      - SYS_MODULE
+    environment:
+      PUID: 1000
+      PGID: 1000
+      TZ: Indian/Mauritius
+      SERVERURL: ${WIREGUARD_SERVER_PUBLIC_IP:-92.205.59.234}
+      SERVERPORT: 51820
+      PEERS: mikrotik1
+      PEERDNS: auto
+      INTERNAL_SUBNET: 10.8.0.0/16
+    volumes:
+      - ./wire-guardconfig:/config
+      - /lib/modules:/lib/modules:ro
+    sysctls:
+      net.ipv4.conf.all.src_valid_mark: "1"
 
-volumes:
-  postgres_data:
+  radius:
+    image: freeradius/freeradius-server:latest
+    container_name: ibs-radius
+    profiles: ["local"]
+    ports:
+      - "1812:1812/udp"
+      - "1813:1813/udp"
+    volumes:
+      - ./radius:/etc/freeradius/3.0
