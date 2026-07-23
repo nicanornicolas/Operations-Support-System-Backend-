@@ -1,4 +1,4 @@
-HELP.md
+### Maven ###
 target/
 .mvn/wrapper/maven-wrapper.jar
 !**/src/main/**/target/
@@ -32,28 +32,29 @@ build/
 ### VS Code ###
 .vscode/
 
-### markdown files ###
-.codex
-.trae
+### AI Tools ###
 .agents
+.codex
 .cursor
 .kilo
+.trae
 
-### migration ###
+### Documentation ###
+docs/
+**/*.md
+**/*.MD
+
+### Tests ###
+src/test/
+**/test/
+
+### Migration ###
 db/migration/
 db/migration/20230824150000_Initial_migration.sql
 *.sql
 
-### Documentation ###
-/docs/
-docs/**/*.md
-docs/
-*md
-
-### Tests ###
-**/src/test/
-
-### Source and Tests ###
-src/
-src/main/resources/
-tests/
+### Server / Environment files ###
+.env
+.env.*
+*.log
+*.tmp
