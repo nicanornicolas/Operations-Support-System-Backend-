@@ -53,6 +53,21 @@ src/main/resources/db/migration/
 **/db/migration/
 *.sql
 
+### JWT / Secrets ###
+*jwt*
+*secret*
+*jwks*
+*.pem
+*.key
+*.p12
+*.jks
+
+### Environment / Config files ###
+src/main/resources/application-dev.yml
+src/main/resources/application-prod.yml
+src/main/resources/application-uat.yml
+src/test/resources/application-test.yml
+
 ### Server / Environment files ###
 .env
 .env.*
