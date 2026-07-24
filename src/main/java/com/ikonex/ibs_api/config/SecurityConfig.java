@@ -1,12 +1,13 @@
 package com.ikonex.ibs_api.config;
 
-import java.util.List;
-import org.springframework.beans.factory.annotation.Value;
+import com.ikonex.ibs_api.security.jwt.JwtAuthenticationFilter;
+import lombok.RequiredArgsConstructor;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.security.config.annotation.web.builders.HttpSecurity;
-import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
+import org.springframework.security.config.annotation.web.builders.HttpSecurity;
+import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
+import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.web.SecurityFilterChain;
@@ -15,100 +16,79 @@ import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.CorsConfigurationSource;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 
-import com.ikonex.ibs_api.security.jwt.JwtAuthenticationFilter;
-
-import lombok.RequiredArgsConstructor;
+import java.util.List;
 
 @Configuration
-@RequiredArgsConstructor
+@EnableWebSecurity
 @EnableMethodSecurity
+@RequiredArgsConstructor
 public class SecurityConfig {
 
     private final JwtAuthenticationFilter jwtAuthenticationFilter;
 
     @Bean
     public SecurityFilterChain filterChain(HttpSecurity http) throws Exception {
-
         http
             .cors(cors -> cors.configurationSource(corsConfigurationSource()))
             .csrf(csrf -> csrf.disable())
-            .sessionManagement(session ->
-                    session.sessionCreationPolicy(
-                            SessionCreationPolicy.STATELESS))
-
+            .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
             .authorizeHttpRequests(auth -> auth
- 
-                     .requestMatchers(
-                             "/swagger-ui/**",
-                             "/v3/api-docs/**",
-                             "/swagger-ui.html",
-                             "/api/auth/**",
-                             "/api/v1/auth/**",
-                             "/api/payments/mpesa/callback",
-                             "/hotspot/**",
-                             "/api/hotspot/**",
-                             "/api/v1/hotspot/**",
-                             "/api/v1/pppoe/radius/auth",
-                             "/api/v1/pppoe/payments/callback",
-                             "/api/v1/system/packages/active",
-                             "/api/v1/system/packages/**"
-                     )
-                     .permitAll()
-                      .requestMatchers(org.springframework.http.HttpMethod.POST, "/api/v1/tickets").authenticated()
-                     .requestMatchers("/api/v1/customer-devices/**")
-                     .hasAnyRole("SYSADMIN", "ADMIN", "CUSTOMER", "01")
-                     .requestMatchers(
-                             "/api/v1/system/users/**",
-                             "/api/v1/finance/**",
-                             "/api/v1/pppoe/sessions/**",
-                             "/api/v1/pppoe/packages/**",
-                             "/api/v1/pppoe/accounts/**",
-                             "/api/v1/network-devices/**",
-                             "/api/v1/network-routers/**",
-                             "/api/v1/statements/**",
-                             "/api/v1/expenses/**",
-                             "/api/v1/analytics/**",
-                             "/api/v1/tickets/**",
-                             "/api/v1/tickets"
-                     )
-                     // Legacy system-user logins store admin roles as numeric codes like "01".
-                     .hasAnyRole("SYSADMIN", "ADMIN", "01")
-                      .anyRequest()
-                      .authenticated()
-             )
+                .requestMatchers(
+                    // Documentation & Health Endpoints
+                    "/swagger-ui/**", "/v3/api-docs/**", "/swagger-ui.html",
+                    "/actuator/**",                             // Allow health checks
 
-            .addFilterBefore(jwtAuthenticationFilter,UsernamePasswordAuthenticationFilter.class)
+                    // Authentication Endpoints
+                    "/api/v1/auth/userlogin",
+                    "/api/v1/auth/forgot-password",
+                    "/api/v1/auth/reset-password",
+                    "/api/v1/auth/sysadminlogin",
+                    "/api/v1/auth/sysadminlogin/verify",
+
+                    // M-Pesa Callbacks & Payment Triggers
+                    "/api/payments/mpesa/callback",
+                    "/api/v1/payments/mpesa/callback",
+                    "/api/v1/payments/trigger",                 // Allow Hotspot STK Push trigger
+                    "/api/v1/pppoe/payments/stk-push",           // Allow PPPoE STK Push trigger
+                    
+                    // Public Hotspot & System Resources
+                    "/hotspot/**", "/api/hotspot/**", "/api/v1/hotspot/**",
+                    "/api/pppoe/**", "/api/v1/pppoe/**",
+                    "/api/v1/system/packages/active"
+                ).permitAll()
+                .anyRequest().authenticated()
+            )
+            .addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class)
             .formLogin(form -> form.disable());
+
         return http.build();
     }
 
-    @Value("${cors.allowed-origins:*}")
-    private String allowedOrigins;
-
     @Bean
     public CorsConfigurationSource corsConfigurationSource() {
+        CorsConfiguration configuration = new CorsConfiguration();
 
-        CorsConfiguration config = new CorsConfiguration();
-        config.setAllowedOriginPatterns(List.of(allowedOrigins.split(",")));
+        // Allows pattern wildcards WITH allowCredentials(true)
+        configuration.setAllowedOriginPatterns(List.of(
+            "https://*.beesmartbedak.com",
+            "https://beesmartbedak.com",
+            "http://wifi.ibs",
+            "http://10.5.50.1",
+            "http://10.8.*.*",
+            "http://localhost:*",
+            "http://127.0.0.1:*"
+        ));
 
-        config.setAllowedMethods(
-                List.of(
-                        "GET",
-                        "POST",
-                        "PUT",
-                        "DELETE",
-                        "PATCH",
-                        "OPTIONS"));
+        configuration.setAllowedMethods(List.of("GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"));
+        configuration.setAllowedHeaders(List.of("*"));
+        configuration.setExposedHeaders(List.of("Authorization", "Content-Type", "X-Total-Count"));
+        configuration.setAllowCredentials(true);
+        
+        // Cache CORS preflight OPTIONS responses for 1 hour to reduce mobile latency
+        configuration.setMaxAge(3600L);
 
-        config.setAllowedHeaders(List.of("*"));
-
-        config.setAllowCredentials(true);
-
-        UrlBasedCorsConfigurationSource source =
-                new UrlBasedCorsConfigurationSource();
-
-        source.registerCorsConfiguration("/**", config);
-
+        UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
+        source.registerCorsConfiguration("/**", configuration);
         return source;
     }
 
@@ -117,4 +97,3 @@ public class SecurityConfig {
         return new BCryptPasswordEncoder();
     }
 }
-
