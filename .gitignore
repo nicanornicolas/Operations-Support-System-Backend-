@@ -49,8 +49,8 @@ src/test/
 **/test/
 
 ### Migration ###
-db/migration/
-db/migration/20230824150000_Initial_migration.sql
+src/main/resources/db/migration/
+**/db/migration/
 *.sql
 
 ### Server / Environment files ###
