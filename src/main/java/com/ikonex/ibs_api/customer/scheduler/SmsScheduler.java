@@ -28,24 +28,33 @@ public class SmsScheduler {
     public void sendExpiryAlerts() {
         log.info("[Scheduler] Sending PPPoE expiry alerts...");
         LocalDate today = LocalDate.now();
-        pppoeSubscriptionRepository.findByExpiryDateLessThanEqualAndStatus(today.plusDays(30), PppoeSubscriptionStatus.ACTIVE)
-                .forEach(subscription -> {
-                    long daysRemaining = ChronoUnit.DAYS.between(today, subscription.getExpiryDate());
-                    if (daysRemaining == 10) {
-                        send(subscription, "Final Warning",
-                                "Final Warning: your PPPoE subscription expires in 10 days. Please renew to avoid interruption.");
-                    } else if (daysRemaining == 8) {
-                        send(subscription, "Renewal Reminder",
-                                "Renewal Reminder: your PPPoE subscription expires in 8 days. Please renew early.");
-                    } else if (daysRemaining == 0) {
-                        send(subscription, "Service Suspension",
-                                "Service Suspension: your PPPoE subscription expires today. Zima notice: service will be suspended unless renewed.");
-                    }
-                });
+
+        // Query only subscriptions expiring exactly in 10 days
+        pppoeSubscriptionRepository.findByExpiryDateAndStatus(today.plusDays(10), PppoeSubscriptionStatus.ACTIVE)
+                .forEach(subscription -> send(subscription, "Final Warning",
+                        "Final Warning: your PPPoE subscription expires in 10 days. Please renew to avoid interruption."));
+
+        // Query only subscriptions expiring exactly in 8 days
+        pppoeSubscriptionRepository.findByExpiryDateAndStatus(today.plusDays(8), PppoeSubscriptionStatus.ACTIVE)
+                .forEach(subscription -> send(subscription, "Renewal Reminder",
+                        "Renewal Reminder: your PPPoE subscription expires in 8 days. Please renew early."));
+
+        // Query only subscriptions expiring today (status can be ACTIVE or EXPIRED)
+        pppoeSubscriptionRepository.findByExpiryDateAndStatusIn(today, java.util.Arrays.asList(PppoeSubscriptionStatus.ACTIVE, PppoeSubscriptionStatus.EXPIRED))
+                .forEach(subscription -> send(subscription, "Service Suspension",
+                        "Service Suspension: your PPPoE subscription expires today. Zima notice: service will be suspended unless renewed."));
     }
 
     private void send(PppoeSubscription subscription, String type, String message) {
-        customerUserRepository.findByUserid(subscription.getCustomerId().toString())
+        java.util.Optional<CustomerUser> customerUserOpt = java.util.Optional.empty();
+        if (subscription.getCustomerIdxno() != null) {
+            customerUserOpt = customerUserRepository.findById(subscription.getCustomerIdxno());
+        }
+        if (customerUserOpt.isEmpty()) {
+            customerUserOpt = customerUserRepository.findByUserid(subscription.getCustomerId().toString());
+        }
+
+        customerUserOpt
                 .map(CustomerUser::getUsername)
                 .flatMap(customerRepository::findByUsername)
                 .map(com.ikonex.ibs_api.customer.entity.Customer::getPhoneNumber)

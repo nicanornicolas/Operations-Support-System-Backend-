@@ -26,7 +26,21 @@ public class DisconnectScheduler {
         log.info("[Scheduler] Disconnecting expired PPPoE users...");
         LocalDate today = LocalDate.now();
         pppoeSubscriptionRepository.findByExpiryDateLessThanEqualAndStatus(today, PppoeSubscriptionStatus.ACTIVE).forEach(subscription -> {
-            pppoeAccountRepository.findByCustomerId(subscription.getCustomerId()).forEach(account -> {
+            subscription.setStatus(PppoeSubscriptionStatus.EXPIRED);
+            pppoeSubscriptionRepository.save(subscription);
+            java.util.List<PppoeAccount> accountsToProcess;
+            if (subscription.getAccount() != null && subscription.getAccount().getId() != null) {
+                accountsToProcess = pppoeAccountRepository.findById(subscription.getAccount().getId())
+                        .map(java.util.Collections::singletonList)
+                        .orElse(java.util.Collections.emptyList());
+            } else {
+                accountsToProcess = pppoeAccountRepository.findByCustomerId(subscription.getCustomerId());
+            }
+            accountsToProcess.forEach(account -> {
+                account.setStatus(com.ikonex.ibs_api.customer.enums.PppoeAccountStatus.SUSPENDED);
+                account.setIsActive(false);
+                pppoeAccountRepository.save(account);
+                mikrotikService.disablePppoeSecret(account);
                 mikrotikService.disconnectUser(account);
             });
         });
