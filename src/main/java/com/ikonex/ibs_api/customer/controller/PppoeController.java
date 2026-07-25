@@ -31,6 +31,8 @@ import com.ikonex.ibs_api.customer.service.RadiusService;
 import com.ikonex.ibs_api.customer.service.SubscriptionService;
 import com.ikonex.ibs_api.paymentintegration.dto.MpesaCallbackDto;
 
+import jakarta.validation.Valid;
+
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -50,7 +52,7 @@ public class PppoeController {
     @Tag(name = "PPPoE Packages")
     @Operation(summary = "Create PPPoE package", security = @SecurityRequirement(name = "bearerAuth"))
     @PostMapping("/packages")
-    public ResponseEntity<ApiResponse<PppoePackageResponse>> createPackage(@RequestBody PppoePackageRequest request) {
+    public ResponseEntity<ApiResponse<PppoePackageResponse>> createPackage(@Valid @RequestBody PppoePackageRequest request) {
         PppoePackageResponse response = pppoePackageService.createPackage(request);
         return ResponseFactory.success("PPPoE package created successfully", response);
     }
@@ -124,8 +126,10 @@ public class PppoeController {
     @Tag(name = "PPPoE Subscriptions")
     @Operation(summary = "Renew PPPoE subscription", security = @SecurityRequirement(name = "bearerAuth"))
     @PostMapping("/subscriptions/renew")
-    public ResponseEntity<ApiResponse<Void>> renewSubscription(@RequestParam UUID customerId) {
-        subscriptionService.renewSubscription(customerId);
+    public ResponseEntity<ApiResponse<Void>> renewSubscription(
+            @RequestParam UUID customerId,
+            @RequestParam(required = false) UUID accountId) {
+        subscriptionService.renewSubscription(customerId, accountId);
         return ResponseFactory.success("Subscription renewed successfully", null);
     }
 
