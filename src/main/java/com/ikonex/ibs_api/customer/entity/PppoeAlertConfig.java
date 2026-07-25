@@ -22,6 +22,9 @@ public class PppoeAlertConfig {
     @Column(name = "customer_id", nullable = false, unique = true)
     private UUID customerId;
 
+    @Column(name = "customer_idxno")
+    private Long customerIdxno;
+
     @Column(name = "notify_days", nullable = false)
     private Integer notifyDays;
 

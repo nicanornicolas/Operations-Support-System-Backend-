@@ -98,9 +98,13 @@ public class MikrotikService {
     }
 
     private void executeOnRouter(PppoeAccount account, RouterAction action, String actionName) {
-        Optional<NetworkDevice> device = account.getNetworkDeviceId() != null
-                ? networkDeviceRepository.findById(account.getNetworkDeviceId())
-                : networkDeviceRepository.findByIpAddress(account.getRouterIp());
+        Optional<NetworkDevice> device = Optional.empty();
+        if (account.getNetworkDeviceId() != null) {
+            device = networkDeviceRepository.findById(account.getNetworkDeviceId());
+        }
+        if (device.isEmpty() && account.getRouterIp() != null) {
+            device = networkDeviceRepository.findByIpAddress(account.getRouterIp());
+        }
 
         if (device.isEmpty()) {
             log.warn("Skipping {} for PPPoE user {} because router {} is not registered as a NetworkDevice",

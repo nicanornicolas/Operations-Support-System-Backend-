@@ -12,7 +12,15 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import com.ikonex.ibs_api.customer.repository.CustomerUserRepository;
+import com.ikonex.ibs_api.customer.entity.CustomerUser;
+import com.ikonex.ibs_api.customer.repository.PppoeAccountRepository;
+import com.ikonex.ibs_api.customer.entity.PppoeAccount;
+import com.ikonex.ibs_api.customer.repository.PppoeSubscriptionRepository;
+import com.ikonex.ibs_api.customer.entity.PppoeSubscription;
+import com.ikonex.ibs_api.customer.enums.PppoeSubscriptionStatus;
 
+import java.util.List;
 import java.util.UUID;
 
 @Slf4j
@@ -22,6 +30,9 @@ public class PaymentService {
     private final PppoePaymentRepository pppoePaymentRepository;
     private final MpesaService mpesaService;
     private final SubscriptionService subscriptionService;
+    private final CustomerUserRepository customerUserRepository;
+    private final PppoeAccountRepository pppoeAccountRepository;
+    private final PppoeSubscriptionRepository pppoeSubscriptionRepository;
 
     @Transactional
     public void initiateStkPush(PppoePaymentRequest request) {
@@ -33,8 +44,39 @@ public class PaymentService {
         }
         subscriptionService.validatePppoeCustomer(request.getCustomerId());
 
+        CustomerUser customer = customerUserRepository.findByUserid(request.getCustomerId().toString())
+                .orElseThrow(() -> new ApiException("Customer not found", HttpStatus.NOT_FOUND));
+        Long customerIdxno = customer.getIdxno();
+
+        PppoeAccount account = null;
+        if (request.getAccountId() != null) {
+            account = pppoeAccountRepository.findById(request.getAccountId())
+                    .orElseThrow(() -> new ApiException("PPPoE account not found", HttpStatus.NOT_FOUND));
+        } else {
+            List<PppoeAccount> accounts = pppoeAccountRepository.findByCustomerId(request.getCustomerId());
+            if (!accounts.isEmpty()) {
+                account = accounts.get(0);
+            }
+        }
+
+        PppoeSubscription subscription = null;
+        if (request.getSubscriptionId() != null) {
+            subscription = pppoeSubscriptionRepository.findById(request.getSubscriptionId())
+                    .orElseThrow(() -> new ApiException("PPPoE subscription not found", HttpStatus.NOT_FOUND));
+        } else {
+            List<PppoeSubscription> activeSubs = pppoeSubscriptionRepository.findByCustomerIdAndStatus(request.getCustomerId(), PppoeSubscriptionStatus.ACTIVE);
+            if (!activeSubs.isEmpty()) {
+                subscription = activeSubs.stream()
+                        .max((s1, s2) -> s1.getCreatedAt().compareTo(s2.getCreatedAt()))
+                        .orElse(null);
+            }
+        }
+
         PppoePayment payment = PppoePayment.builder()
                 .customerId(request.getCustomerId())
+                .customerIdxno(customerIdxno)
+                .account(account)
+                .subscription(subscription)
                 .phoneNumber(request.getPhoneNumber())
                 .amount(request.getAmount())
                 .status(PppoePaymentStatus.PENDING)
@@ -55,9 +97,12 @@ public class PaymentService {
                 throw new ApiException("M-Pesa did not return a CheckoutRequestID", HttpStatus.BAD_GATEWAY);
             }
             savedPayment.setCheckoutRequestId(stkResponse.getCheckoutRequestID());
+            pppoePaymentRepository.save(savedPayment);
             log.info("STK Push sent successfully for payment {}: CheckoutRequestID: {}", savedPayment.getId(), stkResponse.getCheckoutRequestID());
         } catch (Exception e) {
             log.error("Failed to initiate STK Push for payment {}: {}", savedPayment.getId(), e.getMessage(), e);
+            savedPayment.setStatus(PppoePaymentStatus.FAILED);
+            pppoePaymentRepository.save(savedPayment);
         }
     }
 

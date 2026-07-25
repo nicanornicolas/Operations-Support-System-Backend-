@@ -40,43 +40,72 @@ public class PppoeAccountService {
 
     @Transactional
     public PppoeAccountResponse createAccount(PppoeAccountRequest request) {
-        validateCustomerKyc(request);
+        CustomerUser customer = validateCustomerKyc(request);
         RouterMapping routerMapping = resolveRouterMapping(request);
 
-        String username = normalizeUsername(request.getUsername(), request.getCustomerId());
-        String plainPassword = hasText(request.getPassword()) ? request.getPassword() : generatePassword();
-
-        if (pppoeAccountRepository.findByUsername(username).isPresent()) {
-            throw new ApiException("Username already exists", HttpStatus.CONFLICT);
+        // Validate request.getRouterId()
+        if (request.getRouterId() != null) {
+            if (request.getNetworkDeviceId() == null) {
+                throw new ApiException("Network device ID is required to resolve router: " + request.getRouterId(), HttpStatus.BAD_REQUEST);
+            }
+            NetworkDevice device = networkDeviceRepository.findById(request.getNetworkDeviceId())
+                    .orElseThrow(() -> new ApiException("MikroTik router not found for device ID: " + request.getNetworkDeviceId(), HttpStatus.NOT_FOUND));
+            if (!Boolean.TRUE.equals(device.getActive())) {
+                throw new ApiException("MikroTik router is inactive", HttpStatus.BAD_REQUEST);
+            }
         }
 
-        log.info("Creating PPPoE account for customer {} with router {}", request.getCustomerId(), routerMapping.routerIp());
+        int maxRetries = 3;
+        for (int attempt = 1; attempt <= maxRetries; attempt++) {
+            String username = normalizeUsername(request.getUsername(), request.getCustomerId());
+            String plainPassword = hasText(request.getPassword()) ? request.getPassword() : generatePassword();
 
-        String stationId = request.getStationId() != null ? request.getStationId() : (com.ikonex.ibs_api.security.SecurityUtils.getCurrentUser() != null ? com.ikonex.ibs_api.security.SecurityUtils.getCurrentUser().getStationId() : null);
-        String companyId = request.getCompanyId() != null ? request.getCompanyId() : (com.ikonex.ibs_api.security.SecurityUtils.getCurrentUser() != null ? com.ikonex.ibs_api.security.SecurityUtils.getCurrentUser().getCompanyId() : null);
+            if (pppoeAccountRepository.findByUsername(username).isPresent()) {
+                if (hasText(request.getUsername())) {
+                    throw new ApiException("Username already exists", HttpStatus.CONFLICT);
+                }
+                continue;
+            }
 
-        PppoeAccount account = PppoeAccount.builder()
-                .customerId(request.getCustomerId())
-                .username(username)
-                .passwordHash(passwordEncoder.encode(plainPassword))
-                .routerId(request.getRouterId())
-                .networkDeviceId(routerMapping.networkDeviceId())
-                .routerIp(routerMapping.routerIp())
-                .physicalLocation(request.getPhysicalLocation().trim())
-                .routerUsername(request.getRouterUsername())
-                .routerPasswordEncrypted(hasText(request.getRouterPassword()) ? aesEncryptionUtil.encrypt(request.getRouterPassword()) : null)
-                .status(PppoeAccountStatus.ACTIVE)
-                .isActive(true)
-                .stationId(stationId)
-                .companyId(companyId)
-                .build();
+            log.info("Creating PPPoE account for customer {} with router {} (attempt {})", request.getCustomerId(), routerMapping.routerIp(), attempt);
 
-        PppoeAccount savedAccount = pppoeAccountRepository.save(account);
-        mikrotikService.provisionPppoeSecret(savedAccount, plainPassword, null);
+            String stationId = request.getStationId() != null ? request.getStationId() : (com.ikonex.ibs_api.security.SecurityUtils.getCurrentUser() != null ? com.ikonex.ibs_api.security.SecurityUtils.getCurrentUser().getStationId() : null);
+            String companyId = request.getCompanyId() != null ? request.getCompanyId() : (com.ikonex.ibs_api.security.SecurityUtils.getCurrentUser() != null ? com.ikonex.ibs_api.security.SecurityUtils.getCurrentUser().getCompanyId() : null);
 
-        PppoeAccountResponse response = toResponse(savedAccount);
-        response.setGeneratedPassword(plainPassword);
-        return response;
+            PppoeAccount account = PppoeAccount.builder()
+                    .customerId(request.getCustomerId())
+                    .customerIdxno(customer.getIdxno())
+                    .username(username)
+                    .passwordHash(passwordEncoder.encode(plainPassword))
+                    .routerId(request.getRouterId())
+                    .networkDeviceId(routerMapping.networkDeviceId())
+                    .routerIp(routerMapping.routerIp())
+                    .physicalLocation(request.getPhysicalLocation().trim())
+                    .routerUsername(request.getRouterUsername())
+                    .routerPasswordEncrypted(hasText(request.getRouterPassword()) ? aesEncryptionUtil.encrypt(request.getRouterPassword()) : null)
+                    .status(PppoeAccountStatus.ACTIVE)
+                    .isActive(true)
+                    .stationId(stationId)
+                    .companyId(companyId)
+                    .build();
+
+            try {
+                PppoeAccount savedAccount = pppoeAccountRepository.save(account);
+                pppoeAccountRepository.flush();
+                mikrotikService.provisionPppoeSecret(savedAccount, plainPassword, null);
+
+                PppoeAccountResponse response = toResponse(savedAccount);
+                response.setGeneratedPassword(plainPassword);
+                return response;
+            } catch (org.springframework.dao.DataIntegrityViolationException e) {
+                if (hasText(request.getUsername()) || attempt == maxRetries) {
+                    log.error("Unique constraint violation during PPPoE account creation: {}", e.getMessage());
+                    throw new ApiException("Username already exists or conflict occurred during account creation", HttpStatus.CONFLICT);
+                }
+                log.warn("Concurrency conflict during username generation, retrying... (attempt {})", attempt);
+            }
+        }
+        throw new ApiException("Failed to generate a unique username after " + maxRetries + " attempts", HttpStatus.CONFLICT);
     }
 
     public PppoeAccountResponse getAccountById(UUID id) {
@@ -99,7 +128,7 @@ public class PppoeAccountService {
         pppoeAccountRepository.save(account);
         mikrotikService.disablePppoeSecret(account);
         mikrotikService.disconnectUser(account);
-        log.info("Suspended PPPoE account {} on router {}", id, account.getRouterId());
+        log.info("Suspended PPPoE account {} on router {}", id, account.getRouterIp() != null ? account.getRouterIp() : "unknown");
     }
 
     @Transactional
@@ -109,10 +138,10 @@ public class PppoeAccountService {
         account.setStatus(PppoeAccountStatus.ACTIVE);
         pppoeAccountRepository.save(account);
         mikrotikService.enablePppoeSecret(account);
-        log.info("Activated PPPoE account {} on router {}", id, account.getRouterId());
+        log.info("Activated PPPoE account {} on router {}", id, account.getRouterIp() != null ? account.getRouterIp() : "unknown");
     }
 
-    private void validateCustomerKyc(PppoeAccountRequest request) {
+    private CustomerUser validateCustomerKyc(PppoeAccountRequest request) {
         if (request.getCustomerId() == null) {
             throw new ApiException("Customer is required for PPPoE onboarding", HttpStatus.BAD_REQUEST);
         }
@@ -125,6 +154,7 @@ public class PppoeAccountService {
         if (!hasText(customer.getFirstname()) || !hasText(customer.getPhoneNumber()) || !hasText(customer.getEmail())) {
             throw new ApiException("Customer KYC is incomplete. Name, phone, email and physical location are required", HttpStatus.BAD_REQUEST);
         }
+        return customer;
     }
 
     private RouterMapping resolveRouterMapping(PppoeAccountRequest request) {
