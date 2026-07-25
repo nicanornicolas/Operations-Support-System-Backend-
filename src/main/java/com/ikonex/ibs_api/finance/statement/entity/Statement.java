@@ -32,6 +32,9 @@ public class Statement {
     @Column(nullable = false)
     private UUID customerId;
 
+    @Column(name = "customer_idxno")
+    private Long customerIdxno;
+
     @Column(nullable = false)
     private LocalDate startDate;
 

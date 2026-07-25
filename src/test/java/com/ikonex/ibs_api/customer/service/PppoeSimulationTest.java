@@ -91,8 +91,8 @@ public class PppoeSimulationTest {
         // Manually assemble services to resolve injection order
         mikrotikService = new MikrotikService(networkDeviceRepository, aesEncryptionUtil, mikrotikClient);
         pppoeAccountService = new PppoeAccountService(pppoeAccountRepository, customerUserRepository, networkDeviceRepository, mikrotikService, aesEncryptionUtil, passwordEncoder);
-        subscriptionService = new SubscriptionService(pppoeSubscriptionRepository, pppoePackageRepository, pppoeAccountRepository, mikrotikService);
-        paymentService = new PaymentService(pppoePaymentRepository, mpesaService, subscriptionService);
+        subscriptionService = new SubscriptionService(pppoeSubscriptionRepository, pppoePackageRepository, pppoeAccountRepository, mikrotikService, customerUserRepository);
+        paymentService = new PaymentService(pppoePaymentRepository, mpesaService, subscriptionService, customerUserRepository, pppoeAccountRepository, pppoeSubscriptionRepository);
         radiusService = new RadiusService(pppoeAccountRepository, pppoeSubscriptionRepository, pppoePackageRepository, pppoeRadiusLogRepository, passwordEncoder, customerUserRepository, subscriberRepository, netPackageRepository, jdbcTemplate);
         smsService = spy(new SmsService());
 
@@ -167,6 +167,7 @@ public class PppoeSimulationTest {
                 .thenReturn(Collections.emptyList(), secretPrintResult);
 
         when(pppoeAccountRepository.save(any(PppoeAccount.class))).thenReturn(savedPppoeAccount);
+        when(pppoeAccountRepository.findById(accountId)).thenReturn(Optional.of(savedPppoeAccount));
 
         // Simulate PPPoE onboarding
         PppoeAccountResponse accountResponse = pppoeAccountService.createAccount(accountRequest);
@@ -234,7 +235,22 @@ public class PppoeSimulationTest {
                 .status(PppoePaymentStatus.PENDING)
                 .build();
 
-        when(pppoePaymentRepository.save(any(PppoePayment.class))).thenReturn(mockPayment);
+        when(pppoePaymentRepository.save(any(PppoePayment.class))).thenAnswer(invocation -> {
+            PppoePayment p = invocation.getArgument(0);
+            return PppoePayment.builder()
+                    .id(p.getId() != null ? p.getId() : paymentId)
+                    .customerId(p.getCustomerId())
+                    .customerIdxno(p.getCustomerIdxno())
+                    .phoneNumber(p.getPhoneNumber())
+                    .mpesaReceipt(p.getMpesaReceipt())
+                    .checkoutRequestId(p.getCheckoutRequestId())
+                    .amount(p.getAmount())
+                    .status(p.getStatus())
+                    .createdAt(p.getCreatedAt())
+                    .updatedAt(p.getUpdatedAt())
+                    .isActive(p.getIsActive())
+                    .build();
+        });
         
         StkPushResponseDto mockStkResponse = new StkPushResponseDto();
         mockStkResponse.setCheckoutRequestID("ws_CO_123456");
@@ -245,7 +261,7 @@ public class PppoeSimulationTest {
 
         paymentService.initiateStkPush(paymentRequest);
 
-        verify(pppoePaymentRepository, times(1)).save(argThat(p -> 
+        verify(pppoePaymentRepository, times(2)).save(argThat(p -> 
             p.getCustomerId().equals(customerId) &&
             p.getAmount().equals(new BigDecimal("1500.00")) &&
             p.getStatus() == PppoePaymentStatus.PENDING
@@ -359,7 +375,7 @@ public class PppoeSimulationTest {
         // 1. Reminders: Set remaining days to 10 days
         System.out.println("  * Simulating daily SMS reminders at 10 days, 8 days, and 0 days remaining...");
         sub2.setExpiryDate(LocalDate.now().plusDays(10));
-        when(pppoeSubscriptionRepository.findByExpiryDateLessThanEqualAndStatus(any(LocalDate.class), eq(PppoeSubscriptionStatus.ACTIVE)))
+        when(pppoeSubscriptionRepository.findByExpiryDateAndStatus(eq(LocalDate.now().plusDays(10)), eq(PppoeSubscriptionStatus.ACTIVE)))
                 .thenReturn(Collections.singletonList(sub2));
         
         com.ikonex.ibs_api.customer.entity.Customer mockCustDetails = new com.ikonex.ibs_api.customer.entity.Customer();

@@ -22,6 +22,19 @@ public class PppoePackageService {
 
     @Transactional
     public PppoePackageResponse createPackage(PppoePackageRequest request) {
+        if (request.getName() == null || request.getName().trim().isEmpty()) {
+            throw new ApiException("Package name is required", HttpStatus.BAD_REQUEST);
+        }
+        if (request.getUploadSpeed() == null) {
+            throw new ApiException("Upload speed is required", HttpStatus.BAD_REQUEST);
+        }
+        if (request.getDownloadSpeed() == null) {
+            throw new ApiException("Download speed is required", HttpStatus.BAD_REQUEST);
+        }
+        if (request.getDurationDays() == null || request.getDurationDays() <= 0) {
+            throw new ApiException("Duration days is required and must be greater than zero", HttpStatus.BAD_REQUEST);
+        }
+
         if (pppoePackageRepository.findByName(request.getName()).isPresent()) {
             throw new ApiException("Package with name already exists", HttpStatus.CONFLICT);
         }
