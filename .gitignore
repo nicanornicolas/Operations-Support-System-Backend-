@@ -43,6 +43,7 @@ build/
 docs/
 **/*.md
 **/*.MD
+!README.md
 
 ### Tests ###
 src/test/

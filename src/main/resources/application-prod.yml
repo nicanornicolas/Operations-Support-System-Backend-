@@ -1,0 +1,19 @@
+spring:
+  datasource:
+    url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://ibs-postgres:5432/ibsdb}
+    username: ${DB_USERNAME:ibsuser}
+    password: ${DB_PASSWORD:ibspass}
+
+cors:
+  allowed-origins: ${CORS_ALLOWED_ORIGINS:*}
+
+wireguard:
+  mock: ${WIREGUARD_MOCK:false}
+  config:
+    path: ${WIREGUARD_CONFIG_PATH:/etc/wireguard/wg0.conf}
+  billing:
+    config:
+      path: ${WIREGUARD_CONFIG_PATH:/etc/wireguard/wg-billing.conf}
+  tunnel:
+    base-ip: ${WIREGUARD_TUNNEL_BASE_IP:10.8.0.0/16}
+    start-index: 4
