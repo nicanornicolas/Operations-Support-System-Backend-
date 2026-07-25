@@ -1,8 +1,8 @@
 spring:
   datasource:
-    url: jdbc:postgresql://localhost:5432/ibsv1
-    username: postgres
-    password: Muchacho
+    url: ${DB_URL:jdbc:postgresql://localhost:5433/ibsdb}
+    username: ${DB_USERNAME:ibsuser}
+    password: ${DB_PASSWORD:ibspass}
 
 # application-dev.yml
 wireguard:
