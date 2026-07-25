@@ -8,6 +8,8 @@ import org.springframework.stereotype.Service;
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 
 @Slf4j
@@ -20,45 +22,96 @@ public class HotspotRadiusService {
 
     private final JdbcTemplate jdbcTemplate;
 
+    public record HotspotRadiusBatchRequest(
+            String voucherCode,
+            String rateLimit,
+            LocalDateTime expiryDate,
+            Integer concurrentUserLimit
+    ) {}
+
     public void createHotspotUser(String voucherCode,
                                   String rateLimit,
                                   LocalDateTime expiryDate,
                                   Integer concurrentUserLimit) {
-        
-        jdbcTemplate.update("DELETE FROM radcheck WHERE username = ?", voucherCode);
-        jdbcTemplate.update("DELETE FROM radreply WHERE username = ?", voucherCode);
-      
-        jdbcTemplate.update("INSERT INTO radcheck (username, attribute, op, value) VALUES (?, 'Cleartext-Password', ':=', ?)", voucherCode, voucherCode);
-        int resolvedConcurrentUserLimit = concurrentUserLimit != null && concurrentUserLimit > 0
-                ? concurrentUserLimit
-                : 1;
-        jdbcTemplate.update(
-                "INSERT INTO radcheck (username, attribute, op, value) VALUES (?, 'ConcurrentUserLimit', ':=', ?)",
-                voucherCode, String.valueOf(resolvedConcurrentUserLimit));
-        jdbcTemplate.update(
-                "INSERT INTO radcheck (username, attribute, op, value) VALUES (?, 'Simultaneous-Use', ':=', ?)",
-                voucherCode, String.valueOf(resolvedConcurrentUserLimit));
+        createHotspotUsersBatch(List.of(new HotspotRadiusBatchRequest(voucherCode, rateLimit, expiryDate, concurrentUserLimit)));
+    }
 
-        if (rateLimit != null && !rateLimit.isBlank()) {
-           jdbcTemplate.update("INSERT INTO radreply (username, attribute, op, value) VALUES (?, 'Mikrotik-Rate-Limit', ':=', ?)", voucherCode, rateLimit);
+    public void createHotspotUsersBatch(List<HotspotRadiusBatchRequest> requests) {
+        if (requests == null || requests.isEmpty()) {
+            return;
         }
-      
-        if (expiryDate != null) {
-            long seconds = Duration.between(LocalDateTime.now(), expiryDate).getSeconds();
-            jdbcTemplate.update(
-                    "INSERT INTO radcheck (username, attribute, op, value) VALUES (?, 'Expiration', ':=', ?)",
-                    voucherCode, expiryDate.format(RADIUS_EXPIRATION_FORMAT)
-            );
 
-            if (seconds > 0) {
-                jdbcTemplate.update(
-                        "INSERT INTO radreply (username, attribute, op, value) VALUES (?, 'Session-Timeout', ':=', ?)",
-                        voucherCode, String.valueOf(seconds)
-                );
+        List<Object[]> deleteVouchers = requests.stream()
+                .map(r -> new Object[]{ r.voucherCode() })
+                .toList();
+        jdbcTemplate.batchUpdate("DELETE FROM radcheck WHERE username = ?", deleteVouchers);
+        jdbcTemplate.batchUpdate("DELETE FROM radreply WHERE username = ?", deleteVouchers);
+
+        List<Object[]> passwordInserts = new ArrayList<>();
+        List<Object[]> concurrentLimitInserts = new ArrayList<>();
+        List<Object[]> simultaneousUseInserts = new ArrayList<>();
+        List<Object[]> rateLimitInserts = new ArrayList<>();
+        List<Object[]> expirationInserts = new ArrayList<>();
+        List<Object[]> sessionTimeoutInserts = new ArrayList<>();
+
+        LocalDateTime now = LocalDateTime.now();
+
+        for (HotspotRadiusBatchRequest r : requests) {
+            passwordInserts.add(new Object[]{ r.voucherCode(), r.voucherCode() });
+
+            int resolvedLimit = r.concurrentUserLimit() != null && r.concurrentUserLimit() > 0
+                    ? r.concurrentUserLimit()
+                    : 1;
+            String limitStr = String.valueOf(resolvedLimit);
+            concurrentLimitInserts.add(new Object[]{ r.voucherCode(), limitStr });
+            simultaneousUseInserts.add(new Object[]{ r.voucherCode(), limitStr });
+
+            if (r.rateLimit() != null && !r.rateLimit().isBlank()) {
+                rateLimitInserts.add(new Object[]{ r.voucherCode(), r.rateLimit() });
+            }
+
+            if (r.expiryDate() != null) {
+                expirationInserts.add(new Object[]{ r.voucherCode(), r.expiryDate().format(RADIUS_EXPIRATION_FORMAT) });
+                long seconds = Duration.between(now, r.expiryDate()).getSeconds();
+                if (seconds > 0) {
+                    sessionTimeoutInserts.add(new Object[]{ r.voucherCode(), String.valueOf(seconds) });
+                }
             }
         }
-        
-        log.info("[Hotspot-Radius] Created RADIUS user for voucher: {}", voucherCode);
+
+        jdbcTemplate.batchUpdate(
+                "INSERT INTO radcheck (username, attribute, op, value) VALUES (?, 'Cleartext-Password', ':=', ?)",
+                passwordInserts
+        );
+        jdbcTemplate.batchUpdate(
+                "INSERT INTO radcheck (username, attribute, op, value) VALUES (?, 'ConcurrentUserLimit', ':=', ?)",
+                concurrentLimitInserts
+        );
+        jdbcTemplate.batchUpdate(
+                "INSERT INTO radcheck (username, attribute, op, value) VALUES (?, 'Simultaneous-Use', ':=', ?)",
+                simultaneousUseInserts
+        );
+
+        if (!rateLimitInserts.isEmpty()) {
+            jdbcTemplate.batchUpdate(
+                    "INSERT INTO radreply (username, attribute, op, value) VALUES (?, 'Mikrotik-Rate-Limit', ':=', ?)",
+                    rateLimitInserts
+            );
+        }
+        if (!expirationInserts.isEmpty()) {
+            jdbcTemplate.batchUpdate(
+                    "INSERT INTO radcheck (username, attribute, op, value) VALUES (?, 'Expiration', ':=', ?)",
+                    expirationInserts
+            );
+        }
+        if (!sessionTimeoutInserts.isEmpty()) {
+            jdbcTemplate.batchUpdate(
+                    "INSERT INTO radreply (username, attribute, op, value) VALUES (?, 'Session-Timeout', ':=', ?)",
+                    sessionTimeoutInserts
+            );
+        }
+
+        log.info("[Hotspot-Radius] Created RADIUS users batch of size: {}", requests.size());
     }
 
     public void deleteHotspotUser(String voucherCode) {

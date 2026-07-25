@@ -97,4 +97,21 @@ public class SecurityContextEvalTest {
 
         assertTrue(SecurityUtils.isSystemOrAdmin());
     }
+
+    @Test
+    void evalSecurityUtilsWith02RolePrincipal() {
+        UserPrincipal principal = UserPrincipal.builder()
+                .username("staff_admin")
+                .role("02")
+                .stationId("station-abc")
+                .companyId("company-xyz")
+                .build();
+
+        UsernamePasswordAuthenticationToken auth =
+                new UsernamePasswordAuthenticationToken(principal, null, null);
+
+        SecurityContextHolder.getContext().setAuthentication(auth);
+
+        assertTrue(SecurityUtils.isSystemOrAdmin());
+    }
 }

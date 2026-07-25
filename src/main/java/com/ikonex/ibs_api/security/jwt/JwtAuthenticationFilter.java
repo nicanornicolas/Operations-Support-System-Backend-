@@ -37,10 +37,17 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter
             return;
         }
 
-        String token =
-                authHeader.substring(7);
+        String token = authHeader.substring(7).trim();
+        if (token.isEmpty()) {
+            JwtAuthResponseWriter.writeUnauthorized(response, "Invalid or expired JWT token.");
+            return;
+        }
 
-        if (jwtUtil.isTokenValid(token))
+        if (!jwtUtil.isTokenValid(token)) {
+            JwtAuthResponseWriter.writeUnauthorized(response, "Invalid or expired JWT token.");
+            return;
+        }
+
         {
             String username = jwtUtil.extractUsername(token);
             String role = jwtUtil.extractRole(token);
