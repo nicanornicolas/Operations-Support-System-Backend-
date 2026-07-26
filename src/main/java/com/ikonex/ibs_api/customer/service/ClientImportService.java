@@ -254,7 +254,9 @@ public class ClientImportService {
                     ));
                 } else if (HOTSPOT.equals(provision.connection())) {
                     hotspotBatch.add(new HotspotRadiusService.HotspotRadiusBatchRequest(
-                            provision.username(),
+                            provision.username(),  // voucherCode
+                            null,                  // phoneNumber
+                            null,                  // macAddress
                             provision.rateLimit(),
                             provision.expiryDate(),
                             1
