@@ -25,7 +25,9 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.time.temporal.ChronoUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.math.BigInteger;
 import java.util.ArrayList;
 import java.util.List;
@@ -52,6 +54,7 @@ public class HotspotSessionService {
 
     private final TriggerPaymentRepository triggerPaymentRepository;
     private final ExecutorService mikrotikCleanupExecutor = Executors.newSingleThreadExecutor();
+    private static final AtomicBoolean timezoneLogged = new AtomicBoolean(false);
 
     @Value("${hotspot.radius.only:true}")
     private boolean radiusOnlyMode;
@@ -185,6 +188,9 @@ public class HotspotSessionService {
         session.setMpesaReference(mpesaReference);
         session.setAmountPaid(amount);
         session.setStartedAt(LocalDateTime.now());
+        if (timezoneLogged.compareAndSet(false, true)) {
+            log.info("[Hotspot] System timezone for expiry calc: {}", ZoneId.systemDefault());
+        }
         session.setExpiresAt(LocalDateTime.now().plusHours(session.getDurationHours()));
         
         // Generate voucher code
@@ -195,6 +201,20 @@ public class HotspotSessionService {
         sessionRepository.save(session);
 
         syncHotspotVoucherToRadius(session);
+
+        if (session.getIpAddress() != null && session.getMacAddress() != null
+            && !session.getMacAddress().equals(session.getVoucherCode())) {
+            // Only auto-login if we have a real MAC + real IP (payment flow).
+            // Manual vouchers (macAddress == voucherCode) don't have a specific device to log in.
+            connectToDevice(session.getDevice());
+            try {
+                loginHotspotUserByVoucher(session);
+            } catch (Exception e) {
+                log.warn("[Hotspot] Auto-login via voucher failed for session {}: {}", session.getId(), e.getMessage());
+            } finally {
+                mikrotikClient.disconnect();
+            }
+        }
 
         log.info("[Hotspot] ACTIVATED (RADIUS) — MAC: {}, voucher: {}, ref: {}, expires: {}, device: {}",
                 session.getMacAddress(), voucherCode, mpesaReference,
@@ -251,6 +271,41 @@ public class HotspotSessionService {
             HotspotSession saved = sessionRepository.save(session);
             syncHotspotVoucherToRadius(saved);
             created.add(saved);
+        }
+
+        // Best-effort check for RADIUS configuration on MikroTik
+        if (device != null) {
+            try {
+                connectToDevice(device);
+                List<Map<String, String>> radiusPrint = mikrotikClient.executeCommand("/radius/print", "?service=hotspot");
+                boolean hasRadiusService = radiusPrint.stream()
+                        .anyMatch(r -> {
+                            String service = r.get("service");
+                            return service != null && service.contains("hotspot");
+                        });
+
+                List<Map<String, String>> hotspotPrint = mikrotikClient.executeCommand("/ip/hotspot/print");
+                boolean useRadiusYes = hotspotPrint.stream()
+                        .anyMatch(h -> "yes".equals(h.get("use-radius")));
+
+                if (!hasRadiusService || !useRadiusYes) {
+                    List<String> missing = new ArrayList<>();
+                    if (!hasRadiusService) {
+                        missing.add("RADIUS service=hotspot entry");
+                    }
+                    if (!useRadiusYes) {
+                        missing.add("use-radius=yes");
+                    }
+                    log.warn("[Hotspot] WARNING — MikroTik '{}' may not have RADIUS enabled. Run POST /api/v1/hotspot/provision/radius/{} before manual vouchers will authenticate. Missing: {}",
+                            device.getName(), device.getId(), String.join(", ", missing));
+                }
+            } catch (Exception e) {
+                log.warn("[Hotspot] Failed to check RADIUS configuration on MikroTik device: {}", e.getMessage());
+            } finally {
+                try {
+                    mikrotikClient.disconnect();
+                } catch (Exception ignored) {}
+            }
         }
 
         log.info("[Hotspot] Created {} manual vouchers for package: {}", created.size(), pkg.getPackageName());
@@ -332,6 +387,20 @@ public class HotspotSessionService {
             HotspotSession session = activeSession.get();
             session.setIpAddress(ipAddress);
             sessionRepository.save(session);
+
+            // force MikroTik login via RADIUS creds if session has voucherCode + real MAC+IP
+            if (session.getVoucherCode() != null && session.getIpAddress() != null
+                && session.getMacAddress() != null
+                && !session.getMacAddress().equals(session.getVoucherCode())) {
+                try {
+                    connectToDevice(session.getDevice());
+                    loginHotspotUserByVoucher(session);
+                } catch (Exception e) {
+                    log.warn("[Hotspot] Reconnect auto-login failed for voucher {}: {}", session.getVoucherCode(), e.getMessage());
+                } finally {
+                    try { mikrotikClient.disconnect(); } catch (Exception ignored) {}
+                }
+            }
 
             long minutesLeft = ChronoUnit.MINUTES.between(LocalDateTime.now(), session.getExpiresAt());
             response.setHasActiveSession(true);
@@ -629,6 +698,25 @@ public class HotspotSessionService {
         } catch (Exception e) {
             log.warn("[MikroTik] Auto-login failed for MAC {} — customer may need to refresh: {}",
                     session.getMacAddress(), e.getMessage());
+        } finally {
+            mikrotikClient.disconnect();
+        }
+    }
+
+    private void loginHotspotUserByVoucher(HotspotSession session) {
+        try {
+            connectToDevice(session.getDevice());
+            mikrotikClient.executeCommand(
+                    "/ip/hotspot/active/login",
+                    "=user=" + session.getVoucherCode(),
+                    "=password=" + session.getVoucherCode(),
+                    "=ip=" + session.getIpAddress(),
+                    "=mac-address=" + session.getMacAddress()
+            );
+            log.info("[MikroTik] RADIUS-mode auto-login via voucher: {}, MAC: {}, IP: {} on {}",
+                    session.getVoucherCode(), session.getMacAddress(), session.getIpAddress(), session.getDevice().getName());
+        } catch (Exception e) {
+            log.warn("[MikroTik] Auto-login via voucher failed for session {}: {}", session.getId(), e.getMessage());
         } finally {
             mikrotikClient.disconnect();
         }
