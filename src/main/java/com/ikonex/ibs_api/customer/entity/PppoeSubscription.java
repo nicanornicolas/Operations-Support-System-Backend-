@@ -24,6 +24,13 @@ public class PppoeSubscription {
     @Column(name = "customer_id", nullable = false)
     private UUID customerId;
 
+    @Column(name = "customer_idxno")
+    private Long customerIdxno;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "account_id")
+    private PppoeAccount account;
+
     @Column(name = "package_id", nullable = false)
     private UUID packageId;
 

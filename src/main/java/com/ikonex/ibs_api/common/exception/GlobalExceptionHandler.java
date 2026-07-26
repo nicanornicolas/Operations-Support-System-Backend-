@@ -7,12 +7,19 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.multipart.MaxUploadSizeExceededException;
 import com.ikonex.ibs_api.common.response.ResponseFactory;
 import lombok.extern.slf4j.Slf4j;
 
 @Slf4j
 @RestControllerAdvice(basePackages = "com.ikonex.ibs_api")
 public class GlobalExceptionHandler {
+
+    @ExceptionHandler(MaxUploadSizeExceededException.class)
+    public ResponseEntity<?> handleMaxUploadSizeExceeded(MaxUploadSizeExceededException ex) {
+        log.error("File upload size limit exceeded: {}", ex.getMessage());
+        return ResponseFactory.error(HttpStatus.BAD_REQUEST, "File size exceeds the maximum allowed upload limit (50MB)");
+    }
 
     @ExceptionHandler(MethodArgumentNotValidException.class)
     public ResponseEntity<?> handleValidationException(MethodArgumentNotValidException ex) {

@@ -13,6 +13,7 @@ import java.util.UUID;
 public class PppoeSubscriptionResponse {
     private UUID id;
     private UUID customerId;
+    private UUID accountId;
     private UUID packageId;
     private String packageName;
     private LocalDate startDate;

@@ -1,5 +1,6 @@
 package com.ikonex.ibs_api.customer.scheduler;
 
+import com.ikonex.ibs_api.customer.entity.PppoeAccount;
 import com.ikonex.ibs_api.customer.entity.PppoeSubscription;
 import com.ikonex.ibs_api.customer.enums.PppoeAccountStatus;
 import com.ikonex.ibs_api.customer.enums.PppoeSubscriptionStatus;
@@ -30,7 +31,15 @@ public class ExpiryScheduler {
         pppoeSubscriptionRepository.findByExpiryDateLessThanEqualAndStatus(today, PppoeSubscriptionStatus.ACTIVE).forEach(subscription -> {
             subscription.setStatus(PppoeSubscriptionStatus.EXPIRED);
             pppoeSubscriptionRepository.save(subscription);
-            pppoeAccountRepository.findByCustomerId(subscription.getCustomerId()).forEach(account -> {
+            java.util.List<PppoeAccount> accountsToProcess;
+            if (subscription.getAccount() != null && subscription.getAccount().getId() != null) {
+                accountsToProcess = pppoeAccountRepository.findById(subscription.getAccount().getId())
+                        .map(java.util.Collections::singletonList)
+                        .orElse(java.util.Collections.emptyList());
+            } else {
+                accountsToProcess = pppoeAccountRepository.findByCustomerId(subscription.getCustomerId());
+            }
+            accountsToProcess.forEach(account -> {
                 account.setStatus(PppoeAccountStatus.SUSPENDED);
                 account.setIsActive(false);
                 pppoeAccountRepository.save(account);

@@ -97,7 +97,7 @@ public class RadiusService {
                     .build();
         }
 
-        if (subscription.getExpiryDate().isBefore(LocalDate.now())) {
+        if (!subscription.getExpiryDate().isAfter(LocalDate.now())) {
             logRadiusEvent(request.getUsername(), RadiusAction.REJECT, "Subscription expired");
             return RadiusAuthResponse.builder()
                     .result("REJECT")
@@ -122,25 +122,16 @@ public class RadiusService {
             // Ignore lookup exceptions and default to 1
         }
 
-        List<PppoeAccount> accounts = pppoeAccountRepository.findByCustomerId(account.getCustomerId());
-        long otherActiveSessions = 0;
-        List<String> otherUsernames = accounts.stream()
-                .map(PppoeAccount::getUsername)
-                .filter(u -> !u.equals(request.getUsername()))
-                .collect(java.util.stream.Collectors.toList());
-        
-        if (!otherUsernames.isEmpty()) {
-            try {
-                String inSql = otherUsernames.stream().map(u -> "?").collect(java.util.stream.Collectors.joining(","));
-                String sql = "SELECT COUNT(*) FROM radacct WHERE username IN (" + inSql + ") AND acctstoptime IS NULL";
-                Integer count = jdbcTemplate.queryForObject(sql, otherUsernames.toArray(), Integer.class);
-                otherActiveSessions = count != null ? count : 0;
-            } catch (Exception e) {
-                // fallback to checking active accounts in database if radacct query fails or table doesn't exist
-            }
+        long activeSessions = 0;
+        try {
+            String sql = "SELECT COUNT(*) FROM radacct WHERE username = ? AND acctstoptime IS NULL";
+            Integer count = jdbcTemplate.queryForObject(sql, new Object[]{request.getUsername()}, Integer.class);
+            activeSessions = count != null ? count : 0;
+        } catch (Exception e) {
+            // fallback
         }
 
-        if (otherActiveSessions + 1 > maxDevices) {
+        if (activeSessions + 1 > maxDevices) {
             logRadiusEvent(request.getUsername(), RadiusAction.REJECT, "Concurrent device limit exceeded. Max allowed: " + maxDevices);
             return RadiusAuthResponse.builder()
                     .result("REJECT")

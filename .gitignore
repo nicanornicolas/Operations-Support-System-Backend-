@@ -1,4 +1,4 @@
-HELP.md
+### Maven ###
 target/
 .mvn/wrapper/maven-wrapper.jar
 !**/src/main/**/target/
@@ -32,21 +32,45 @@ build/
 ### VS Code ###
 .vscode/
 
-### markdown files ###
-*.md
-.codex
-.trae
+### AI Tools ###
 .agents
+.codex
+.cursor
+.kilo
+.trae
 
-### migration ###
-db/migration/
-db/migration/20230824150000_Initial_migration.sql
-*.sql
+### Documentation ###
 docs/
-docs/*.md
+**/*.md
+**/*.MD
+!README.md
 
-###Documentation###
-docs/*.md
+### Tests ###
+src/test/
+**/test/
 
-###Tests###
-*/src/test
+### Migration ###
+src/main/resources/db/migration/
+**/db/migration/
+*.sql
+
+### JWT / Secrets ###
+*jwt*
+*secret*
+*jwks*
+*.pem
+*.key
+*.p12
+*.jks
+
+### Environment / Config files ###
+src/main/resources/application-dev.yml
+src/main/resources/application-prod.yml
+src/main/resources/application-uat.yml
+src/test/resources/application-test.yml
+
+### Server / Environment files ###
+.env
+.env.*
+*.log
+*.tmp

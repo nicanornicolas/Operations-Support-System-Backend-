@@ -127,4 +127,16 @@ public class NetworkDeviceController {
     	            interfaces
     	    );
     	}
+
+    @Operation(summary = "Update a network device", security = @SecurityRequirement(name = "bearerAuth"))
+    @PutMapping("/{id}")
+    public ResponseEntity<ApiResponse<DeviceResponse>> updateDevice(
+            @PathVariable Long id, 
+            @RequestBody UpdateDeviceRequest request) {
+        
+        DeviceResponse response = deviceService.updateDevice(id, request);
+        auditLogService.log("anonymous", AuditModules.SYSTEM_SETUP, "Update Device", AuditModules.Action.PUT,
+                "Updated device ID: " + id, "/api/v1/network-devices/" + id, true);
+        return ResponseFactory.<DeviceResponse>success("Device updated successfully", response);
+    }
 }

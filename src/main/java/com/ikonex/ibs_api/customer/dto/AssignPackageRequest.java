@@ -7,4 +7,5 @@ import java.util.UUID;
 public class AssignPackageRequest {
     private UUID customerId;
     private UUID packageId;
+    private UUID accountId;
 }
