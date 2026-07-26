@@ -14,6 +14,8 @@ import org.springframework.web.reactive.function.client.WebClientResponseExcepti
 
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
+import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.Base64;
 import java.util.Map;
@@ -59,8 +61,11 @@ public class MpesaService {
     public StkPushResponseDto initiateStkPush(String phoneNumber, String amount, String accountRef) 
       {
         String token = getAccessToken();
-        String timestamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMddHHmmss"));
+        DateTimeFormatter formatter = DateTimeFormatter.ofPattern("yyyyMMddHHmmss");
+        String timestamp = ZonedDateTime.now(ZoneId.of("Africa/Nairobi")).format(formatter);
         String password = generatePassword(timestamp);
+
+        log.info("Nairobi Daraja Timestamp generated: {}", timestamp);
         String formattedPhone = formatPhoneNumber(phoneNumber);
 
         StkPushRequestDto stkRequest = StkPushRequestDto.builder()
