@@ -98,7 +98,7 @@ services:
     environment:
       PUID: 1000
       PGID: 1000
-      TZ: Indian/Mauritius
+      TZ: Africa/Nairobi
       SERVERURL: ${WIREGUARD_SERVER_PUBLIC_IP:-92.205.59.234}
       SERVERPORT: 51820
       PEERS: mikrotik1
