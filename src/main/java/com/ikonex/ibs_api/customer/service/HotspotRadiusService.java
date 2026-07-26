@@ -7,6 +7,8 @@ import org.springframework.stereotype.Service;
 
 import java.time.Duration;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
+import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
@@ -76,7 +78,8 @@ public class HotspotRadiusService {
         List<Object[]> expirationInserts = new ArrayList<>();
         List<Object[]> sessionTimeoutInserts = new ArrayList<>();
 
-        LocalDateTime now = LocalDateTime.now();
+        // CRITICAL FIX: Use Africa/Nairobi (EAT, UTC+3) timezone for expiration
+        ZonedDateTime nowEAT = ZonedDateTime.now(ZoneId.of("Africa/Nairobi"));
 
         for (HotspotRadiusBatchRequest r : requests) {
             // 1. Voucher Code entry
@@ -120,8 +123,12 @@ public class HotspotRadiusService {
                 }
 
                 if (r.expiryDate() != null) {
-                    expirationInserts.add(new Object[]{ identifier, r.expiryDate().format(RADIUS_EXPIRATION_FORMAT) });
-                    long seconds = Duration.between(now, r.expiryDate()).getSeconds();
+                    // Format expiration in EAT timezone
+                    String expiryEAT = r.expiryDate().atZone(ZoneId.of("Africa/Nairobi")).format(RADIUS_EXPIRATION_FORMAT);
+                    expirationInserts.add(new Object[]{ identifier, expiryEAT });
+                    
+                    // Calculate session timeout in seconds from now (EAT) to expiry
+                    long seconds = Duration.between(nowEAT, r.expiryDate().atZone(ZoneId.of("Africa/Nairobi"))).getSeconds();
                     if (seconds > 0) {
                         sessionTimeoutInserts.add(new Object[]{ identifier, String.valueOf(seconds) });
                     }
