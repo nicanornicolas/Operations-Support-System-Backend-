@@ -45,10 +45,10 @@ class HotspotRadiusServiceTest {
     @Test
     void createHotspotUsersBatchWritesMultipleVouchers() {
         HotspotRadiusService.HotspotRadiusBatchRequest req1 = new HotspotRadiusService.HotspotRadiusBatchRequest(
-                "V1", "1M/1M", LocalDateTime.now().plusHours(1), 2
+                "V1", null, null, "1M/1M", LocalDateTime.now().plusHours(1), 2
         );
         HotspotRadiusService.HotspotRadiusBatchRequest req2 = new HotspotRadiusService.HotspotRadiusBatchRequest(
-                "V2", "2M/2M", null, 1
+                "V2", null, null, "2M/2M", null, 1
         );
 
         hotspotRadiusService.createHotspotUsersBatch(List.of(req1, req2));
