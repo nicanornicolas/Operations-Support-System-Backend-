@@ -44,21 +44,16 @@ public class SecurityConfig {
                 .requestMatchers(
                     // Documentation & Health Endpoints
                     "/swagger-ui/**", "/v3/api-docs/**", "/swagger-ui.html",
-                    "/actuator/**",                             // Allow health checks
+                    "/actuator/**",
 
                     // Authentication Endpoints
-                    "/api/v1/auth/userlogin",
-                    "/api/v1/auth/forgot-password",
-                    "/api/v1/auth/reset-password",
-                    "/api/v1/auth/sysadminlogin",
-                    "/api/v1/auth/sysadminlogin/verify",
+                    "/api/v1/auth/**",
 
-                    // M-Pesa Callbacks & Payment Triggers
-                    "/api/payments/mpesa/callback",
-                    "/api/v1/payments/mpesa/callback",
-                    "/api/v1/payments/trigger",                 // Allow Hotspot STK Push trigger
-                    "/api/v1/pppoe/payments/stk-push",           // Allow PPPoE STK Push trigger
-                    
+                    // MASTER PAYMENT WILDCARDS (Permits trigger, callbacks, & STK pushes)
+                    "/api/payments/**",
+                    "/api/v1/payments/**",
+                    "/api/v1/pppoe/payments/**",
+
                     // Public Hotspot & System Resources
                     "/hotspot/**", "/api/hotspot/**", "/api/v1/hotspot/**",
                     "/api/pppoe/**", "/api/v1/pppoe/**",

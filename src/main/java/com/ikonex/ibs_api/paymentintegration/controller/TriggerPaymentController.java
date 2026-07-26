@@ -1,5 +1,3 @@
-
-/*
 package com.ikonex.ibs_api.paymentintegration.controller;
 
 import com.ikonex.ibs_api.common.audit.AuditModules;
@@ -120,6 +118,3 @@ public class TriggerPaymentController {
         return ResponseEntity.ok("OK");
     }
 }
-
------wait kidogo: we will use this later: 21-03-2026
-*/
