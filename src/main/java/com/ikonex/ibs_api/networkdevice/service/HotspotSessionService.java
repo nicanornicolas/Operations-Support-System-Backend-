@@ -272,8 +272,10 @@ public class HotspotSessionService {
     }
 
     private void syncHotspotVoucherToRadius(HotspotSession session) {
-        hotspotRadiusService.createHotspotUser(
+        hotspotRadiusService.createHotspotUserWithPhoneAndMac(
                 session.getVoucherCode(),
+                session.getClientPhone(),
+                session.getMacAddress(),
                 session.getBandwidthProfile(),
                 session.getExpiresAt(),
                 session.getConcurrentUserLimit());
@@ -482,7 +484,10 @@ public class HotspotSessionService {
         
         // Delete RADIUS user
         if (session.getVoucherCode() != null) {
-            hotspotRadiusService.deleteHotspotUser(session.getVoucherCode());
+            hotspotRadiusService.deleteHotspotUserWithPhoneAndMac(
+                    session.getVoucherCode(),
+                    session.getClientPhone(),
+                    session.getMacAddress());
         }
         
         queueMikrotikUserRemoval(session);
