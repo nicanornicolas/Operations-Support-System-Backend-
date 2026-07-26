@@ -67,7 +67,7 @@ public class MpesaService {
                 .businessShortCode(mpesaConfig.getShortcode())
                 .password(password)
                 .timestamp(timestamp)
-                .transactionType("CustomerPayBillOnline")
+                .transactionType("CustomerBuyGoodsOnline")
                 .amount(amount)
                 .partyA(formattedPhone)
                 .partyB(mpesaConfig.getShortcode())
