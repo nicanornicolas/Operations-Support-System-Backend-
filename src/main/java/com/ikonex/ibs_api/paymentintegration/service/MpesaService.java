@@ -1,23 +1,20 @@
 package com.ikonex.ibs_api.paymentintegration.service;
 
 import com.ikonex.ibs_api.paymentintegration.config.MpesaConfig;
-import com.ikonex.ibs_api.paymentintegration.dto.StkPushRequestDto;
 import com.ikonex.ibs_api.paymentintegration.dto.StkPushResponseDto;
-
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpHeaders;
-import org.springframework.http.MediaType;
 import org.springframework.stereotype.Service;
 import org.springframework.web.reactive.function.client.WebClient;
 import org.springframework.web.reactive.function.client.WebClientResponseException;
 
 import java.nio.charset.StandardCharsets;
-import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.Base64;
+import java.util.HashMap;
 import java.util.Map;
 
 @Slf4j
@@ -57,42 +54,48 @@ public class MpesaService {
         }
     }
 
-   
-    public StkPushResponseDto initiateStkPush(String phoneNumber, String amount, String accountRef) 
-      {
+    public StkPushResponseDto initiateStkPush(String phoneNumber, String amount, String accountRef) {
         String token = getAccessToken();
-        DateTimeFormatter formatter = DateTimeFormatter.ofPattern("yyyyMMddHHmmss");
-        String timestamp = ZonedDateTime.now(ZoneId.of("Africa/Nairobi")).format(formatter);
-        String password = generatePassword(timestamp);
+        
+        // 1. Force Nairobi TimeZone for Timestamp (UTC+3)
+        String timestamp = ZonedDateTime.now(ZoneId.of("Africa/Nairobi"))
+                .format(DateTimeFormatter.ofPattern("yyyyMMddHHmmss"));
 
-        log.info("Nairobi Daraja Timestamp generated: {}", timestamp);
+        // 2. Calculate Password using Store Number (shortcode)
+        String storeNumber = mpesaConfig.getShortcode();
+        String tillNumber = mpesaConfig.getTillNumber();
+        String passkey = mpesaConfig.getPasskey();
+
+        String rawPassword = storeNumber + passkey + timestamp;
+        String password = Base64.getEncoder().encodeToString(rawPassword.getBytes(StandardCharsets.UTF_8));
+
+        // 3. Format Phone Number (254XXXXXXXXX)
         String formattedPhone = formatPhoneNumber(phoneNumber);
 
-        StkPushRequestDto stkRequest = StkPushRequestDto.builder()
-                .businessShortCode(mpesaConfig.getShortcode())
-                .password(password)
-                .timestamp(timestamp)
-                .transactionType("CustomerBuyGoodsOnline")
-                .amount(amount)
-                .partyA(formattedPhone)
-                .partyB(mpesaConfig.getShortcode())
-                .phoneNumber(formattedPhone)
-                .callBackURL(mpesaConfig.getCallbackUrl())
-                .accountReference(accountRef)
-                .transactionDesc("Payment for: " + accountRef)
-                .build();
+        // 4. Construct Safaricom Buy Goods Payload
+        Map<String, Object> requestBody = new HashMap<>();
+        requestBody.put("BusinessShortCode", storeNumber);                // Store Number: 4326865
+        requestBody.put("Password", password);
+        requestBody.put("Timestamp", timestamp);
+        requestBody.put("TransactionType", "CustomerBuyGoodsOnline");       // CRITICAL FOR BUY GOODS
+        requestBody.put("Amount", amount);
+        requestBody.put("PartyA", formattedPhone);
+        requestBody.put("PartyB", tillNumber);                             // Till Number: 5606927
+        requestBody.put("PhoneNumber", formattedPhone);
+        requestBody.put("CallBackURL", mpesaConfig.getCallbackUrl());
+        requestBody.put("AccountReference", "IBS_WIFI");
+        requestBody.put("TransactionDesc", "Hotspot Access Payment");
 
-        log.info("STK Push Request → ShortCode: {} Phone: {} Amount: {} Timestamp: {}",
-                mpesaConfig.getShortcode(), formattedPhone, amount, timestamp);
-        log.info("STK Push URL: {}", mpesaConfig.getStkPushUrl());
+        log.info("Firing M-Pesa STK Push → Store: {}, Till: {}, Phone: {}, Time: {}",
+                storeNumber, tillNumber, formattedPhone, timestamp);
 
         try {
             StkPushResponseDto response = webClientBuilder.build()
                     .post()
                     .uri(mpesaConfig.getStkPushUrl())
                     .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
-                    .contentType(MediaType.APPLICATION_JSON)
-                    .bodyValue(stkRequest)
+                    .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                    .bodyValue(requestBody)
                     .retrieve()
                     .bodyToMono(StkPushResponseDto.class)
                     .block();
@@ -100,7 +103,7 @@ public class MpesaService {
             log.info("STK Push Response: {}", response);
             return response;
 
-        } catch (WebClientResponseException e) {           
+        } catch (WebClientResponseException e) {
             log.error("STK Push failed - Status: {} Body: {}",
                     e.getStatusCode(),
                     e.getResponseBodyAsString());
@@ -108,18 +111,11 @@ public class MpesaService {
         }
     }
 
-  
-    private String generatePassword(String timestamp) {
-        String raw = mpesaConfig.getShortcode() + mpesaConfig.getPasskey() + timestamp;
-        return Base64.getEncoder().encodeToString(raw.getBytes(StandardCharsets.UTF_8));
-    }
-
-   
     private String formatPhoneNumber(String phone) {
-        phone = phone.trim();
-        if (phone.startsWith("+")) phone = phone.substring(1);
-        if (phone.startsWith("0"))  phone = "254" + phone.substring(1);
-        if (!phone.startsWith("254")) phone = "254" + phone;
-        return phone;
+        if (phone == null) return "";
+        String clean = phone.trim();
+        if (clean.startsWith("0")) return "254" + clean.substring(1);
+        if (clean.startsWith("+254")) return clean.substring(1);
+        return clean;
     }
 }
