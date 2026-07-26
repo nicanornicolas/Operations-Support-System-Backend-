@@ -42,10 +42,18 @@ public class TriggerPaymentService {
                 .issuccessfull(false)
                 .build();
         TriggerPayment saved = triggerPaymentRepository.save(payment);
+        
         try {
             StkPushResponseDto stkResponse = mpesaService.initiateStkPush(
                     request.getCustomerNumber(), amount, netPackage.getPackageName());
             log.info("STK Push sent. CheckoutRequestID: {}", stkResponse.getCheckoutRequestID());
+            
+            // CRITICAL FIX: Save CheckoutRequestID to database for callback matching
+            if (stkResponse != null && "0".equals(stkResponse.getResponseCode())) {
+                saved.setCheckoutRequestId(stkResponse.getCheckoutRequestID());
+                saved = triggerPaymentRepository.save(saved);
+                log.info("Saved CheckoutRequestID {} for payment ID {}", stkResponse.getCheckoutRequestID(), saved.getIdxno());
+            }
         } catch (Exception e) {
             log.error("STK Push failed: {}", e.getMessage());
         }
@@ -85,7 +93,8 @@ public class TriggerPaymentService {
 
         triggerPaymentRepository.findAll().stream()
                 .filter(p -> !Boolean.TRUE.equals(p.getIssuccessfull()))
-                .filter(p -> finalPhone != null && p.getCustomerNumber().contains(finalPhone.substring(Math.max(0, finalPhone.length() - 9)))) // Match last 9 digits to be safer
+                .filter(p -> stkCallback.getCheckoutRequestID() != null && 
+                            stkCallback.getCheckoutRequestID().equals(p.getCheckoutRequestId()))
                 .findFirst()
                 .ifPresent(p -> {
                     p.setIssuccessfull(isSuccessful);
