@@ -6,7 +6,9 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 
 import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
@@ -19,6 +21,8 @@ public class HotspotRadiusService {
 
     private static final DateTimeFormatter RADIUS_EXPIRATION_FORMAT =
             DateTimeFormatter.ofPattern("dd MMM yyyy HH:mm:ss", Locale.ENGLISH);
+
+    private static final ZoneId RADIUS_ZONE = ZoneId.of("UTC");
 
     private final JdbcTemplate jdbcTemplate;
 
@@ -54,7 +58,7 @@ public class HotspotRadiusService {
         List<Object[]> expirationInserts = new ArrayList<>();
         List<Object[]> sessionTimeoutInserts = new ArrayList<>();
 
-        LocalDateTime now = LocalDateTime.now();
+        Instant now = Instant.now();
 
         for (HotspotRadiusBatchRequest r : requests) {
             passwordInserts.add(new Object[]{ r.voucherCode(), r.voucherCode() });
@@ -71,8 +75,14 @@ public class HotspotRadiusService {
             }
 
             if (r.expiryDate() != null) {
-                expirationInserts.add(new Object[]{ r.voucherCode(), r.expiryDate().format(RADIUS_EXPIRATION_FORMAT) });
-                long seconds = Duration.between(now, r.expiryDate()).getSeconds();
+                // Convert expiryDate (system default timezone) to target RADIUS_ZONE (UTC) for formatting
+                String expirationVal = r.expiryDate().atZone(ZoneId.systemDefault())
+                        .withZoneSameInstant(RADIUS_ZONE)
+                        .format(RADIUS_EXPIRATION_FORMAT);
+                expirationInserts.add(new Object[]{ r.voucherCode(), expirationVal });
+
+                Instant expiryInstant = r.expiryDate().atZone(ZoneId.systemDefault()).toInstant();
+                long seconds = Duration.between(now, expiryInstant).getSeconds();
                 if (seconds > 0) {
                     sessionTimeoutInserts.add(new Object[]{ r.voucherCode(), String.valueOf(seconds) });
                 }
