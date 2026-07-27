@@ -34,6 +34,9 @@ public class PppoePackage {
     @Column(name = "mikrotik_rate_limit", length = 100)
     private String mikrotikRateLimit;
 
+    @Column(name = "max_devices", nullable = false)
+    private Integer maxDevices = 1;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private LocalDateTime createdAt;
 
@@ -47,6 +50,9 @@ public class PppoePackage {
     protected void onCreate() {
         createdAt = LocalDateTime.now();
         updatedAt = LocalDateTime.now();
+        if (maxDevices == null || maxDevices < 1) {
+            maxDevices = 1;
+        }
     }
 
     @PreUpdate
