@@ -1,7 +1,5 @@
 package com.ikonex.ibs_api.config;
 
-import com.ikonex.ibs_api.security.jwt.JwtAccessDeniedHandler;
-import com.ikonex.ibs_api.security.jwt.JwtAuthenticationEntryPoint;
 import com.ikonex.ibs_api.security.jwt.JwtAuthenticationFilter;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.annotation.Bean;
@@ -27,37 +25,26 @@ import java.util.List;
 public class SecurityConfig {
 
     private final JwtAuthenticationFilter jwtAuthenticationFilter;
-    private final JwtAuthenticationEntryPoint jwtAuthenticationEntryPoint;
-    private final JwtAccessDeniedHandler jwtAccessDeniedHandler;
 
     @Bean
-    public SecurityFilterChain filterChain(HttpSecurity http) throws Exception {
+    public SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
         http
             .cors(cors -> cors.configurationSource(corsConfigurationSource()))
             .csrf(csrf -> csrf.disable())
-            .exceptionHandling(exception -> exception
-                .authenticationEntryPoint(jwtAuthenticationEntryPoint)
-                .accessDeniedHandler(jwtAccessDeniedHandler)
-            )
             .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
             .authorizeHttpRequests(auth -> auth
                 .requestMatchers(
-                    // Documentation & Health Endpoints
                     "/swagger-ui/**", "/v3/api-docs/**", "/swagger-ui.html",
-                    "/actuator/**",
-
-                    // Authentication Endpoints
-                    "/api/v1/auth/**",
-
-                    // M-Pesa Callback Endpoints (explicit + wildcards)
-                    "/api/payments/mpesa/callback",        // LEGACY CALLBACK
-                    "/api/v1/payments/mpesa/callback",     // UNIFIED CALLBACK
-                    "/api/v1/pppoe/payments/callback",    // PPPoE CALLBACK
-                    "/api/payments/**",
-                    "/api/v1/payments/**",
-                    "/api/v1/pppoe/payments/**",
-
-                    // Public Hotspot & System Resources
+                    "/api/v1/auth/**", "/api/auth/**",
+                    
+                    // ==========================================================
+                    // M-PESA & PAYMENT ENDPOINTS (PUBLICLY ACCESSIBLE)
+                    // ==========================================================
+                    "/api/v1/payments/**",       // Permits /trigger, /callback, /status
+                    "/api/payments/**",          // Legacy payment paths
+                    "/api/v1/pppoe/payments/**", // PPPoE payment paths
+                    "/api/v1/hotspot/payment/**",// Hotspot payment paths
+                    
                     "/hotspot/**", "/api/hotspot/**", "/api/v1/hotspot/**",
                     "/api/pppoe/**", "/api/v1/pppoe/**",
                     "/api/v1/system/packages/active"
