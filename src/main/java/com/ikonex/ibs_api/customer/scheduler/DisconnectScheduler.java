@@ -8,41 +8,77 @@ import com.ikonex.ibs_api.customer.repository.PppoeSubscriptionRepository;
 import com.ikonex.ibs_api.customer.service.MikrotikService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
 import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.List;
 
 @Slf4j
 @Component
 @RequiredArgsConstructor
 public class DisconnectScheduler {
+    private static final long LOCK_ID = 2026072702L;
+
     private final PppoeSubscriptionRepository pppoeSubscriptionRepository;
     private final PppoeAccountRepository pppoeAccountRepository;
     private final MikrotikService mikrotikService;
+    private final com.ikonex.ibs_api.customer.service.RadiusUserService radiusUserService;
+    private final JdbcTemplate jdbcTemplate;
 
     @Scheduled(cron = "0 */5 * * * *")
     public void disconnectExpiredUsers() {
+        if (!tryLock()) {
+            log.info("[Scheduler] PPPoE disconnect skipped because another instance holds the lock");
+            return;
+        }
         log.info("[Scheduler] Disconnecting expired PPPoE users...");
-        LocalDate today = LocalDate.now();
-        pppoeSubscriptionRepository.findByExpiryDateLessThanEqualAndStatus(today, PppoeSubscriptionStatus.ACTIVE).forEach(subscription -> {
-            subscription.setStatus(PppoeSubscriptionStatus.EXPIRED);
-            pppoeSubscriptionRepository.save(subscription);
-            java.util.List<PppoeAccount> accountsToProcess;
-            if (subscription.getAccount() != null && subscription.getAccount().getId() != null) {
-                accountsToProcess = pppoeAccountRepository.findById(subscription.getAccount().getId())
-                        .map(java.util.Collections::singletonList)
-                        .orElse(java.util.Collections.emptyList());
-            } else {
-                accountsToProcess = pppoeAccountRepository.findByCustomerId(subscription.getCustomerId());
-            }
-            accountsToProcess.forEach(account -> {
-                account.setStatus(com.ikonex.ibs_api.customer.enums.PppoeAccountStatus.SUSPENDED);
-                account.setIsActive(false);
-                pppoeAccountRepository.save(account);
-                mikrotikService.disablePppoeSecret(account);
-                mikrotikService.disconnectUser(account);
+        try {
+            List<PppoeAccount> accountsToDisconnect = new ArrayList<>();
+            LocalDate today = LocalDate.now();
+            pppoeSubscriptionRepository.findByExpiryDateLessThanEqualAndStatus(today, PppoeSubscriptionStatus.ACTIVE).forEach(subscription -> {
+                subscription.setStatus(PppoeSubscriptionStatus.EXPIRED);
+                subscription.setIsActive(false);
+                pppoeSubscriptionRepository.save(subscription);
+                List<PppoeAccount> accountsToProcess;
+                if (subscription.getAccount() != null && subscription.getAccount().getId() != null) {
+                    accountsToProcess = pppoeAccountRepository.findById(subscription.getAccount().getId())
+                            .map(java.util.Collections::singletonList)
+                            .orElse(java.util.Collections.emptyList());
+                } else {
+                    accountsToProcess = pppoeAccountRepository.findByCustomerId(subscription.getCustomerId());
+                }
+                accountsToProcess.forEach(account -> {
+                    account.setStatus(com.ikonex.ibs_api.customer.enums.PppoeAccountStatus.SUSPENDED);
+                    account.setIsActive(false);
+                    pppoeAccountRepository.save(account);
+                    radiusUserService.disableUser(account.getUsername());
+                    accountsToDisconnect.add(account);
+                });
             });
-        });
+            accountsToDisconnect.forEach(mikrotikService::disconnectUser);
+        } finally {
+            unlock();
+        }
+    }
+
+    private boolean tryLock() {
+        try {
+            Boolean locked = jdbcTemplate.queryForObject("SELECT pg_try_advisory_lock(?)", Boolean.class, LOCK_ID);
+            return Boolean.TRUE.equals(locked);
+        } catch (Exception ex) {
+            log.warn("[Scheduler] PPPoE disconnect advisory lock unavailable, running without distributed lock: {}", ex.getMessage());
+            return true;
+        }
+    }
+
+    private void unlock() {
+        try {
+            jdbcTemplate.queryForObject("SELECT pg_advisory_unlock(?)", Boolean.class, LOCK_ID);
+        } catch (Exception ex) {
+            log.warn("[Scheduler] PPPoE disconnect advisory unlock failed: {}", ex.getMessage());
+        }
     }
 }
