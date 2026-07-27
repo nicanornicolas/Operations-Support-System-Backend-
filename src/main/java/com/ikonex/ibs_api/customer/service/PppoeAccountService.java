@@ -33,6 +33,7 @@ public class PppoeAccountService {
     private final CustomerUserRepository customerUserRepository;
     private final NetworkDeviceRepository networkDeviceRepository;
     private final MikrotikService mikrotikService;
+    private final RadiusUserService radiusUserService;
     private final AesEncryptionUtil aesEncryptionUtil;
     private final PasswordEncoder passwordEncoder;
     private static final String PASSWORD_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789";
@@ -92,7 +93,7 @@ public class PppoeAccountService {
             try {
                 PppoeAccount savedAccount = pppoeAccountRepository.save(account);
                 pppoeAccountRepository.flush();
-                mikrotikService.provisionPppoeSecret(savedAccount, plainPassword, null);
+                radiusUserService.createUser(savedAccount.getUsername(), plainPassword, null, null);
 
                 PppoeAccountResponse response = toResponse(savedAccount);
                 response.setGeneratedPassword(plainPassword);
@@ -126,7 +127,7 @@ public class PppoeAccountService {
                 .orElseThrow(() -> new ApiException("Account not found", HttpStatus.NOT_FOUND));
         account.setStatus(PppoeAccountStatus.SUSPENDED);
         pppoeAccountRepository.save(account);
-        mikrotikService.disablePppoeSecret(account);
+        radiusUserService.disableUser(account.getUsername());
         mikrotikService.disconnectUser(account);
         log.info("Suspended PPPoE account {} on router {}", id, account.getRouterIp() != null ? account.getRouterIp() : "unknown");
     }
@@ -137,7 +138,7 @@ public class PppoeAccountService {
                 .orElseThrow(() -> new ApiException("Account not found", HttpStatus.NOT_FOUND));
         account.setStatus(PppoeAccountStatus.ACTIVE);
         pppoeAccountRepository.save(account);
-        mikrotikService.enablePppoeSecret(account);
+        radiusUserService.enableUser(account.getUsername());
         log.info("Activated PPPoE account {} on router {}", id, account.getRouterIp() != null ? account.getRouterIp() : "unknown");
     }
 

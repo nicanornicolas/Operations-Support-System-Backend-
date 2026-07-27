@@ -27,6 +27,40 @@ public class RadiusUserService {
         createUsersBatch(List.of(new RadiusUserBatchRequest(username, password, rateLimit, expiryDate)));
     }
 
+    public void updateUserPlan(String username, String rateLimit, LocalDateTime expiryDate) {
+        jdbcTemplate.update("DELETE FROM radreply WHERE username = ?", username);
+
+        if (rateLimit != null && !rateLimit.isBlank()) {
+            jdbcTemplate.update(
+                    "INSERT INTO radreply (username, attribute, op, value) VALUES (?, 'Mikrotik-Rate-Limit', ':=', ?)",
+                    username,
+                    rateLimit
+            );
+        }
+        if (expiryDate != null) {
+            long seconds = Duration.between(LocalDateTime.now(), expiryDate).getSeconds();
+            if (seconds > 0) {
+                jdbcTemplate.update(
+                        "INSERT INTO radreply (username, attribute, op, value) VALUES (?, 'Session-Timeout', ':=', ?)",
+                        username,
+                        String.valueOf(seconds)
+                );
+            }
+        }
+    }
+
+    public void disableUser(String username) {
+        jdbcTemplate.update("DELETE FROM radcheck WHERE username = ? AND attribute = 'Auth-Type'", username);
+        jdbcTemplate.update(
+                "INSERT INTO radcheck (username, attribute, op, value) VALUES (?, 'Auth-Type', ':=', 'Reject')",
+                username
+        );
+    }
+
+    public void enableUser(String username) {
+        jdbcTemplate.update("DELETE FROM radcheck WHERE username = ? AND attribute = 'Auth-Type'", username);
+    }
+
     public void createUsersBatch(List<RadiusUserBatchRequest> requests) {
         if (requests == null || requests.isEmpty()) {
             return;

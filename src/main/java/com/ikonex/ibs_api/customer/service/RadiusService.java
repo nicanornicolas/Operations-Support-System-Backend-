@@ -4,7 +4,6 @@ import com.ikonex.ibs_api.customer.dto.RadiusAuthRequest;
 import com.ikonex.ibs_api.customer.dto.RadiusAuthResponse;
 import com.ikonex.ibs_api.customer.entity.PppoeAccount;
 import com.ikonex.ibs_api.customer.entity.PppoePackage;
-import com.ikonex.ibs_api.customer.entity.PppoeRadiusLog;
 import com.ikonex.ibs_api.customer.entity.PppoeSubscription;
 import com.ikonex.ibs_api.customer.enums.PppoeAccountStatus;
 import com.ikonex.ibs_api.customer.enums.PppoeSubscriptionStatus;
@@ -14,6 +13,7 @@ import com.ikonex.ibs_api.customer.repository.PppoePackageRepository;
 import com.ikonex.ibs_api.customer.repository.PppoeRadiusLogRepository;
 import com.ikonex.ibs_api.customer.repository.PppoeSubscriptionRepository;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -23,6 +23,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class RadiusService {
@@ -31,17 +32,18 @@ public class RadiusService {
     private final PppoePackageRepository pppoePackageRepository;
     private final PppoeRadiusLogRepository pppoeRadiusLogRepository;
     private final PasswordEncoder passwordEncoder;
-    private final com.ikonex.ibs_api.customer.repository.CustomerUserRepository customerUserRepository;
-    private final com.ikonex.ibs_api.customer.repository.SubscriberRepository subscriberRepository;
-    private final com.ikonex.ibs_api.systemsetup.repository.NetPackageRepository netPackageRepository;
     private final org.springframework.jdbc.core.JdbcTemplate jdbcTemplate;
 
-    private Optional<PppoeSubscription> getActiveSubscription(UUID customerId) {
-        List<PppoeSubscription> subscriptions = pppoeSubscriptionRepository.findByCustomerIdAndStatus(customerId, PppoeSubscriptionStatus.ACTIVE);
+    private Optional<PppoeSubscription> getActiveSubscription(PppoeAccount account) {
+        List<PppoeSubscription> subscriptions = pppoeSubscriptionRepository.findByAccount_IdAndStatus(account.getId(), PppoeSubscriptionStatus.ACTIVE);
+        if (subscriptions.isEmpty()) {
+            subscriptions = pppoeSubscriptionRepository.findByCustomerIdAndStatus(account.getCustomerId(), PppoeSubscriptionStatus.ACTIVE).stream()
+                    .filter(subscription -> subscription.getAccount() == null || subscription.getAccount().getId().equals(account.getId()))
+                    .toList();
+        }
         if (subscriptions.isEmpty()) {
             return Optional.empty();
         }
-        // Return the most recent one
         return subscriptions.stream()
                 .max((s1, s2) -> s1.getCreatedAt().compareTo(s2.getCreatedAt()));
     }
@@ -87,7 +89,7 @@ public class RadiusService {
                     .build();
         }
 
-        PppoeSubscription subscription = getActiveSubscription(account.getCustomerId()).orElse(null);
+        PppoeSubscription subscription = getActiveSubscription(account).orElse(null);
 
         if (subscription == null) {
             logRadiusEvent(request.getUsername(), RadiusAction.REJECT, "No active subscription");
@@ -105,30 +107,21 @@ public class RadiusService {
                     .build();
         }
 
-        // Verify concurrent device limit for PPPoE
-        int maxDevices = 1; // default
-        try {
-            com.ikonex.ibs_api.customer.entity.CustomerUser customerUser = customerUserRepository.findByUserid(account.getCustomerId().toString()).orElse(null);
-            if (customerUser != null) {
-                com.ikonex.ibs_api.customer.entity.Subscriber subscriber = subscriberRepository.findByUserIdxno(customerUser.getIdxno()).orElse(null);
-                if (subscriber != null && subscriber.getPackageName() != null) {
-                    com.ikonex.ibs_api.systemsetup.entity.NetPackage netPkg = netPackageRepository.findByPackageNameIgnoreCase(subscriber.getPackageName()).orElse(null);
-                    if (netPkg != null && netPkg.getMaxDevices() != null) {
-                        maxDevices = netPkg.getMaxDevices();
-                    }
-                }
-            }
-        } catch (Exception e) {
-            // Ignore lookup exceptions and default to 1
-        }
+        PppoePackage pppoePackage = pppoePackageRepository.findById(subscription.getPackageId()).orElse(null);
+        int maxDevices = resolveMaxDevices(pppoePackage);
 
-        long activeSessions = 0;
+        long activeSessions;
         try {
             String sql = "SELECT COUNT(*) FROM radacct WHERE username = ? AND acctstoptime IS NULL";
-            Integer count = jdbcTemplate.queryForObject(sql, new Object[]{request.getUsername()}, Integer.class);
+            Long count = jdbcTemplate.queryForObject(sql, Long.class, request.getUsername());
             activeSessions = count != null ? count : 0;
         } catch (Exception e) {
-            // fallback
+            log.error("Unable to check active RADIUS sessions for PPPoE user {}", request.getUsername(), e);
+            logRadiusEvent(request.getUsername(), RadiusAction.REJECT, "Unable to check active RADIUS sessions");
+            return RadiusAuthResponse.builder()
+                    .result("REJECT")
+                    .reason("Unable to check active RADIUS sessions")
+                    .build();
         }
 
         if (activeSessions + 1 > maxDevices) {
@@ -139,7 +132,6 @@ public class RadiusService {
                     .build();
         }
 
-        PppoePackage pppoePackage = pppoePackageRepository.findById(subscription.getPackageId()).orElse(null);
         String mikrotikRateLimit = pppoePackage != null ? pppoePackage.getMikrotikRateLimit() : null;
 
         logRadiusEvent(request.getUsername(), RadiusAction.ACCEPT, "Authentication successful");
@@ -152,7 +144,7 @@ public class RadiusService {
     }
 
     private void logRadiusEvent(String username, RadiusAction action, String reason) {
-        PppoeRadiusLog log = PppoeRadiusLog.builder()
+        com.ikonex.ibs_api.customer.entity.PppoeRadiusLog log = com.ikonex.ibs_api.customer.entity.PppoeRadiusLog.builder()
                 .username(username)
                 .action(action)
                 .reason(reason)
@@ -160,5 +152,12 @@ public class RadiusService {
                 .build();
 
         pppoeRadiusLogRepository.save(log);
+    }
+
+    private int resolveMaxDevices(PppoePackage pppoePackage) {
+        if (pppoePackage == null || pppoePackage.getMaxDevices() == null || pppoePackage.getMaxDevices() < 1) {
+            return 1;
+        }
+        return pppoePackage.getMaxDevices();
     }
 }

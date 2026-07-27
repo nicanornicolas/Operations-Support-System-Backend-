@@ -20,4 +20,6 @@ public class PppoePackageRequest {
     private Integer durationDays;
 
     private String mikrotikRateLimit;
+
+    private Integer maxDevices;
 }

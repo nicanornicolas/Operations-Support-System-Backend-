@@ -1,9 +1,12 @@
 package com.ikonex.ibs_api.config;
 
 import com.ikonex.ibs_api.security.jwt.JwtAuthenticationFilter;
+import com.ikonex.ibs_api.security.jwt.JwtAuthenticationEntryPoint;
+import com.ikonex.ibs_api.security.jwt.JwtAccessDeniedHandler;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.http.HttpMethod;
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
@@ -96,6 +99,10 @@ public class SecurityConfig {
         http
             .cors(cors -> cors.configurationSource(corsConfigurationSource()))
             .csrf(csrf -> csrf.disable())
+            .exceptionHandling(exception -> exception
+                    .authenticationEntryPoint(jwtAuthenticationEntryPoint)
+                    .accessDeniedHandler(jwtAccessDeniedHandler)
+            )
             .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
             .authorizeHttpRequests(auth -> auth
                 .requestMatchers(
@@ -114,13 +121,28 @@ public class SecurityConfig {
                     "/api/payments/mpesa/callback",
                     "/api/v1/payments/mpesa/callback",
                     "/api/v1/payments/trigger",                 // Allow Hotspot STK Push trigger
-                    "/api/v1/pppoe/payments/stk-push",           // Allow PPPoE STK Push trigger
                     
                     // Public Hotspot & System Resources
                     "/hotspot/**", "/api/hotspot/**", "/api/v1/hotspot/**",
-                    "/api/pppoe/**", "/api/v1/pppoe/**",
+                    "/api/pppoe/**",
                     "/api/v1/system/packages/active"
                 ).permitAll()
+                .requestMatchers(HttpMethod.POST, "/api/v1/pppoe/payments/callback")
+                    .access((authentication, context) -> new AuthorizationDecision(isTrustedMpesaIp(getClientIp(context.getRequest()))))
+                .requestMatchers(HttpMethod.POST, "/api/v1/pppoe/radius/auth")
+                    .access((authentication, context) -> new AuthorizationDecision(validateRadiusAuth(
+                            context.getRequest().getHeader("X-Radius-Api-Key"),
+                            context.getRequest().getHeader("Authorization"),
+                            getClientIp(context.getRequest())
+                    )))
+                .requestMatchers(HttpMethod.POST, "/api/v1/pppoe/packages").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
+                .requestMatchers(HttpMethod.GET, "/api/v1/pppoe/packages/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
+                .requestMatchers(HttpMethod.POST, "/api/v1/pppoe/accounts").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
+                .requestMatchers(HttpMethod.GET, "/api/v1/pppoe/accounts/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
+                .requestMatchers(HttpMethod.PATCH, "/api/v1/pppoe/accounts/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
+                .requestMatchers("/api/v1/pppoe/subscriptions/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "CUSTOMER", "05")
+                .requestMatchers(HttpMethod.POST, "/api/v1/pppoe/payments/stk-push").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "CUSTOMER", "05")
+                .requestMatchers("/api/v1/customer-devices/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "CUSTOMER")
                 .anyRequest().authenticated()
             )
             .addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class)
