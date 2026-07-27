@@ -51,6 +51,7 @@ public class PppoeSimulationTest {
     @Mock private MpesaService mpesaService;
     @Mock private JdbcTemplate jdbcTemplate;
     @Mock private CustomerRepository customerRepository;
+    @Mock private RadiusUserService radiusUserService;
 
     private MikrotikService mikrotikService;
     private PppoeAccountService pppoeAccountService;
@@ -92,7 +93,7 @@ public class PppoeSimulationTest {
         mikrotikService = new MikrotikService(networkDeviceRepository, aesEncryptionUtil, mikrotikClient);
         pppoeAccountService = new PppoeAccountService(pppoeAccountRepository, customerUserRepository, networkDeviceRepository, mikrotikService, aesEncryptionUtil, passwordEncoder);
         subscriptionService = new SubscriptionService(pppoeSubscriptionRepository, pppoePackageRepository, pppoeAccountRepository, mikrotikService, customerUserRepository);
-        paymentService = new PaymentService(pppoePaymentRepository, mpesaService, subscriptionService, customerUserRepository, pppoeAccountRepository, pppoeSubscriptionRepository);
+        paymentService = new PaymentService(pppoePaymentRepository, mpesaService, subscriptionService, customerUserRepository, pppoeAccountRepository, pppoeSubscriptionRepository, radiusUserService, pppoePackageRepository, aesEncryptionUtil);
         radiusService = new RadiusService(pppoeAccountRepository, pppoeSubscriptionRepository, pppoePackageRepository, pppoeRadiusLogRepository, passwordEncoder, customerUserRepository, subscriberRepository, netPackageRepository, jdbcTemplate);
         smsService = spy(new SmsService());
 
@@ -257,7 +258,7 @@ public class PppoeSimulationTest {
         mockStkResponse.setResponseCode("0");
         mockStkResponse.setResponseDescription("Success. Request accepted for processing.");
 
-        when(mpesaService.initiateStkPush(eq("254712345678"), eq("1500"), eq("PPPoE Package"))).thenReturn(mockStkResponse);
+        when(mpesaService.initiateStkPush(eq("254712345678"), eq("1500"), eq("IBS_PPPOE_DEFAULT"), eq("PPPoE Internet Package"))).thenReturn(mockStkResponse);
 
         paymentService.initiateStkPush(paymentRequest);
 
@@ -266,7 +267,7 @@ public class PppoeSimulationTest {
             p.getAmount().equals(new BigDecimal("1500.00")) &&
             p.getStatus() == PppoePaymentStatus.PENDING
         ));
-        verify(mpesaService, times(1)).initiateStkPush(anyString(), anyString(), anyString());
+        verify(mpesaService, times(1)).initiateStkPush(anyString(), anyString(), anyString(), anyString());
         System.out.println("[SUCCESS] STK Push initiated to phone 254712345678 for KES 1500.00.");
 
         // ==========================================
