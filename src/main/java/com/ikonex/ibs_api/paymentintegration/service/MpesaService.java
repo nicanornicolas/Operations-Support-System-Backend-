@@ -54,7 +54,7 @@ public class MpesaService {
         }
     }
 
-    public StkPushResponseDto initiateStkPush(String phoneNumber, String amount, String accountRef) {
+    public StkPushResponseDto initiateStkPush(String phoneNumber, String amount, String accountRef, String transactionDesc) {
         String token = getAccessToken();
         
         // 1. Force Nairobi TimeZone for Timestamp (UTC+3)
@@ -83,11 +83,11 @@ public class MpesaService {
         requestBody.put("PartyB", tillNumber);                             // Till Number: 5606927
         requestBody.put("PhoneNumber", formattedPhone);
         requestBody.put("CallBackURL", mpesaConfig.getCallbackUrl());
-        requestBody.put("AccountReference", "IBS_WIFI");
-        requestBody.put("TransactionDesc", "Hotspot Access Payment");
+        requestBody.put("AccountReference", accountRef != null ? accountRef : "IBS_WIFI");
+        requestBody.put("TransactionDesc", transactionDesc != null ? transactionDesc : "Payment");
 
-        log.info("Firing M-Pesa STK Push → Store: {}, Till: {}, Phone: {}, Time: {}",
-                storeNumber, tillNumber, formattedPhone, timestamp);
+        log.info("Firing M-Pesa STK Push → Store: {}, Till: {}, Phone: {}, AccountRef: {}, Desc: {}",
+                storeNumber, tillNumber, formattedPhone, accountRef, transactionDesc);
 
         try {
             StkPushResponseDto response = webClientBuilder.build()
