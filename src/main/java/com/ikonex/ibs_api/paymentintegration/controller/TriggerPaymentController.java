@@ -6,6 +6,7 @@ import com.ikonex.ibs_api.paymentintegration.dto.MpesaCallbackDto;
 import com.ikonex.ibs_api.paymentintegration.dto.TriggerPaymentRequest;
 import com.ikonex.ibs_api.paymentintegration.dto.TriggerPaymentResponse;
 import com.ikonex.ibs_api.paymentintegration.service.TriggerPaymentService;
+import com.ikonex.ibs_api.paymentintegration.service.UnifiedPaymentCallbackService;
 import com.ikonex.ibs_api.systemsetup.service.AuditLogService;
 
 import io.swagger.v3.oas.annotations.Operation;
@@ -30,6 +31,7 @@ import java.util.List;
 public class TriggerPaymentController {
 
     private final TriggerPaymentService triggerPaymentService;
+    private final UnifiedPaymentCallbackService unifiedPaymentCallbackService;
     private final AuditLogService auditLogService;
 
   
@@ -103,8 +105,8 @@ public class TriggerPaymentController {
     @Operation(summary = "M-Pesa payment callback from Safaricom (no auth required)")
     @PostMapping("/mpesa/callback")
     public ResponseEntity<String> mpesaCallback(@RequestBody MpesaCallbackDto callbackDto) {
-        log.info("M-Pesa callback received");
-        triggerPaymentService.handleCallback(callbackDto);
+        log.info("M-Pesa callback received on unified endpoint");
+        unifiedPaymentCallbackService.processCallback(callbackDto);
 
         auditLogService.log(
                 "SAFARICOM",
@@ -115,6 +117,14 @@ public class TriggerPaymentController {
                 "/api/payments/mpesa/callback",
                 true
         );
+        return ResponseEntity.ok("OK");
+    }
+
+    @Operation(summary = "Legacy M-Pesa payment callback - WITHOUT /v1 prefix (DEPRECATED)")
+    @PostMapping("/callback")
+    public ResponseEntity<String> legacyMpesaCallback(@RequestBody MpesaCallbackDto callbackDto) {
+        log.info("M-Pesa callback received on legacy endpoint (without /v1 prefix)");
+        unifiedPaymentCallbackService.processCallback(callbackDto);
         return ResponseEntity.ok("OK");
     }
 }
