@@ -46,6 +46,10 @@ public class TriggerPaymentService {
             StkPushResponseDto stkResponse = mpesaService.initiateStkPush(
                     request.getCustomerNumber(), amount, netPackage.getPackageName());
             log.info("STK Push sent. CheckoutRequestID: {}", stkResponse.getCheckoutRequestID());
+            if (stkResponse != null && stkResponse.getCheckoutRequestID() != null) {
+                saved.setCheckoutRequestId(stkResponse.getCheckoutRequestID());
+                saved = triggerPaymentRepository.save(saved);
+            }
         } catch (Exception e) {
             log.error("STK Push failed: {}", e.getMessage());
         }
@@ -83,28 +87,39 @@ public class TriggerPaymentService {
         final String finalPhone = phoneTemp;
         final BigDecimal finalAmount = amountTemp;
 
-        triggerPaymentRepository.findAll().stream()
-                .filter(p -> !Boolean.TRUE.equals(p.getIssuccessfull()))
-                .filter(p -> finalPhone != null && p.getCustomerNumber().contains(finalPhone.substring(Math.max(0, finalPhone.length() - 9)))) // Match last 9 digits to be safer
-                .findFirst()
-                .ifPresent(p -> {
-                    p.setIssuccessfull(isSuccessful);
+        String checkoutRequestId = stkCallback.getCheckoutRequestID();
+        java.util.Optional<TriggerPayment> paymentOpt = java.util.Optional.empty();
+
+        if (checkoutRequestId != null && !checkoutRequestId.trim().isEmpty()) {
+            paymentOpt = triggerPaymentRepository.findByCheckoutRequestId(checkoutRequestId);
+        }
+
+        if (paymentOpt.isEmpty() && finalPhone != null) {
+            String last9 = finalPhone.substring(Math.max(0, finalPhone.length() - 9));
+            paymentOpt = triggerPaymentRepository.findOldestUnsuccessfulByPhoneLast9(last9);
+            if (paymentOpt.isPresent() && checkoutRequestId != null) {
+                paymentOpt.get().setCheckoutRequestId(checkoutRequestId);
+            }
+        }
+
+        paymentOpt.ifPresent(p -> {
+            p.setIssuccessfull(isSuccessful);
+            triggerPaymentRepository.save(p);
+            log.info("Payment {} marked issuccessfull={}", p.getIdxno(), isSuccessful);
+       
+            if (isSuccessful && finalPhone != null) {
+                try {
+                    var session = hotspotSessionService.activateSession(finalPhone, finalMpesaRef, finalAmount);
+                    p.setVoucherCode(session.getVoucherCode());
+                    session.setPaymentId(p.getIdxno());
                     triggerPaymentRepository.save(p);
-                    log.info("Payment {} marked issuccessfull={}", p.getIdxno(), isSuccessful);
-               
-                    if (isSuccessful && finalPhone != null) {
-                        try {
-                            var session = hotspotSessionService.activateSession(finalPhone, finalMpesaRef, finalAmount);
-                            p.setVoucherCode(session.getVoucherCode());
-                            session.setPaymentId(p.getIdxno());
-                            triggerPaymentRepository.save(p);
-                            log.info("Hotspot session activated — voucher: {}, phone: {}, ref: {}",
-                                    session.getVoucherCode(), finalPhone, finalMpesaRef);
-                        } catch (Exception e) {
-                            log.error("Failed to activate hotspot session: {}", e.getMessage(), e);
-                        }
-                    }
-                });
+                    log.info("Hotspot session activated — voucher: {}, phone: {}, ref: {}",
+                            session.getVoucherCode(), finalPhone, finalMpesaRef);
+                } catch (Exception e) {
+                    log.error("Failed to activate hotspot session: {}", e.getMessage(), e);
+                }
+            }
+        });
     }
 
     public List<TriggerPaymentResponse> getPayments(String paymentmode, Boolean issuccessfull) {
