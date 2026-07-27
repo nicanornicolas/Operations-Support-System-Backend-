@@ -11,6 +11,7 @@ import java.util.UUID;
 @Repository
 public interface PppoeAccountRepository extends JpaRepository<PppoeAccount, UUID> {
     Optional<PppoeAccount> findByUsername(String username);
+    List<PppoeAccount> findByUsernameIn(java.util.Collection<String> usernames);
     List<PppoeAccount> findByCustomerId(UUID customerId);
     boolean existsByCustomerId(UUID customerId);
 
