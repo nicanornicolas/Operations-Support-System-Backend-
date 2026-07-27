@@ -49,7 +49,10 @@ public class SecurityConfig {
                     // Authentication Endpoints
                     "/api/v1/auth/**",
 
-                    // MASTER PAYMENT WILDCARDS (Permits trigger, callbacks, & STK pushes)
+                    // M-Pesa Callback Endpoints (explicit + wildcards)
+                    "/api/payments/mpesa/callback",        // LEGACY CALLBACK
+                    "/api/v1/payments/mpesa/callback",     // UNIFIED CALLBACK
+                    "/api/v1/pppoe/payments/callback",    // PPPoE CALLBACK
                     "/api/payments/**",
                     "/api/v1/payments/**",
                     "/api/v1/pppoe/payments/**",
