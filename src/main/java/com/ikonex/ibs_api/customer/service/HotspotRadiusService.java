@@ -204,4 +204,11 @@ public class HotspotRadiusService {
         jdbcTemplate.batchUpdate("DELETE FROM radreply WHERE username = ?", usernames);
         log.info("[Hotspot-Radius] Deleted RADIUS user for voucher: {} (phone: {}, MAC: {})", voucherCode, phoneNumber, macAddress);
     }
+
+    public void provisionHotspotSubscriber(String phone, String macAddress, String voucher, int durationSeconds, String rateLimit) {
+        LocalDateTime expiry = LocalDateTime.now().plusSeconds(durationSeconds);
+        createHotspotUserWithPhoneAndMac(voucher, phone, macAddress, rateLimit, expiry, 1);
+        log.info("[Hotspot-Radius] Provisioned subscriber — phone: {}, voucher: {}, duration: {}s, rate: {}",
+                phone, voucher, durationSeconds, rateLimit);
+    }
 }
