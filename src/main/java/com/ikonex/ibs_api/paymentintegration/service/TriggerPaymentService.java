@@ -1,6 +1,7 @@
 package com.ikonex.ibs_api.paymentintegration.service;
 
 import com.ikonex.ibs_api.common.exception.ApiException;
+import com.ikonex.ibs_api.common.util.PhoneUtil;
 import com.ikonex.ibs_api.networkdevice.service.HotspotSessionService;
 import com.ikonex.ibs_api.paymentintegration.dto.MpesaCallbackDto;
 import com.ikonex.ibs_api.paymentintegration.dto.StkPushResponseDto;
@@ -44,8 +45,10 @@ public class TriggerPaymentService {
         TriggerPayment saved = triggerPaymentRepository.save(payment);
         
         try {
+            String accountRef = "IBS_HOTSPOT_" + request.getPackageId();
+            String transactionDesc = "Hotspot Internet Access";
             StkPushResponseDto stkResponse = mpesaService.initiateStkPush(
-                    request.getCustomerNumber(), amount, netPackage.getPackageName());
+                    request.getCustomerNumber(), amount, accountRef, transactionDesc);
             log.info("STK Push sent. CheckoutRequestID: {}", stkResponse.getCheckoutRequestID());
             
             // CRITICAL FIX: Save CheckoutRequestID to database for callback matching
@@ -81,7 +84,7 @@ public class TriggerPaymentService {
                 log.info("  {} = {}", item.getName(), item.getValue());
                 switch (item.getName()) {
                     case "MpesaReceiptNumber" -> mpesaRefTemp = String.valueOf(item.getValue());
-                    case "PhoneNumber"        -> phoneTemp    = normalizePhone(String.valueOf(item.getValue()));
+                    case "PhoneNumber"        -> phoneTemp    = PhoneUtil.normalizePhone(String.valueOf(item.getValue()));
                     case "Amount"             -> amountTemp   = new BigDecimal(String.valueOf(item.getValue()));
                 }
             }
@@ -91,11 +94,8 @@ public class TriggerPaymentService {
         final String finalPhone = phoneTemp;
         final BigDecimal finalAmount = amountTemp;
 
-        triggerPaymentRepository.findAll().stream()
-                .filter(p -> !Boolean.TRUE.equals(p.getIssuccessfull()))
-                .filter(p -> stkCallback.getCheckoutRequestID() != null && 
-                            stkCallback.getCheckoutRequestID().equals(p.getCheckoutRequestId()))
-                .findFirst()
+        // Use findByCheckoutRequestId instead of findAll().stream().filter() (performance fix)
+        triggerPaymentRepository.findByCheckoutRequestId(stkCallback.getCheckoutRequestID())
                 .ifPresent(p -> {
                     p.setIssuccessfull(isSuccessful);
                     triggerPaymentRepository.save(p);
@@ -136,12 +136,5 @@ public class TriggerPaymentService {
                 .datecreated(payment.getDatecreated())
                 .voucherCode(payment.getVoucherCode())
                 .build();
-    }
-
-    private String normalizePhone(String phone) {
-        if (phone == null) return null;
-        if (phone.startsWith("254"))  return "0" + phone.substring(3);
-        if (phone.startsWith("+254")) return "0" + phone.substring(4);
-        return phone;
     }
 }

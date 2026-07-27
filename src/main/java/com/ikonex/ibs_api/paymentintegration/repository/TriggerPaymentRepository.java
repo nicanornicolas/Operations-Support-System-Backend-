@@ -17,7 +17,7 @@ public interface TriggerPaymentRepository extends JpaRepository<TriggerPayment, 
     List<TriggerPayment> findByDatecreatedBetween(LocalDateTime start, LocalDateTime end);
 
     @Query(value = """
-            SELECT * FROM triger_payments
+            SELECT * FROM trigger_payments
             WHERE (:paymentmode IS NULL OR LOWER(paymentmode) = LOWER(CAST(:paymentmode AS VARCHAR)))
             AND   (:issuccessfull IS NULL OR issuccessfull = CAST(:issuccessfull AS BOOLEAN))
             """, nativeQuery = true)
@@ -28,7 +28,7 @@ public interface TriggerPaymentRepository extends JpaRepository<TriggerPayment, 
 
     @Query(value = """
             SELECT COALESCE(SUM(np.price), 0)
-            FROM triger_payments tp
+            FROM trigger_payments tp
             JOIN net_packages np ON np.idxno = tp.package_id
             WHERE tp.issuccessfull = TRUE
             AND tp.datecreated BETWEEN :start AND :end
@@ -38,7 +38,7 @@ public interface TriggerPaymentRepository extends JpaRepository<TriggerPayment, 
 
     @Query(value = """
             SELECT COUNT(*)
-            FROM triger_payments tp
+            FROM trigger_payments tp
             WHERE tp.issuccessfull = :successful
             AND tp.datecreated BETWEEN :start AND :end
             """, nativeQuery = true)
@@ -48,7 +48,7 @@ public interface TriggerPaymentRepository extends JpaRepository<TriggerPayment, 
 
     @Query(value = """
             SELECT COALESCE(np.package_category, 'HOTSPOT') AS category, COALESCE(SUM(np.price), 0) AS total
-            FROM triger_payments tp
+            FROM trigger_payments tp
             JOIN net_packages np ON np.idxno = tp.package_id
             WHERE tp.issuccessfull = TRUE
             AND tp.datecreated BETWEEN :start AND :end
@@ -56,6 +56,8 @@ public interface TriggerPaymentRepository extends JpaRepository<TriggerPayment, 
             """, nativeQuery = true)
     List<Object[]> revenueByPackageCategoryBetween(@Param("start") LocalDateTime start,
                                                    @Param("end") LocalDateTime end);
+
+    Optional<TriggerPayment> findByCheckoutRequestId(String checkoutRequestId);
 }
 
 
@@ -74,7 +76,7 @@ import java.util.List;
 public interface TriggerPaymentRepository extends JpaRepository<TriggerPayment, Integer> {
 
     @Query(value = """
-            SELECT * FROM triger_payments
+            SELECT * FROM trigger_payments
             WHERE (:paymentmode IS NULL OR LOWER(paymentmode) = LOWER(CAST(:paymentmode AS VARCHAR)))
             AND   (:issuccessfull IS NULL OR issuccessfull = CAST(:issuccessfull AS BOOLEAN))
             """, nativeQuery = true)

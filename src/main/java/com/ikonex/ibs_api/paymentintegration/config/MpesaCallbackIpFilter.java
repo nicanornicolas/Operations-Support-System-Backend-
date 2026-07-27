@@ -1,0 +1,64 @@
+package com.ikonex.ibs_api.paymentintegration.config;
+
+import jakarta.servlet.FilterChain;
+import jakarta.servlet.ServletException;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Component;
+import org.springframework.web.filter.OncePerRequestFilter;
+
+import java.io.IOException;
+import java.util.Arrays;
+import java.util.List;
+
+@Component
+@Slf4j
+public class MpesaCallbackIpFilter extends OncePerRequestFilter {
+
+    @Value("${mpesa.callback.allowed-ips:}")
+    private String allowedIpsConfig;
+
+    // Official Safaricom Production IP Subnets (to be verified with Safaricom documentation)
+    private static final List<String> SAFARICOM_IP_PREFIXES = Arrays.asList(
+            "196.201.214.", "196.201.213.", "196.201.212.", "196.201.215.", "41.86.0.", "127.0.0.1"
+    );
+
+    @Override
+    protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain filterChain)
+            throws ServletException, IOException {
+
+        String path = request.getRequestURI();
+
+        // Target all M-Pesa callback endpoints
+        if (path.contains("/mpesa/callback") || path.contains("/payments/callback")) {
+            String clientIp = getClientIp(request);
+
+            if (!isSafaricomIp(clientIp)) {
+                log.warn("UNAUTHORIZED CALLBACK ATTEMPT: Blocked IP {} on path {}", clientIp, path);
+                response.sendError(HttpServletResponse.SC_FORBIDDEN, "Unauthorized M-Pesa Callback Source IP");
+                return;
+            }
+        }
+
+        filterChain.doFilter(request, response);
+    }
+
+    private boolean isSafaricomIp(String ip) {
+        if (allowedIpsConfig == null || allowedIpsConfig.trim().isEmpty()) {
+            // Default: Match Safaricom Subnets or localhost
+            return SAFARICOM_IP_PREFIXES.stream().anyMatch(ip::startsWith);
+        }
+        List<String> explicitIps = Arrays.asList(allowedIpsConfig.split(","));
+        return explicitIps.contains(ip.trim());
+    }
+
+    private String getClientIp(HttpServletRequest request) {
+        String xForwardedFor = request.getHeader("X-Forwarded-For");
+        if (xForwardedFor != null && !xForwardedFor.isEmpty()) {
+            return xForwardedFor.split(",")[0].trim();
+        }
+        return request.getRemoteAddr();
+    }
+}
