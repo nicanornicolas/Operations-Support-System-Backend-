@@ -33,6 +33,7 @@ public class SubscriptionService {
     private final PppoePackageRepository pppoePackageRepository;
     private final PppoeAccountRepository pppoeAccountRepository;
     private final MikrotikService mikrotikService;
+    private final RadiusUserService radiusUserService;
     private final CustomerUserRepository customerUserRepository;
 
     private Optional<PppoeSubscription> getActiveSubscription(UUID customerId) {
@@ -59,24 +60,27 @@ public class SubscriptionService {
         LocalDate startDate = LocalDate.now();
         LocalDate expiryDate = startDate.plusDays(resolveDurationDays(pppoePackage));
 
-        // Mark existing active subscriptions as CANCELLED
-        List<PppoeSubscription> activeSubs = pppoeSubscriptionRepository.findByCustomerIdAndStatus(request.getCustomerId(), PppoeSubscriptionStatus.ACTIVE);
-        for (PppoeSubscription activeSub : activeSubs) {
-            activeSub.setStatus(PppoeSubscriptionStatus.CANCELLED);
-            activeSub.setIsActive(false);
-            pppoeSubscriptionRepository.save(activeSub);
-        }
-
-        // Resolve PppoeAccount
         PppoeAccount account = null;
         if (request.getAccountId() != null) {
             account = pppoeAccountRepository.findById(request.getAccountId())
                     .orElseThrow(() -> new ApiException("PPPoE account not found", HttpStatus.NOT_FOUND));
+            if (!account.getCustomerId().equals(request.getCustomerId())) {
+                throw new ApiException("PPPoE account does not belong to customer", HttpStatus.BAD_REQUEST);
+            }
         } else {
             List<PppoeAccount> accounts = pppoeAccountRepository.findByCustomerId(request.getCustomerId());
             if (!accounts.isEmpty()) {
                 account = accounts.get(0);
             }
+        }
+
+        List<PppoeSubscription> activeSubs = account != null
+                ? pppoeSubscriptionRepository.findByAccount_IdAndStatus(account.getId(), PppoeSubscriptionStatus.ACTIVE)
+                : pppoeSubscriptionRepository.findByCustomerIdAndStatus(request.getCustomerId(), PppoeSubscriptionStatus.ACTIVE);
+        for (PppoeSubscription activeSub : activeSubs) {
+            activeSub.setStatus(PppoeSubscriptionStatus.CANCELLED);
+            activeSub.setIsActive(false);
+            pppoeSubscriptionRepository.save(activeSub);
         }
 
         // Create new subscription entry
@@ -94,10 +98,16 @@ public class SubscriptionService {
         pppoeSubscriptionRepository.save(subscription);
 
         if (account != null) {
+            radiusUserService.enableUser(account.getUsername());
+            radiusUserService.updateUserPlan(account.getUsername(), pppoePackage.getMikrotikRateLimit(), expiryDate.atStartOfDay());
             mikrotikService.updatePackageAndResetSession(account, pppoePackage);
         } else {
             pppoeAccountRepository.findByCustomerId(request.getCustomerId())
-                    .forEach(acc -> mikrotikService.updatePackageAndResetSession(acc, pppoePackage));
+                    .forEach(acc -> {
+                        radiusUserService.enableUser(acc.getUsername());
+                        radiusUserService.updateUserPlan(acc.getUsername(), pppoePackage.getMikrotikRateLimit(), expiryDate.atStartOfDay());
+                        mikrotikService.updatePackageAndResetSession(acc, pppoePackage);
+                    });
         }
     }
 
@@ -121,7 +131,20 @@ public class SubscriptionService {
         renewOrReactivateSubscriptionInternal(customerId, accountId);
     }
 
+    @Transactional
+    public void renewOrReactivateSubscriptionForPayment(UUID customerId, UUID accountId, UUID subscriptionId) {
+        if (subscriptionId != null) {
+            renewOrReactivateSubscriptionInternal(customerId, accountId, subscriptionId);
+            return;
+        }
+        renewOrReactivateSubscriptionInternal(customerId, accountId);
+    }
+
     private void renewOrReactivateSubscriptionInternal(UUID customerId, UUID accountId) {
+        renewOrReactivateSubscriptionInternal(customerId, accountId, null);
+    }
+
+    private void renewOrReactivateSubscriptionInternal(UUID customerId, UUID accountId, UUID subscriptionId) {
         validatePppoeCustomer(customerId);
 
         CustomerUser customer = customerUserRepository.findByUserid(customerId.toString())
@@ -129,10 +152,17 @@ public class SubscriptionService {
         Long customerIdxno = customer.getIdxno();
 
         PppoeSubscription subscription;
-        if (accountId != null) {
-            subscription = pppoeSubscriptionRepository.findByCustomerId(customerId).stream()
+        if (subscriptionId != null) {
+            subscription = pppoeSubscriptionRepository.findById(subscriptionId)
+                    .filter(s -> s.getCustomerId().equals(customerId))
+                    .orElseThrow(() -> new ApiException("Subscription not found for this payment", HttpStatus.NOT_FOUND));
+            if (accountId != null && (subscription.getAccount() == null || !subscription.getAccount().getId().equals(accountId))) {
+                throw new ApiException("Payment account does not match subscription", HttpStatus.BAD_REQUEST);
+            }
+        } else if (accountId != null) {
+            subscription = pppoeSubscriptionRepository.findByAccount_Id(accountId).stream()
+                    .filter(s -> s.getCustomerId().equals(customerId))
                     .filter(s -> s.getStatus() != PppoeSubscriptionStatus.CANCELLED)
-                    .filter(s -> s.getAccount() != null && s.getAccount().getId().equals(accountId))
                     .max((s1, s2) -> s1.getCreatedAt().compareTo(s2.getCreatedAt()))
                     .orElseThrow(() -> new ApiException("Subscription not found for this account", HttpStatus.NOT_FOUND));
         } else {
@@ -180,8 +210,9 @@ public class SubscriptionService {
             accountToRenew.setCustomerIdxno(customerIdxno);
             pppoeAccountRepository.save(accountToRenew);
             if (wasSuspended) {
-                mikrotikService.enablePppoeSecret(accountToRenew);
+                radiusUserService.enableUser(accountToRenew.getUsername());
             }
+            radiusUserService.updateUserPlan(accountToRenew.getUsername(), pppoePackage.getMikrotikRateLimit(), subscription.getExpiryDate().atStartOfDay());
             mikrotikService.updatePackageAndResetSession(accountToRenew, pppoePackage);
         }
     }

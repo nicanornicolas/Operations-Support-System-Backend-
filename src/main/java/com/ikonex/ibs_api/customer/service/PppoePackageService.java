@@ -34,6 +34,9 @@ public class PppoePackageService {
         if (request.getDurationDays() == null || request.getDurationDays() <= 0) {
             throw new ApiException("Duration days is required and must be greater than zero", HttpStatus.BAD_REQUEST);
         }
+        if (request.getMaxDevices() != null && request.getMaxDevices() < 1) {
+            throw new ApiException("maxDevices must be at least 1", HttpStatus.BAD_REQUEST);
+        }
 
         if (pppoePackageRepository.findByName(request.getName()).isPresent()) {
             throw new ApiException("Package with name already exists", HttpStatus.CONFLICT);
@@ -45,6 +48,7 @@ public class PppoePackageService {
                 .downloadSpeed(request.getDownloadSpeed())
                 .durationDays(request.getDurationDays())
                 .mikrotikRateLimit(request.getMikrotikRateLimit())
+                .maxDevices(request.getMaxDevices() != null ? request.getMaxDevices() : 1)
                 .isActive(true)
                 .build();
 
@@ -57,6 +61,7 @@ public class PppoePackageService {
                 .downloadSpeed(saved.getDownloadSpeed())
                 .durationDays(saved.getDurationDays())
                 .mikrotikRateLimit(saved.getMikrotikRateLimit())
+                .maxDevices(saved.getMaxDevices())
                 .build();
     }
 
@@ -69,6 +74,7 @@ public class PppoePackageService {
                         .downloadSpeed(pkg.getDownloadSpeed())
                         .durationDays(pkg.getDurationDays())
                         .mikrotikRateLimit(pkg.getMikrotikRateLimit())
+                        .maxDevices(pkg.getMaxDevices())
                         .build())
                 .collect(Collectors.toList());
     }
@@ -84,6 +90,7 @@ public class PppoePackageService {
                 .downloadSpeed(pkg.getDownloadSpeed())
                 .durationDays(pkg.getDurationDays())
                 .mikrotikRateLimit(pkg.getMikrotikRateLimit())
+                .maxDevices(pkg.getMaxDevices())
                 .build();
     }
 }

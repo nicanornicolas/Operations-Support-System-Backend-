@@ -31,56 +31,24 @@ public class MikrotikService {
     }
 
     public void provisionPppoeSecret(PppoeAccount account, String plainPassword, PppoePackage pppoePackage) {
-        executeOnRouter(account, () -> upsertSecret(account, plainPassword, pppoePackage, false), "provision PPPoE secret");
+        log.info("Skipping direct MikroTik PPPoE secret provisioning for {} because PPPoE is RADIUS-managed", account.getUsername());
     }
 
     public void updatePackageAndResetSession(PppoeAccount account, PppoePackage pppoePackage) {
         executeOnRouter(account, () -> {
-            upsertSecret(account, null, pppoePackage, false);
             removeActiveSession(account);
         }, "update PPPoE package and reset session");
     }
 
     public void enablePppoeSecret(PppoeAccount account) {
-        executeOnRouter(account, () -> setSecretDisabled(account, false), "enable PPPoE secret");
+        log.info("Skipping direct MikroTik PPPoE secret enable for {} because PPPoE is RADIUS-managed", account.getUsername());
     }
 
     public void disablePppoeSecret(PppoeAccount account) {
-        executeOnRouter(account, () -> setSecretDisabled(account, true), "disable PPPoE secret");
+        log.info("Skipping direct MikroTik PPPoE secret disable for {} because PPPoE is RADIUS-managed", account.getUsername());
     }
 
     public void monitorSessions() {
-    }
-
-    private void upsertSecret(PppoeAccount account, String plainPassword, PppoePackage pppoePackage, boolean disabled) {
-        Optional<String> existingId = findSecretId(account.getUsername());
-        String rateLimit = pppoePackage != null ? pppoePackage.getMikrotikRateLimit() : null;
-
-        if (existingId.isPresent()) {
-            if (plainPassword != null) {
-                mikrotikClient.executeCommand("/ppp/secret/set", "=.id=" + existingId.get(), "=password=" + plainPassword);
-            }
-            if (rateLimit != null && !rateLimit.isBlank()) {
-                mikrotikClient.executeCommand("/ppp/secret/set", "=.id=" + existingId.get(), "=rate-limit=" + rateLimit);
-            }
-            mikrotikClient.executeCommand("/ppp/secret/set", "=.id=" + existingId.get(), "=disabled=" + (disabled ? "yes" : "no"));
-            return;
-        }
-
-        mikrotikClient.executeCommand(
-                "/ppp/secret/add",
-                "=name=" + account.getUsername(),
-                "=password=" + (plainPassword != null ? plainPassword : ""),
-                "=service=pppoe",
-                "=disabled=" + (disabled ? "yes" : "no"),
-                "=comment=IBS PPPoE account " + account.getId(),
-                rateLimit != null && !rateLimit.isBlank() ? "=rate-limit=" + rateLimit : "=profile=default"
-        );
-    }
-
-    private void setSecretDisabled(PppoeAccount account, boolean disabled) {
-        findSecretId(account.getUsername()).ifPresent(id ->
-                mikrotikClient.executeCommand("/ppp/secret/set", "=.id=" + id, "=disabled=" + (disabled ? "yes" : "no")));
     }
 
     private void removeActiveSession(PppoeAccount account) {
@@ -88,13 +56,6 @@ public class MikrotikService {
         active.stream()
                 .filter(row -> row.containsKey(".id"))
                 .forEach(row -> mikrotikClient.executeCommand("/ppp/active/remove", "=.id=" + row.get(".id")));
-    }
-
-    private Optional<String> findSecretId(String username) {
-        return mikrotikClient.executeCommand("/ppp/secret/print", "?name=" + username).stream()
-                .filter(row -> row.containsKey(".id"))
-                .map(row -> row.get(".id"))
-                .findFirst();
     }
 
     private void executeOnRouter(PppoeAccount account, RouterAction action, String actionName) {

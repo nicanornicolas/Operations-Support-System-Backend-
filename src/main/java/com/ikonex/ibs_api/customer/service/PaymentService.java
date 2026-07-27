@@ -52,6 +52,9 @@ public class PaymentService {
         if (request.getAccountId() != null) {
             account = pppoeAccountRepository.findById(request.getAccountId())
                     .orElseThrow(() -> new ApiException("PPPoE account not found", HttpStatus.NOT_FOUND));
+            if (!account.getCustomerId().equals(request.getCustomerId())) {
+                throw new ApiException("PPPoE account does not belong to customer", HttpStatus.BAD_REQUEST);
+            }
         } else {
             List<PppoeAccount> accounts = pppoeAccountRepository.findByCustomerId(request.getCustomerId());
             if (!accounts.isEmpty()) {
@@ -63,8 +66,16 @@ public class PaymentService {
         if (request.getSubscriptionId() != null) {
             subscription = pppoeSubscriptionRepository.findById(request.getSubscriptionId())
                     .orElseThrow(() -> new ApiException("PPPoE subscription not found", HttpStatus.NOT_FOUND));
+            if (!subscription.getCustomerId().equals(request.getCustomerId())) {
+                throw new ApiException("PPPoE subscription does not belong to customer", HttpStatus.BAD_REQUEST);
+            }
+            if (account != null && subscription.getAccount() != null && !subscription.getAccount().getId().equals(account.getId())) {
+                throw new ApiException("PPPoE subscription does not belong to account", HttpStatus.BAD_REQUEST);
+            }
         } else {
-            List<PppoeSubscription> activeSubs = pppoeSubscriptionRepository.findByCustomerIdAndStatus(request.getCustomerId(), PppoeSubscriptionStatus.ACTIVE);
+            List<PppoeSubscription> activeSubs = account != null
+                    ? pppoeSubscriptionRepository.findByAccount_IdAndStatus(account.getId(), PppoeSubscriptionStatus.ACTIVE)
+                    : pppoeSubscriptionRepository.findByCustomerIdAndStatus(request.getCustomerId(), PppoeSubscriptionStatus.ACTIVE);
             if (!activeSubs.isEmpty()) {
                 subscription = activeSubs.stream()
                         .max((s1, s2) -> s1.getCreatedAt().compareTo(s2.getCreatedAt()))
@@ -146,7 +157,9 @@ public class PaymentService {
         payment.setMpesaReceipt(trimmedReceipt);
         pppoePaymentRepository.save(payment);
 
-        subscriptionService.renewOrReactivateSubscription(payment.getCustomerId());
+        UUID accountId = payment.getAccount() != null ? payment.getAccount().getId() : null;
+        UUID subscriptionId = payment.getSubscription() != null ? payment.getSubscription().getId() : null;
+        subscriptionService.renewOrReactivateSubscriptionForPayment(payment.getCustomerId(), accountId, subscriptionId);
     }
 
     private MpesaCallbackDto.StkCallback extractStkCallback(MpesaCallbackDto callbackDto) {
