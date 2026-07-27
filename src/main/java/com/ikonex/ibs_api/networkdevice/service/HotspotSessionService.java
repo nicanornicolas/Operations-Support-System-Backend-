@@ -147,10 +147,13 @@ public class HotspotSessionService {
 
         // Trigger STK push
         try {
+            String accountRef = "IBS_HOTSPOT_" + pkg.getIdxno();
+            String transactionDesc = "Hotspot Internet Access";
             mpesaService.initiateStkPush(
                     request.getPhone(),
                     pkg.getPrice().toBigInteger().toString(),
-                    pkg.getPackageName()
+                    accountRef,
+                    transactionDesc
             );
             log.info("[Hotspot] STK push sent to: {}", request.getPhone());
         } catch (Exception e) {
