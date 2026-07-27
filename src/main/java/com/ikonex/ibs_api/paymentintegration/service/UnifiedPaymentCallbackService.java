@@ -2,6 +2,7 @@ package com.ikonex.ibs_api.paymentintegration.service;
 
 import com.ikonex.ibs_api.common.exception.ApiException;
 import com.ikonex.ibs_api.common.util.PhoneUtil;
+import com.ikonex.ibs_api.customer.service.HotspotRadiusService;
 import com.ikonex.ibs_api.customer.service.PaymentService;
 import com.ikonex.ibs_api.networkdevice.service.HotspotSessionService;
 import com.ikonex.ibs_api.paymentintegration.dto.MpesaCallbackDto;
@@ -26,6 +27,7 @@ public class UnifiedPaymentCallbackService {
     private final PppoePaymentRepository pppoePaymentRepository;
     private final HotspotSessionService hotspotSessionService;
     private final PaymentService paymentService;
+    private final HotspotRadiusService hotspotRadiusService;
 
     @Transactional
     public void processCallback(MpesaCallbackDto callbackDto) {
@@ -67,39 +69,77 @@ public class UnifiedPaymentCallbackService {
     private void handleHotspotCallback(TriggerPayment payment, MpesaCallbackDto callbackDto) {
         var stkCallback = callbackDto.getBody().getStkCallback();
         int resultCode = stkCallback.getResultCode();
-        boolean isSuccessful = resultCode == 0;
+        String resultDesc = stkCallback.getResultDesc();
 
-        log.info("[CALLBACK] Hotspot payment {} - ResultCode: {} Desc: {}",
-                payment.getIdxno(), resultCode, stkCallback.getResultDesc());
-
-        String mpesaRefTemp = null;
-        String phoneTemp = null;
-        java.math.BigDecimal amountTemp = java.math.BigDecimal.ZERO;
-
-        if (isSuccessful && stkCallback.getCallbackMetadata() != null) {
-            for (var item : stkCallback.getCallbackMetadata().getItem()) {
-                switch (item.getName()) {
-                    case "MpesaReceiptNumber" -> mpesaRefTemp = String.valueOf(item.getValue());
-                    case "PhoneNumber" -> phoneTemp = PhoneUtil.normalizePhone(String.valueOf(item.getValue()));
-                    case "Amount" -> amountTemp = new java.math.BigDecimal(String.valueOf(item.getValue()));
-                }
-            }
+        if (Boolean.TRUE.equals(payment.getIssuccessfull()) || "COMPLETED".equals(payment.getStatus())) {
+            log.warn("[CALLBACK] Duplicate Hotspot callback ignored for CheckoutID: {}", payment.getCheckoutRequestId());
+            return;
         }
 
-        payment.setIssuccessfull(isSuccessful);
-        triggerPaymentRepository.save(payment);
-        log.info("[CALLBACK] Hotspot payment {} marked issuccessfull={}", payment.getIdxno(), isSuccessful);
-
-        if (isSuccessful && phoneTemp != null) {
+        if (resultCode == 0) {
+            String mpesaReceipt = null;
             try {
-                var session = hotspotSessionService.activateSession(phoneTemp, mpesaRefTemp, amountTemp);
-                payment.setVoucherCode(session.getVoucherCode());
-                triggerPaymentRepository.save(payment);
-                log.info("[CALLBACK] Hotspot session activated — voucher: {}, phone: {}, ref: {}",
-                        session.getVoucherCode(), phoneTemp, mpesaRefTemp);
+                if (stkCallback.getCallbackMetadata() != null) {
+                    for (var item : stkCallback.getCallbackMetadata().getItem()) {
+                        if ("MpesaReceiptNumber".equals(item.getName())) {
+                            mpesaReceipt = String.valueOf(item.getValue());
+                            break;
+                        }
+                    }
+                }
             } catch (Exception e) {
-                log.error("[CALLBACK] Failed to activate hotspot session: {}", e.getMessage(), e);
+                log.warn("[CALLBACK] Could not extract M-Pesa receipt: {}", e.getMessage());
             }
+
+            String phone = PhoneUtil.normalizePhone(payment.getCustomerNumber());
+            String voucher = payment.getVoucherCode() != null ? payment.getVoucherCode() : phone;
+            int durationSeconds = 3600;
+            String rateLimit = "10M/10M";
+
+            try {
+                hotspotRadiusService.provisionHotspotSubscriber(
+                        phone, null, voucher, durationSeconds, rateLimit);
+            } catch (Exception e) {
+                log.error("[CALLBACK] Hotspot RADIUS Provisioning Failed for CheckoutID: {}", payment.getCheckoutRequestId(), e);
+                payment.setIssuccessfull(false);
+                payment.setStatus("PAID_PROVISIONING_FAILED");
+                payment.setMpesaReceipt(mpesaReceipt);
+                triggerPaymentRepository.save(payment);
+                throw new RuntimeException("Hotspot RADIUS provisioning failed", e);
+            }
+
+            try {
+                if (hotspotSessionService != null && mpesaReceipt != null) {
+                    java.math.BigDecimal amount = java.math.BigDecimal.ZERO;
+                    if (stkCallback.getCallbackMetadata() != null) {
+                        for (var item : stkCallback.getCallbackMetadata().getItem()) {
+                            if ("Amount".equals(item.getName())) {
+                                amount = new java.math.BigDecimal(String.valueOf(item.getValue()));
+                                break;
+                            }
+                        }
+                    }
+                    var session = hotspotSessionService.activateSession(phone, mpesaReceipt, amount);
+                    if (session != null && session.getVoucherCode() != null) {
+                        payment.setVoucherCode(session.getVoucherCode());
+                    }
+                }
+            } catch (Exception sessionEx) {
+                log.warn("[CALLBACK] HotspotSession activation warning (RADIUS provisioned successfully): {}", sessionEx.getMessage());
+            }
+
+            payment.setMpesaReceipt(mpesaReceipt);
+            payment.setIssuccessfull(true);
+            payment.setStatus("COMPLETED");
+            triggerPaymentRepository.save(payment);
+
+            log.info("[CALLBACK] Hotspot Payment & RADIUS Provisioning COMPLETED successfully for Phone: {}, Receipt: {}", phone, mpesaReceipt);
+
+        } else {
+            payment.setIssuccessfull(false);
+            payment.setStatus("FAILED: " + resultDesc);
+            triggerPaymentRepository.save(payment);
+            log.warn("[CALLBACK] Hotspot Payment Failed for CheckoutID: {}. Reason: {}", payment.getCheckoutRequestId(), resultDesc);
         }
     }
 }
