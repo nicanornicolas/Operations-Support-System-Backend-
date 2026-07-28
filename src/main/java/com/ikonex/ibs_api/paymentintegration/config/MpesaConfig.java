@@ -17,4 +17,5 @@ public class MpesaConfig {
     private String callbackUrl;
     private String authUrl;
     private String stkPushUrl;
+    private String stkQueryUrl;
 }
