@@ -8,6 +8,7 @@ import com.ikonex.ibs_api.paymentintegration.service.MpesaService;
 import com.ikonex.ibs_api.paymentintegration.service.UnifiedPaymentCallbackService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
@@ -24,10 +25,16 @@ public class PaymentReconciliationScheduler {
     private final MpesaService mpesaService;
     private final UnifiedPaymentCallbackService callbackService;
 
+    @Value("${mpesa.reconciliation.time-window-minutes:30}")
+    private int reconciliationTimeWindowMinutes;
+
     @Scheduled(fixedDelayString = "${mpesa.reconciliation.fixed-delay-ms:120000}")
     public void reconcileStuckPayments() {
-        List<TriggerPayment> payments = triggerPaymentRepository.findByStatusInAndDatecreatedBefore(
-                List.of("INITIATING", "PENDING", "PENDING_USER_PIN"), LocalDateTime.now().minusMinutes(2));
+        LocalDateTime endTime = LocalDateTime.now().minusMinutes(2);
+        LocalDateTime startTime = endTime.minusMinutes(reconciliationTimeWindowMinutes);
+
+        List<TriggerPayment> payments = triggerPaymentRepository.findPendingPaymentsInTimeWindow(
+                List.of("INITIATING", "PENDING", "PENDING_USER_PIN"), startTime, endTime);
 
         for (TriggerPayment payment : payments) {
             if (payment.getCheckoutRequestId() == null || payment.getCheckoutRequestId().isBlank()) {

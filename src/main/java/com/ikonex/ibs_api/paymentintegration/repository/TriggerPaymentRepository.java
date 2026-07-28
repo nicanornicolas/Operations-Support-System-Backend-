@@ -60,6 +60,17 @@ public interface TriggerPaymentRepository extends JpaRepository<TriggerPayment, 
     Optional<TriggerPayment> findByCheckoutRequestId(String checkoutRequestId);
 
     List<TriggerPayment> findByStatusInAndDatecreatedBefore(List<String> statuses, LocalDateTime cutoff);
+
+    @Query(value = """
+            SELECT * FROM trigger_payments 
+            WHERE status IN :statuses 
+            AND datecreated >= :startTime 
+            AND datecreated <= :endTime
+            """, nativeQuery = true)
+    List<TriggerPayment> findPendingPaymentsInTimeWindow(
+            @Param("statuses") List<String> statuses,
+            @Param("startTime") LocalDateTime startTime,
+            @Param("endTime") LocalDateTime endTime);
 }
 
 
