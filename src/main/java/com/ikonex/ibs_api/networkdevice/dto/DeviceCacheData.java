@@ -16,6 +16,8 @@ public class DeviceCacheData
     private List<Map<String,String>> neighbors;
 
     private boolean online;
+    private boolean apiAuthenticated;
+    private String healthDetail;
 
     public String getIdentity() {
         return identity;
@@ -88,4 +90,9 @@ public class DeviceCacheData
     public void setOnline(boolean online) {
         this.online = online;
     }
+
+    public boolean isApiAuthenticated() { return apiAuthenticated; }
+    public void setApiAuthenticated(boolean apiAuthenticated) { this.apiAuthenticated = apiAuthenticated; }
+    public String getHealthDetail() { return healthDetail; }
+    public void setHealthDetail(String healthDetail) { this.healthDetail = healthDetail; }
 }
