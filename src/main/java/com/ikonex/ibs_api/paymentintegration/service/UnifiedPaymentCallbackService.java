@@ -12,11 +12,14 @@ import com.ikonex.ibs_api.paymentintegration.repository.OrphanedMpesaCallbackRep
 import com.ikonex.ibs_api.paymentintegration.entity.OrphanedMpesaCallback;
 import com.ikonex.ibs_api.customer.repository.PppoePaymentRepository;
 import com.ikonex.ibs_api.customer.entity.PppoePayment;
+import com.ikonex.ibs_api.systemsetup.entity.NetPackage;
+import com.ikonex.ibs_api.systemsetup.repository.NetPackageRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.annotation.Propagation;
 
 import java.util.Optional;
 import java.time.LocalDateTime;
@@ -32,8 +35,9 @@ public class UnifiedPaymentCallbackService {
     private final HotspotSessionService hotspotSessionService;
     private final PaymentService paymentService;
     private final HotspotRadiusService hotspotRadiusService;
+    private final NetPackageRepository netPackageRepository;
 
-    @Transactional
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void processCallback(MpesaCallbackDto callbackDto) {
         if (callbackDto == null || callbackDto.getBody() == null || callbackDto.getBody().getStkCallback() == null) {
             throw new ApiException("Invalid M-Pesa callback payload", HttpStatus.BAD_REQUEST);
@@ -113,13 +117,15 @@ public class UnifiedPaymentCallbackService {
             if (mpesaReceipt == null || mpesaReceipt.isBlank()) {
                 mpesaReceipt = payment.getCheckoutRequestId();
             }
-            String voucher = payment.getVoucherCode() != null ? payment.getVoucherCode() : phone;
-            int durationSeconds = 3600;
-            String rateLimit = "10M/10M";
-
             try {
-                hotspotRadiusService.provisionHotspotSubscriber(
-                        phone, null, voucher, durationSeconds, rateLimit);
+                java.math.BigDecimal amount = extractAmount(stkCallback);
+                Optional<com.ikonex.ibs_api.networkdevice.entity.HotspotSession> session =
+                        hotspotSessionService.activateSession(phone, mpesaReceipt, amount);
+                if (session.isPresent()) {
+                    payment.setVoucherCode(session.get().getVoucherCode());
+                } else {
+                    provisionWithoutPendingSession(payment, phone);
+                }
             } catch (Exception e) {
                 log.error("[CALLBACK] Hotspot RADIUS Provisioning Failed for CheckoutID: {}", payment.getCheckoutRequestId(), e);
                 payment.setIssuccessfull(false);
@@ -129,26 +135,6 @@ public class UnifiedPaymentCallbackService {
                 // Do not throw here: throwing marks the surrounding transaction rollback-only and
                 // loses the paid-but-unprovisioned status needed for safe operational recovery.
                 return;
-            }
-
-            try {
-                if (hotspotSessionService != null && mpesaReceipt != null) {
-                    java.math.BigDecimal amount = java.math.BigDecimal.ZERO;
-                    if (stkCallback.getCallbackMetadata() != null) {
-                        for (var item : stkCallback.getCallbackMetadata().getItem()) {
-                            if ("Amount".equals(item.getName())) {
-                                amount = new java.math.BigDecimal(String.valueOf(item.getValue()));
-                                break;
-                            }
-                        }
-                    }
-                    var session = hotspotSessionService.activateSession(phone, mpesaReceipt, amount);
-                    if (session != null && session.getVoucherCode() != null) {
-                        payment.setVoucherCode(session.getVoucherCode());
-                    }
-                }
-            } catch (Exception sessionEx) {
-                log.warn("[CALLBACK] HotspotSession activation warning (RADIUS provisioned successfully): {}", sessionEx.getMessage());
             }
 
             payment.setMpesaReceipt(mpesaReceipt);
@@ -164,5 +150,33 @@ public class UnifiedPaymentCallbackService {
             triggerPaymentRepository.save(payment);
             log.warn("[CALLBACK] Hotspot Payment Failed for CheckoutID: {}. Reason: {}", payment.getCheckoutRequestId(), resultDesc);
         }
+    }
+
+    private java.math.BigDecimal extractAmount(MpesaCallbackDto.StkCallback stkCallback) {
+        if (stkCallback.getCallbackMetadata() != null) {
+            for (var item : stkCallback.getCallbackMetadata().getItem()) {
+                if ("Amount".equals(item.getName()) && item.getValue() != null) {
+                    return new java.math.BigDecimal(String.valueOf(item.getValue()));
+                }
+            }
+        }
+        return java.math.BigDecimal.ZERO;
+    }
+
+    private void provisionWithoutPendingSession(TriggerPayment payment, String phone) {
+        NetPackage netPackage = netPackageRepository.findById(payment.getPackageId().longValue())
+                .orElseThrow(() -> new IllegalStateException("Package not found for payment " + payment.getIdxno()));
+        int validity = netPackage.getValidityValue() == null ? 1 : netPackage.getValidityValue();
+        int durationSeconds = "DAYS".equalsIgnoreCase(netPackage.getValidityType())
+                ? validity * 86_400 : validity * 3_600;
+        String rateLimit = netPackage.getRateLimit();
+        if (rateLimit == null || rateLimit.isBlank()) {
+            int down = netPackage.getSpeedDownload() == null ? 10 : netPackage.getSpeedDownload();
+            int up = netPackage.getSpeedUpload() == null ? down : netPackage.getSpeedUpload();
+            rateLimit = down + "M/" + up + "M";
+        }
+        String voucher = payment.getVoucherCode() == null ? phone : payment.getVoucherCode();
+        hotspotRadiusService.provisionHotspotSubscriber(phone, null, voucher, durationSeconds, rateLimit);
+        payment.setVoucherCode(voucher);
     }
 }
