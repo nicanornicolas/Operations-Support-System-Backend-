@@ -51,7 +51,6 @@ public class RadiusUserService {
 
     public void updateUserPlan(String username, String rateLimit, LocalDateTime expiryDate, String macAddress) {
         String normalizedMac = normalizeNullableMac(macAddress);
-        Map<String, List<PasswordRow>> passwordSnapshot = snapshotPasswordRows(targets(username, normalizedMac));
         jdbcTemplate.update("DELETE FROM radreply WHERE username = ?", username);
         if (normalizedMac != null) {
             jdbcTemplate.update("DELETE FROM radcheck WHERE username = ?", normalizedMac);
@@ -68,15 +67,12 @@ public class RadiusUserService {
         }
 
         for (String target : targets(username, normalizedMac)) {
-            if (normalizedMac == null || !target.equals(normalizedMac)) {
-                reinsertSnapshotPasswordRows(target, passwordSnapshot);
-            }
             if (rateLimit != null && !rateLimit.isBlank()) {
-            jdbcTemplate.update(
-                    "INSERT INTO radreply (username, attribute, op, value) VALUES (?, 'Mikrotik-Rate-Limit', ':=', ?)",
-                    target,
-                    rateLimit
-            );
+                jdbcTemplate.update(
+                        "INSERT INTO radreply (username, attribute, op, value) VALUES (?, 'Mikrotik-Rate-Limit', ':=', ?)",
+                        target,
+                        rateLimit
+                );
             }
             if (expiryDate != null) {
                 long seconds = Duration.between(LocalDateTime.now(EAT_ZONE), expiryDate).getSeconds();
@@ -119,13 +115,15 @@ public class RadiusUserService {
         for (RadiusUserBatchRequest request : requests) {
             String normalizedMac = normalizeNullableMac(request.macAddress());
             // Renew caller doesn't have plaintext so we must resurrect deleted password from snapshot of pre-delete rows.
-            if (request.password() == null) {
+            if (request.password() == null || request.password().isEmpty()) {
                 passwordSnapshot.putAll(snapshotPasswordRows(targets(request.username(), normalizedMac)));
             }
         }
 
         List<Object[]> deleteUsernames = requests.stream()
-                .map(r -> new Object[]{ r.username() })
+                .flatMap(r -> targets(r.username(), normalizeNullableMac(r.macAddress())).stream())
+                .distinct()
+                .map(username -> new Object[]{ username })
                 .toList();
         jdbcTemplate.batchUpdate("DELETE FROM radcheck WHERE username = ?", deleteUsernames);
         jdbcTemplate.batchUpdate("DELETE FROM radreply WHERE username = ?", deleteUsernames);

@@ -52,6 +52,18 @@ class RadiusUserServiceJdbcTest {
         assertThat(passwordRows("testuser")).containsExactlyElementsOf(before);
     }
 
+    @Test
+    void updateUserPlanDoesNotDuplicateExistingPasswordRows() {
+        radiusUserService.createUser("testuser", "MyPass123!", "10M/5M", LocalDateTime.now().plusDays(30));
+
+        radiusUserService.updateUserPlan("testuser", "20M/10M", LocalDateTime.now().plusDays(60));
+
+        assertThat(passwordRows("testuser")).containsExactly(
+                new RadiusPasswordRow("Cleartext-Password", "MyPass123!"),
+                new RadiusPasswordRow("NT-Password", NtHashUtil.ntHash("MyPass123!"))
+        );
+    }
+
     private List<RadiusPasswordRow> passwordRows(String username) {
         return jdbcTemplate.query(
                 """

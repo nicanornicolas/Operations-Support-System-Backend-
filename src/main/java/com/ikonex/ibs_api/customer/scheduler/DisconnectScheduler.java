@@ -48,7 +48,7 @@ public class DisconnectScheduler {
         }
     }
 
-    void processExpiredSubscriptionPass(LocalDate today, LocalDateTime now) {
+    public void processExpiredSubscriptionPass(LocalDate today, LocalDateTime now) {
         pppoeSubscriptionRepository.findByExpiryDateLessThanEqualAndStatus(today, PppoeSubscriptionStatus.ACTIVE).forEach(subscription -> {
             List<PppoeAccount> accountsToProcess = accountsFor(subscription);
             boolean alreadyAttempted = accountsToProcess.stream().anyMatch(account -> account.getDisconnectAttemptedAt() != null);
@@ -68,7 +68,7 @@ public class DisconnectScheduler {
         });
     }
 
-    void processDisconnectRetryPass(LocalDateTime now) {
+    public void processDisconnectRetryPass(LocalDateTime now) {
         pppoeAccountRepository.findByStatusAndDisconnectAttemptedAtIsNotNullAndDisconnectConfirmedAtIsNull(
                 com.ikonex.ibs_api.customer.enums.PppoeAccountStatus.SUSPENDED
         ).stream()

@@ -1,8 +1,8 @@
 spring:
   datasource:
     url: jdbc:postgresql://uat-db:5432/ibs_uat
-    username: uatuser
-    password: uatpass
+    username: ${DB_USERNAME:?DB_USERNAME is required}
+    password: ${DB_PASSWORD:?DB_PASSWORD is required}
 
 cors:
   allowed-origins: "*"

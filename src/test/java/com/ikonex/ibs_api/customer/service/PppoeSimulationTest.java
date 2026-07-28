@@ -164,7 +164,7 @@ public class PppoeSimulationTest {
         activeRow.put("name", pppoeUsername);
         List<Map<String, String>> activePrintResult = Collections.singletonList(activeRow);
         when(mikrotikClient.executeCommand(eq("/ppp/active/print"), any(String[].class)))
-                .thenReturn(activePrintResult);
+                .thenReturn(activePrintResult, Collections.emptyList());
 
         when(pppoeAccountRepository.save(any(PppoeAccount.class))).thenReturn(savedPppoeAccount);
         when(pppoeAccountRepository.findById(accountId)).thenReturn(Optional.of(savedPppoeAccount));
