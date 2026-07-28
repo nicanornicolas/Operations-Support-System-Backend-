@@ -58,6 +58,8 @@ public interface TriggerPaymentRepository extends JpaRepository<TriggerPayment, 
                                                    @Param("end") LocalDateTime end);
 
     Optional<TriggerPayment> findByCheckoutRequestId(String checkoutRequestId);
+
+    List<TriggerPayment> findByStatusInAndDatecreatedBefore(List<String> statuses, LocalDateTime cutoff);
 }
 
 
