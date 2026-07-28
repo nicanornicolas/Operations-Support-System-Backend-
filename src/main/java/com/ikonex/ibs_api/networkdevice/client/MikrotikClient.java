@@ -10,7 +10,6 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.locks.ReentrantLock;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -23,45 +22,24 @@ public class MikrotikClient {
     private static final Logger log = LoggerFactory.getLogger(MikrotikClient.class);
     private static final int TIMEOUT_MS = 10_000;
 
-    private final ReentrantLock connectionLock = new ReentrantLock();
-
-    private Socket socket;
-    private InputStream inputStream;
-    private OutputStream outputStream;
-
-    private String lastHost;
-    private int lastPort;
-    private String lastUsername;
-    private String lastPassword;
+    /** A RouterOS connection belongs to the calling thread, never to the singleton bean. */
+    private final ThreadLocal<ConnectionState> connection = new ThreadLocal<>();
 
     @Value("${wireguard.server.ip:disabled}")
     private String wireguardServerIp;
 
 
     public void connect(String host, int port, String username, String password) {
-        connectionLock.lock();
         try {
-            this.lastHost     = host;
-            this.lastPort     = port;
-            this.lastUsername = username;
-            this.lastPassword = password;
-            try {
-                socket = new Socket(host, port);
-                socket.setSoTimeout(TIMEOUT_MS);
-                inputStream  = socket.getInputStream();
-                outputStream = socket.getOutputStream();
-                login(username, password);
-            } catch (Exception e) {
-                throw new RuntimeException("Failed to connect to MikroTik at " + host + ":" + port + " — " + e.getMessage(), e);
-            }
-        } finally {
-            connectionLock.unlock();
+            disconnect();
+            Socket socket = new Socket(host, port);
+            socket.setSoTimeout(TIMEOUT_MS);
+            connection.set(new ConnectionState(socket, socket.getInputStream(), socket.getOutputStream()));
+            login(username, password);
+        } catch (Exception e) {
+            disconnect();
+            throw new RuntimeException("Failed to connect to MikroTik at " + host + ":" + port + " — " + e.getMessage(), e);
         }
-    }
-
-    private void reconnect() {
-        try { if (socket != null) socket.close(); } catch (Exception ignored) {}
-        connect(lastHost, lastPort, lastUsername, lastPassword);
     }
 
     private void login(String username, String password) throws Exception {
@@ -82,7 +60,6 @@ public class MikrotikClient {
  
     public List<Map<String, String>> executeCommand(String command, String... params)
     {
-        connectionLock.lock();
         try {
             sendWord(command);
             for (String param : params) {
@@ -92,15 +69,15 @@ public class MikrotikClient {
             return readResponse();
         } catch (Exception e) {
             throw new RuntimeException("Failed to execute command: " + command + " — " + e.getMessage(), e);
-        } finally {
-            connectionLock.unlock();
         }
     }
 
   
     public void disconnect() {
-        connectionLock.lock();
         try {
+            ConnectionState state = connection.get();
+            if (state == null) return;
+            Socket socket = state.socket();
             if (socket != null && !socket.isClosed()) {
                 try {
                     sendWord("/quit");
@@ -111,17 +88,17 @@ public class MikrotikClient {
                 } catch (Exception ignored) {}
             }
         } finally {
-            connectionLock.unlock();
+            connection.remove();
         }
     }
 
     public boolean isConnected() {
-        connectionLock.lock();
+        ConnectionState state = connection.get();
+        if (state == null) return false;
         try {
+            Socket socket = state.socket();
             return socket != null && socket.isConnected() && !socket.isClosed();
-        } finally {
-            connectionLock.unlock();
-        }
+        } catch (Exception ignored) { return false; }
     }
 
    
@@ -176,15 +153,17 @@ public class MikrotikClient {
     }
  
     private void sendWord(String word) throws IOException {
+        ConnectionState state = requireConnection();
         byte[] bytes = word.getBytes(StandardCharsets.UTF_8);
         writeLength(bytes.length);
-        outputStream.write(bytes);
+        state.outputStream().write(bytes);
         if (word.isEmpty()) {
-            outputStream.flush();
+            state.outputStream().flush();
         }
     }
 
     private void writeLength(int length) throws IOException {
+        OutputStream outputStream = requireConnection().outputStream();
         if (length < 0x80)
         {
             outputStream.write(length);
@@ -240,7 +219,7 @@ public class MikrotikClient {
         byte[] bytes = new byte[length];
         int read = 0;
         while (read < length) {
-            int n = inputStream.read(bytes, read, length - read);
+            int n = requireConnection().inputStream().read(bytes, read, length - read);
             if (n < 0) throw new EOFException("Connection closed by MikroTik");
             read += n;
         }
@@ -248,7 +227,7 @@ public class MikrotikClient {
     }
 
     private int readLength() throws IOException {
-        int b = inputStream.read();
+        InputStream inputStream = requireConnection().inputStream();
         if (b < 0) throw new EOFException("Connection closed");
         if ((b & 0x80) == 0x00) return b;
         if ((b & 0xC0) == 0x80) return ((b & 0x3F) << 8) | inputStream.read();
@@ -256,4 +235,12 @@ public class MikrotikClient {
         if ((b & 0xF0) == 0xE0) return ((b & 0x0F) << 24) | (inputStream.read() << 16) | (inputStream.read() << 8) | inputStream.read();
         return (inputStream.read() << 24) | (inputStream.read() << 16) | (inputStream.read() << 8) | inputStream.read();
     }
+
+    private ConnectionState requireConnection() throws IOException {
+        ConnectionState state = connection.get();
+        if (state == null) throw new IOException("No RouterOS connection is open for this thread");
+        return state;
+    }
+
+    private record ConnectionState(Socket socket, InputStream inputStream, OutputStream outputStream) { }
 }
