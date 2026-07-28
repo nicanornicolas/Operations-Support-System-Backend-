@@ -6,6 +6,9 @@ import com.ikonex.ibs_api.security.jwt.JwtAccessDeniedHandler;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.boot.context.properties.bind.Bindable;
+import org.springframework.boot.context.properties.bind.Binder;
+import org.springframework.core.env.Environment;
 import org.springframework.http.HttpMethod;
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
@@ -34,10 +37,39 @@ import org.springframework.security.authorization.AuthorizationDecision;
 public class SecurityConfig {
 
     private static final Logger log = LoggerFactory.getLogger(SecurityConfig.class);
+    public static final List<String> HOTSPOT_ALLOWED_ORIGIN_PATTERNS = List.of(
+            "https://*.beesmartbedak.com",
+            "https://beesmartbedak.com",
+            "http://wifi.ibs",
+            "http://10.5.50.1",
+            "http://10.8.*.*",
+            "http://10.*.*.*",
+            "http://192.168.*.*",
+            "http://172.16.*.*",
+            "http://172.17.*.*",
+            "http://172.18.*.*",
+            "http://172.19.*.*",
+            "http://172.20.*.*",
+            "http://172.21.*.*",
+            "http://172.22.*.*",
+            "http://172.23.*.*",
+            "http://172.24.*.*",
+            "http://172.25.*.*",
+            "http://172.26.*.*",
+            "http://172.27.*.*",
+            "http://172.28.*.*",
+            "http://172.29.*.*",
+            "http://172.30.*.*",
+            "http://172.31.*.*",
+            "http://169.254.*.*",
+            "http://localhost:*",
+            "http://127.0.0.1:*"
+    );
  
     private final JwtAuthenticationFilter jwtAuthenticationFilter;
     private final JwtAuthenticationEntryPoint jwtAuthenticationEntryPoint;
     private final JwtAccessDeniedHandler jwtAccessDeniedHandler;
+    private final Environment environment;
 
     @Value("${spring.profiles.active:default}")
     private String activeProfile;
@@ -45,11 +77,23 @@ public class SecurityConfig {
     @Value("${mpesa.trusted-cidrs:}")
     private List<String> trustedCidrs;
 
+    @Value("${mpesa.prod-cidrs:}")
+    private List<String> prodCidrs;
+
     @Value("${server.trusted-proxy-count:1}")
     private int trustedProxyCount;
 
     @Value("${mpesa.callback-auth-token:}")
     private String callbackAuthToken;
+
+    @Value("${radius.api-key:}")
+    private String radiusApiKeys;
+
+    @Value("${radius.basic-auth.username:}")
+    private String radiusBasicUsername;
+
+    @Value("${radius.basic-auth.password:}")
+    private String radiusBasicPassword;
 
     private String getClientIp(HttpServletRequest request) {
         String xff = request.getHeader("X-Forwarded-For");
@@ -67,13 +111,16 @@ public class SecurityConfig {
     }
 
     private boolean validateRadiusAuth(String apiKey, String authHeader, String clientIp) {
-        if (apiKey != null && apiKey.equals("radius-secret-key")) {
+        if (apiKey != null && radiusApiKeys != null && !radiusApiKeys.isBlank()
+                && java.util.Arrays.stream(radiusApiKeys.split(",")).map(String::trim).anyMatch(apiKey::equals)) {
             return true;
         }
-        if (authHeader != null && authHeader.startsWith("Basic ")) {
+        if (authHeader != null && authHeader.startsWith("Basic ")
+                && radiusBasicUsername != null && !radiusBasicUsername.isBlank()
+                && radiusBasicPassword != null && !radiusBasicPassword.isBlank()) {
             try {
                 String creds = new String(java.util.Base64.getDecoder().decode(authHeader.substring(6)));
-                if (creds.equals("radius:radius-password")) {
+                if (creds.equals(radiusBasicUsername + ":" + radiusBasicPassword)) {
                     return true;
                 }
             } catch (Exception e) {
@@ -106,13 +153,6 @@ public class SecurityConfig {
         }
         return false;
     }
-
-    private static final List<String> PROD_MPESA_CIDRS = List.of(
-        "196.201.212.0/24",
-        "196.201.213.0/24",
-        "196.201.214.0/24",
-        "196.201.215.0/24"
-    );
 
     private boolean isIpInCidr(String ip, String cidr) {
         if (cidr == null || !cidr.contains("/")) {
@@ -161,23 +201,29 @@ public class SecurityConfig {
             log.warn("Unknown active profile '{}' detected. Failing closed to production CIDRs only.", activeProfile);
         }
 
-        for (String cidr : PROD_MPESA_CIDRS) {
-            if (isIpInCidr(ipAddress, cidr)) {
-                return true;
-            }
+        for (String cidr : configuredCidrs("mpesa.prod-cidrs", prodCidrs)) {
+                if (isIpInCidr(ipAddress, cidr)) return true;
         }
 
-        if (profile.equals("dev") || profile.equals("default") || profile.equals("staging") || profile.equals("sandbox") || profile.equals("test")) {
-            if (trustedCidrs != null) {
-                for (String cidr : trustedCidrs) {
-                    if (isIpInCidr(ipAddress, cidr)) {
-                        return true;
-                    }
+        if (isKnownProfile && !"prod".equals(profile) && !"production".equals(profile)) {
+            for (String cidr : configuredCidrs("mpesa.trusted-cidrs", trustedCidrs)) {
+                if (isIpInCidr(ipAddress, cidr)) {
+                    return true;
                 }
             }
         }
 
         return false;
+    }
+
+    private List<String> configuredCidrs(String propertyName, List<String> fallback) {
+        List<String> bound = Binder.get(environment)
+                .bind(propertyName, Bindable.listOf(String.class))
+                .orElse(fallback == null ? List.of() : fallback);
+        return bound == null ? List.of() : bound.stream()
+                .filter(cidr -> cidr != null && !cidr.isBlank())
+                .map(String::trim)
+                .toList();
     }
 
     @Bean
@@ -236,6 +282,7 @@ public class SecurityConfig {
                 .requestMatchers(HttpMethod.PATCH, "/api/v1/pppoe/accounts/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
                 .requestMatchers("/api/v1/pppoe/subscriptions/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "CUSTOMER", "05")
                 .requestMatchers(HttpMethod.POST, "/api/v1/pppoe/payments/stk-push").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "CUSTOMER", "05")
+                .requestMatchers(HttpMethod.POST, "/api/v1/hotspot/provision/radius/*/fixup").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
                 .requestMatchers("/api/v1/customer-devices/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "CUSTOMER")
                 .anyRequest().authenticated()
             )
@@ -250,15 +297,7 @@ public class SecurityConfig {
         CorsConfiguration configuration = new CorsConfiguration();
 
         // Allows pattern wildcards WITH allowCredentials(true)
-        configuration.setAllowedOriginPatterns(List.of(
-            "https://*.beesmartbedak.com",
-            "https://beesmartbedak.com",
-            "http://wifi.ibs",
-            "http://10.5.50.1",
-            "http://10.8.*.*",
-            "http://localhost:*",
-            "http://127.0.0.1:*"
-        ));
+        configuration.setAllowedOriginPatterns(HOTSPOT_ALLOWED_ORIGIN_PATTERNS);
 
         configuration.setAllowedMethods(List.of("GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"));
         configuration.setAllowedHeaders(List.of("*"));
