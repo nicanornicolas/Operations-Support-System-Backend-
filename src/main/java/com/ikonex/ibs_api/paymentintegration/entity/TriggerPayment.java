@@ -51,5 +51,6 @@ public class TriggerPayment {
     public void prePersist() {
         if (datecreated == null) datecreated = LocalDateTime.now();
         if (issuccessfull == null) issuccessfull = false;
+        if (status == null) status = "INITIATING";
     }
 }
