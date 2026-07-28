@@ -1,0 +1,13 @@
+mschap {
+    # Minimum modules for PPPoE auth: pap, mschap, sql, and rlm_sqlcounter when quota counters are enabled.
+    # We store Cleartext-Password and NT-Password in SQL. Keep ntlm_auth disabled; no winbind daemon is required.
+    use_mppe = yes
+    require_encryption = no
+    require_strong = no
+    with_ntdomain_hack = yes
+    passchange {
+    }
+    allow_retry = yes
+    winbind_retry_with_normalised_username = no
+    use_cleartxt = yes
+}
