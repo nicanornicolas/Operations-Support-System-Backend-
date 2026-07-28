@@ -228,6 +228,7 @@ public class MikrotikClient {
 
     private int readLength() throws IOException {
         InputStream inputStream = requireConnection().inputStream();
+        int b = inputStream.read();
         if (b < 0) throw new EOFException("Connection closed");
         if ((b & 0x80) == 0x00) return b;
         if ((b & 0xC0) == 0x80) return ((b & 0x3F) << 8) | inputStream.read();
