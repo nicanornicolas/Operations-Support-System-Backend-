@@ -38,15 +38,18 @@ public class NetworkDeviceService {
     private final MikrotikClient mikrotikClient;
     private final WireGuardService wireGuardService;
     private final ObjectMapper objectMapper;
+    private final DeviceHealthService deviceHealthService;
     
     public NetworkDeviceService(NetworkDeviceRepository deviceRepository,AesEncryptionUtil aesEncryptionUtil,MikrotikClient mikrotikClient,
-                                 WireGuardService wireGuardService, ObjectMapper objectMapper) 
+                                 WireGuardService wireGuardService, ObjectMapper objectMapper,
+                                 DeviceHealthService deviceHealthService) 
     {
         this.deviceRepository = deviceRepository;
         this.aesEncryptionUtil = aesEncryptionUtil;
         this.mikrotikClient = mikrotikClient;
         this.wireGuardService = wireGuardService;
         this.objectMapper = objectMapper;
+        this.deviceHealthService = deviceHealthService;
     }
 
    
@@ -335,6 +338,10 @@ public class NetworkDeviceService {
             status.setFreeMemory(root.path("freeMemory").asText());
             status.setTotalMemory(root.path("totalMemory").asText());
             status.setOnline(root.path("online").asBoolean());
+            status.setApiAuthenticated(root.path("apiAuthenticated").asBoolean());
+            status.setHealthDetail(root.path("healthDetail").asText(null));
+            status.setLastCheckedAt(device.getLastCheckedAt());
+            status.setLastSeenAt(device.getLastSeenAt());
 
             return status;
         }
@@ -356,7 +363,11 @@ public class NetworkDeviceService {
         status.setCpuLoad("");
         status.setFreeMemory("");
         status.setTotalMemory("");
-        status.setOnline(false);
+        status.setOnline(Boolean.TRUE.equals(device.getOnline()));
+        status.setApiAuthenticated(Boolean.TRUE.equals(device.getApiAuthenticated()));
+        status.setHealthDetail(device.getHealthDetail());
+        status.setLastCheckedAt(device.getLastCheckedAt());
+        status.setLastSeenAt(device.getLastSeenAt());
         return status;
     }
  
@@ -496,7 +507,7 @@ public class NetworkDeviceService {
     }
 
     private DeviceResponse toResponse(NetworkDevice device) {
-        return new DeviceResponse(
+        DeviceResponse response = new DeviceResponse(
                 device.getId(),
                 device.getName(),
                 device.getIpAddress(),
@@ -513,72 +524,16 @@ public class NetworkDeviceService {
                 device.getStationId(),
                 device.getCompanyId()
         );
+        response.setHealth(device.getApiAuthenticated(), device.getHealthDetail(),
+                device.getLastCheckedAt(), device.getLastSeenAt());
+        return response;
     }
     
     
 
     public void refreshDeviceCache(NetworkDevice device)
     {
-        DeviceCacheData cache = new DeviceCacheData();
-
-        try
-        {
-            String password = aesEncryptionUtil.decrypt(device.getPassword());
-            connectToDevice(device,password);
-            List<Map<String,String>> identity = mikrotikClient.executeCommand("/system/identity/print");
-
-            if(!identity.isEmpty())
-            {
-                cache.setIdentity(identity.get(0).getOrDefault("name",""));
-            }
-
-            List<Map<String,String>> resource = mikrotikClient.executeCommand("/system/resource/print");
-
-            if(!resource.isEmpty())
-            {
-                Map<String,String> res = resource.get(0);
-                cache.setUptime(formatUptime(res.get("uptime")));
-                cache.setVersion(res.get("version"));
-                cache.setCpuLoad(res.get("cpu-load")+"%");
-                cache.setFreeMemory(formatBytes(res.get("free-memory")));
-                cache.setTotalMemory(formatBytes(res.get("total-memory")));
-                device.setCpuLoad(res.get("cpu-load")+"%");
-            }
-
-            cache.setInterfaces(mikrotikClient.executeCommand("/interface/print")
-                    .stream()
-                    .filter(i -> !"!done".equals(i.get("type")))
-                    .collect(Collectors.toList())
-            );
-
-            cache.setNeighbors(
-                mikrotikClient.executeCommand("/ip/neighbor/print")
-                    .stream()
-                    .filter(n -> !"!done".equals(n.get("type")))
-                    .collect(Collectors.toList())
-            );
-            cache.setOnline(true);
-            device.setOnline(true);
-        }
-        catch(Exception ex)
-        {
-            cache.setOnline(false);
-            device.setOnline(false);
-        }
-        finally
-        {
-            mikrotikClient.disconnect();
-        }
-
-        try
-        {
-            device.setJsonrecord(objectMapper.writeValueAsString(cache));
-            deviceRepository.save(device);
-        }
-        catch(Exception ex)
-        {
-            ex.printStackTrace();
-        }
+        deviceHealthService.refresh(device);
     }
     
     
