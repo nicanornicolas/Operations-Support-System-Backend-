@@ -8,6 +8,8 @@ import com.ikonex.ibs_api.networkdevice.service.HotspotSessionService;
 import com.ikonex.ibs_api.paymentintegration.dto.MpesaCallbackDto;
 import com.ikonex.ibs_api.paymentintegration.entity.TriggerPayment;
 import com.ikonex.ibs_api.paymentintegration.repository.TriggerPaymentRepository;
+import com.ikonex.ibs_api.paymentintegration.repository.OrphanedMpesaCallbackRepository;
+import com.ikonex.ibs_api.paymentintegration.entity.OrphanedMpesaCallback;
 import com.ikonex.ibs_api.customer.repository.PppoePaymentRepository;
 import com.ikonex.ibs_api.customer.entity.PppoePayment;
 import lombok.RequiredArgsConstructor;
@@ -17,6 +19,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.Optional;
+import java.time.LocalDateTime;
 
 @Slf4j
 @Service
@@ -24,6 +27,7 @@ import java.util.Optional;
 public class UnifiedPaymentCallbackService {
 
     private final TriggerPaymentRepository triggerPaymentRepository;
+    private final OrphanedMpesaCallbackRepository orphanedCallbackRepository;
     private final PppoePaymentRepository pppoePaymentRepository;
     private final HotspotSessionService hotspotSessionService;
     private final PaymentService paymentService;
@@ -42,7 +46,8 @@ public class UnifiedPaymentCallbackService {
             throw new ApiException("CheckoutRequestID is required", HttpStatus.BAD_REQUEST);
         }
 
-        log.info("[CALLBACK] Processing unified callback for CheckoutRequestID: {}", checkoutRequestId);
+        log.info("[CALLBACK_RECEIVED] CheckoutRequestID={}, ResultCode={}, ResultDesc={}",
+                checkoutRequestId, stkCallback.getResultCode(), stkCallback.getResultDesc());
 
         // Try Hotspot payment first (check TriggerPayment table)
         Optional<TriggerPayment> hotspotPayment =
@@ -62,12 +67,23 @@ public class UnifiedPaymentCallbackService {
             return;
         }
 
-        log.error("[CALLBACK] ORPHANED CALLBACK: No payment found for CheckoutRequestID: {}", checkoutRequestId);
-        throw new ApiException("Payment not found for checkout: " + checkoutRequestId, HttpStatus.NOT_FOUND);
+        if (!orphanedCallbackRepository.existsByCheckoutRequestId(checkoutRequestId)) {
+            orphanedCallbackRepository.save(OrphanedMpesaCallback.builder()
+                    .checkoutRequestId(checkoutRequestId)
+                    .resultCode(stkCallback.getResultCode())
+                    .resultDesc(stkCallback.getResultDesc())
+                    .receivedAt(LocalDateTime.now())
+                    .build());
+        }
+        // Acknowledge M-Pesa after recording the evidence; retries cannot repair a missing local payment.
+        log.error("[CALLBACK_ORPHANED] No payment found for CheckoutRequestID={}; recorded for investigation", checkoutRequestId);
     }
 
     private void handleHotspotCallback(TriggerPayment payment, MpesaCallbackDto callbackDto) {
         var stkCallback = callbackDto.getBody().getStkCallback();
+        if (stkCallback.getResultCode() == null) {
+            throw new ApiException("M-Pesa callback ResultCode is required", HttpStatus.BAD_REQUEST);
+        }
         int resultCode = stkCallback.getResultCode();
         String resultDesc = stkCallback.getResultDesc();
 
@@ -92,6 +108,11 @@ public class UnifiedPaymentCallbackService {
             }
 
             String phone = PhoneUtil.normalizePhone(payment.getCustomerNumber());
+            // STK Query does not provide callback metadata; use the checkout ID as a traceable
+            // reference when reconciliation replays a confirmed successful transaction.
+            if (mpesaReceipt == null || mpesaReceipt.isBlank()) {
+                mpesaReceipt = payment.getCheckoutRequestId();
+            }
             String voucher = payment.getVoucherCode() != null ? payment.getVoucherCode() : phone;
             int durationSeconds = 3600;
             String rateLimit = "10M/10M";
@@ -105,7 +126,9 @@ public class UnifiedPaymentCallbackService {
                 payment.setStatus("PAID_PROVISIONING_FAILED");
                 payment.setMpesaReceipt(mpesaReceipt);
                 triggerPaymentRepository.save(payment);
-                throw new RuntimeException("Hotspot RADIUS provisioning failed", e);
+                // Do not throw here: throwing marks the surrounding transaction rollback-only and
+                // loses the paid-but-unprovisioned status needed for safe operational recovery.
+                return;
             }
 
             try {

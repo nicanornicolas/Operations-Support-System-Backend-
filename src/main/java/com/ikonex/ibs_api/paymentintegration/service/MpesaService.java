@@ -2,6 +2,7 @@ package com.ikonex.ibs_api.paymentintegration.service;
 
 import com.ikonex.ibs_api.paymentintegration.config.MpesaConfig;
 import com.ikonex.ibs_api.paymentintegration.dto.StkPushResponseDto;
+import com.ikonex.ibs_api.paymentintegration.dto.StkPushQueryResponseDto;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpHeaders;
@@ -108,6 +109,49 @@ public class MpesaService {
                     e.getStatusCode(),
                     e.getResponseBodyAsString());
             throw new RuntimeException("STK Push failed: " + e.getResponseBodyAsString());
+        }
+    }
+
+    /** Queries the final state of an accepted STK request when a webhook was not delivered. */
+    public StkPushQueryResponseDto queryStkPush(String checkoutRequestId) {
+        if (checkoutRequestId == null || checkoutRequestId.isBlank()) {
+            throw new IllegalArgumentException("CheckoutRequestID is required for an STK query");
+        }
+
+        String token = getAccessToken();
+        String timestamp = ZonedDateTime.now(ZoneId.of("Africa/Nairobi"))
+                .format(DateTimeFormatter.ofPattern("yyyyMMddHHmmss"));
+        String password = Base64.getEncoder().encodeToString(
+                (mpesaConfig.getShortcode() + mpesaConfig.getPasskey() + timestamp)
+                        .getBytes(StandardCharsets.UTF_8));
+        Map<String, Object> requestBody = new HashMap<>();
+        requestBody.put("BusinessShortCode", mpesaConfig.getShortcode());
+        requestBody.put("Password", password);
+        requestBody.put("Timestamp", timestamp);
+        requestBody.put("CheckoutRequestID", checkoutRequestId);
+        String queryUrl = mpesaConfig.getStkQueryUrl();
+        if (queryUrl == null || queryUrl.isBlank()) {
+            queryUrl = mpesaConfig.getStkPushUrl().replace("stkpush/v1/processrequest", "stkpushquery/v1/query");
+        }
+
+        try {
+            StkPushQueryResponseDto response = webClientBuilder.build()
+                    .post()
+                    .uri(queryUrl)
+                    .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                    .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                    .bodyValue(requestBody)
+                    .retrieve()
+                    .bodyToMono(StkPushQueryResponseDto.class)
+                    .block();
+            if (response == null) {
+                throw new RuntimeException("Empty STK query response");
+            }
+            return response;
+        } catch (WebClientResponseException e) {
+            log.error("STK query failed for {} - Status: {} Body: {}", checkoutRequestId,
+                    e.getStatusCode(), e.getResponseBodyAsString());
+            throw new RuntimeException("M-Pesa STK query failed: " + e.getResponseBodyAsString(), e);
         }
     }
 

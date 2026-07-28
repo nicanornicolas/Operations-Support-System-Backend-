@@ -57,7 +57,7 @@ public class HotspotSessionService {
     private boolean radiusOnlyMode;
 
     // ── STEP 1: Initiate payment — create PENDING session ─────────────────
-    @Transactional
+    @Transactional(noRollbackFor = ApiException.class)
     public HotspotSession initiateSession(HotspotPaymentRequest request) {
 
         NetPackage pkg = netPackageRepository.findById(request.getPackageId())
@@ -142,22 +142,40 @@ public class HotspotSessionService {
                 .customerNumber(request.getPhone())
                 .paymentmode("mpesa")
                 .issuccessfull(false)
+                .status("INITIATING")
                 .build();
-        triggerPaymentRepository.save(payment);
+        payment = triggerPaymentRepository.save(payment);
 
         // Trigger STK push
         try {
             String accountRef = "IBS_HOTSPOT_" + pkg.getIdxno();
             String transactionDesc = "Hotspot Internet Access";
-            mpesaService.initiateStkPush(
+            var stkResponse = mpesaService.initiateStkPush(
                     request.getPhone(),
                     pkg.getPrice().toBigInteger().toString(),
                     accountRef,
                     transactionDesc
             );
-            log.info("[Hotspot] STK push sent to: {}", request.getPhone());
+            if (stkResponse == null || !"0".equals(stkResponse.getResponseCode())
+                    || stkResponse.getCheckoutRequestID() == null || stkResponse.getCheckoutRequestID().isBlank()) {
+                payment.setStatus("INITIATION_FAILED");
+                triggerPaymentRepository.save(payment);
+                throw new ApiException("M-Pesa did not accept the STK push", HttpStatus.BAD_GATEWAY);
+            }
+            payment.setCheckoutRequestId(stkResponse.getCheckoutRequestID());
+            payment.setStatus("PENDING_USER_PIN");
+            triggerPaymentRepository.save(payment);
+            log.info("[Hotspot] STK push sent to {} with CheckoutRequestID {}", request.getPhone(), stkResponse.getCheckoutRequestID());
         } catch (Exception e) {
+            if (!(e instanceof ApiException)) {
+                payment.setStatus("INITIATION_FAILED");
+                triggerPaymentRepository.save(payment);
+            }
             log.error("[Hotspot] STK push failed for {}: {}", request.getPhone(), e.getMessage());
+            if (e instanceof RuntimeException runtimeException) {
+                throw runtimeException;
+            }
+            throw new ApiException("Unable to initiate M-Pesa STK push", HttpStatus.BAD_GATEWAY);
         }
 
         saveMacHistory(request.getPhone(), mac,

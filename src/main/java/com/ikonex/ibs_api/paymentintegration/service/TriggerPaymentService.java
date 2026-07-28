@@ -15,6 +15,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
 import java.util.List;
 import java.util.stream.Collectors;
@@ -29,6 +30,7 @@ public class TriggerPaymentService {
     private final MpesaService mpesaService;
     private final HotspotSessionService hotspotSessionService;
 
+    @Transactional(noRollbackFor = ApiException.class)
     public TriggerPaymentResponse triggerPayment(TriggerPaymentRequest request) {
         NetPackage netPackage = netPackageRepository.findById(request.getPackageId())
                 .orElseThrow(() -> new ApiException("Package not found with id: " + request.getPackageId(), HttpStatus.NOT_FOUND));
@@ -41,6 +43,7 @@ public class TriggerPaymentService {
                 .customerNumber(request.getCustomerNumber())
                 .paymentmode("mpesa")
                 .issuccessfull(false)
+                .status("INITIATING")
                 .build();
         TriggerPayment saved = triggerPaymentRepository.save(payment);
         
@@ -49,16 +52,28 @@ public class TriggerPaymentService {
             String transactionDesc = "Hotspot Internet Access";
             StkPushResponseDto stkResponse = mpesaService.initiateStkPush(
                     request.getCustomerNumber(), amount, accountRef, transactionDesc);
-            log.info("STK Push sent. CheckoutRequestID: {}", stkResponse.getCheckoutRequestID());
-            
-            // CRITICAL FIX: Save CheckoutRequestID to database for callback matching
-            if (stkResponse != null && "0".equals(stkResponse.getResponseCode())) {
+            if (stkResponse != null && "0".equals(stkResponse.getResponseCode())
+                    && stkResponse.getCheckoutRequestID() != null && !stkResponse.getCheckoutRequestID().isBlank()) {
                 saved.setCheckoutRequestId(stkResponse.getCheckoutRequestID());
+                saved.setStatus("PENDING_USER_PIN");
                 saved = triggerPaymentRepository.save(saved);
                 log.info("Saved CheckoutRequestID {} for payment ID {}", stkResponse.getCheckoutRequestID(), saved.getIdxno());
+            } else {
+                saved.setStatus("INITIATION_FAILED");
+                triggerPaymentRepository.save(saved);
+                String reason = stkResponse == null ? "empty response" : stkResponse.getResponseDescription();
+                throw new ApiException("M-Pesa did not accept the STK push: " + reason, HttpStatus.BAD_GATEWAY);
             }
         } catch (Exception e) {
-            log.error("STK Push failed: {}", e.getMessage());
+            if (!(e instanceof ApiException)) {
+                saved.setStatus("INITIATION_FAILED");
+                triggerPaymentRepository.save(saved);
+            }
+            log.error("STK Push failed for payment {}: {}", saved.getIdxno(), e.getMessage(), e);
+            if (e instanceof ApiException apiException) {
+                throw apiException;
+            }
+            throw new ApiException("Unable to initiate M-Pesa STK push", HttpStatus.BAD_GATEWAY);
         }
         return toResponse(saved, netPackage.getPackageName());
     }
@@ -135,6 +150,8 @@ public class TriggerPaymentService {
                 .issuccessfull(payment.getIssuccessfull())
                 .datecreated(payment.getDatecreated())
                 .voucherCode(payment.getVoucherCode())
+                .checkoutRequestId(payment.getCheckoutRequestId())
+                .status(payment.getStatus())
                 .build();
     }
 }
