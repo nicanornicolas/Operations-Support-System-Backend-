@@ -1,9 +1,9 @@
 package com.ikonex.ibs_api.tickets.entity;
 
 import com.ikonex.ibs_api.customer.entity.Customer;
+import com.ikonex.ibs_api.customer.entity.CustomerUser;
 import com.ikonex.ibs_api.customer.entity.PppoeAccount;
 import com.ikonex.ibs_api.networkdiscovery.entity.NetworkRouter;
-import com.ikonex.ibs_api.systemsetup.entity.SystemUser;
 import com.ikonex.ibs_api.tickets.enums.TicketPriority;
 import com.ikonex.ibs_api.tickets.enums.TicketStatus;
 import jakarta.persistence.*;
@@ -44,7 +44,7 @@ public class Ticket {
 
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "creator_user_id")
-    private SystemUser creatorUser;
+    private CustomerUser creatorUser;
 
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "creator_customer_id")
@@ -52,7 +52,7 @@ public class Ticket {
 
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "assigned_agent_id")
-    private SystemUser assignedAgent;
+    private CustomerUser assignedAgent;
 
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "customer_id")

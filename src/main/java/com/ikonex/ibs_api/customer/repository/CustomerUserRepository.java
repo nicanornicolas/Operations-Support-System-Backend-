@@ -20,6 +20,7 @@ public interface CustomerUserRepository extends JpaRepository<CustomerUser, Long
     java.util.List<CustomerUser> findByStationIdAndCompanyId(String stationId, String companyId);
     java.util.Optional<CustomerUser> findByUserid(String userid);
     java.util.Optional<CustomerUser> findByUsername(String username);
+    java.util.Optional<CustomerUser> findByEmail(String email);
     List<CustomerUser> findByUsernameIn(Collection<String> usernames);
     List<CustomerUser> findByEmailIn(Collection<String> emails);
     List<CustomerUser> findByPhoneNumberIn(Collection<String> phoneNumbers);

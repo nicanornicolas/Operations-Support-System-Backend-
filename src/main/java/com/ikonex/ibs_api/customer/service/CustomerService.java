@@ -9,6 +9,7 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.ikonex.ibs_api.common.constants.AppConstants;
 import com.ikonex.ibs_api.common.exception.ApiException;
 import com.ikonex.ibs_api.customer.dto.CustomerRequest;
 import com.ikonex.ibs_api.customer.dto.CustomerResponse;
@@ -46,7 +47,7 @@ public class CustomerService {
                 .otherName(request.getLname())
                 .email(request.getEmail())
                 .phoneNumber(request.getPhoneNumber())
-                .role("05")
+                .role(AppConstants.CUSTOMER_ROLE_CODE)
                 .isActive(true)
                 .stationId(stationId)
                 .companyId(companyId)
