@@ -153,9 +153,9 @@ public class PppoeController {
     @Tag(name = "PPPoE Payments")
     @Operation(summary = "Process M-Pesa payment callback", security = {})
     @PostMapping("/payments/callback")
-    public ResponseEntity<ApiResponse<Void>> mpesaCallback(@RequestBody MpesaCallbackDto callbackDto) {
+    public ResponseEntity<String> mpesaCallback(@RequestBody MpesaCallbackDto callbackDto) {
         paymentService.handleCallback(callbackDto);
-        return ResponseFactory.success("Payment callback handled successfully", null);
+        return ResponseEntity.ok("OK");
     }
 
     // RADIUS

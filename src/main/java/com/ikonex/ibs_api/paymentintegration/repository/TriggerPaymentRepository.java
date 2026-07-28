@@ -16,6 +16,18 @@ public interface TriggerPaymentRepository extends JpaRepository<TriggerPayment, 
 
     List<TriggerPayment> findByDatecreatedBetween(LocalDateTime start, LocalDateTime end);
 
+    Optional<TriggerPayment> findByCheckoutRequestId(String checkoutRequestId);
+
+    @Query(value = """
+            SELECT * FROM triger_payments
+            WHERE (issuccessfull = FALSE OR issuccessfull IS NULL)
+            AND customer_number LIKE CONCAT('%', :phoneLast9)
+            ORDER BY datecreated ASC
+            LIMIT 1
+            """, nativeQuery = true)
+    Optional<TriggerPayment> findOldestUnsuccessfulByPhoneLast9(@Param("phoneLast9") String phoneLast9);
+
+
     @Query(value = """
             SELECT * FROM triger_payments
             WHERE (:paymentmode IS NULL OR LOWER(paymentmode) = LOWER(CAST(:paymentmode AS VARCHAR)))

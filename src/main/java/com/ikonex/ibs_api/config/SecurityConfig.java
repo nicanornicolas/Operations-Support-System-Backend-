@@ -6,6 +6,9 @@ import com.ikonex.ibs_api.security.jwt.JwtAccessDeniedHandler;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.boot.context.properties.bind.Bindable;
+import org.springframework.boot.context.properties.bind.Binder;
+import org.springframework.core.env.Environment;
 import org.springframework.http.HttpMethod;
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
@@ -20,6 +23,9 @@ import org.springframework.web.cors.CorsConfigurationSource;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 
 import java.util.List;
+import org.springframework.beans.factory.annotation.Value;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.security.authorization.AuthorizationDecision;
@@ -29,27 +35,92 @@ import org.springframework.security.authorization.AuthorizationDecision;
 @EnableMethodSecurity
 @RequiredArgsConstructor
 public class SecurityConfig {
+
+    private static final Logger log = LoggerFactory.getLogger(SecurityConfig.class);
+    public static final List<String> HOTSPOT_ALLOWED_ORIGIN_PATTERNS = List.of(
+            "https://*.beesmartbedak.com",
+            "https://beesmartbedak.com",
+            "http://wifi.ibs",
+            "http://10.5.50.1",
+            "http://10.8.*.*",
+            "http://10.*.*.*",
+            "http://192.168.*.*",
+            "http://172.16.*.*",
+            "http://172.17.*.*",
+            "http://172.18.*.*",
+            "http://172.19.*.*",
+            "http://172.20.*.*",
+            "http://172.21.*.*",
+            "http://172.22.*.*",
+            "http://172.23.*.*",
+            "http://172.24.*.*",
+            "http://172.25.*.*",
+            "http://172.26.*.*",
+            "http://172.27.*.*",
+            "http://172.28.*.*",
+            "http://172.29.*.*",
+            "http://172.30.*.*",
+            "http://172.31.*.*",
+            "http://169.254.*.*",
+            "http://localhost:*",
+            "http://127.0.0.1:*"
+    );
  
     private final JwtAuthenticationFilter jwtAuthenticationFilter;
     private final JwtAuthenticationEntryPoint jwtAuthenticationEntryPoint;
     private final JwtAccessDeniedHandler jwtAccessDeniedHandler;
+    private final Environment environment;
+
+    @Value("${spring.profiles.active:default}")
+    private String activeProfile;
+
+    @Value("${mpesa.trusted-cidrs:}")
+    private List<String> trustedCidrs;
+
+    @Value("${mpesa.prod-cidrs:}")
+    private List<String> prodCidrs;
+
+    @Value("${server.trusted-proxy-count:1}")
+    private int trustedProxyCount;
+
+    @Value("${mpesa.callback-auth-token:}")
+    private String callbackAuthToken;
+
+    @Value("${radius.api-key:}")
+    private String radiusApiKeys;
+
+    @Value("${radius.basic-auth.username:}")
+    private String radiusBasicUsername;
+
+    @Value("${radius.basic-auth.password:}")
+    private String radiusBasicPassword;
 
     private String getClientIp(HttpServletRequest request) {
         String xff = request.getHeader("X-Forwarded-For");
         if (xff != null && !xff.isBlank()) {
-            return xff.split(",")[0].trim();
+            String[] parts = xff.split(",");
+            int n = parts.length;
+            int proxyCount = trustedProxyCount > 0 ? trustedProxyCount : 1;
+            if (n > proxyCount) {
+                return parts[n - proxyCount - 1].trim();
+            } else {
+                return request.getRemoteAddr();
+            }
         }
         return request.getRemoteAddr();
     }
 
     private boolean validateRadiusAuth(String apiKey, String authHeader, String clientIp) {
-        if (apiKey != null && apiKey.equals("radius-secret-key")) {
+        if (apiKey != null && radiusApiKeys != null && !radiusApiKeys.isBlank()
+                && java.util.Arrays.stream(radiusApiKeys.split(",")).map(String::trim).anyMatch(apiKey::equals)) {
             return true;
         }
-        if (authHeader != null && authHeader.startsWith("Basic ")) {
+        if (authHeader != null && authHeader.startsWith("Basic ")
+                && radiusBasicUsername != null && !radiusBasicUsername.isBlank()
+                && radiusBasicPassword != null && !radiusBasicPassword.isBlank()) {
             try {
                 String creds = new String(java.util.Base64.getDecoder().decode(authHeader.substring(6)));
-                if (creds.equals("radius:radius-password")) {
+                if (creds.equals(radiusBasicUsername + ":" + radiusBasicPassword)) {
                     return true;
                 }
             } catch (Exception e) {
@@ -83,15 +154,76 @@ public class SecurityConfig {
         return false;
     }
 
+    private boolean isIpInCidr(String ip, String cidr) {
+        if (cidr == null || !cidr.contains("/")) {
+            return ip.equals(cidr);
+        }
+        String[] parts = cidr.split("/");
+        String cidrIp = parts[0];
+        int prefixLength;
+        try {
+            prefixLength = Integer.parseInt(parts[1]);
+        } catch (NumberFormatException e) {
+            return ip.equals(cidrIp);
+        }
+
+        if (prefixLength == 32) {
+            return ip.equals(cidrIp);
+        } else if (prefixLength == 24) {
+            String prefix = cidrIp.substring(0, cidrIp.lastIndexOf('.') + 1);
+            return ip.startsWith(prefix);
+        } else if (prefixLength == 16) {
+            String[] ipParts = cidrIp.split("\\.");
+            if (ipParts.length >= 2) {
+                String prefix = ipParts[0] + "." + ipParts[1] + ".";
+                return ip.startsWith(prefix);
+            }
+        } else if (prefixLength == 8) {
+            String[] ipParts = cidrIp.split("\\.");
+            if (ipParts.length >= 1) {
+                String prefix = ipParts[0] + ".";
+                return ip.startsWith(prefix);
+            }
+        }
+        return ip.equals(cidrIp);
+    }
+
     private boolean isTrustedMpesaIp(String ipAddress) {
         if (ipAddress == null) return false;
         if (ipAddress.equals("127.0.0.1") || ipAddress.equals("0:0:0:0:0:0:0:1")) {
             return true;
         }
-        return ipAddress.startsWith("196.201.212.") || 
-               ipAddress.startsWith("196.201.213.") || 
-               ipAddress.startsWith("196.201.214.") || 
-               ipAddress.startsWith("196.201.215.");
+
+        String profile = activeProfile != null ? activeProfile.trim().toLowerCase() : "default";
+        boolean isKnownProfile = List.of("prod", "production", "dev", "default", "staging", "sandbox", "test").contains(profile);
+
+        if (!isKnownProfile) {
+            log.warn("Unknown active profile '{}' detected. Failing closed to production CIDRs only.", activeProfile);
+        }
+
+        for (String cidr : configuredCidrs("mpesa.prod-cidrs", prodCidrs)) {
+                if (isIpInCidr(ipAddress, cidr)) return true;
+        }
+
+        if (isKnownProfile && !"prod".equals(profile) && !"production".equals(profile)) {
+            for (String cidr : configuredCidrs("mpesa.trusted-cidrs", trustedCidrs)) {
+                if (isIpInCidr(ipAddress, cidr)) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    private List<String> configuredCidrs(String propertyName, List<String> fallback) {
+        List<String> bound = Binder.get(environment)
+                .bind(propertyName, Bindable.listOf(String.class))
+                .orElse(fallback == null ? List.of() : fallback);
+        return bound == null ? List.of() : bound.stream()
+                .filter(cidr -> cidr != null && !cidr.isBlank())
+                .map(String::trim)
+                .toList();
     }
 
     @Bean
@@ -105,6 +237,18 @@ public class SecurityConfig {
             )
             .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
             .authorizeHttpRequests(auth -> auth
+                .requestMatchers(HttpMethod.POST,
+                    "/api/v1/pppoe/payments/callback",
+                    "/api/v1/hotspot/payment/callback",
+                    "/api/payments/mpesa/callback",
+                    "/api/v1/payments/mpesa/callback"
+                ).access((authentication, context) -> {
+                    HttpServletRequest req = context.getRequest();
+                    String tokenHeader = req.getHeader("X-Callback-Auth-Token");
+                    boolean isTokenValid = callbackAuthToken != null && !callbackAuthToken.isEmpty() && callbackAuthToken.equals(tokenHeader);
+                    boolean isIpValid = isTrustedMpesaIp(getClientIp(req));
+                    return new AuthorizationDecision(isIpValid || isTokenValid);
+                })
                 .requestMatchers(
                     // Documentation & Health Endpoints
                     "/swagger-ui/**", "/v3/api-docs/**", "/swagger-ui.html",
@@ -118,8 +262,6 @@ public class SecurityConfig {
                     "/api/v1/auth/sysadminlogin/verify",
 
                     // M-Pesa Callbacks & Payment Triggers
-                    "/api/payments/mpesa/callback",
-                    "/api/v1/payments/mpesa/callback",
                     "/api/v1/payments/trigger",                 // Allow Hotspot STK Push trigger
                     
                     // Public Hotspot & System Resources
@@ -127,8 +269,6 @@ public class SecurityConfig {
                     "/api/pppoe/**",
                     "/api/v1/system/packages/active"
                 ).permitAll()
-                .requestMatchers(HttpMethod.POST, "/api/v1/pppoe/payments/callback")
-                    .access((authentication, context) -> new AuthorizationDecision(isTrustedMpesaIp(getClientIp(context.getRequest()))))
                 .requestMatchers(HttpMethod.POST, "/api/v1/pppoe/radius/auth")
                     .access((authentication, context) -> new AuthorizationDecision(validateRadiusAuth(
                             context.getRequest().getHeader("X-Radius-Api-Key"),
@@ -142,6 +282,7 @@ public class SecurityConfig {
                 .requestMatchers(HttpMethod.PATCH, "/api/v1/pppoe/accounts/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
                 .requestMatchers("/api/v1/pppoe/subscriptions/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "CUSTOMER", "05")
                 .requestMatchers(HttpMethod.POST, "/api/v1/pppoe/payments/stk-push").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "CUSTOMER", "05")
+                .requestMatchers(HttpMethod.POST, "/api/v1/hotspot/provision/radius/*/fixup").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
                 .requestMatchers("/api/v1/customer-devices/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "CUSTOMER")
                 .anyRequest().authenticated()
             )
@@ -156,15 +297,7 @@ public class SecurityConfig {
         CorsConfiguration configuration = new CorsConfiguration();
 
         // Allows pattern wildcards WITH allowCredentials(true)
-        configuration.setAllowedOriginPatterns(List.of(
-            "https://*.beesmartbedak.com",
-            "https://beesmartbedak.com",
-            "http://wifi.ibs",
-            "http://10.5.50.1",
-            "http://10.8.*.*",
-            "http://localhost:*",
-            "http://127.0.0.1:*"
-        ));
+        configuration.setAllowedOriginPatterns(HOTSPOT_ALLOWED_ORIGIN_PATTERNS);
 
         configuration.setAllowedMethods(List.of("GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"));
         configuration.setAllowedHeaders(List.of("*"));

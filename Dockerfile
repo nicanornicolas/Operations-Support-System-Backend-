@@ -11,4 +11,4 @@ WORKDIR /app
 RUN apk add --no-cache wireguard-tools
 COPY --from=build /app/target/*.jar app.jar
 EXPOSE 8381
-ENTRYPOINT ["java", "-jar", "app.jar"]
+ENTRYPOINT ["java", "-Duser.timezone=Africa/Nairobi", "-jar", "app.jar"]
