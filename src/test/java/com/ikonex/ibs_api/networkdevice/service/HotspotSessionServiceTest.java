@@ -76,7 +76,8 @@ class HotspotSessionServiceTest {
         HotspotSession activated = hotspotSessionService.activateSession(
                 "0712345678",
                 "MPESA123",
-                BigDecimal.TEN);
+                BigDecimal.TEN)
+                .orElseThrow(() -> new AssertionError("Expected session to be activated"));
 
         assertEquals(5, activated.getConcurrentUserLimit());
         verify(hotspotRadiusService).createHotspotUser(
