@@ -1,6 +1,7 @@
 package com.ikonex.ibs_api.customer.service;
 
 import com.ikonex.ibs_api.common.exception.ApiException;
+import com.ikonex.ibs_api.common.util.MacUtils;
 import com.ikonex.ibs_api.customer.dto.CustomerDeviceRequest;
 import com.ikonex.ibs_api.customer.dto.CustomerDeviceResponse;
 import com.ikonex.ibs_api.customer.entity.Customer;
@@ -25,6 +26,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.regex.Pattern;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -32,6 +34,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 @Service
 @RequiredArgsConstructor
+@Slf4j
 public class CustomerDeviceService {
 
     private static final Pattern MAC_PATTERN = Pattern.compile("^([0-9A-F]{2}:){5}[0-9A-F]{2}$");
@@ -192,9 +195,17 @@ public class CustomerDeviceService {
     }
 
     private String normalizeMacAddress(String macAddress) {
-        String normalizedMac = macAddress == null ? "" : macAddress.trim().toUpperCase();
+        String normalizedMac;
+        try {
+            normalizedMac = MacUtils.normalize(macAddress);
+        } catch (IllegalArgumentException ex) {
+            throw new ApiException("MAC address must use XX:XX:XX:XX:XX:XX format", HttpStatus.BAD_REQUEST);
+        }
         if (!MAC_PATTERN.matcher(normalizedMac).matches()) {
             throw new ApiException("MAC address must use XX:XX:XX:XX:XX:XX format", HttpStatus.BAD_REQUEST);
+        }
+        if (!normalizedMac.equals(macAddress == null ? null : macAddress.trim())) {
+            log.info("[CustomerDevice] Normalized MAC input from '{}' to '{}'", macAddress, normalizedMac);
         }
         return normalizedMac;
     }
