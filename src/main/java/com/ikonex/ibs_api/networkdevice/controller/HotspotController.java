@@ -56,6 +56,13 @@ public class HotspotController {
         return ResponseFactory.success("MikroTik RADIUS provisioned successfully", null);
     }
 
+    @Operation(summary = "Fix existing MikroTik hotspot RADIUS settings without recreating RADIUS entry")
+    @PostMapping("/provision/radius/{deviceId}/fixup")
+    public ResponseEntity<ApiResponse<Void>> fixupRadius(@PathVariable Long deviceId) {
+        sessionService.fixupHotspotRadiusProvisioning(deviceId);
+        return ResponseFactory.success("MikroTik RADIUS fixup completed successfully", null);
+    }
+
     @Operation(summary = "Create manual hotspot vouchers in bulk")
     @PostMapping("/vouchers/create")
     public ResponseEntity<ApiResponse<List<HotspotSession>>> createManualVouchers(
