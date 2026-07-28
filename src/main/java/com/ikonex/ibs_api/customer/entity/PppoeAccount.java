@@ -75,6 +75,16 @@ public class PppoeAccount {
     @Column(name = "company_id", length = 50)
     private String companyId;
 
+    @Column(name = "disconnect_attempted_at")
+    private LocalDateTime disconnectAttemptedAt;
+
+    @Column(name = "disconnect_confirmed_at")
+    private LocalDateTime disconnectConfirmedAt;
+
+    @Column(name = "disconnect_attempt_count")
+    @Builder.Default
+    private Integer disconnectAttemptCount = 0;
+
     @PreUpdate
     protected void onUpdate() {
         updatedAt = LocalDateTime.now();
