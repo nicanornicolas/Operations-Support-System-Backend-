@@ -1,6 +1,7 @@
 package com.ikonex.ibs_api.tickets.service;
 
 import com.ikonex.ibs_api.common.exception.ApiException;
+import com.ikonex.ibs_api.common.util.BusinessTime;
 import com.ikonex.ibs_api.customer.entity.Customer;
 import com.ikonex.ibs_api.customer.entity.CustomerUser;
 import com.ikonex.ibs_api.customer.entity.PppoeAccount;
@@ -52,7 +53,7 @@ public class TicketService {
                 .description(request.getDescription())
                 .status(TicketStatus.OPEN)
                 .priority(request.getPriority())
-                .slaDeadline(LocalDateTime.now().plusHours(request.getPriority().getSlaHours()))
+                .slaDeadline(BusinessTime.nowEat().plusHours(request.getPriority().getSlaHours()))
                 .isEscalated(false)
                 .build();
 
@@ -275,7 +276,7 @@ public class TicketService {
                 .inProgress(ticketRepository.countByStatus(TicketStatus.IN_PROGRESS))
                 .resolved(ticketRepository.countByStatus(TicketStatus.RESOLVED))
                 .escalated(ticketRepository.countByIsEscalatedTrue())
-                .breachedSla(ticketRepository.countBreachedSla(LocalDateTime.now()))
+                .breachedSla(ticketRepository.countBreachedSla(BusinessTime.nowEat()))
                 .build();
     }
 
@@ -296,10 +297,12 @@ public class TicketService {
         log.info("Processing batch of tickets for escalation...");
         for (Ticket ticket : tickets) {
             ticket.setIsEscalated(true);
-            ticket.setUpdatedAt(LocalDateTime.now());
+            ticket.setUpdatedAt(BusinessTime.nowEat());
             log.warn("Ticket {} has breached SLA and is now escalated.", ticket.getTicketNumber());
         }
         ticketRepository.saveAll(tickets);
+        // Required so the scheduler's next page-0 query sees isEscalated=true and cannot reread the same batch.
+        ticketRepository.flush();
     }
 
     private String generateTicketNumber() {

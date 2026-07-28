@@ -3,6 +3,7 @@ package com.ikonex.ibs_api.tickets.entity;
 import com.ikonex.ibs_api.customer.entity.Customer;
 import com.ikonex.ibs_api.customer.entity.CustomerUser;
 import com.ikonex.ibs_api.customer.entity.PppoeAccount;
+import com.ikonex.ibs_api.common.util.BusinessTime;
 import com.ikonex.ibs_api.networkdiscovery.entity.NetworkRouter;
 import com.ikonex.ibs_api.tickets.enums.TicketPriority;
 import com.ikonex.ibs_api.tickets.enums.TicketStatus;
@@ -104,8 +105,9 @@ public class Ticket {
 
     @PrePersist
     protected void onCreate() {
-        createdAt = LocalDateTime.now();
-        updatedAt = LocalDateTime.now();
+        createdAt = BusinessTime.nowEat();
+        updatedAt = BusinessTime.nowEat();
+        warnIfSlaDeadlineLooksTimezoneDrifted();
     }
 
     @Column(name = "station_id", length = 50)
@@ -116,6 +118,18 @@ public class Ticket {
 
     @PreUpdate
     protected void onUpdate() {
-        updatedAt = LocalDateTime.now();
+        updatedAt = BusinessTime.nowEat();
+        warnIfSlaDeadlineLooksTimezoneDrifted();
+    }
+
+    private void warnIfSlaDeadlineLooksTimezoneDrifted() {
+        if (slaDeadline == null) {
+            return;
+        }
+        long hoursFromEatNow = java.time.Duration.between(BusinessTime.nowEat(), slaDeadline).abs().toHours();
+        if (hoursFromEatNow > 24 * 366) {
+            org.slf4j.LoggerFactory.getLogger(Ticket.class)
+                    .warn("Ticket {} has SLA deadline {} far from Africa/Nairobi wall clock; verify writer used BusinessTime.nowEat()", ticketNumber, slaDeadline);
+        }
     }
 }
