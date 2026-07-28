@@ -24,9 +24,26 @@ server:
   trusted-proxy-count: 1
 
 mpesa:
+  prod-cidrs:
+    - 196.201.212.0/24
+    - 196.201.213.0/24
+    - 196.201.214.0/24
+    - 196.201.215.0/24
   trusted-cidrs:
     - 196.201.212.0/24
     - 196.201.213.0/24
     - 196.201.214.0/24
     - 196.201.215.0/24
-  callback-auth-token: mpesa-callback-secret-token-123
+  callback-auth-token: ${MPESA_CALLBACK_AUTH_TOKEN:}
+
+radius:
+  acct-interim-interval-seconds: ${RADIUS_ACCT_INTERIM_INTERVAL_SECONDS:300}
+  api-key: ${RADIUS_API_KEY:}
+  basic-auth:
+    username: ${RADIUS_BASIC_AUTH_USERNAME:}
+    password: ${RADIUS_BASIC_AUTH_PASSWORD:}
+
+mikrotik:
+  walled-garden:
+    api-host: ${MIKROTIK_WALLED_GARDEN_API_HOST:}
+    extra-hosts: ${MIKROTIK_WALLED_GARDEN_EXTRA_HOSTS:}
