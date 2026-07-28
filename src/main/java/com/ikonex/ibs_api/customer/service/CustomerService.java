@@ -23,6 +23,7 @@ import lombok.RequiredArgsConstructor;
 @Service
 @RequiredArgsConstructor
 public class CustomerService {
+    private static final java.time.ZoneId EAT_ZONE = java.time.ZoneId.of("Africa/Nairobi");
 
     private final CustomerUserRepository customerUserRepository;
     private final SubscriberRepository subscriberRepository;
@@ -88,7 +89,10 @@ public class CustomerService {
 
         Subscriber sub = subscriberRepository.findByUserIdxno(userIdxno).orElseThrow(() -> new ApiException("Subscriber not found", HttpStatus.NOT_FOUND));
 
-        LocalDateTime newExpiry = calculateExpiry(duration, unit);
+        LocalDateTime now = LocalDateTime.now(EAT_ZONE);
+        LocalDateTime existingExpiry = sub.getExpiryDate();
+        LocalDateTime baseDate = existingExpiry != null && existingExpiry.isAfter(now) ? existingExpiry : now;
+        LocalDateTime newExpiry = calculateExpiry(baseDate, duration, unit);
         sub.setExpiryDate(newExpiry);
 
         subscriberRepository.save(sub);
@@ -99,6 +103,8 @@ public class CustomerService {
                 sub.getPackageName(),
                 newExpiry
         );
+        org.slf4j.LoggerFactory.getLogger(CustomerService.class)
+                .info("Legacy subscriber renewal anchored for userIdxno={} baseExpiry={} newExpiry={}", userIdxno, baseDate, newExpiry);
 
         return toResponse(user, sub);
     }
@@ -159,16 +165,22 @@ public class CustomerService {
         return "U-" + UUID.randomUUID().toString().substring(0, 6).toUpperCase();
     }
 
+    /**
+     * Anchors to EAT now and is intended for new customer creation only.
+     * Renewal and duration updates must call calculateExpiry(baseDate, duration, unit) to avoid stealing active days.
+     */
+    @Deprecated
     private LocalDateTime calculateExpiry(Integer duration, String unit) {
+        return calculateExpiry(LocalDateTime.now(EAT_ZONE), duration, unit);
+    }
 
-        LocalDateTime now = LocalDateTime.now();
-
+    private LocalDateTime calculateExpiry(LocalDateTime baseDate, Integer duration, String unit) {
         switch (unit.toUpperCase()) {
-            case "MINUTES": return now.plusMinutes(duration);
-            case "HOURS": return now.plusHours(duration);
-            case "DAYS": return now.plusDays(duration);
-            case "WEEKS": return now.plusWeeks(duration);
-            case "MONTHS": return now.plusMonths(duration);
+            case "MINUTES": return baseDate.plusMinutes(duration);
+            case "HOURS": return baseDate.plusHours(duration);
+            case "DAYS": return baseDate.plusDays(duration);
+            case "WEEKS": return baseDate.plusWeeks(duration);
+            case "MONTHS": return baseDate.plusMonths(duration);
             default: throw new ApiException("Invalid unit", HttpStatus.BAD_REQUEST);
         }
     }
@@ -249,7 +261,11 @@ public class CustomerService {
 
      if (request.getDuration() != null && request.getUnit() != null) {
 
+         LocalDateTime now = LocalDateTime.now(EAT_ZONE);
+         LocalDateTime existingExpiry = sub.getExpiryDate();
+         LocalDateTime baseDate = existingExpiry != null && existingExpiry.isAfter(now) ? existingExpiry : now;
          LocalDateTime newExpiry = calculateExpiry(
+                 baseDate,
                  request.getDuration(),
                  request.getUnit()
          );
@@ -262,6 +278,8 @@ public class CustomerService {
                  request.getPackageName(),
                  newExpiry
          );
+         org.slf4j.LoggerFactory.getLogger(CustomerService.class)
+                 .info("Legacy subscriber duration update anchored for userIdxno={} baseExpiry={} newExpiry={}", userIdxno, baseDate, newExpiry);
      }
 
      Subscriber savedSub = subscriberRepository.save(sub);
