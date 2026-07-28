@@ -22,6 +22,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.annotation.Propagation;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
@@ -189,8 +190,8 @@ public class HotspotSessionService {
     }
 
     // ── STEP 2: Activate session — called from M-Pesa callback ────────────
-    @Transactional
-    public HotspotSession activateSession(String payerPhone,
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public Optional<HotspotSession> activateSession(String payerPhone,
                                           String mpesaReference,
                                           BigDecimal amount) {
 
@@ -198,7 +199,7 @@ public class HotspotSessionService {
 
         if (pending.isEmpty()) {
             log.warn("[Hotspot] No PENDING session for phone: {}", payerPhone);
-            throw new RuntimeException("No pending session found for phone: " + payerPhone);
+            return Optional.empty();
         }
 
         HotspotSession session = pending.get(0);
@@ -221,7 +222,7 @@ public class HotspotSessionService {
                 session.getMacAddress(), voucherCode, mpesaReference,
                 session.getExpiresAt(), getDeviceName(session));
 
-        return session;
+        return Optional.of(session);
     }
 
     @Transactional

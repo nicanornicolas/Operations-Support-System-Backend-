@@ -16,6 +16,10 @@ public class DeviceResponse {
     private String site;
     private String region;
     private Boolean online;
+    private Boolean apiAuthenticated;
+    private String healthDetail;
+    private LocalDateTime lastCheckedAt;
+    private LocalDateTime lastSeenAt;
     private String cpuLoad;
     private String uptime;
     private String stationId;
@@ -64,6 +68,16 @@ public class DeviceResponse {
     public String getSite() { return site; }
     public String getRegion() { return region; }
     public Boolean getOnline() { return online; }
+    public Boolean getApiAuthenticated() { return apiAuthenticated; }
+    public String getHealthDetail() { return healthDetail; }
+    public LocalDateTime getLastCheckedAt() { return lastCheckedAt; }
+    public LocalDateTime getLastSeenAt() { return lastSeenAt; }
+    public void setHealth(Boolean apiAuthenticated, String healthDetail, LocalDateTime lastCheckedAt, LocalDateTime lastSeenAt) {
+        this.apiAuthenticated = apiAuthenticated;
+        this.healthDetail = healthDetail;
+        this.lastCheckedAt = lastCheckedAt;
+        this.lastSeenAt = lastSeenAt;
+    }
     public String getCpuLoad() { return cpuLoad; }
     public String getUptime() { return uptime; }
     public String getStationId() { return stationId; }

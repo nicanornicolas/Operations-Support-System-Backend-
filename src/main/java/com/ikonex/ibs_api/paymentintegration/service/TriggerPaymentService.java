@@ -118,12 +118,13 @@ public class TriggerPaymentService {
                
                     if (isSuccessful && finalPhone != null) {
                         try {
-                            var session = hotspotSessionService.activateSession(finalPhone, finalMpesaRef, finalAmount);
-                            p.setVoucherCode(session.getVoucherCode());
-                            session.setPaymentId(p.getIdxno());
-                            triggerPaymentRepository.save(p);
-                            log.info("Hotspot session activated — voucher: {}, phone: {}, ref: {}",
-                                    session.getVoucherCode(), finalPhone, finalMpesaRef);
+                            hotspotSessionService.activateSession(finalPhone, finalMpesaRef, finalAmount).ifPresent(session -> {
+                                p.setVoucherCode(session.getVoucherCode());
+                                session.setPaymentId(p.getIdxno());
+                                triggerPaymentRepository.save(p);
+                                log.info("Hotspot session activated — voucher: {}, phone: {}, ref: {}",
+                                        session.getVoucherCode(), finalPhone, finalMpesaRef);
+                            });
                         } catch (Exception e) {
                             log.error("Failed to activate hotspot session: {}", e.getMessage(), e);
                         }
