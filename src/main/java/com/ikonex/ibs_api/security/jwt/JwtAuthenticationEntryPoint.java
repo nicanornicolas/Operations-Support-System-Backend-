@@ -16,7 +16,11 @@ public class JwtAuthenticationEntryPoint implements AuthenticationEntryPoint {
                          HttpServletResponse response,
                          AuthenticationException authException) throws IOException {
         String path = request.getRequestURI();
-        if ("/api/v1/pppoe/payments/callback".equals(path) || "/api/v1/pppoe/radius/auth".equals(path)) {
+        if ("/api/v1/pppoe/payments/callback".equals(path)
+                || "/api/v1/hotspot/payment/callback".equals(path)
+                || "/api/payments/mpesa/callback".equals(path)
+                || "/api/v1/payments/mpesa/callback".equals(path)
+                || "/api/v1/pppoe/radius/auth".equals(path)) {
             JwtAuthResponseWriter.writeForbidden(response, "Access denied from untrusted source.");
             return;
         }

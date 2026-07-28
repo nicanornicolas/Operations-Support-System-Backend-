@@ -20,6 +20,9 @@ import org.springframework.web.cors.CorsConfigurationSource;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 
 import java.util.List;
+import org.springframework.beans.factory.annotation.Value;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.security.authorization.AuthorizationDecision;
@@ -29,15 +32,36 @@ import org.springframework.security.authorization.AuthorizationDecision;
 @EnableMethodSecurity
 @RequiredArgsConstructor
 public class SecurityConfig {
+
+    private static final Logger log = LoggerFactory.getLogger(SecurityConfig.class);
  
     private final JwtAuthenticationFilter jwtAuthenticationFilter;
     private final JwtAuthenticationEntryPoint jwtAuthenticationEntryPoint;
     private final JwtAccessDeniedHandler jwtAccessDeniedHandler;
 
+    @Value("${spring.profiles.active:default}")
+    private String activeProfile;
+
+    @Value("${mpesa.trusted-cidrs:}")
+    private List<String> trustedCidrs;
+
+    @Value("${server.trusted-proxy-count:1}")
+    private int trustedProxyCount;
+
+    @Value("${mpesa.callback-auth-token:}")
+    private String callbackAuthToken;
+
     private String getClientIp(HttpServletRequest request) {
         String xff = request.getHeader("X-Forwarded-For");
         if (xff != null && !xff.isBlank()) {
-            return xff.split(",")[0].trim();
+            String[] parts = xff.split(",");
+            int n = parts.length;
+            int proxyCount = trustedProxyCount > 0 ? trustedProxyCount : 1;
+            if (n > proxyCount) {
+                return parts[n - proxyCount - 1].trim();
+            } else {
+                return request.getRemoteAddr();
+            }
         }
         return request.getRemoteAddr();
     }
@@ -83,15 +107,77 @@ public class SecurityConfig {
         return false;
     }
 
+    private static final List<String> PROD_MPESA_CIDRS = List.of(
+        "196.201.212.0/24",
+        "196.201.213.0/24",
+        "196.201.214.0/24",
+        "196.201.215.0/24"
+    );
+
+    private boolean isIpInCidr(String ip, String cidr) {
+        if (cidr == null || !cidr.contains("/")) {
+            return ip.equals(cidr);
+        }
+        String[] parts = cidr.split("/");
+        String cidrIp = parts[0];
+        int prefixLength;
+        try {
+            prefixLength = Integer.parseInt(parts[1]);
+        } catch (NumberFormatException e) {
+            return ip.equals(cidrIp);
+        }
+
+        if (prefixLength == 32) {
+            return ip.equals(cidrIp);
+        } else if (prefixLength == 24) {
+            String prefix = cidrIp.substring(0, cidrIp.lastIndexOf('.') + 1);
+            return ip.startsWith(prefix);
+        } else if (prefixLength == 16) {
+            String[] ipParts = cidrIp.split("\\.");
+            if (ipParts.length >= 2) {
+                String prefix = ipParts[0] + "." + ipParts[1] + ".";
+                return ip.startsWith(prefix);
+            }
+        } else if (prefixLength == 8) {
+            String[] ipParts = cidrIp.split("\\.");
+            if (ipParts.length >= 1) {
+                String prefix = ipParts[0] + ".";
+                return ip.startsWith(prefix);
+            }
+        }
+        return ip.equals(cidrIp);
+    }
+
     private boolean isTrustedMpesaIp(String ipAddress) {
         if (ipAddress == null) return false;
         if (ipAddress.equals("127.0.0.1") || ipAddress.equals("0:0:0:0:0:0:0:1")) {
             return true;
         }
-        return ipAddress.startsWith("196.201.212.") || 
-               ipAddress.startsWith("196.201.213.") || 
-               ipAddress.startsWith("196.201.214.") || 
-               ipAddress.startsWith("196.201.215.");
+
+        String profile = activeProfile != null ? activeProfile.trim().toLowerCase() : "default";
+        boolean isKnownProfile = List.of("prod", "production", "dev", "default", "staging", "sandbox", "test").contains(profile);
+
+        if (!isKnownProfile) {
+            log.warn("Unknown active profile '{}' detected. Failing closed to production CIDRs only.", activeProfile);
+        }
+
+        for (String cidr : PROD_MPESA_CIDRS) {
+            if (isIpInCidr(ipAddress, cidr)) {
+                return true;
+            }
+        }
+
+        if (profile.equals("dev") || profile.equals("default") || profile.equals("staging") || profile.equals("sandbox") || profile.equals("test")) {
+            if (trustedCidrs != null) {
+                for (String cidr : trustedCidrs) {
+                    if (isIpInCidr(ipAddress, cidr)) {
+                        return true;
+                    }
+                }
+            }
+        }
+
+        return false;
     }
 
     @Bean
@@ -105,6 +191,18 @@ public class SecurityConfig {
             )
             .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
             .authorizeHttpRequests(auth -> auth
+                .requestMatchers(HttpMethod.POST,
+                    "/api/v1/pppoe/payments/callback",
+                    "/api/v1/hotspot/payment/callback",
+                    "/api/payments/mpesa/callback",
+                    "/api/v1/payments/mpesa/callback"
+                ).access((authentication, context) -> {
+                    HttpServletRequest req = context.getRequest();
+                    String tokenHeader = req.getHeader("X-Callback-Auth-Token");
+                    boolean isTokenValid = callbackAuthToken != null && !callbackAuthToken.isEmpty() && callbackAuthToken.equals(tokenHeader);
+                    boolean isIpValid = isTrustedMpesaIp(getClientIp(req));
+                    return new AuthorizationDecision(isIpValid || isTokenValid);
+                })
                 .requestMatchers(
                     // Documentation & Health Endpoints
                     "/swagger-ui/**", "/v3/api-docs/**", "/swagger-ui.html",
@@ -118,8 +216,6 @@ public class SecurityConfig {
                     "/api/v1/auth/sysadminlogin/verify",
 
                     // M-Pesa Callbacks & Payment Triggers
-                    "/api/payments/mpesa/callback",
-                    "/api/v1/payments/mpesa/callback",
                     "/api/v1/payments/trigger",                 // Allow Hotspot STK Push trigger
                     
                     // Public Hotspot & System Resources
@@ -127,8 +223,6 @@ public class SecurityConfig {
                     "/api/pppoe/**",
                     "/api/v1/system/packages/active"
                 ).permitAll()
-                .requestMatchers(HttpMethod.POST, "/api/v1/pppoe/payments/callback")
-                    .access((authentication, context) -> new AuthorizationDecision(isTrustedMpesaIp(getClientIp(context.getRequest()))))
                 .requestMatchers(HttpMethod.POST, "/api/v1/pppoe/radius/auth")
                     .access((authentication, context) -> new AuthorizationDecision(validateRadiusAuth(
                             context.getRequest().getHeader("X-Radius-Api-Key"),
