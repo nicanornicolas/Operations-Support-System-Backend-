@@ -12,10 +12,18 @@ import org.springframework.web.filter.OncePerRequestFilter;
 import java.io.IOException;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Set;
 
 @Component
 @Slf4j
 public class MpesaCallbackIpFilter extends OncePerRequestFilter {
+
+    private static final Set<String> CALLBACK_PATHS = Set.of(
+            "/api/payments/mpesa/callback",
+            "/api/v1/payments/mpesa/callback",
+            "/api/v1/hotspot/payment/callback",
+            "/api/v1/pppoe/payments/callback"
+    );
 
     @Value("${mpesa.callback.allowed-ips:}")
     private String allowedIpsConfig;
@@ -31,8 +39,7 @@ public class MpesaCallbackIpFilter extends OncePerRequestFilter {
 
         String path = request.getRequestURI();
 
-        // Target all M-Pesa callback endpoints
-        if (path.contains("/mpesa/callback") || path.contains("/payments/callback")) {
+        if (CALLBACK_PATHS.contains(path)) {
             String clientIp = getClientIp(request);
 
             if (!isSafaricomIp(clientIp)) {

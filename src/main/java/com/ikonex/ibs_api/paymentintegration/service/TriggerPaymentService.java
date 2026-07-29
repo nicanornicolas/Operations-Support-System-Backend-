@@ -57,7 +57,7 @@ public class TriggerPaymentService {
                 saved.setCheckoutRequestId(stkResponse.getCheckoutRequestID());
                 saved.setStatus("PENDING_USER_PIN");
                 saved = triggerPaymentRepository.save(saved);
-                log.info("Saved CheckoutRequestID {} for payment ID {}", stkResponse.getCheckoutRequestID(), saved.getIdxno());
+                log.info("Saved CheckoutRequestID {} for payment ID {}", stkResponse.getCheckoutRequestID(), saved.getId());
             } else {
                 saved.setStatus("INITIATION_FAILED");
                 triggerPaymentRepository.save(saved);
@@ -69,7 +69,7 @@ public class TriggerPaymentService {
                 saved.setStatus("INITIATION_FAILED");
                 triggerPaymentRepository.save(saved);
             }
-            log.error("STK Push failed for payment {}: {}", saved.getIdxno(), e.getMessage(), e);
+            log.error("STK Push failed for payment {}: {}", saved.getId(), e.getMessage(), e);
             if (e instanceof ApiException apiException) {
                 throw apiException;
             }
@@ -114,13 +114,13 @@ public class TriggerPaymentService {
                 .ifPresent(p -> {
                     p.setIssuccessfull(isSuccessful);
                     triggerPaymentRepository.save(p);
-                    log.info("Payment {} marked issuccessfull={}", p.getIdxno(), isSuccessful);
+                    log.info("Payment {} marked issuccessfull={}", p.getId(), isSuccessful);
                
                     if (isSuccessful && finalPhone != null) {
                         try {
                             hotspotSessionService.activateSession(finalPhone, finalMpesaRef, finalAmount).ifPresent(session -> {
                                 p.setVoucherCode(session.getVoucherCode());
-                                session.setPaymentId(p.getIdxno());
+                                session.setPaymentId(p.getId());
                                 triggerPaymentRepository.save(p);
                                 log.info("Hotspot session activated — voucher: {}, phone: {}, ref: {}",
                                         session.getVoucherCode(), finalPhone, finalMpesaRef);
@@ -143,7 +143,7 @@ public class TriggerPaymentService {
 
     private TriggerPaymentResponse toResponse(TriggerPayment payment, String packageName) {
         return TriggerPaymentResponse.builder()
-                .idxno(payment.getIdxno())
+                .id(payment.getId())
                 .packageId(payment.getPackageId().longValue())
                 .packageName(packageName)
                 .customerNumber(payment.getCustomerNumber())

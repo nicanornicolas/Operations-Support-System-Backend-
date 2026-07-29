@@ -9,10 +9,11 @@ import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
+import java.util.UUID;
 
-public interface TriggerPaymentRepository extends JpaRepository<TriggerPayment, Integer> {
+public interface TriggerPaymentRepository extends JpaRepository<TriggerPayment, UUID> {
 
-    Optional<TriggerPayment> findByIdxno(Integer idxno);
+    Optional<TriggerPayment> findById(UUID id);
 
     List<TriggerPayment> findByDatecreatedBetween(LocalDateTime start, LocalDateTime end);
 
@@ -43,8 +44,8 @@ public interface TriggerPaymentRepository extends JpaRepository<TriggerPayment, 
             AND tp.datecreated BETWEEN :start AND :end
             """, nativeQuery = true)
     long countBySuccessAndDatecreatedBetween(@Param("successful") boolean successful,
-                                             @Param("start") LocalDateTime start,
-                                             @Param("end") LocalDateTime end);
+                                               @Param("start") LocalDateTime start,
+                                               @Param("end") LocalDateTime end);
 
     @Query(value = """
             SELECT COALESCE(np.package_category, 'HOTSPOT') AS category, COALESCE(SUM(np.price), 0) AS total

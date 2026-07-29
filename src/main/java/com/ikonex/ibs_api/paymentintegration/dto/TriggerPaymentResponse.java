@@ -3,12 +3,13 @@ package com.ikonex.ibs_api.paymentintegration.dto;
 import lombok.Builder;
 import lombok.Data;
 import java.time.LocalDateTime;
+import java.util.UUID;
 
 @Data
 @Builder
 public class TriggerPaymentResponse {
 
-    private Integer idxno;
+    private UUID id;
     private Long packageId;
     private String packageName;
     private String customerNumber;

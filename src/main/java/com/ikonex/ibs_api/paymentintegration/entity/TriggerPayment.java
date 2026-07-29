@@ -3,6 +3,7 @@ package com.ikonex.ibs_api.paymentintegration.entity;
 import jakarta.persistence.*;
 import lombok.*;
 import java.time.LocalDateTime;
+import java.util.UUID;
 
 @Entity
 @Table(name = "trigger_payments")
@@ -13,15 +14,14 @@ import java.time.LocalDateTime;
 public class TriggerPayment {
 
     @Id
-    @GeneratedValue(strategy = GenerationType.IDENTITY)
-    @Column(columnDefinition = "SERIAL")
-    private Integer idxno;
+    @GeneratedValue(strategy = GenerationType.UUID)
+    private UUID id;
 
     @Column(name = "package_id")
     private Integer packageId;
 
     @Column(name = "package_uuid")
-    private java.util.UUID packageUuid;
+    private UUID packageUuid;
 
     @Column(name = "datecreated")
     private LocalDateTime datecreated;
