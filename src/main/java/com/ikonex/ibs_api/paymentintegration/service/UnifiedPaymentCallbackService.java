@@ -165,7 +165,7 @@ public class UnifiedPaymentCallbackService {
 
     private void provisionWithoutPendingSession(TriggerPayment payment, String phone) {
         NetPackage netPackage = netPackageRepository.findById(payment.getPackageId().longValue())
-                .orElseThrow(() -> new IllegalStateException("Package not found for payment " + payment.getIdxno()));
+                .orElseThrow(() -> new IllegalStateException("Package not found for payment " + payment.getId()));
         int validity = netPackage.getValidityValue() == null ? 1 : netPackage.getValidityValue();
         int durationSeconds = "DAYS".equalsIgnoreCase(netPackage.getValidityType())
                 ? validity * 86_400 : validity * 3_600;
