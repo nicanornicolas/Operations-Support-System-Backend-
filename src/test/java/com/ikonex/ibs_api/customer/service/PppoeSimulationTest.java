@@ -48,6 +48,7 @@ public class PppoeSimulationTest {
     @Mock private PasswordEncoder passwordEncoder;
     @Mock private AesEncryptionUtil aesEncryptionUtil;
     @Mock private MikrotikClient mikrotikClient;
+    @Mock private RadiusUserService radiusUserService;
     @Mock private MpesaService mpesaService;
     @Mock private JdbcTemplate jdbcTemplate;
     @Mock private CustomerRepository customerRepository;
@@ -89,15 +90,15 @@ public class PppoeSimulationTest {
         routerIp = "192.168.216.2";
 
         // Manually assemble services to resolve injection order
-        mikrotikService = new MikrotikService(networkDeviceRepository, aesEncryptionUtil, mikrotikClient);
-        pppoeAccountService = new PppoeAccountService(pppoeAccountRepository, customerUserRepository, networkDeviceRepository, mikrotikService, aesEncryptionUtil, passwordEncoder);
-        subscriptionService = new SubscriptionService(pppoeSubscriptionRepository, pppoePackageRepository, pppoeAccountRepository, mikrotikService, customerUserRepository);
+        mikrotikService = new MikrotikService(networkDeviceRepository, pppoeAccountRepository, aesEncryptionUtil, mikrotikClient);
+        pppoeAccountService = new PppoeAccountService(pppoeAccountRepository, customerUserRepository, networkDeviceRepository, mikrotikService, radiusUserService, aesEncryptionUtil, passwordEncoder);
+        subscriptionService = new SubscriptionService(pppoeSubscriptionRepository, pppoePackageRepository, pppoeAccountRepository, mikrotikService, radiusUserService, customerUserRepository);
         paymentService = new PaymentService(pppoePaymentRepository, mpesaService, subscriptionService, customerUserRepository, pppoeAccountRepository, pppoeSubscriptionRepository);
-        radiusService = new RadiusService(pppoeAccountRepository, pppoeSubscriptionRepository, pppoePackageRepository, pppoeRadiusLogRepository, passwordEncoder, customerUserRepository, subscriberRepository, netPackageRepository, jdbcTemplate);
+        radiusService = new RadiusService(pppoeAccountRepository, pppoeSubscriptionRepository, pppoePackageRepository, pppoeRadiusLogRepository, passwordEncoder, jdbcTemplate);
         smsService = spy(new SmsService());
 
-        expiryScheduler = new ExpiryScheduler(pppoeSubscriptionRepository, pppoeAccountRepository, mikrotikService);
-        disconnectScheduler = new DisconnectScheduler(pppoeSubscriptionRepository, pppoeAccountRepository, mikrotikService);
+        expiryScheduler = new ExpiryScheduler(pppoeSubscriptionRepository, pppoeAccountRepository, mikrotikService, radiusUserService, jdbcTemplate);
+        disconnectScheduler = new DisconnectScheduler(pppoeSubscriptionRepository, pppoeAccountRepository, mikrotikService, radiusUserService, jdbcTemplate);
         smsScheduler = new SmsScheduler(pppoeSubscriptionRepository, customerRepository, customerUserRepository, smsService);
     }
 
@@ -158,13 +159,12 @@ public class PppoeSimulationTest {
                 .isActive(true)
                 .build();
 
-        Map<String, String> secretRow = new HashMap<>();
-        secretRow.put(".id", "*1");
-        secretRow.put("name", pppoeUsername);
-        List<Map<String, String>> secretPrintResult = Collections.singletonList(secretRow);
-
-        when(mikrotikClient.executeCommand(eq("/ppp/secret/print"), any(String[].class)))
-                .thenReturn(Collections.emptyList(), secretPrintResult);
+        Map<String, String> activeRow = new HashMap<>();
+        activeRow.put(".id", "*1");
+        activeRow.put("name", pppoeUsername);
+        List<Map<String, String>> activePrintResult = Collections.singletonList(activeRow);
+        when(mikrotikClient.executeCommand(eq("/ppp/active/print"), any(String[].class)))
+                .thenReturn(activePrintResult, Collections.emptyList());
 
         when(pppoeAccountRepository.save(any(PppoeAccount.class))).thenReturn(savedPppoeAccount);
         when(pppoeAccountRepository.findById(accountId)).thenReturn(Optional.of(savedPppoeAccount));
@@ -177,10 +177,9 @@ public class PppoeSimulationTest {
         assertEquals(accountId, accountResponse.getId());
         System.out.println("[SUCCESS] Customer PPPoE Router Account Created. Username: " + accountResponse.getUsername());
 
-        // Verify MikroTik Client was connected to add PPPoE secret
-        verify(mikrotikClient, atLeastOnce()).connect(eq("192.168.216.2"), anyInt(), eq("admin"), eq("decrypted_pass"));
-        verify(mikrotikClient, atLeastOnce()).executeCommand(eq("/ppp/secret/add"), any(String[].class));
-        System.out.println("[SUCCESS] PPPoE secret provisioned on MikroTik Router " + routerIp);
+        verify(radiusUserService).createUser(pppoeUsername, pppoePassword, null, null);
+        verify(mikrotikClient, never()).executeCommand(eq("/ppp/secret/add"), any(String[].class));
+        System.out.println("[SUCCESS] PPPoE credentials provisioned in RADIUS for router " + routerIp);
 
         // ==========================================
         // STEP 2 & 3: Assign package and Activate Subscription
@@ -197,6 +196,7 @@ public class PppoeSimulationTest {
         when(pppoePackageRepository.findById(packageId)).thenReturn(Optional.of(mockPackage));
         when(pppoeAccountRepository.existsByCustomerId(customerId)).thenReturn(true);
         when(pppoeAccountRepository.findByCustomerId(customerId)).thenReturn(Collections.singletonList(savedPppoeAccount));
+        when(pppoeSubscriptionRepository.findByAccount_IdAndStatus(accountId, PppoeSubscriptionStatus.ACTIVE)).thenReturn(Collections.emptyList());
 
         AssignPackageRequest assignRequest = new AssignPackageRequest();
         assignRequest.setCustomerId(customerId);
@@ -212,8 +212,8 @@ public class PppoeSimulationTest {
             sub.getExpiryDate().equals(LocalDate.now().plusDays(30))
         ));
 
-        // Check if package rate limit is updated on Mikrotik and session reset
-        verify(mikrotikClient, atLeastOnce()).executeCommand(eq("/ppp/secret/print"), any(String[].class));
+        verify(radiusUserService).updateUserPlan(eq(pppoeUsername), eq("10M/10M"), any(LocalDateTime.class));
+        verify(mikrotikClient, atLeastOnce()).executeCommand(eq("/ppp/active/print"), any(String[].class));
         System.out.println("[SUCCESS] Subscription assigned. Expiry calculated: " + LocalDate.now().plusDays(30));
         System.out.println("[SUCCESS] Speed rate limit (10M/10M) set on router.");
 
@@ -309,11 +309,10 @@ public class PppoeSimulationTest {
             p.getMpesaReceipt().equals(mpesaReceipt)
         ));
         
-        // Router enabled
-        verify(mikrotikClient, atLeastOnce()).executeCommand(eq("/ppp/secret/set"), any(String[].class));
+        verify(radiusUserService, atLeastOnce()).updateUserPlan(eq(pppoeUsername), eq("10M/10M"), any(LocalDateTime.class));
         System.out.println("[SUCCESS] Callback processed. Payment status set to COMPLETED.");
         System.out.println("[SUCCESS] Subscription extended to " + sub1.getExpiryDate());
-        System.out.println("[SUCCESS] Router secret enabled. Active sessions cleared to force reconnect.");
+        System.out.println("[SUCCESS] RADIUS plan updated. Active sessions cleared to force reconnect.");
 
         // ==========================================
         // RADIUS DIAL-IN SIMULATION (API AUTH)
@@ -327,8 +326,9 @@ public class PppoeSimulationTest {
 
         when(pppoeAccountRepository.findByUsername(pppoeUsername)).thenReturn(Optional.of(savedPppoeAccount));
         when(passwordEncoder.matches(pppoePassword, "hashed_pppoe_password")).thenReturn(true);
-        when(pppoeSubscriptionRepository.findByCustomerIdAndStatus(customerId, PppoeSubscriptionStatus.ACTIVE)).thenReturn(Collections.singletonList(sub1));
+        when(pppoeSubscriptionRepository.findByAccount_IdAndStatus(accountId, PppoeSubscriptionStatus.ACTIVE)).thenReturn(Collections.singletonList(sub1));
         when(pppoePackageRepository.findById(packageId)).thenReturn(Optional.of(mockPackage));
+        when(jdbcTemplate.queryForObject(eq("SELECT COUNT(*) FROM radacct WHERE username = ? AND acctstoptime IS NULL"), eq(Long.class), eq(pppoeUsername))).thenReturn(0L);
 
         // RADIUS authenticate
         RadiusAuthResponse authResponse = radiusService.authenticate(authRequest);
@@ -393,6 +393,8 @@ public class PppoeSimulationTest {
         sub2.setExpiryDate(LocalDate.now().minusDays(1)); // Expired yesterday
         when(pppoeSubscriptionRepository.findByExpiryDateLessThanEqualAndStatus(LocalDate.now(), PppoeSubscriptionStatus.ACTIVE))
                 .thenReturn(Collections.singletonList(sub2));
+        when(jdbcTemplate.queryForObject(eq("SELECT pg_try_advisory_lock(?)"), eq(Boolean.class), anyLong())).thenReturn(true);
+        when(jdbcTemplate.queryForObject(eq("SELECT pg_advisory_unlock(?)"), eq(Boolean.class), anyLong())).thenReturn(true);
 
         expiryScheduler.markExpiredUsers();
 
@@ -400,12 +402,11 @@ public class PppoeSimulationTest {
         assertEquals(PppoeAccountStatus.SUSPENDED, savedPppoeAccount.getStatus());
         assertFalse(savedPppoeAccount.getIsActive());
 
-        // Verify Mikrotik secret is disabled and active connection is removed
-        verify(mikrotikClient, atLeastOnce()).executeCommand(eq("/ppp/secret/set"), eq("=.id=*1"), eq("=disabled=yes"));
+        verify(radiusUserService).disableUser(pppoeUsername);
         verify(mikrotikClient, atLeastOnce()).executeCommand(eq("/ppp/active/print"), any(String[].class));
         System.out.println("  [SUCCESS] Expired subscription marked EXPIRED.");
         System.out.println("  [SUCCESS] PPPoE Router account status set to SUSPENDED.");
-        System.out.println("  [SUCCESS] Router secret disabled on Mikrotik and active connection closed.");
+        System.out.println("  [SUCCESS] RADIUS auth rejected and active router session closed.");
 
         System.out.println("\n=== PPPoE SIMULATION SUCCESSFULLY COMPLETED ===");
     }

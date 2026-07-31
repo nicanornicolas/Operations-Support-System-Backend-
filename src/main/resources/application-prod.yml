@@ -1,8 +1,8 @@
 spring:
   datasource:
     url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://ibs-postgres:5432/ibsdb}
-    username: ${DB_USERNAME:ibsuser}
-    password: ${DB_PASSWORD:ibspass}
+    username: ${DB_USERNAME}
+    password: ${DB_PASSWORD}
 
 cors:
   allowed-origins: ${CORS_ALLOWED_ORIGINS:*}

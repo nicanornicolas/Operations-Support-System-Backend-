@@ -16,20 +16,20 @@ import java.time.LocalDateTime;
 public class CustomerUser {
 
     @Id
-    @GeneratedValue(strategy = GenerationType.SEQUENCE, generator = "users_idxno_seq")
-    @SequenceGenerator(name = "users_idxno_seq", sequenceName = "users_idxno_seq", allocationSize = 1)
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    @Column(name = "idxno")
     private Long idxno;
 
-    @Column(nullable = false, unique = true, length = 50)
+    @Column(name = "username", nullable = false, unique = true, length = 50)
     private String username;
 
-    @Column(nullable = false, unique = true, length = 20)
+    @Column(name = "userid", nullable = false, length = 20)
     private String userid;
 
-    @Column(nullable = false, columnDefinition = "TEXT")
+    @Column(name = "password", nullable = false, columnDefinition = "TEXT")
     private String password;
 
-    @Column(nullable = false, length = 20)
+    @Column(name = "role", nullable = false, length = 20)
     @Builder.Default
     private String role = "05";
 
@@ -47,7 +47,7 @@ public class CustomerUser {
     @Column(name = "full_name", insertable = false, updatable = false, length = 200)
     private String fullName;
 
-    @Column(unique = true, length = 100)
+    @Column(name = "email", unique = true, length = 100)
     private String email;
 
     @Column(name = "phone_number", unique = true, length = 20)
@@ -66,4 +66,59 @@ public class CustomerUser {
 
     @Column(name = "company_id", length = 50)
     private String companyId;
+
+    @Column(name = "can_login")
+    @Builder.Default
+    private Boolean canLogin = true;
+
+    @Column(name = "failed_login_attempts")
+    @Builder.Default
+    private Integer failedLoginAttempts = 0;
+
+    @Column(name = "account_locked")
+    @Builder.Default
+    private Boolean accountLocked = false;
+
+    @Column(name = "last_login_at")
+    private LocalDateTime lastLoginAt;
+
+    public String getUserId() {
+        return userid;
+    }
+
+    public String getUserid() {
+        return userid;
+    }
+
+    public void setUserid(String userid) {
+        this.userid = userid;
+    }
+
+    public void setUserId(String userId) {
+        this.userid = userId;
+    }
+
+    public String getFname() {
+        return firstname;
+    }
+
+    public void setFname(String fname) {
+        this.firstname = fname;
+    }
+
+    public Boolean getIsactive() {
+        return isActive;
+    }
+
+    public void setIsactive(Boolean isactive) {
+        this.isActive = isactive;
+    }
+
+    public Boolean getIsActive() {
+        return isActive;
+    }
+
+    public void setIsActive(Boolean isActive) {
+        this.isActive = isActive;
+    }
 }

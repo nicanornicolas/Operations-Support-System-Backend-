@@ -1,5 +1,6 @@
 package com.ikonex.ibs_api;
 
+import com.ikonex.ibs_api.common.util.BusinessTime;
 import jakarta.annotation.PostConstruct;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.SpringApplication;
@@ -20,7 +21,7 @@ public class IbsApiApplication {
 	@PostConstruct
 	void logTimezone() {
 		ZoneId system = ZoneId.systemDefault();
-		ZoneId eat = ZoneId.of("Africa/Nairobi");
+		ZoneId eat = BusinessTime.EAT_ZONE;
 		if (!system.equals(eat)) {
 			log.warn("[Timezone] JVM default timezone is {}, business timezone is {}. Billing uses Africa/Nairobi explicitly.", system, eat);
 			return;

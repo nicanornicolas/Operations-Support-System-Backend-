@@ -2,7 +2,7 @@ package com.ikonex.ibs_api.finance.expense.entity;
 
 import com.ikonex.ibs_api.finance.expense.enums.ExpenseCategory;
 import com.ikonex.ibs_api.finance.expense.enums.ExpenseCategoryConverter;
-import com.ikonex.ibs_api.systemsetup.entity.SystemUser;
+import com.ikonex.ibs_api.customer.entity.CustomerUser;
 import jakarta.persistence.Column;
 import jakarta.persistence.Convert;
 import jakarta.persistence.Entity;
@@ -74,7 +74,7 @@ public class Expense {
 
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "created_by_id")
-    private SystemUser createdBy;
+    private CustomerUser createdBy;
 
     @Column(name = "created_at", updatable = false)
     private LocalDateTime createdAt;

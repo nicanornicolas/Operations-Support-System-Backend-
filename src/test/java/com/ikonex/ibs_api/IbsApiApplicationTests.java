@@ -4,6 +4,7 @@ import com.ikonex.ibs_api.customer.scheduler.CustomerDeviceSyncScheduler;
 import com.ikonex.ibs_api.customer.scheduler.DisconnectScheduler;
 import com.ikonex.ibs_api.customer.scheduler.ExpiryScheduler;
 import com.ikonex.ibs_api.customer.scheduler.SmsScheduler;
+import com.ikonex.ibs_api.config.EntityTableCollisionValidator;
 import com.ikonex.ibs_api.networkdevice.scheduler.DeviceHealthScheduler;
 import com.ikonex.ibs_api.networkdevice.scheduler.DeviceStatusScheduler;
 import com.ikonex.ibs_api.networkdevice.scheduler.SessionExpiryScheduler;
@@ -35,6 +36,7 @@ class IbsApiApplicationTests {
 
 	@Autowired private MockMvc mockMvc;
 	@Autowired private JwtUtil jwtUtil;
+	@Autowired private EntityTableCollisionValidator entityTableCollisionValidator;
 
 	@MockitoBean private CustomerDeviceSyncScheduler customerDeviceSyncScheduler;
 	@MockitoBean private DeviceHealthScheduler deviceHealthScheduler;
@@ -49,6 +51,11 @@ class IbsApiApplicationTests {
 
 	@Test
 	void contextLoads() {
+	}
+
+	@Test
+	void jpaEntitiesDoNotMapMultipleClassesToSamePhysicalTable() {
+		org.assertj.core.api.Assertions.assertThat(entityTableCollisionValidator.countDuplicatePhysicalTables()).isZero();
 	}
 
 	@ParameterizedTest

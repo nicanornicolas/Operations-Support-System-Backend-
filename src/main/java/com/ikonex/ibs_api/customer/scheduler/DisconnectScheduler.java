@@ -13,6 +13,8 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
 import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -21,6 +23,8 @@ import java.util.List;
 @RequiredArgsConstructor
 public class DisconnectScheduler {
     private static final long LOCK_ID = 2026072702L;
+    private static final ZoneId EAT_ZONE = ZoneId.of("Africa/Nairobi");
+    private static final int RETRY_DEBOUNCE_MINUTES = 2;
 
     private final PppoeSubscriptionRepository pppoeSubscriptionRepository;
     private final PppoeAccountRepository pppoeAccountRepository;
@@ -36,32 +40,62 @@ public class DisconnectScheduler {
         }
         log.info("[Scheduler] Disconnecting expired PPPoE users...");
         try {
-            List<PppoeAccount> accountsToDisconnect = new ArrayList<>();
-            LocalDate today = LocalDate.now();
-            pppoeSubscriptionRepository.findByExpiryDateLessThanEqualAndStatus(today, PppoeSubscriptionStatus.ACTIVE).forEach(subscription -> {
-                subscription.setStatus(PppoeSubscriptionStatus.EXPIRED);
-                subscription.setIsActive(false);
-                pppoeSubscriptionRepository.save(subscription);
-                List<PppoeAccount> accountsToProcess;
-                if (subscription.getAccount() != null && subscription.getAccount().getId() != null) {
-                    accountsToProcess = pppoeAccountRepository.findById(subscription.getAccount().getId())
-                            .map(java.util.Collections::singletonList)
-                            .orElse(java.util.Collections.emptyList());
-                } else {
-                    accountsToProcess = pppoeAccountRepository.findByCustomerId(subscription.getCustomerId());
-                }
-                accountsToProcess.forEach(account -> {
-                    account.setStatus(com.ikonex.ibs_api.customer.enums.PppoeAccountStatus.SUSPENDED);
-                    account.setIsActive(false);
-                    pppoeAccountRepository.save(account);
-                    radiusUserService.disableUser(account.getUsername());
-                    accountsToDisconnect.add(account);
-                });
-            });
-            accountsToDisconnect.forEach(mikrotikService::disconnectUser);
+            LocalDateTime now = LocalDateTime.now(EAT_ZONE);
+            processExpiredSubscriptionPass(LocalDate.now(EAT_ZONE), now);
+            processDisconnectRetryPass(now);
         } finally {
             unlock();
         }
+    }
+
+    public void processExpiredSubscriptionPass(LocalDate today, LocalDateTime now) {
+        pppoeSubscriptionRepository.findByExpiryDateLessThanEqualAndStatus(today, PppoeSubscriptionStatus.ACTIVE).forEach(subscription -> {
+            List<PppoeAccount> accountsToProcess = accountsFor(subscription);
+            boolean alreadyAttempted = accountsToProcess.stream().anyMatch(account -> account.getDisconnectAttemptedAt() != null);
+            if (!alreadyAttempted) {
+                subscription.setStatus(PppoeSubscriptionStatus.EXPIRED);
+                subscription.setIsActive(false);
+                pppoeSubscriptionRepository.save(subscription);
+                accountsToProcess.forEach(account -> {
+                    account.setStatus(com.ikonex.ibs_api.customer.enums.PppoeAccountStatus.SUSPENDED);
+                    account.setIsActive(false);
+                    account.setDisconnectAttemptedAt(now);
+                    account.setDisconnectAttemptCount(account.getDisconnectAttemptCount() == null ? 0 : account.getDisconnectAttemptCount());
+                    pppoeAccountRepository.save(account);
+                    radiusUserService.disableUser(account.getUsername());
+                });
+            }
+        });
+    }
+
+    public void processDisconnectRetryPass(LocalDateTime now) {
+        pppoeAccountRepository.findByStatusAndDisconnectAttemptedAtIsNotNullAndDisconnectConfirmedAtIsNull(
+                com.ikonex.ibs_api.customer.enums.PppoeAccountStatus.SUSPENDED
+        ).stream()
+                .filter(account -> account.getDisconnectAttemptedAt().isBefore(now.minusMinutes(RETRY_DEBOUNCE_MINUTES)))
+                .forEach(account -> {
+                    int attempt = account.getDisconnectAttemptCount() == null ? 1 : account.getDisconnectAttemptCount() + 1;
+                    account.setDisconnectAttemptCount(attempt);
+                    log.warn("PPPoE disconnect retry {} for user {}", attempt, account.getUsername());
+                    try {
+                        mikrotikService.disconnectUser(account);
+                        account.setDisconnectConfirmedAt(now);
+                        log.info("PPPoE disconnect confirmed for user {} on retry {}", account.getUsername(), attempt);
+                    } catch (Exception ex) {
+                        log.warn("PPPoE disconnect retry {} failed for user {}: {}", attempt, account.getUsername(), ex.getMessage());
+                    } finally {
+                        pppoeAccountRepository.save(account);
+                    }
+                });
+    }
+
+    private List<PppoeAccount> accountsFor(PppoeSubscription subscription) {
+        if (subscription.getAccount() != null && subscription.getAccount().getId() != null) {
+            return pppoeAccountRepository.findById(subscription.getAccount().getId())
+                    .map(java.util.Collections::singletonList)
+                    .orElse(java.util.Collections.emptyList());
+        }
+        return pppoeAccountRepository.findByCustomerId(subscription.getCustomerId());
     }
 
     private boolean tryLock() {

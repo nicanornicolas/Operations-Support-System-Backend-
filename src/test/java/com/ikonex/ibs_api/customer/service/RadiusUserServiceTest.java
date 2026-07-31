@@ -10,6 +10,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import java.time.LocalDateTime;
 import java.util.List;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
@@ -31,7 +32,7 @@ class RadiusUserServiceTest {
                 eq("DELETE FROM radcheck WHERE username = ?"),
                 anyList());
         verify(jdbcTemplate).batchUpdate(
-                eq("INSERT INTO radcheck (username, attribute, op, value) VALUES (?, 'Cleartext-Password', ':=', ?)"),
+                eq("INSERT INTO radcheck (username, attribute, op, value) VALUES (?, ?, ':=', ?)"),
                 anyList());
         verify(jdbcTemplate).batchUpdate(
                 eq("INSERT INTO radreply (username, attribute, op, value) VALUES (?, 'Mikrotik-Rate-Limit', ':=', ?)"),
@@ -56,7 +57,13 @@ class RadiusUserServiceTest {
                 eq("DELETE FROM radcheck WHERE username = ?"),
                 anyList());
         verify(jdbcTemplate).batchUpdate(
-                eq("INSERT INTO radcheck (username, attribute, op, value) VALUES (?, 'Cleartext-Password', ':=', ?)"),
+                eq("INSERT INTO radcheck (username, attribute, op, value) VALUES (?, ?, ':=', ?)"),
                 anyList());
+    }
+
+    @Test
+    void ntHashMatchesKnownVector() {
+        assertThat(com.ikonex.ibs_api.common.util.NtHashUtil.ntHash("password"))
+                .isEqualTo("8846f7eaee8fb117ad06bdd830b7586c");
     }
 }
