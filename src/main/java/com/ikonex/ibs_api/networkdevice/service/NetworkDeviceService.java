@@ -15,6 +15,7 @@ import com.ikonex.ibs_api.networkdevice.repository.NetworkDeviceRepository;
 import com.ikonex.ibs_api.networkdevice.util.AesEncryptionUtil;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import lombok.extern.slf4j.Slf4j;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -31,6 +32,7 @@ import java.util.Optional;
 import java.util.stream.Collectors;
 
 @Service
+@Slf4j
 public class NetworkDeviceService {
 
     private final NetworkDeviceRepository deviceRepository;
@@ -38,15 +40,17 @@ public class NetworkDeviceService {
     private final MikrotikClient mikrotikClient;
     private final WireGuardService wireGuardService;
     private final ObjectMapper objectMapper;
-    
+    private final SnmpTelemetryService snmpTelemetryService;
+
     public NetworkDeviceService(NetworkDeviceRepository deviceRepository,AesEncryptionUtil aesEncryptionUtil,MikrotikClient mikrotikClient,
-                                 WireGuardService wireGuardService, ObjectMapper objectMapper) 
+                                 WireGuardService wireGuardService, ObjectMapper objectMapper, SnmpTelemetryService snmpTelemetryService)
     {
         this.deviceRepository = deviceRepository;
         this.aesEncryptionUtil = aesEncryptionUtil;
         this.mikrotikClient = mikrotikClient;
         this.wireGuardService = wireGuardService;
         this.objectMapper = objectMapper;
+        this.snmpTelemetryService = snmpTelemetryService;
     }
 
    
@@ -335,6 +339,10 @@ public class NetworkDeviceService {
             status.setFreeMemory(root.path("freeMemory").asText());
             status.setTotalMemory(root.path("totalMemory").asText());
             status.setOnline(root.path("online").asBoolean());
+            status.setWanRxMbps(root.path("wanRxMbps").asDouble(0.0));
+            status.setWanTxMbps(root.path("wanTxMbps").asDouble(0.0));
+            status.setLanRxMbps(root.path("lanRxMbps").asDouble(0.0));
+            status.setLanTxMbps(root.path("lanTxMbps").asDouble(0.0));
 
             return status;
         }
@@ -559,6 +567,8 @@ public class NetworkDeviceService {
             );
             cache.setOnline(true);
             device.setOnline(true);
+
+            pollSnmpThroughput(device, cache);
         }
         catch(Exception ex)
         {
@@ -578,6 +588,47 @@ public class NetworkDeviceService {
         catch(Exception ex)
         {
             ex.printStackTrace();
+        }
+    }
+
+    /**
+     * Polls WAN and LAN interface throughput over SNMP (64-bit HC counters) and
+     * writes the Mbps values onto both the cache snapshot and the device row.
+     * Never throws: SNMP failures leave the values at 0.0 and never break the
+     * surrounding RouterOS cache refresh.
+     */
+    private void pollSnmpThroughput(NetworkDevice device, DeviceCacheData cache)
+    {
+        try
+        {
+            String community = device.getSnmpCommunity();
+            if (community == null || community.isBlank())
+            {
+                return; // SNMP not configured for this device
+            }
+
+            String pollIp = device.getVpnIp() != null ? device.getVpnIp() : device.getIpAddress();
+            int wanIfIndex = device.getWanIfIndex() != null ? device.getWanIfIndex() : 1;
+            int lanIfIndex = device.getLanIfIndex() != null ? device.getLanIfIndex() : 2;
+
+            SnmpTelemetryService.ThroughputResult wan =
+                    snmpTelemetryService.pollInterfaceMbps(device.getId(), pollIp, wanIfIndex, community);
+            SnmpTelemetryService.ThroughputResult lan =
+                    snmpTelemetryService.pollInterfaceMbps(device.getId(), pollIp, lanIfIndex, community);
+
+            cache.setWanRxMbps(wan.rxMbps());
+            cache.setWanTxMbps(wan.txMbps());
+            cache.setLanRxMbps(lan.rxMbps());
+            cache.setLanTxMbps(lan.txMbps());
+
+            device.setWanRxMbps(wan.rxMbps());
+            device.setWanTxMbps(wan.txMbps());
+            device.setLanRxMbps(lan.rxMbps());
+            device.setLanTxMbps(lan.txMbps());
+        }
+        catch (Exception ex)
+        {
+            log.warn("SNMP throughput poll failed for device {}: {}", device.getId(), ex.getMessage());
         }
     }
     

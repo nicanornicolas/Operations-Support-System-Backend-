@@ -17,6 +17,12 @@ public class DeviceCacheData
 
     private boolean online;
 
+    // SNMP 64-bit high-capacity throughput, Mbps, latest poll
+    private Double wanRxMbps = 0.0;
+    private Double wanTxMbps = 0.0;
+    private Double lanRxMbps = 0.0;
+    private Double lanTxMbps = 0.0;
+
     public String getIdentity() {
         return identity;
     }
@@ -87,5 +93,37 @@ public class DeviceCacheData
 
     public void setOnline(boolean online) {
         this.online = online;
+    }
+
+    public Double getWanRxMbps() {
+        return wanRxMbps;
+    }
+
+    public void setWanRxMbps(Double wanRxMbps) {
+        this.wanRxMbps = wanRxMbps;
+    }
+
+    public Double getWanTxMbps() {
+        return wanTxMbps;
+    }
+
+    public void setWanTxMbps(Double wanTxMbps) {
+        this.wanTxMbps = wanTxMbps;
+    }
+
+    public Double getLanRxMbps() {
+        return lanRxMbps;
+    }
+
+    public void setLanRxMbps(Double lanRxMbps) {
+        this.lanRxMbps = lanRxMbps;
+    }
+
+    public Double getLanTxMbps() {
+        return lanTxMbps;
+    }
+
+    public void setLanTxMbps(Double lanTxMbps) {
+        this.lanTxMbps = lanTxMbps;
     }
 }
