@@ -22,6 +22,8 @@ public interface PppoePaymentRepository extends JpaRepository<PppoePayment, UUID
 
     List<PppoePayment> findByCreatedAtBetween(LocalDateTime start, LocalDateTime end);
 
+    List<PppoePayment> findByStatusAndCreatedAtBetween(PppoePaymentStatus status, LocalDateTime start, LocalDateTime end);
+
     List<PppoePayment> findByCustomerIdAndCreatedAtBetween(UUID customerId, LocalDateTime start, LocalDateTime end);
 
     @Query("""
