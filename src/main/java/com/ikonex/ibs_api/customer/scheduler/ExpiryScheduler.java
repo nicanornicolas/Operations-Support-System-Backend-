@@ -7,6 +7,8 @@ import com.ikonex.ibs_api.customer.enums.PppoeSubscriptionStatus;
 import com.ikonex.ibs_api.customer.repository.PppoeAccountRepository;
 import com.ikonex.ibs_api.customer.repository.PppoeSubscriptionRepository;
 import com.ikonex.ibs_api.customer.service.MikrotikService;
+import com.ikonex.ibs_api.radius.coa.CoaResult;
+import com.ikonex.ibs_api.radius.coa.RadiusCoaService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -26,6 +28,7 @@ public class ExpiryScheduler {
     private final PppoeSubscriptionRepository pppoeSubscriptionRepository;
     private final PppoeAccountRepository pppoeAccountRepository;
     private final MikrotikService mikrotikService;
+    private final RadiusCoaService radiusCoaService;
     private final com.ikonex.ibs_api.customer.service.RadiusUserService radiusUserService;
     private final JdbcTemplate jdbcTemplate;
 
@@ -59,10 +62,21 @@ public class ExpiryScheduler {
                     accountsToDisconnect.add(account);
                 });
             });
-            accountsToDisconnect.forEach(mikrotikService::disconnectUser);
+            accountsToDisconnect.forEach(this::disconnectWithCoaFallback);
         } finally {
             unlock();
         }
+    }
+
+    private void disconnectWithCoaFallback(PppoeAccount account) {
+        log.info("CoA disconnect attempted before MikroTik fallback for user {}", account.getUsername());
+        CoaResult result = radiusCoaService.disconnectSession(account.getUsername(), account.getRouterIp(), null);
+        if (result == CoaResult.ACK) {
+            log.info("CoA disconnect confirmed for user {}", account.getUsername());
+            return;
+        }
+        log.warn("CoA disconnect failed for user {} with {}. Falling back to MikroTik API.", account.getUsername(), result);
+        mikrotikService.disconnectUser(account);
     }
 
     private boolean tryLock() {
