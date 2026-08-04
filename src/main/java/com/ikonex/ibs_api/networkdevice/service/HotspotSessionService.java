@@ -341,13 +341,21 @@ public class HotspotSessionService {
     }
 
     private void syncHotspotVoucherToRadius(HotspotSession session) {
-        hotspotRadiusService.createHotspotUser(
+        Optional<NetPackage> pkg = session.getPackageId() == null
+                ? Optional.empty()
+                : netPackageRepository.findById(session.getPackageId());
+        hotspotRadiusService.createHotspotUsersBatch(List.of(new HotspotRadiusService.HotspotRadiusBatchRequest(
                 session.getVoucherCode(),
                 session.getBandwidthProfile(),
                 session.getExpiresAt(),
                 session.getConcurrentUserLimit(),
                 session.getMacAddress(),
-                session.getClientPhone());
+                session.getClientPhone(),
+                pkg.map(NetPackage::getIdleTimeoutSeconds).orElse(null),
+                pkg.map(NetPackage::getDataCapMb).map(this::toIntegerDataCap).orElse(null),
+                pkg.map(NetPackage::getLoginTimeWindow).orElse(null),
+                pkg.map(NetPackage::getAcctInterimIntervalSeconds).orElse(null)
+        )));
     }
 
     // ── Provision MikroTik to use RADIUS for hotspot ──────────────────────
@@ -1069,6 +1077,16 @@ public class HotspotSessionService {
                     .orElseGet(() -> resolveStoredConcurrentUserLimit(session));
         }
         return resolveStoredConcurrentUserLimit(session);
+    }
+
+    private Integer toIntegerDataCap(Long dataCapMb) {
+        if (dataCapMb == null) {
+            return null;
+        }
+        if (dataCapMb > Integer.MAX_VALUE) {
+            throw new ApiException("Package data cap exceeds supported RADIUS provisioning range", HttpStatus.BAD_REQUEST);
+        }
+        return dataCapMb.intValue();
     }
 
     private Integer resolveStoredConcurrentUserLimit(HotspotSession session) {

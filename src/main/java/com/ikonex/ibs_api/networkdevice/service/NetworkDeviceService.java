@@ -142,6 +142,7 @@ public class NetworkDeviceService {
         device.setCreatedAt(LocalDateTime.now());
         device.setStationId(stationId);
         device.setCompanyId(companyId);
+        device.setCoaSecret(request.getCoaSecret());
 
       
         if (request.getWireguardPublicKey() != null
@@ -203,6 +204,9 @@ public class NetworkDeviceService {
         }
         if (request.getDescription() != null) {
             device.setDescription(request.getDescription());
+        }
+        if (request.getCoaSecret() != null) {
+            device.setCoaSecret(request.getCoaSecret());
         }
         
         NetworkDevice updatedDevice = deviceRepository.save(device);
@@ -519,7 +523,8 @@ public class NetworkDeviceService {
                 device.getCpuLoad(),
                 device.getUptime(),
                 device.getStationId(),
-                device.getCompanyId()
+                device.getCompanyId(),
+                device.getCoaSecret()
         );
     }
     
