@@ -1,0 +1,62 @@
+package com.ikonex.ibs_api.paymentintegration.controller;
+
+import com.ikonex.ibs_api.paymentintegration.entity.MpesaReconciliationEntry;
+import com.ikonex.ibs_api.paymentintegration.entity.MpesaTransactionStatusAudit;
+import com.ikonex.ibs_api.paymentintegration.repository.MpesaReconciliationEntryRepository;
+import com.ikonex.ibs_api.paymentintegration.repository.MpesaTransactionStatusAuditRepository;
+import com.ikonex.ibs_api.paymentintegration.service.DarajaReconciliationService;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.AssertTrue;
+import lombok.RequiredArgsConstructor;
+import org.springframework.format.annotation.DateTimeFormat;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+
+import java.time.LocalDate;
+import java.util.List;
+import java.util.Map;
+
+@RestController
+@RequestMapping("/api/v1/payments/mpesa")
+@RequiredArgsConstructor
+public class PaymentController {
+    private final DarajaReconciliationService darajaReconciliationService;
+    private final MpesaTransactionStatusAuditRepository auditRepository;
+    private final MpesaReconciliationEntryRepository reconciliationRepository;
+
+    @PostMapping("/status")
+    public Map<String, Object> queryStatus(@Valid @RequestBody MpesaStatusRequest request) {
+        var status = darajaReconciliationService.queryTransactionStatus(request.checkoutRequestId(), request.receiptNo());
+        List<MpesaTransactionStatusAudit> auditTrail =
+                auditRepository.findByReceiptNoOrCheckoutRequestIdOrderByCreatedAtDesc(request.receiptNo(), request.checkoutRequestId());
+        return Map.of("status", status, "auditTrail", auditTrail);
+    }
+
+    @GetMapping("/reconciliation")
+    public Map<String, Object> getReconciliation(@RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date) {
+        List<MpesaReconciliationEntry> entries = reconciliationRepository.findByReconciliationDate(date);
+        return Map.of(
+                "date", date,
+                "entries", entries,
+                "summary", entries.stream().collect(java.util.stream.Collectors.groupingBy(MpesaReconciliationEntry::getOutcome, java.util.stream.Collectors.counting()))
+        );
+    }
+
+    @PostMapping("/reconciliation/trigger")
+    public DarajaReconciliationService.ReconciliationSummary triggerReconciliation(
+            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date) {
+        return darajaReconciliationService.reconcileWindow(date);
+    }
+
+    public record MpesaStatusRequest(String checkoutRequestId, String receiptNo) {
+        @AssertTrue(message = "checkoutRequestId or receiptNo is required")
+        public boolean isValid() {
+            return (checkoutRequestId != null && !checkoutRequestId.isBlank())
+                    || (receiptNo != null && !receiptNo.isBlank());
+        }
+    }
+}
