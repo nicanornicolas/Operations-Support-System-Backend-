@@ -98,6 +98,9 @@ public class NetworkDevice {
    
     @Column(name = "hotspot_subnet", length = 20)
     private String hotspotSubnet;
+
+    @Column(name = "coa_secret", length = 255)
+    private String coaSecret;
     
     @JdbcTypeCode(SqlTypes.JSON)
     @Column(columnDefinition = "jsonb")
@@ -182,6 +185,9 @@ public class NetworkDevice {
 
     public String getHotspotSubnet() { return hotspotSubnet; }
     public void setHotspotSubnet(String hotspotSubnet) { this.hotspotSubnet = hotspotSubnet; }
+
+    public String getCoaSecret() { return coaSecret; }
+    public void setCoaSecret(String coaSecret) { this.coaSecret = coaSecret; }
     
     public String getJsonrecord() 
     {
