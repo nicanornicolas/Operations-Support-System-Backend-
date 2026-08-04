@@ -1,6 +1,7 @@
 package com.ikonex.ibs_api.customer.service;
 
 import com.ikonex.ibs_api.common.util.MacUtils;
+import com.ikonex.ibs_api.common.util.NtHashUtil;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
@@ -38,7 +39,11 @@ public class HotspotRadiusService {
             LocalDateTime expiryDate,
             Integer concurrentUserLimit,
             String macAddress,
-            String phoneNumber
+            String phoneNumber,
+            Integer idleTimeoutSeconds,
+            Integer dataCapMb,
+            String loginTimeWindow,
+            Integer packageAcctInterimSeconds
     ) {
         public HotspotRadiusBatchRequest(
                 String voucherCode,
@@ -46,7 +51,18 @@ public class HotspotRadiusService {
                 LocalDateTime expiryDate,
                 Integer concurrentUserLimit
         ) {
-            this(voucherCode, rateLimit, expiryDate, concurrentUserLimit, null, null);
+            this(voucherCode, rateLimit, expiryDate, concurrentUserLimit, null, null, null, null, null, null);
+        }
+
+        public HotspotRadiusBatchRequest(
+                String voucherCode,
+                String rateLimit,
+                LocalDateTime expiryDate,
+                Integer concurrentUserLimit,
+                String macAddress,
+                String phoneNumber
+        ) {
+            this(voucherCode, rateLimit, expiryDate, concurrentUserLimit, macAddress, phoneNumber, null, null, null, null);
         }
     }
 
@@ -93,11 +109,15 @@ public class HotspotRadiusService {
         List<Object[]> sessionTimeoutInserts = new ArrayList<>();
         List<Object[]> userNameRewriteInserts = new ArrayList<>();
         List<Object[]> acctInterimInserts = new ArrayList<>();
+        List<Object[]> idleTimeoutInserts = new ArrayList<>();
+        List<Object[]> maxOctetsInserts = new ArrayList<>();
+        List<Object[]> loginTimeInserts = new ArrayList<>();
 
         Instant now = Instant.now();
 
         for (HotspotRadiusBatchRequest r : requests) {
             List<String> targetUsernames = resolveUsernames(r);
+            int effectiveAcctInterim = resolveAcctInterim(r.packageAcctInterimSeconds());
 
             int resolvedLimit = r.concurrentUserLimit() != null && r.concurrentUserLimit() > 0
                     ? r.concurrentUserLimit()
@@ -105,7 +125,9 @@ public class HotspotRadiusService {
             String limitStr = String.valueOf(resolvedLimit);
 
             for (String username : targetUsernames) {
-                passwordInserts.add(new Object[]{ username, r.voucherCode() });
+                passwordInserts.add(new Object[]{ username, "Cleartext-Password", r.voucherCode() });
+                passwordInserts.add(new Object[]{ username, "NT-Password", NtHashUtil.ntHash(r.voucherCode()) });
+                passwordInserts.add(new Object[]{ username, "MD5-Password", NtHashUtil.md5Hash(r.voucherCode()) });
 
                 concurrentLimitInserts.add(new Object[]{ username, limitStr });
                 simultaneousUseInserts.add(new Object[]{ username, limitStr });
@@ -127,8 +149,19 @@ public class HotspotRadiusService {
                     }
                 }
 
-                if (acctInterimIntervalSeconds > 0) {
-                    acctInterimInserts.add(new Object[]{ username, String.valueOf(acctInterimIntervalSeconds) });
+                if (effectiveAcctInterim > 0) {
+                    acctInterimInserts.add(new Object[]{ username, String.valueOf(effectiveAcctInterim) });
+                }
+
+                if (r.idleTimeoutSeconds() != null && r.idleTimeoutSeconds() > 0) {
+                    idleTimeoutInserts.add(new Object[]{ username, String.valueOf(r.idleTimeoutSeconds()) });
+                }
+                if (r.dataCapMb() != null && r.dataCapMb() > 0) {
+                    long bytes = (long) r.dataCapMb() * 1024L * 1024L;
+                    maxOctetsInserts.add(new Object[]{ username, String.valueOf(bytes) });
+                }
+                if (r.loginTimeWindow() != null && !r.loginTimeWindow().isBlank()) {
+                    loginTimeInserts.add(new Object[]{ username, r.loginTimeWindow() });
                 }
 
                 if (!username.equals(r.voucherCode())) {
@@ -138,7 +171,7 @@ public class HotspotRadiusService {
         }
 
         jdbcTemplate.batchUpdate(
-                "INSERT INTO radcheck (username, attribute, op, value) VALUES (?, 'Cleartext-Password', ':=', ?)",
+                "INSERT INTO radcheck (username, attribute, op, value) VALUES (?, ?, ':=', ?)",
                 passwordInserts
         );
         jdbcTemplate.batchUpdate(
@@ -180,8 +213,26 @@ public class HotspotRadiusService {
                     acctInterimInserts
             );
         }
+        if (!idleTimeoutInserts.isEmpty()) {
+            jdbcTemplate.batchUpdate(
+                    "INSERT INTO radreply (username, attribute, op, value) VALUES (?, 'Idle-Timeout', ':=', ?)",
+                    idleTimeoutInserts
+            );
+        }
+        if (!maxOctetsInserts.isEmpty()) {
+            jdbcTemplate.batchUpdate(
+                    "INSERT INTO radcheck (username, attribute, op, value) VALUES (?, 'Max-Octets', ':=', ?)",
+                    maxOctetsInserts
+            );
+        }
+        if (!loginTimeInserts.isEmpty()) {
+            jdbcTemplate.batchUpdate(
+                    "INSERT INTO radcheck (username, attribute, op, value) VALUES (?, 'Login-Time', ':=', ?)",
+                    loginTimeInserts
+            );
+        }
 
-        log.info("[Hotspot-Radius] Created RADIUS users batch of size: {}", requests.size());
+        log.info("[Hotspot-Radius] Created RADIUS users batch of size: {} with PAP/CHAP/MS-CHAPv2 password forms", requests.size());
     }
 
     public void deleteHotspotUser(String voucherCode) {
@@ -192,8 +243,9 @@ public class HotspotRadiusService {
         List<String> usernames = new ArrayList<>();
         if (voucherCode != null && !voucherCode.isBlank()) usernames.add(voucherCode);
         if (macAddress != null && !macAddress.isBlank()) {
-            String normalizedMac = MacUtils.normalize(macAddress);
-            if (!normalizedMac.equals(voucherCode)) usernames.add(normalizedMac);
+            normalizeMacForDeletion(macAddress).stream()
+                    .filter(normalizedMac -> !normalizedMac.equals(voucherCode))
+                    .forEach(usernames::add);
         }
         if (phoneNumber != null && !phoneNumber.isBlank() && !"MANUAL".equalsIgnoreCase(phoneNumber)) usernames.add(phoneNumber);
 
@@ -204,6 +256,15 @@ public class HotspotRadiusService {
             }
         }
         log.info("[Hotspot-Radius] Deleted RADIUS users: {}", usernames);
+    }
+
+    private java.util.Optional<String> normalizeMacForDeletion(String macAddress) {
+        try {
+            return java.util.Optional.of(MacUtils.normalize(macAddress));
+        } catch (IllegalArgumentException e) {
+            log.warn("[Hotspot-Radius] Skipping invalid MAC during RADIUS user deletion: {}", macAddress);
+            return java.util.Optional.empty();
+        }
     }
 
     private List<String> resolveUsernames(HotspotRadiusBatchRequest r) {
@@ -222,5 +283,12 @@ public class HotspotRadiusService {
             usernames.add(r.phoneNumber());
         }
         return usernames.stream().distinct().toList();
+    }
+
+    private int resolveAcctInterim(Integer packageAcctInterimSeconds) {
+        if (packageAcctInterimSeconds != null && packageAcctInterimSeconds > 0) {
+            return packageAcctInterimSeconds;
+        }
+        return acctInterimIntervalSeconds;
     }
 }

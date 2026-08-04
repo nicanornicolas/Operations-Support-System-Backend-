@@ -49,33 +49,21 @@ public class PppoePackageService {
                 .durationDays(request.getDurationDays())
                 .mikrotikRateLimit(request.getMikrotikRateLimit())
                 .maxDevices(request.getMaxDevices() != null ? request.getMaxDevices() : 1)
+                .idleTimeoutSeconds(request.getIdleTimeoutSeconds())
+                .acctInterimIntervalSeconds(request.getAcctInterimIntervalSeconds())
+                .dataCapMb(request.getDataCapMb())
+                .loginTimeWindow(request.getLoginTimeWindow())
                 .isActive(true)
                 .build();
 
         PppoePackage saved = pppoePackageRepository.save(pkg);
 
-        return PppoePackageResponse.builder()
-                .id(saved.getId())
-                .name(saved.getName())
-                .uploadSpeed(saved.getUploadSpeed())
-                .downloadSpeed(saved.getDownloadSpeed())
-                .durationDays(saved.getDurationDays())
-                .mikrotikRateLimit(saved.getMikrotikRateLimit())
-                .maxDevices(saved.getMaxDevices())
-                .build();
+        return toResponse(saved);
     }
 
     public List<PppoePackageResponse> getAllPackages() {
         return pppoePackageRepository.findAll().stream()
-                .map(pkg -> PppoePackageResponse.builder()
-                        .id(pkg.getId())
-                        .name(pkg.getName())
-                        .uploadSpeed(pkg.getUploadSpeed())
-                        .downloadSpeed(pkg.getDownloadSpeed())
-                        .durationDays(pkg.getDurationDays())
-                        .mikrotikRateLimit(pkg.getMikrotikRateLimit())
-                        .maxDevices(pkg.getMaxDevices())
-                        .build())
+                .map(this::toResponse)
                 .collect(Collectors.toList());
     }
 
@@ -83,6 +71,10 @@ public class PppoePackageService {
         PppoePackage pkg = pppoePackageRepository.findById(id)
                 .orElseThrow(() -> new ApiException("Package not found", HttpStatus.NOT_FOUND));
 
+        return toResponse(pkg);
+    }
+
+    private PppoePackageResponse toResponse(PppoePackage pkg) {
         return PppoePackageResponse.builder()
                 .id(pkg.getId())
                 .name(pkg.getName())
@@ -91,6 +83,10 @@ public class PppoePackageService {
                 .durationDays(pkg.getDurationDays())
                 .mikrotikRateLimit(pkg.getMikrotikRateLimit())
                 .maxDevices(pkg.getMaxDevices())
+                .idleTimeoutSeconds(pkg.getIdleTimeoutSeconds())
+                .acctInterimIntervalSeconds(pkg.getAcctInterimIntervalSeconds())
+                .dataCapMb(pkg.getDataCapMb())
+                .loginTimeWindow(pkg.getLoginTimeWindow())
                 .build();
     }
 }

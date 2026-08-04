@@ -7,6 +7,7 @@ import com.ikonex.ibs_api.customer.enums.PppoePaymentStatus;
 import com.ikonex.ibs_api.customer.repository.PppoePaymentRepository;
 import com.ikonex.ibs_api.paymentintegration.dto.MpesaCallbackDto;
 import com.ikonex.ibs_api.paymentintegration.service.MpesaService;
+import com.ikonex.ibs_api.finance.coa.service.AccountingService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
@@ -33,6 +34,7 @@ public class PaymentService {
     private final CustomerUserRepository customerUserRepository;
     private final PppoeAccountRepository pppoeAccountRepository;
     private final PppoeSubscriptionRepository pppoeSubscriptionRepository;
+    private final AccountingService accountingService;
 
     @Transactional
     public void initiateStkPush(PppoePaymentRequest request) {
@@ -155,7 +157,8 @@ public class PaymentService {
         subscriptionService.validatePppoeCustomer(payment.getCustomerId());
         payment.setStatus(PppoePaymentStatus.COMPLETED);
         payment.setMpesaReceipt(trimmedReceipt);
-        pppoePaymentRepository.save(payment);
+        payment = pppoePaymentRepository.saveAndFlush(payment);
+        accountingService.postMpesaReceipt(payment);
 
         UUID accountId = payment.getAccount() != null ? payment.getAccount().getId() : null;
         UUID subscriptionId = payment.getSubscription() != null ? payment.getSubscription().getId() : null;

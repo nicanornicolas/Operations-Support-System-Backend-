@@ -102,14 +102,30 @@ public class SubscriptionService {
         if (account != null) {
             radiusUserService.enableUser(account.getUsername());
             // Business expiry is EAT midnight, independent of JVM/default/UTC timezone.
-            radiusUserService.updateUserPlan(account.getUsername(), pppoePackage.getMikrotikRateLimit(), expiryDate.atStartOfDay(EAT_ZONE).toLocalDateTime());
+            radiusUserService.updateUserPlan(
+                    account.getUsername(),
+                    pppoePackage.getMikrotikRateLimit(),
+                    expiryDate.atStartOfDay(EAT_ZONE).toLocalDateTime(),
+                    null,
+                    pppoePackage.getIdleTimeoutSeconds(),
+                    toIntegerDataCap(pppoePackage.getDataCapMb()),
+                    pppoePackage.getLoginTimeWindow(),
+                    pppoePackage.getAcctInterimIntervalSeconds());
             mikrotikService.updatePackageAndResetSession(account, pppoePackage);
         } else {
             pppoeAccountRepository.findByCustomerId(request.getCustomerId())
                     .forEach(acc -> {
                         radiusUserService.enableUser(acc.getUsername());
                         // Business expiry is EAT midnight, independent of JVM/default/UTC timezone.
-                        radiusUserService.updateUserPlan(acc.getUsername(), pppoePackage.getMikrotikRateLimit(), expiryDate.atStartOfDay(EAT_ZONE).toLocalDateTime());
+                        radiusUserService.updateUserPlan(
+                                acc.getUsername(),
+                                pppoePackage.getMikrotikRateLimit(),
+                                expiryDate.atStartOfDay(EAT_ZONE).toLocalDateTime(),
+                                null,
+                                pppoePackage.getIdleTimeoutSeconds(),
+                                toIntegerDataCap(pppoePackage.getDataCapMb()),
+                                pppoePackage.getLoginTimeWindow(),
+                                pppoePackage.getAcctInterimIntervalSeconds());
                         mikrotikService.updatePackageAndResetSession(acc, pppoePackage);
                     });
         }
@@ -217,7 +233,15 @@ public class SubscriptionService {
                 radiusUserService.enableUser(accountToRenew.getUsername());
             }
             // Business expiry is EAT midnight, independent of JVM/default/UTC timezone.
-            radiusUserService.updateUserPlan(accountToRenew.getUsername(), pppoePackage.getMikrotikRateLimit(), subscription.getExpiryDate().atStartOfDay(EAT_ZONE).toLocalDateTime());
+            radiusUserService.updateUserPlan(
+                    accountToRenew.getUsername(),
+                    pppoePackage.getMikrotikRateLimit(),
+                    subscription.getExpiryDate().atStartOfDay(EAT_ZONE).toLocalDateTime(),
+                    null,
+                    pppoePackage.getIdleTimeoutSeconds(),
+                    toIntegerDataCap(pppoePackage.getDataCapMb()),
+                    pppoePackage.getLoginTimeWindow(),
+                    pppoePackage.getAcctInterimIntervalSeconds());
             mikrotikService.updatePackageAndResetSession(accountToRenew, pppoePackage);
         }
     }
@@ -260,6 +284,16 @@ public class SubscriptionService {
         return pppoePackage.getDurationDays() != null && pppoePackage.getDurationDays() > 0
                 ? pppoePackage.getDurationDays()
                 : STANDARD_SESSION_DAYS;
+    }
+
+    private Integer toIntegerDataCap(Long dataCapMb) {
+        if (dataCapMb == null) {
+            return null;
+        }
+        if (dataCapMb > Integer.MAX_VALUE) {
+            throw new ApiException("Package data cap exceeds supported RADIUS provisioning range", HttpStatus.BAD_REQUEST);
+        }
+        return dataCapMb.intValue();
     }
 
     public void validatePppoeCustomer(UUID customerId) {
