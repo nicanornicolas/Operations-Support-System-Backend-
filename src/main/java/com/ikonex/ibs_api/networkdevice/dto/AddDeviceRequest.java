@@ -26,6 +26,7 @@ public class AddDeviceRequest {
 
     private String stationId;
     private String companyId;
+    private String coaSecret;
 
     public String getName() { return name; }
     public void setName(String name) { this.name = name; }
@@ -74,4 +75,7 @@ public class AddDeviceRequest {
 
     public String getCompanyId() { return companyId; }
     public void setCompanyId(String companyId) { this.companyId = companyId; }
+
+    public String getCoaSecret() { return coaSecret; }
+    public void setCoaSecret(String coaSecret) { this.coaSecret = coaSecret; }
 }
