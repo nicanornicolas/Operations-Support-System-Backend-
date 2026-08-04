@@ -19,4 +19,8 @@ public class PppoePackageResponse {
     private Integer durationDays;
     private String mikrotikRateLimit;
     private Integer maxDevices;
+    private Integer idleTimeoutSeconds;
+    private Integer acctInterimIntervalSeconds;
+    private Long dataCapMb;
+    private String loginTimeWindow;
 }
