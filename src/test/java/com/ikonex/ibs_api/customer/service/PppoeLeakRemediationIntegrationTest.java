@@ -49,9 +49,11 @@ class PppoeLeakRemediationIntegrationTest {
         List<PasswordRow> rows = passwordRows(radiusUserService, "testuser");
         assertThat(rows).containsExactly(
                 new PasswordRow("Cleartext-Password", "MyPass123!"),
+                new PasswordRow("MD5-Password", NtHashUtil.md5Hash("MyPass123!")),
                 new PasswordRow("NT-Password", NtHashUtil.ntHash("MyPass123!"))
         );
         assertThat(rows.get(1).value()).matches("[0-9a-f]{32}");
+        assertThat(rows.get(2).value()).matches("[0-9a-f]{32}");
     }
 
     @Test
@@ -176,7 +178,7 @@ class PppoeLeakRemediationIntegrationTest {
                         SELECT attribute, value
                         FROM radcheck
                         WHERE username = ?
-                          AND attribute IN ('Cleartext-Password', 'NT-Password')
+                          AND attribute IN ('Cleartext-Password', 'NT-Password', 'MD5-Password')
                         ORDER BY attribute
                         """,
                 (rs, rowNum) -> new PasswordRow(rs.getString("attribute"), rs.getString("value")),
@@ -190,7 +192,10 @@ class PppoeLeakRemediationIntegrationTest {
             MikrotikService mikrotikService,
             RadiusUserService radiusUserService
     ) {
-        return new DisconnectScheduler(subscriptionRepository, accountRepository, mikrotikService, radiusUserService, mock(JdbcTemplate.class));
+        com.ikonex.ibs_api.radius.coa.RadiusCoaService radiusCoaService = mock(com.ikonex.ibs_api.radius.coa.RadiusCoaService.class);
+        org.mockito.Mockito.when(radiusCoaService.disconnectSession(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any()))
+                .thenReturn(com.ikonex.ibs_api.radius.coa.CoaResult.ERROR);
+        return new DisconnectScheduler(subscriptionRepository, accountRepository, mikrotikService, radiusCoaService, radiusUserService, mock(JdbcTemplate.class));
     }
 
     private PppoeAccount suspendedRetryAccount(String username, LocalDateTime attemptedAt) {

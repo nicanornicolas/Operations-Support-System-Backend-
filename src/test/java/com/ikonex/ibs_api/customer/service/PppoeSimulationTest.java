@@ -93,12 +93,16 @@ public class PppoeSimulationTest {
         mikrotikService = new MikrotikService(networkDeviceRepository, pppoeAccountRepository, aesEncryptionUtil, mikrotikClient);
         pppoeAccountService = new PppoeAccountService(pppoeAccountRepository, customerUserRepository, networkDeviceRepository, mikrotikService, radiusUserService, aesEncryptionUtil, passwordEncoder);
         subscriptionService = new SubscriptionService(pppoeSubscriptionRepository, pppoePackageRepository, pppoeAccountRepository, mikrotikService, radiusUserService, customerUserRepository);
-        paymentService = new PaymentService(pppoePaymentRepository, mpesaService, subscriptionService, customerUserRepository, pppoeAccountRepository, pppoeSubscriptionRepository);
+        com.ikonex.ibs_api.finance.coa.service.AccountingService accountingService = mock(com.ikonex.ibs_api.finance.coa.service.AccountingService.class);
+        paymentService = new PaymentService(pppoePaymentRepository, mpesaService, subscriptionService, customerUserRepository, pppoeAccountRepository, pppoeSubscriptionRepository, accountingService);
         radiusService = new RadiusService(pppoeAccountRepository, pppoeSubscriptionRepository, pppoePackageRepository, pppoeRadiusLogRepository, passwordEncoder, jdbcTemplate);
         smsService = spy(new SmsService());
 
-        expiryScheduler = new ExpiryScheduler(pppoeSubscriptionRepository, pppoeAccountRepository, mikrotikService, radiusUserService, jdbcTemplate);
-        disconnectScheduler = new DisconnectScheduler(pppoeSubscriptionRepository, pppoeAccountRepository, mikrotikService, radiusUserService, jdbcTemplate);
+        com.ikonex.ibs_api.radius.coa.RadiusCoaService radiusCoaService = mock(com.ikonex.ibs_api.radius.coa.RadiusCoaService.class);
+        org.mockito.Mockito.when(radiusCoaService.disconnectSession(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any()))
+                .thenReturn(com.ikonex.ibs_api.radius.coa.CoaResult.ERROR);
+        expiryScheduler = new ExpiryScheduler(pppoeSubscriptionRepository, pppoeAccountRepository, mikrotikService, radiusCoaService, radiusUserService, jdbcTemplate);
+        disconnectScheduler = new DisconnectScheduler(pppoeSubscriptionRepository, pppoeAccountRepository, mikrotikService, radiusCoaService, radiusUserService, jdbcTemplate);
         smsScheduler = new SmsScheduler(pppoeSubscriptionRepository, customerRepository, customerUserRepository, smsService);
     }
 
@@ -212,7 +216,7 @@ public class PppoeSimulationTest {
             sub.getExpiryDate().equals(LocalDate.now().plusDays(30))
         ));
 
-        verify(radiusUserService).updateUserPlan(eq(pppoeUsername), eq("10M/10M"), any(LocalDateTime.class));
+        verify(radiusUserService).updateUserPlan(eq(pppoeUsername), eq("10M/10M"), any(LocalDateTime.class), isNull(), isNull(), isNull(), isNull(), isNull());
         verify(mikrotikClient, atLeastOnce()).executeCommand(eq("/ppp/active/print"), any(String[].class));
         System.out.println("[SUCCESS] Subscription assigned. Expiry calculated: " + LocalDate.now().plusDays(30));
         System.out.println("[SUCCESS] Speed rate limit (10M/10M) set on router.");
@@ -277,6 +281,7 @@ public class PppoeSimulationTest {
         String mpesaReceipt = "QWE123RTY456";
         mockPayment.setMpesaReceipt(mpesaReceipt);
         when(pppoePaymentRepository.findByMpesaReceipt(mpesaReceipt)).thenReturn(Optional.of(mockPayment));
+        when(pppoePaymentRepository.saveAndFlush(any(PppoePayment.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
         PppoeSubscription sub1 = PppoeSubscription.builder()
                 .id(subscriptionId)
@@ -304,12 +309,12 @@ public class PppoeSimulationTest {
         // Process Callback
         paymentService.handleCallback(mpesaReceipt);
 
-        verify(pppoePaymentRepository, times(1)).save(argThat(p -> 
+        verify(pppoePaymentRepository, times(1)).saveAndFlush(argThat(p ->
             p.getStatus() == PppoePaymentStatus.COMPLETED &&
             p.getMpesaReceipt().equals(mpesaReceipt)
         ));
         
-        verify(radiusUserService, atLeastOnce()).updateUserPlan(eq(pppoeUsername), eq("10M/10M"), any(LocalDateTime.class));
+        verify(radiusUserService, atLeastOnce()).updateUserPlan(eq(pppoeUsername), eq("10M/10M"), any(LocalDateTime.class), isNull(), isNull(), isNull(), isNull(), isNull());
         System.out.println("[SUCCESS] Callback processed. Payment status set to COMPLETED.");
         System.out.println("[SUCCESS] Subscription extended to " + sub1.getExpiryDate());
         System.out.println("[SUCCESS] RADIUS plan updated. Active sessions cleared to force reconnect.");

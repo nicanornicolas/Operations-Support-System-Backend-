@@ -8,6 +8,8 @@ import com.ikonex.ibs_api.customer.repository.PppoeAccountRepository;
 import com.ikonex.ibs_api.customer.repository.PppoeSubscriptionRepository;
 import com.ikonex.ibs_api.customer.service.MikrotikService;
 import com.ikonex.ibs_api.customer.service.RadiusUserService;
+import com.ikonex.ibs_api.radius.coa.CoaResult;
+import com.ikonex.ibs_api.radius.coa.RadiusCoaService;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
 
@@ -29,10 +31,13 @@ class DisconnectSchedulerTest {
     void retryPassKeepsFailedDisconnectUnconfirmedThenConfirmsOnSuccess() {
         PppoeAccountRepository accountRepository = mock(PppoeAccountRepository.class);
         MikrotikService mikrotikService = mock(MikrotikService.class);
+        RadiusCoaService radiusCoaService = mock(RadiusCoaService.class);
+        when(radiusCoaService.disconnectSession("retry-user", null, null)).thenReturn(CoaResult.ERROR);
         DisconnectScheduler scheduler = new DisconnectScheduler(
                 mock(PppoeSubscriptionRepository.class),
                 accountRepository,
                 mikrotikService,
+                radiusCoaService,
                 mock(RadiusUserService.class),
                 mock(JdbcTemplate.class)
         );
@@ -64,10 +69,13 @@ class DisconnectSchedulerTest {
         PppoeAccountRepository accountRepository = mock(PppoeAccountRepository.class);
         MikrotikService mikrotikService = mock(MikrotikService.class);
         RadiusUserService radiusUserService = mock(RadiusUserService.class);
+        RadiusCoaService radiusCoaService = mock(RadiusCoaService.class);
+        when(radiusCoaService.disconnectSession("retry-bucket-user", null, null)).thenReturn(CoaResult.ERROR);
         DisconnectScheduler scheduler = new DisconnectScheduler(
                 subscriptionRepository,
                 accountRepository,
                 mikrotikService,
+                radiusCoaService,
                 radiusUserService,
                 mock(JdbcTemplate.class)
         );
