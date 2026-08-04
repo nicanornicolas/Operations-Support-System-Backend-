@@ -275,6 +275,12 @@ public class SecurityConfig {
                             context.getRequest().getHeader("Authorization"),
                             getClientIp(context.getRequest())
                     )))
+                .requestMatchers(HttpMethod.POST, "/api/v1/radius/accounting")
+                    .access((authentication, context) -> new AuthorizationDecision(validateRadiusAuth(
+                            context.getRequest().getHeader("X-Radius-Api-Key"),
+                            context.getRequest().getHeader("Authorization"),
+                            getClientIp(context.getRequest())
+                    )))
                 .requestMatchers(HttpMethod.POST, "/api/v1/pppoe/packages").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
                 .requestMatchers(HttpMethod.GET, "/api/v1/pppoe/packages/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
                 .requestMatchers(HttpMethod.POST, "/api/v1/pppoe/accounts").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
@@ -284,6 +290,10 @@ public class SecurityConfig {
                 .requestMatchers(HttpMethod.POST, "/api/v1/pppoe/payments/stk-push").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "CUSTOMER", "05")
                 .requestMatchers(HttpMethod.POST, "/api/v1/hotspot/provision/radius/*/fixup").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
                 .requestMatchers("/api/v1/customer-devices/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "CUSTOMER")
+                .requestMatchers("/api/v1/finance/coa/**").authenticated()
+                .requestMatchers(HttpMethod.GET, "/api/v1/payments/mpesa/reconciliation").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
+                .requestMatchers(HttpMethod.POST, "/api/v1/payments/mpesa/reconciliation/trigger").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
+                .requestMatchers(HttpMethod.POST, "/api/v1/payments/mpesa/status").authenticated()
                 .anyRequest().authenticated()
             )
             .addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class)
