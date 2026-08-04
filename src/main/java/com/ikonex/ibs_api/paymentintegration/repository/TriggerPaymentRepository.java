@@ -18,6 +18,10 @@ public interface TriggerPaymentRepository extends JpaRepository<TriggerPayment, 
 
     Optional<TriggerPayment> findByCheckoutRequestId(String checkoutRequestId);
 
+    Optional<TriggerPayment> findByMpesaReceipt(String mpesaReceipt);
+
+    List<TriggerPayment> findByIssuccessfullTrueAndDatecreatedBetween(LocalDateTime start, LocalDateTime end);
+
     @Query(value = """
             SELECT * FROM triger_payments
             WHERE (issuccessfull = FALSE OR issuccessfull IS NULL)
