@@ -8,7 +8,7 @@ import java.time.ZoneId;
 import java.util.UUID;
 
 @Entity
-@Table(name = "triger_payments")
+@Table(name = "trigger_payments")
 @Data
 @Builder
 @NoArgsConstructor
@@ -77,89 +77,3 @@ public class TriggerPayment {
         updatedAt = LocalDateTime.now(EAT_ZONE);
     }
 }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-/*
-package com.ikonex.ibs_api.paymentintegration.entity;
-
-import jakarta.persistence.*;
-import lombok.*;
-import java.time.LocalDateTime;
-
-@Entity
-@Table(name = "triger_payments")
-@Data
-@Builder
-@NoArgsConstructor
-@AllArgsConstructor
-public class TriggerPayment {
-
-    @Id
-    @GeneratedValue(strategy = GenerationType.IDENTITY)
-    @Column(columnDefinition = "SERIAL")
-    private Integer idxno;
-
-    @Column(name = "package_id")
-    private Integer packageId;
-
-    @Column(name = "datecreated")
-    private LocalDateTime datecreated;
-
-    @Column(name = "paymentmode", length = 50)
-    private String paymentmode;
-
-    @Column(name = "customer_number", length = 100)
-    private String customerNumber;
-
-    @Column(name = "issuccessfull")
-    private Boolean issuccessfull;
-
-    @PrePersist
-    public void prePersist() {
-        if (datecreated == null) datecreated = LocalDateTime.now();
-        if (issuccessfull == null) issuccessfull = false;
-    }
-}
-*/
