@@ -15,6 +15,7 @@ import com.ikonex.ibs_api.networkdevice.repository.NetworkDeviceRepository;
 import com.ikonex.ibs_api.networkdevice.util.AesEncryptionUtil;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import lombok.extern.slf4j.Slf4j;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -31,6 +32,7 @@ import java.util.Optional;
 import java.util.stream.Collectors;
 
 @Service
+@Slf4j
 public class NetworkDeviceService {
 
     private final NetworkDeviceRepository deviceRepository;
@@ -38,17 +40,22 @@ public class NetworkDeviceService {
     private final MikrotikClient mikrotikClient;
     private final WireGuardService wireGuardService;
     private final ObjectMapper objectMapper;
+    private final SnmpTelemetryService snmpTelemetryService;
     private final DeviceHealthService deviceHealthService;
-    
-    public NetworkDeviceService(NetworkDeviceRepository deviceRepository,AesEncryptionUtil aesEncryptionUtil,MikrotikClient mikrotikClient,
-                                 WireGuardService wireGuardService, ObjectMapper objectMapper,
-                                 DeviceHealthService deviceHealthService) 
-    {
+
+    public NetworkDeviceService(NetworkDeviceRepository deviceRepository,
+                                AesEncryptionUtil aesEncryptionUtil,
+                                MikrotikClient mikrotikClient,
+                                WireGuardService wireGuardService,
+                                ObjectMapper objectMapper,
+                                SnmpTelemetryService snmpTelemetryService,
+                                DeviceHealthService deviceHealthService) {
         this.deviceRepository = deviceRepository;
         this.aesEncryptionUtil = aesEncryptionUtil;
         this.mikrotikClient = mikrotikClient;
         this.wireGuardService = wireGuardService;
         this.objectMapper = objectMapper;
+        this.snmpTelemetryService = snmpTelemetryService;
         this.deviceHealthService = deviceHealthService;
     }
 
@@ -141,6 +148,7 @@ public class NetworkDeviceService {
         device.setCreatedAt(LocalDateTime.now());
         device.setStationId(stationId);
         device.setCompanyId(companyId);
+        device.setCoaSecret(request.getCoaSecret());
 
       
         if (request.getWireguardPublicKey() != null
@@ -202,6 +210,9 @@ public class NetworkDeviceService {
         }
         if (request.getDescription() != null) {
             device.setDescription(request.getDescription());
+        }
+        if (request.getCoaSecret() != null) {
+            device.setCoaSecret(request.getCoaSecret());
         }
         
         NetworkDevice updatedDevice = deviceRepository.save(device);
@@ -338,10 +349,10 @@ public class NetworkDeviceService {
             status.setFreeMemory(root.path("freeMemory").asText());
             status.setTotalMemory(root.path("totalMemory").asText());
             status.setOnline(root.path("online").asBoolean());
-            status.setApiAuthenticated(root.path("apiAuthenticated").asBoolean());
-            status.setHealthDetail(root.path("healthDetail").asText(null));
-            status.setLastCheckedAt(device.getLastCheckedAt());
-            status.setLastSeenAt(device.getLastSeenAt());
+            status.setWanRxMbps(root.path("wanRxMbps").asDouble(0.0));
+            status.setWanTxMbps(root.path("wanTxMbps").asDouble(0.0));
+            status.setLanRxMbps(root.path("lanRxMbps").asDouble(0.0));
+            status.setLanTxMbps(root.path("lanTxMbps").asDouble(0.0));
 
             return status;
         }
@@ -522,7 +533,8 @@ public class NetworkDeviceService {
                 device.getCpuLoad(),
                 device.getUptime(),
                 device.getStationId(),
-                device.getCompanyId()
+                device.getCompanyId(),
+                device.getCoaSecret()
         );
         response.setHealth(device.getApiAuthenticated(), device.getHealthDetail(),
                 device.getLastCheckedAt(), device.getLastSeenAt());
@@ -533,7 +545,109 @@ public class NetworkDeviceService {
 
     public void refreshDeviceCache(NetworkDevice device)
     {
-        deviceHealthService.refresh(device);
+        DeviceCacheData cache = new DeviceCacheData();
+
+        try
+        {
+            String password = aesEncryptionUtil.decrypt(device.getPassword());
+            connectToDevice(device,password);
+            List<Map<String,String>> identity = mikrotikClient.executeCommand("/system/identity/print");
+
+            if(!identity.isEmpty())
+            {
+                cache.setIdentity(identity.get(0).getOrDefault("name",""));
+            }
+
+            List<Map<String,String>> resource = mikrotikClient.executeCommand("/system/resource/print");
+
+            if(!resource.isEmpty())
+            {
+                Map<String,String> res = resource.get(0);
+                cache.setUptime(formatUptime(res.get("uptime")));
+                cache.setVersion(res.get("version"));
+                cache.setCpuLoad(res.get("cpu-load")+"%");
+                cache.setFreeMemory(formatBytes(res.get("free-memory")));
+                cache.setTotalMemory(formatBytes(res.get("total-memory")));
+                device.setCpuLoad(res.get("cpu-load")+"%");
+            }
+
+            cache.setInterfaces(mikrotikClient.executeCommand("/interface/print")
+                    .stream()
+                    .filter(i -> !"!done".equals(i.get("type")))
+                    .collect(Collectors.toList())
+            );
+
+            cache.setNeighbors(
+                mikrotikClient.executeCommand("/ip/neighbor/print")
+                    .stream()
+                    .filter(n -> !"!done".equals(n.get("type")))
+                    .collect(Collectors.toList())
+            );
+            cache.setOnline(true);
+            device.setOnline(true);
+
+            pollSnmpThroughput(device, cache);
+        }
+        catch(Exception ex)
+        {
+            cache.setOnline(false);
+            device.setOnline(false);
+        }
+        finally
+        {
+            mikrotikClient.disconnect();
+        }
+
+        try
+        {
+            device.setJsonrecord(objectMapper.writeValueAsString(cache));
+            deviceRepository.save(device);
+        }
+        catch(Exception ex)
+        {
+            ex.printStackTrace();
+        }
+    }
+
+    /**
+     * Polls WAN and LAN interface throughput over SNMP (64-bit HC counters) and
+     * writes the Mbps values onto both the cache snapshot and the device row.
+     * Never throws: SNMP failures leave the values at 0.0 and never break the
+     * surrounding RouterOS cache refresh.
+     */
+    private void pollSnmpThroughput(NetworkDevice device, DeviceCacheData cache)
+    {
+        try
+        {
+            String community = device.getSnmpCommunity();
+            if (community == null || community.isBlank())
+            {
+                return; // SNMP not configured for this device
+            }
+
+            String pollIp = device.getVpnIp() != null ? device.getVpnIp() : device.getIpAddress();
+            int wanIfIndex = device.getWanIfIndex() != null ? device.getWanIfIndex() : 1;
+            int lanIfIndex = device.getLanIfIndex() != null ? device.getLanIfIndex() : 2;
+
+            SnmpTelemetryService.ThroughputResult wan =
+                    snmpTelemetryService.pollInterfaceMbps(device.getId(), pollIp, wanIfIndex, community);
+            SnmpTelemetryService.ThroughputResult lan =
+                    snmpTelemetryService.pollInterfaceMbps(device.getId(), pollIp, lanIfIndex, community);
+
+            cache.setWanRxMbps(wan.rxMbps());
+            cache.setWanTxMbps(wan.txMbps());
+            cache.setLanRxMbps(lan.rxMbps());
+            cache.setLanTxMbps(lan.txMbps());
+
+            device.setWanRxMbps(wan.rxMbps());
+            device.setWanTxMbps(wan.txMbps());
+            device.setLanRxMbps(lan.rxMbps());
+            device.setLanTxMbps(lan.txMbps());
+        }
+        catch (Exception ex)
+        {
+            log.warn("SNMP throughput poll failed for device {}: {}", device.getId(), ex.getMessage());
+        }
     }
     
     

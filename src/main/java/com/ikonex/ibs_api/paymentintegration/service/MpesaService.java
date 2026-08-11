@@ -55,6 +55,10 @@ public class MpesaService {
         }
     }
 
+    public String getAuthToken() {
+        return getAccessToken();
+    }
+
     public StkPushResponseDto initiateStkPush(String phoneNumber, String amount, String accountRef, String transactionDesc) {
         String token = getAccessToken();
         

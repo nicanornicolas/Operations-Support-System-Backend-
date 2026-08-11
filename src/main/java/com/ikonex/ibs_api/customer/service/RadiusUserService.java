@@ -1,30 +1,156 @@
 package com.ikonex.ibs_api.customer.service;
 
+import com.ikonex.ibs_api.common.util.MacUtils;
+import com.ikonex.ibs_api.common.util.NtHashUtil;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 
 import java.time.Duration;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class RadiusUserService {
 
+    private static final ZoneId EAT_ZONE = ZoneId.of("Africa/Nairobi");
+
     private final JdbcTemplate jdbcTemplate;
+
+    @Value("${radius.acct-interim-interval-seconds:300}")
+    private int acctInterimIntervalSeconds = 300;
 
     public record RadiusUserBatchRequest(
             String username,
             String password,
             String rateLimit,
-            LocalDateTime expiryDate
-    ) {}
+            LocalDateTime expiryDate,
+            String macAddress,
+            Integer idleTimeoutSeconds,
+            Integer dataCapMb,
+            String loginTimeWindow,
+            Integer packageAcctInterimSeconds
+    ) {
+        public RadiusUserBatchRequest(String username, String password, String rateLimit, LocalDateTime expiryDate) {
+            this(username, password, rateLimit, expiryDate, null, null, null, null, null);
+        }
+
+        public RadiusUserBatchRequest(String username, String password, String rateLimit,
+                                      LocalDateTime expiryDate, String macAddress) {
+            this(username, password, rateLimit, expiryDate, macAddress, null, null, null, null);
+        }
+    }
 
     public void createUser(String username, String password, String rateLimit, LocalDateTime expiryDate) {
         createUsersBatch(List.of(new RadiusUserBatchRequest(username, password, rateLimit, expiryDate)));
+    }
+
+    public void updateUserPlan(String username, String rateLimit, LocalDateTime expiryDate) {
+        updateUserPlan(username, rateLimit, expiryDate, null, null, null, null, null);
+    }
+
+    public void updateUserPlan(String username, String rateLimit, LocalDateTime expiryDate, String macAddress) {
+        updateUserPlan(username, rateLimit, expiryDate, macAddress, null, null, null, null);
+    }
+
+    public void updateUserPlan(String username,
+                               String rateLimit,
+                               LocalDateTime expiryDate,
+                               String macAddress,
+                               Integer idleTimeoutSeconds,
+                               Integer dataCapMb,
+                               String loginTimeWindow,
+                               Integer packageAcctInterimSeconds) {
+        String normalizedMac = normalizeNullableMac(macAddress);
+        int effectiveAcctInterim = resolveAcctInterim(packageAcctInterimSeconds);
+        jdbcTemplate.update("DELETE FROM radreply WHERE username = ?", username);
+        if (normalizedMac != null) {
+            jdbcTemplate.update("DELETE FROM radcheck WHERE username = ?", normalizedMac);
+            jdbcTemplate.update("DELETE FROM radreply WHERE username = ?", normalizedMac);
+            jdbcTemplate.update(
+                    "INSERT INTO radcheck (username, attribute, op, value) VALUES (?, 'Cleartext-Password', ':=', ?)",
+                    normalizedMac, username
+            );
+            jdbcTemplate.update(
+                    "INSERT INTO radcheck (username, attribute, op, value) VALUES (?, 'NT-Password', ':=', ?)",
+                    normalizedMac, NtHashUtil.ntHash(username)
+            );
+            jdbcTemplate.update(
+                    "INSERT INTO radcheck (username, attribute, op, value) VALUES (?, 'MD5-Password', ':=', ?)",
+                    normalizedMac, NtHashUtil.md5Hash(username)
+            );
+            log.info("Inserted PPPoE MAC alias triple-password RADIUS rows for {}", normalizedMac);
+        }
+
+        for (String target : targets(username, normalizedMac)) {
+            if (rateLimit != null && !rateLimit.isBlank()) {
+                jdbcTemplate.update(
+                        "INSERT INTO radreply (username, attribute, op, value) VALUES (?, 'Mikrotik-Rate-Limit', ':=', ?)",
+                        target,
+                        rateLimit
+                );
+            }
+            if (expiryDate != null) {
+                long seconds = Duration.between(LocalDateTime.now(EAT_ZONE), expiryDate).getSeconds();
+                if (seconds > 0) {
+                    jdbcTemplate.update(
+                            "INSERT INTO radreply (username, attribute, op, value) VALUES (?, 'Session-Timeout', ':=', ?)",
+                            target,
+                            String.valueOf(seconds)
+                    );
+                }
+            }
+            if (effectiveAcctInterim > 0) {
+                jdbcTemplate.update(
+                        "INSERT INTO radreply (username, attribute, op, value) VALUES (?, 'Acct-Interim-Interval', ':=', ?)",
+                        target,
+                        String.valueOf(effectiveAcctInterim)
+                );
+            }
+            if (idleTimeoutSeconds != null && idleTimeoutSeconds > 0) {
+                jdbcTemplate.update(
+                        "INSERT INTO radreply (username, attribute, op, value) VALUES (?, 'Idle-Timeout', ':=', ?)",
+                        target,
+                        String.valueOf(idleTimeoutSeconds)
+                );
+            }
+            if (dataCapMb != null && dataCapMb > 0) {
+                long bytes = (long) dataCapMb * 1024L * 1024L;
+                jdbcTemplate.update(
+                        "INSERT INTO radcheck (username, attribute, op, value) VALUES (?, 'Max-Octets', ':=', ?)",
+                        target,
+                        String.valueOf(bytes)
+                );
+            }
+            if (loginTimeWindow != null && !loginTimeWindow.isBlank()) {
+                jdbcTemplate.update(
+                        "INSERT INTO radcheck (username, attribute, op, value) VALUES (?, 'Login-Time', ':=', ?)",
+                        target,
+                        loginTimeWindow
+                );
+            }
+        }
+    }
+
+    public void disableUser(String username) {
+        jdbcTemplate.update("DELETE FROM radcheck WHERE username = ? AND attribute = 'Auth-Type'", username);
+        jdbcTemplate.update(
+                "INSERT INTO radcheck (username, attribute, op, value) VALUES (?, 'Auth-Type', ':=', 'Reject')",
+                username
+        );
+    }
+
+    public void enableUser(String username) {
+        jdbcTemplate.update("DELETE FROM radcheck WHERE username = ? AND attribute = 'Auth-Type'", username);
     }
 
     public void createUsersBatch(List<RadiusUserBatchRequest> requests) {
@@ -32,8 +158,19 @@ public class RadiusUserService {
             return;
         }
 
+        Map<String, List<PasswordRow>> passwordSnapshot = new LinkedHashMap<>();
+        for (RadiusUserBatchRequest request : requests) {
+            String normalizedMac = normalizeNullableMac(request.macAddress());
+            // Renew caller doesn't have plaintext so we must resurrect deleted password from snapshot of pre-delete rows.
+            if (request.password() == null || request.password().isEmpty()) {
+                passwordSnapshot.putAll(snapshotPasswordRows(targets(request.username(), normalizedMac)));
+            }
+        }
+
         List<Object[]> deleteUsernames = requests.stream()
-                .map(r -> new Object[]{ r.username() })
+                .flatMap(r -> targets(r.username(), normalizeNullableMac(r.macAddress())).stream())
+                .distinct()
+                .map(username -> new Object[]{ username })
                 .toList();
         jdbcTemplate.batchUpdate("DELETE FROM radcheck WHERE username = ?", deleteUsernames);
         jdbcTemplate.batchUpdate("DELETE FROM radreply WHERE username = ?", deleteUsernames);
@@ -41,26 +178,57 @@ public class RadiusUserService {
         List<Object[]> passwordInserts = new ArrayList<>();
         List<Object[]> rateLimitInserts = new ArrayList<>();
         List<Object[]> sessionTimeoutInserts = new ArrayList<>();
-        LocalDateTime now = LocalDateTime.now();
+        List<Object[]> acctInterimInserts = new ArrayList<>();
+        List<Object[]> idleTimeoutInserts = new ArrayList<>();
+        List<Object[]> maxOctetsInserts = new ArrayList<>();
+        List<Object[]> loginTimeInserts = new ArrayList<>();
+        LocalDateTime now = LocalDateTime.now(EAT_ZONE);
 
         for (RadiusUserBatchRequest r : requests) {
-            if (r.password() != null) {
-                passwordInserts.add(new Object[]{ r.username(), r.password() });
-            }
-            if (r.rateLimit() != null && !r.rateLimit().isBlank()) {
-                rateLimitInserts.add(new Object[]{ r.username(), r.rateLimit() });
-            }
-            if (r.expiryDate() != null) {
-                long seconds = Duration.between(now, r.expiryDate()).getSeconds();
-                if (seconds > 0) {
-                    sessionTimeoutInserts.add(new Object[]{ r.username(), String.valueOf(seconds) });
+            String normalizedMac = normalizeNullableMac(r.macAddress());
+            int effectiveAcctInterim = resolveAcctInterim(r.packageAcctInterimSeconds());
+            for (String username : targets(r.username(), normalizedMac)) {
+                if (r.password() != null && !r.password().isEmpty()) {
+                    String plaintextPassword = username.equals(normalizedMac) ? r.username() : r.password();
+                    passwordInserts.add(new Object[]{ username, "Cleartext-Password", plaintextPassword });
+                    passwordInserts.add(new Object[]{ username, "NT-Password", NtHashUtil.ntHash(plaintextPassword) });
+                    passwordInserts.add(new Object[]{ username, "MD5-Password", NtHashUtil.md5Hash(plaintextPassword) });
+                    log.info("Queued PPPoE triple-password RADIUS rows for {}", username);
+                } else {
+                    List<PasswordRow> existingRows = passwordSnapshot.get(username);
+                    if (existingRows != null && !existingRows.isEmpty()) {
+                        existingRows.forEach(row -> passwordInserts.add(new Object[]{ username, row.attribute(), row.value() }));
+                        log.info("Preserved {} PPPoE password RADIUS rows for {} during passwordless renew", existingRows.size(), username);
+                    }
+                }
+                if (r.rateLimit() != null && !r.rateLimit().isBlank()) {
+                    rateLimitInserts.add(new Object[]{ username, r.rateLimit() });
+                }
+                if (r.expiryDate() != null) {
+                    long seconds = Duration.between(now, r.expiryDate()).getSeconds();
+                    if (seconds > 0) {
+                        sessionTimeoutInserts.add(new Object[]{ username, String.valueOf(seconds) });
+                    }
+                }
+                if (effectiveAcctInterim > 0) {
+                    acctInterimInserts.add(new Object[]{ username, String.valueOf(effectiveAcctInterim) });
+                }
+                if (r.idleTimeoutSeconds() != null && r.idleTimeoutSeconds() > 0) {
+                    idleTimeoutInserts.add(new Object[]{ username, String.valueOf(r.idleTimeoutSeconds()) });
+                }
+                if (r.dataCapMb() != null && r.dataCapMb() > 0) {
+                    long bytes = (long) r.dataCapMb() * 1024L * 1024L;
+                    maxOctetsInserts.add(new Object[]{ username, String.valueOf(bytes) });
+                }
+                if (r.loginTimeWindow() != null && !r.loginTimeWindow().isBlank()) {
+                    loginTimeInserts.add(new Object[]{ username, r.loginTimeWindow() });
                 }
             }
         }
 
         if (!passwordInserts.isEmpty()) {
             jdbcTemplate.batchUpdate(
-                    "INSERT INTO radcheck (username, attribute, op, value) VALUES (?, 'Cleartext-Password', ':=', ?)",
+                    "INSERT INTO radcheck (username, attribute, op, value) VALUES (?, ?, ':=', ?)",
                     passwordInserts
             );
         }
@@ -76,5 +244,87 @@ public class RadiusUserService {
                     sessionTimeoutInserts
             );
         }
+        if (!acctInterimInserts.isEmpty()) {
+            jdbcTemplate.batchUpdate(
+                    "INSERT INTO radreply (username, attribute, op, value) VALUES (?, 'Acct-Interim-Interval', ':=', ?)",
+                    acctInterimInserts
+            );
+        }
+        if (!idleTimeoutInserts.isEmpty()) {
+            jdbcTemplate.batchUpdate(
+                    "INSERT INTO radreply (username, attribute, op, value) VALUES (?, 'Idle-Timeout', ':=', ?)",
+                    idleTimeoutInserts
+            );
+        }
+        if (!maxOctetsInserts.isEmpty()) {
+            jdbcTemplate.batchUpdate(
+                    "INSERT INTO radcheck (username, attribute, op, value) VALUES (?, 'Max-Octets', ':=', ?)",
+                    maxOctetsInserts
+            );
+        }
+        if (!loginTimeInserts.isEmpty()) {
+            jdbcTemplate.batchUpdate(
+                    "INSERT INTO radcheck (username, attribute, op, value) VALUES (?, 'Login-Time', ':=', ?)",
+                    loginTimeInserts
+            );
+        }
+    }
+
+    /**
+     * Resolves the effective Acct-Interim-Interval: package-level override wins when
+     * non-null and positive, otherwise fall back to the global {@code radius.acct-interim-interval-seconds}.
+     */
+    private int resolveAcctInterim(Integer packageAcctInterimSeconds) {
+        if (packageAcctInterimSeconds != null && packageAcctInterimSeconds > 0) {
+            return packageAcctInterimSeconds;
+        }
+        return acctInterimIntervalSeconds;
+    }
+
+    private String normalizeNullableMac(String macAddress) {
+        return macAddress == null || macAddress.isBlank() ? null : MacUtils.normalize(macAddress);
+    }
+
+    private List<String> targets(String username, String normalizedMac) {
+        if (normalizedMac == null || normalizedMac.equals(username)) {
+            return List.of(username);
+        }
+        return List.of(username, normalizedMac);
+    }
+
+    private Map<String, List<PasswordRow>> snapshotPasswordRows(List<String> usernames) {
+        Map<String, List<PasswordRow>> rowsByUsername = new LinkedHashMap<>();
+        for (String username : usernames) {
+            List<PasswordRow> rows = jdbcTemplate.query(
+                    """
+                            SELECT attribute, value
+                            FROM radcheck
+                            WHERE username = ?
+                              AND attribute IN ('Cleartext-Password', 'NT-Password', 'MD5-Password')
+                            ORDER BY attribute
+                            """,
+                    (rs, rowNum) -> new PasswordRow(rs.getString("attribute"), rs.getString("value")),
+                    username
+            );
+            rowsByUsername.put(username, rows);
+        }
+        return rowsByUsername;
+    }
+
+    private void reinsertSnapshotPasswordRows(String username, Map<String, List<PasswordRow>> passwordSnapshot) {
+        List<PasswordRow> rows = passwordSnapshot.get(username);
+        if (rows == null || rows.isEmpty()) {
+            return;
+        }
+        rows.forEach(row -> jdbcTemplate.update(
+                "INSERT INTO radcheck (username, attribute, op, value) VALUES (?, ?, ':=', ?)",
+                username,
+                row.attribute(),
+                row.value()
+        ));
+        log.info("Preserved {} PPPoE password RADIUS rows for {} during plan update", rows.size(), username);
+    }
+
+    private record PasswordRow(String attribute, String value) {
     }
 }

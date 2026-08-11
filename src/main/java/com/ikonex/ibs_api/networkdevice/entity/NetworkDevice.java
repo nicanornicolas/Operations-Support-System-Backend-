@@ -104,6 +104,9 @@ public class NetworkDevice {
    
     @Column(name = "hotspot_subnet", length = 20)
     private String hotspotSubnet;
+
+    @Column(name = "coa_secret", length = 255)
+    private String coaSecret;
     
     @JdbcTypeCode(SqlTypes.JSON)
     @Column(columnDefinition = "jsonb")
@@ -194,6 +197,9 @@ public class NetworkDevice {
 
     public String getHotspotSubnet() { return hotspotSubnet; }
     public void setHotspotSubnet(String hotspotSubnet) { this.hotspotSubnet = hotspotSubnet; }
+
+    public String getCoaSecret() { return coaSecret; }
+    public void setCoaSecret(String coaSecret) { this.coaSecret = coaSecret; }
     
     public String getJsonrecord() 
     {
@@ -215,4 +221,42 @@ public class NetworkDevice {
 
     public String getCompanyId() { return companyId; }
     public void setCompanyId(String companyId) { this.companyId = companyId; }
+
+    // SNMP interface indices for throughput polling (nullable; service defaults 1/2)
+    @Column(name = "wan_if_index")
+    private Integer wanIfIndex;
+
+    @Column(name = "lan_if_index")
+    private Integer lanIfIndex;
+
+    // Last-known SNMP throughput, Mbps, denormalized onto the row (mirrors cpu_load)
+    @Column(name = "wan_rx_mbps")
+    private Double wanRxMbps = 0.0;
+
+    @Column(name = "wan_tx_mbps")
+    private Double wanTxMbps = 0.0;
+
+    @Column(name = "lan_rx_mbps")
+    private Double lanRxMbps = 0.0;
+
+    @Column(name = "lan_tx_mbps")
+    private Double lanTxMbps = 0.0;
+
+    public Integer getWanIfIndex() { return wanIfIndex; }
+    public void setWanIfIndex(Integer wanIfIndex) { this.wanIfIndex = wanIfIndex; }
+
+    public Integer getLanIfIndex() { return lanIfIndex; }
+    public void setLanIfIndex(Integer lanIfIndex) { this.lanIfIndex = lanIfIndex; }
+
+    public Double getWanRxMbps() { return wanRxMbps; }
+    public void setWanRxMbps(Double wanRxMbps) { this.wanRxMbps = wanRxMbps; }
+
+    public Double getWanTxMbps() { return wanTxMbps; }
+    public void setWanTxMbps(Double wanTxMbps) { this.wanTxMbps = wanTxMbps; }
+
+    public Double getLanRxMbps() { return lanRxMbps; }
+    public void setLanRxMbps(Double lanRxMbps) { this.lanRxMbps = lanRxMbps; }
+
+    public Double getLanTxMbps() { return lanTxMbps; }
+    public void setLanTxMbps(Double lanTxMbps) { this.lanTxMbps = lanTxMbps; }
 }

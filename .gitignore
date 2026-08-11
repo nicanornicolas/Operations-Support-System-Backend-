@@ -45,9 +45,54 @@ docs/
 **/*.MD
 !README.md
 
+### Verification Scripts ###
+verify.sh
+
 ### Tests ###
 src/test/
 **/test/
+**/tests/
+
+# Test source files (all naming conventions)
+**/*Test.java
+**/*Tests.java
+**/*IntegrationTest.java
+**/*SimulationTest.java
+**/*EvalTest.java
+**/*Spec.java
+**/*IT.java
+**/*ITCase.java
+
+# Test resources and configs
+src/test/resources/
+**/test/resources/
+src/test/resources/application-test.yml
+**/test/**/*.yml
+**/test/**/*.yaml
+**/test/**/*.properties
+**/test/**/*.json
+**/test/**/*.csv
+
+# Test output and reports
+target/surefire-reports/
+target/failsafe-reports/
+**/TEST-*.xml
+**/TEST-*.txt
+**/*.test-result.json
+
+# Code coverage reports (JaCoCo, Cobertura, etc.)
+target/site/jacoco/
+**/jacoco*.exec
+**/jacoco*.csv
+**/jacoco*.xml
+**/coverage/
+**/.coverage/
+
+# Eval suites (periodic LLM quality evals)
+**/evals/
+**/eval/
+**/*Eval.java
+**/eval-results/
 
 ### Migration ###
 src/main/resources/db/migration/

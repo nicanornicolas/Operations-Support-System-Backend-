@@ -3,10 +3,16 @@ package com.ikonex.ibs_api.customer.service;
 import com.ikonex.ibs_api.customer.dto.ImportClientResultDto;
 import com.ikonex.ibs_api.customer.dto.ImportClientRowDto;
 import com.ikonex.ibs_api.customer.entity.CustomerUser;
+import com.ikonex.ibs_api.customer.entity.PppoeAccount;
 import com.ikonex.ibs_api.customer.entity.PppoePackage;
+import com.ikonex.ibs_api.customer.entity.PppoeSubscription;
 import com.ikonex.ibs_api.customer.entity.Subscriber;
+import com.ikonex.ibs_api.customer.enums.PppoeAccountStatus;
+import com.ikonex.ibs_api.customer.enums.PppoeSubscriptionStatus;
 import com.ikonex.ibs_api.customer.repository.CustomerUserRepository;
+import com.ikonex.ibs_api.customer.repository.PppoeAccountRepository;
 import com.ikonex.ibs_api.customer.repository.PppoePackageRepository;
+import com.ikonex.ibs_api.customer.repository.PppoeSubscriptionRepository;
 import com.ikonex.ibs_api.customer.repository.SubscriberRepository;
 import com.ikonex.ibs_api.networkdevice.entity.NetworkDevice;
 import com.ikonex.ibs_api.networkdevice.repository.NetworkDeviceRepository;
@@ -84,6 +90,8 @@ public class ClientImportService {
     private final CustomerUserRepository customerUserRepository;
     private final SubscriberRepository subscriberRepository;
     private final PppoePackageRepository pppoePackageRepository;
+    private final PppoeAccountRepository pppoeAccountRepository;
+    private final PppoeSubscriptionRepository pppoeSubscriptionRepository;
     private final NetworkDeviceRepository networkDeviceRepository;
     private final RadiusUserService radiusUserService;
     private final HotspotRadiusService hotspotRadiusService;
@@ -255,11 +263,11 @@ public class ClientImportService {
                 } else if (HOTSPOT.equals(provision.connection())) {
                     hotspotBatch.add(new HotspotRadiusService.HotspotRadiusBatchRequest(
                             provision.username(),  // voucherCode
-                            null,                  // phoneNumber
+                            provision.rateLimit(), // rateLimit
+                            provision.expiryDate(),// expiryDate
+                            1,                     // concurrentUserLimit
                             null,                  // macAddress
-                            provision.rateLimit(),
-                            provision.expiryDate(),
-                            1
+                            null                   // phoneNumber
                     ));
                 }
             }
@@ -320,8 +328,11 @@ public class ClientImportService {
                 ? new HashMap<>()
                 : subscriberRepository.findByUserIdxnoIn(existingUserIds).stream()
                 .collect(Collectors.toMap(Subscriber::getUserIdxno, Function.identity(), (left, right) -> left));
+        Map<String, PppoeAccount> pppoeAccountsByUsername = usernames.isEmpty()
+                ? new HashMap<>()
+                : mapByLowercase(pppoeAccountRepository.findByUsernameIn(usernames), PppoeAccount::getUsername);
 
-        return new BatchContext(usersByUsername, usersByEmail, usersByPhone, packagesByName, devicesByIp, devicesByName, subscribersByUserId);
+        return new BatchContext(usersByUsername, usersByEmail, usersByPhone, packagesByName, devicesByIp, devicesByName, subscribersByUserId, pppoeAccountsByUsername);
     }
 
     private List<String> validateRow(ImportClientRowDto row, BatchContext context) {
@@ -348,6 +359,9 @@ public class ClientImportService {
 
         if (hasText(row.getNas()) && resolveDevice(row, context).isEmpty()) {
             errors.add("NAS does not match a network device name or IP address: " + row.getNas());
+        }
+        if (PPPOE.equals(row.getConnection()) && context.pppoeAccountsByUsername().containsKey(lower(row.getUsername()))) {
+            errors.add("PPPoE account already exists: " + row.getUsername());
         }
 
         return errors;
@@ -389,7 +403,7 @@ public class ClientImportService {
                 String encodedPassword = encodedPasswords.get(row.row());
                 user = CustomerUser.builder()
                         .username(row.row().getUsername())
-                        .userid(generateUserId())
+                        .userid(PPPOE.equals(row.row().getConnection()) ? UUID.randomUUID().toString() : generateUserId())
                         .password(encodedPassword)
                         .role(DEFAULT_ROLE)
                         .firstname(resolveRequired(row.row().getFirstName(), DEFAULT_FIRST_NAME))
@@ -410,6 +424,8 @@ public class ClientImportService {
         customerUserRepository.saveAll(usersToSave);
 
         List<Subscriber> subscribersToSave = new ArrayList<>();
+        List<PppoeAccount> pppoeAccountsToSave = new ArrayList<>();
+        List<PppoeSubscription> pppoeSubscriptionsToSave = new ArrayList<>();
         for (ValidatedImportRow row : rows) {
             Subscriber subscriber = row.subscriber();
             if (subscriber == null) {
@@ -430,9 +446,52 @@ public class ClientImportService {
                 applySubscriberUpdates(subscriber, row);
             }
             subscribersToSave.add(subscriber);
+
+            if (PPPOE.equals(row.row().getConnection())) {
+                UUID customerId = resolvePppoeCustomerId(row.user());
+                PppoeAccount account = PppoeAccount.builder()
+                        .customerId(customerId)
+                        .customerIdxno(row.user().getIdxno())
+                        .username(row.row().getUsername())
+                        .passwordHash(row.user().getPassword())
+                        .networkDeviceId(row.networkDevice() != null ? row.networkDevice().getId() : null)
+                        .routerIp(resolveRouterIp(row))
+                        .physicalLocation(resolveRequired(row.networkDevice() != null ? row.networkDevice().getLocation() : null, "Imported"))
+                        .status(row.row().getActive() == null || Boolean.TRUE.equals(row.row().getActive())
+                                ? PppoeAccountStatus.ACTIVE
+                                : PppoeAccountStatus.SUSPENDED)
+                        .isActive(row.row().getActive() == null || Boolean.TRUE.equals(row.row().getActive()))
+                        .stationId(stationId)
+                        .companyId(companyId)
+                        .build();
+                pppoeAccountsToSave.add(account);
+                if (row.pppoePackage() != null) {
+                    LocalDate startDate = LocalDate.now();
+                    int durationDays = row.pppoePackage().getDurationDays() != null && row.pppoePackage().getDurationDays() > 0
+                            ? row.pppoePackage().getDurationDays()
+                            : 30;
+                    LocalDate expiryDate = row.row().getExpiry() != null ? row.row().getExpiry().toLocalDate() : startDate.plusDays(durationDays);
+                    pppoeSubscriptionsToSave.add(PppoeSubscription.builder()
+                            .customerId(customerId)
+                            .customerIdxno(row.user().getIdxno())
+                            .account(account)
+                            .packageId(row.pppoePackage().getId())
+                            .startDate(startDate)
+                            .expiryDate(expiryDate)
+                            .status(Boolean.FALSE.equals(row.row().getActive()) ? PppoeSubscriptionStatus.SUSPENDED : PppoeSubscriptionStatus.ACTIVE)
+                            .isActive(row.row().getActive() == null || Boolean.TRUE.equals(row.row().getActive()))
+                            .build());
+                }
+            }
         }
 
         subscriberRepository.saveAll(subscribersToSave);
+        if (!pppoeAccountsToSave.isEmpty()) {
+            pppoeAccountRepository.saveAll(pppoeAccountsToSave);
+        }
+        if (!pppoeSubscriptionsToSave.isEmpty()) {
+            pppoeSubscriptionRepository.saveAll(pppoeSubscriptionsToSave);
+        }
         return rows.stream()
                 .map(row -> new RadiusProvision(
                         row.row().getConnection(),
@@ -517,7 +576,9 @@ public class ClientImportService {
         if (HOTSPOT.equals(row.row().getConnection())) {
             return true;
         }
-        return PPPOE.equals(row.row().getConnection()) && hasText(generatedPasswords.get(row.row()));
+        return PPPOE.equals(row.row().getConnection())
+                && hasText(generatedPasswords.get(row.row()))
+                && (row.row().getActive() == null || Boolean.TRUE.equals(row.row().getActive()));
     }
 
     private String resolvePackageName(ValidatedImportRow row) {
@@ -536,6 +597,26 @@ public class ClientImportService {
             return row.row().getNas();
         }
         return hasText(row.networkDevice().getName()) ? row.networkDevice().getName() : row.networkDevice().getIpAddress();
+    }
+
+    private UUID resolvePppoeCustomerId(CustomerUser user) {
+        try {
+            return UUID.fromString(user.getUserid());
+        } catch (Exception ignored) {
+            UUID customerId = UUID.randomUUID();
+            user.setUserid(customerId.toString());
+            return customerId;
+        }
+    }
+
+    private String resolveRouterIp(ValidatedImportRow row) {
+        if (row.networkDevice() != null && hasText(row.networkDevice().getIpAddress())) {
+            return row.networkDevice().getIpAddress();
+        }
+        if (hasText(row.row().getNas())) {
+            return row.row().getNas();
+        }
+        return DEFAULT_IP;
     }
 
     private Optional<NetworkDevice> resolveDevice(ImportClientRowDto row, BatchContext context) {
@@ -657,7 +738,8 @@ public class ClientImportService {
             Map<String, PppoePackage> packagesByName,
             Map<String, NetworkDevice> devicesByIp,
             Map<String, NetworkDevice> devicesByName,
-            Map<Long, Subscriber> subscribersByUserId) {
+            Map<Long, Subscriber> subscribersByUserId,
+            Map<String, PppoeAccount> pppoeAccountsByUsername) {
     }
 
     private record RadiusProvision(

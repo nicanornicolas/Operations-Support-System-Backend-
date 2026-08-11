@@ -4,9 +4,9 @@ import com.ikonex.ibs_api.authentication.dto.ForgotPasswordRequest;
 import com.ikonex.ibs_api.authentication.dto.ResetPasswordWithOtpRequest;
 import com.ikonex.ibs_api.authentication.dto.VerifyOtpRequest;
 import com.ikonex.ibs_api.authentication.entity.OtpToken;
-import com.ikonex.ibs_api.authentication.entity.User;
 import com.ikonex.ibs_api.authentication.repository.OtpTokenRepository;
-import com.ikonex.ibs_api.authentication.repository.UserRepository;
+import com.ikonex.ibs_api.customer.entity.CustomerUser;
+import com.ikonex.ibs_api.customer.repository.CustomerUserRepository;
 import com.ikonex.ibs_api.notification.service.EmailSenderService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -25,7 +25,7 @@ public class OtpService {
     private static final int OTP_LENGTH       = 6;
     private static final int OTP_EXPIRY_MINS  = 10;
     private final OtpTokenRepository   otpTokenRepository;
-    private final UserRepository       userRepository;
+    private final CustomerUserRepository userRepository;
     private final EmailSenderService   emailSenderService;
     private final PasswordEncoder      passwordEncoder;
 
@@ -67,7 +67,7 @@ public class OtpService {
         token.setUsed(true);
         otpTokenRepository.save(token);
      
-        User user = userRepository.findByEmail(email)
+        CustomerUser user = userRepository.findByEmail(email)
                 .orElseThrow(() -> new RuntimeException("User not found"));
 
         user.setPassword(passwordEncoder.encode(request.getNewPassword()));

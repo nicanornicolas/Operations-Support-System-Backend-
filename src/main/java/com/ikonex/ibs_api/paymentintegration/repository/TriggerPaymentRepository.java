@@ -17,6 +17,22 @@ public interface TriggerPaymentRepository extends JpaRepository<TriggerPayment, 
 
     List<TriggerPayment> findByDatecreatedBetween(LocalDateTime start, LocalDateTime end);
 
+    Optional<TriggerPayment> findByCheckoutRequestId(String checkoutRequestId);
+
+    Optional<TriggerPayment> findByMpesaReceipt(String mpesaReceipt);
+
+    List<TriggerPayment> findByIssuccessfullTrueAndDatecreatedBetween(LocalDateTime start, LocalDateTime end);
+
+    @Query(value = """
+            SELECT * FROM trigger_payments
+            WHERE (issuccessfull = FALSE OR issuccessfull IS NULL)
+            AND customer_number LIKE CONCAT('%', :phoneLast9)
+            ORDER BY datecreated ASC
+            LIMIT 1
+            """, nativeQuery = true)
+    Optional<TriggerPayment> findOldestUnsuccessfulByPhoneLast9(@Param("phoneLast9") String phoneLast9);
+
+
     @Query(value = """
             SELECT * FROM trigger_payments
             WHERE (:paymentmode IS NULL OR LOWER(paymentmode) = LOWER(CAST(:paymentmode AS VARCHAR)))
@@ -58,7 +74,7 @@ public interface TriggerPaymentRepository extends JpaRepository<TriggerPayment, 
     List<Object[]> revenueByPackageCategoryBetween(@Param("start") LocalDateTime start,
                                                    @Param("end") LocalDateTime end);
 
-    Optional<TriggerPayment> findByCheckoutRequestId(String checkoutRequestId);
+   
 
     List<TriggerPayment> findByStatusInAndDatecreatedBefore(List<String> statuses, LocalDateTime cutoff);
 

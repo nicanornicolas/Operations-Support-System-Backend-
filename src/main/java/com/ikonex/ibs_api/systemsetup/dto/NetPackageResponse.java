@@ -29,4 +29,8 @@ public class NetPackageResponse {
     private String approvedBy;
     private Boolean isApproved;
     private Integer maxDevices;
+    private Integer idleTimeoutSeconds;
+    private Integer acctInterimIntervalSeconds;
+    private Long dataCapMb;
+    private String loginTimeWindow;
 }

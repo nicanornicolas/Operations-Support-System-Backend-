@@ -8,12 +8,12 @@ services:
       - "5433:5432"
     environment:
       POSTGRES_DB: ibsdb
-      POSTGRES_USER: ${DB_USERNAME:-ibsuser}
-      POSTGRES_PASSWORD: ${DB_PASSWORD:-ibspass}
+      POSTGRES_USER: ${DB_USERNAME:?DB_USERNAME is required}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD is required}
     volumes:
       - ./postgres/data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${DB_USERNAME:-ibsuser} -d ibsdb"]
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USERNAME:?DB_USERNAME is required} -d ibsdb"]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -38,8 +38,8 @@ services:
       SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-prod}
       SERVER_PORT: ${SERVER_PORT:-8381}
       SPRING_DATASOURCE_URL: ${SPRING_DATASOURCE_URL:-jdbc:postgresql://127.0.0.1:5433/ibsdb}
-      SPRING_DATASOURCE_USERNAME: ${DB_USERNAME:-ibsuser}
-      SPRING_DATASOURCE_PASSWORD: ${DB_PASSWORD:-ibspass}
+      SPRING_DATASOURCE_USERNAME: ${DB_USERNAME:?DB_USERNAME is required}
+      SPRING_DATASOURCE_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD is required}
       JWT_SECRET: ${JWT_SECRET}
       JWT_EXPIRATION_MS: ${JWT_EXPIRATION_MS:-3600000}
       ENCRYPTION_SECRET_KEY: ${ENCRYPTION_SECRET_KEY}
@@ -58,8 +58,13 @@ services:
       WIREGUARD_TUNNEL_BASE_SUBNET: ${WIREGUARD_TUNNEL_BASE_SUBNET:-10.8}
       MIKROTIK_ENCRYPTION_KEY: ${MIKROTIK_ENCRYPTION_KEY}
       MIKROTIK_CONNECTION_TIMEOUT: ${MIKROTIK_CONNECTION_TIMEOUT:-10000}
-      RADIUS_NAS_SECRET: ${RADIUS_SHARED_SECRET:-IBS_AAA_Secure_Secret_2026!}
+      RADIUS_NAS_SECRET: ${RADIUS_SHARED_SECRET:?RADIUS_SHARED_SECRET is required}
       CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-*}
+      JAVA_TOOL_OPTIONS: ${JAVA_TOOL_OPTIONS:--Duser.timezone=Africa/Nairobi}
+      RADIUS_API_KEY: ${RADIUS_API_KEY:-}
+      RADIUS_BASIC_AUTH_USERNAME: ${RADIUS_BASIC_AUTH_USERNAME:-}
+      RADIUS_BASIC_AUTH_PASSWORD: ${RADIUS_BASIC_AUTH_PASSWORD:-}
+      MPESA_CALLBACK_AUTH_TOKEN: ${MPESA_CALLBACK_AUTH_TOKEN:-}
     volumes:
       - /etc/wireguard:/etc/wireguard
     logging:
@@ -119,3 +124,10 @@ services:
       - "1813:1813/udp"
     volumes:
       - ./radius:/etc/freeradius/3.0
+    environment:
+      RADIUS_SQL_HOST: ${RADIUS_SQL_HOST:?RADIUS_SQL_HOST is required}
+      RADIUS_SQL_PORT: ${RADIUS_SQL_PORT:-5432}
+      RADIUS_SQL_USER: ${RADIUS_SQL_USER:?RADIUS_SQL_USER is required}
+      RADIUS_SQL_PASSWORD: ${RADIUS_SQL_PASSWORD:?RADIUS_SQL_PASSWORD is required}
+      RADIUS_SQL_DATABASE: ${RADIUS_SQL_DATABASE:?RADIUS_SQL_DATABASE is required}
+      RADIUS_CLIENT_SECRET: ${RADIUS_CLIENT_SECRET:?RADIUS_CLIENT_SECRET is required}

@@ -1,6 +1,8 @@
 package com.ikonex.ibs_api.networkdevice.service;
 
 import com.ikonex.ibs_api.common.exception.ApiException;
+import com.ikonex.ibs_api.common.util.MacUtils;
+import com.ikonex.ibs_api.common.util.PhoneUtil;
 import com.ikonex.ibs_api.customer.service.HotspotRadiusService;
 import com.ikonex.ibs_api.networkdevice.client.MikrotikClient;
 import com.ikonex.ibs_api.networkdevice.dto.*;
@@ -26,7 +28,9 @@ import org.springframework.transaction.annotation.Propagation;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.time.temporal.ChronoUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.math.BigInteger;
 import java.util.ArrayList;
 import java.util.List;
@@ -53,9 +57,19 @@ public class HotspotSessionService {
 
     private final TriggerPaymentRepository triggerPaymentRepository;
     private final ExecutorService mikrotikCleanupExecutor = Executors.newSingleThreadExecutor();
+    private static final AtomicBoolean timezoneLogged = new AtomicBoolean(false);
 
     @Value("${hotspot.radius.only:true}")
     private boolean radiusOnlyMode;
+
+    @Value("${mikrotik.walled-garden.api-host:}")
+    private String walledGardenApiHost;
+
+    @Value("${mikrotik.walled-garden.extra-hosts:}")
+    private List<String> walledGardenExtraHosts;
+
+    @Value("${mpesa.trusted-cidrs:}")
+    private List<String> mpesaTrustedCidrs;
 
     // ── STEP 1: Initiate payment — create PENDING session ─────────────────
     @Transactional(noRollbackFor = ApiException.class)
@@ -72,18 +86,25 @@ public class HotspotSessionService {
         // MAC resolution
         String mac;
         if (request.getMacAddress() != null && !request.getMacAddress().isBlank()) {
-            mac = normalizeMac(request.getMacAddress());
+            mac = MacUtils.normalize(request.getMacAddress());
         } else if (request.getClientMac() != null && !request.getClientMac().isBlank()) {
-            mac = normalizeMac(request.getClientMac());
+            mac = MacUtils.normalize(request.getClientMac());
         } else {
             throw new ApiException(
                     "MAC address could not be determined. For TV packages please enter the device MAC.",
                     HttpStatus.BAD_REQUEST);
         }
 
+        // Normalize phone to canonical 254XXXXXXXXX so the M-Pesa callback — which looks up
+        // the PENDING session via PhoneUtil.normalizePhone(...) — matches on exact equality.
+        String phone = PhoneUtil.normalizePhone(request.getPhone());
+        if (phone == null || phone.isBlank()) {
+            throw new ApiException("Phone number is required", HttpStatus.BAD_REQUEST);
+        }
+
         // Concurrent device limit validation check
         long activeCount = sessionRepository.countActiveSessionsForPhoneExcludingMac(
-                request.getPhone(), mac, LocalDateTime.now());
+                phone, mac, LocalDateTime.now());
 
         int maxAllowed = pkg.getMaxDevices() != null ? pkg.getMaxDevices() : 1;
         if (activeCount + 1 > maxAllowed) {
@@ -94,7 +115,7 @@ public class HotspotSessionService {
         NetworkDevice device = resolveDeviceFromIp(request.getClientIp());
 
         // Cancel stale PENDING sessions for this MAC
-        sessionRepository.markPendingSessionsFailedForPhoneAndMac(request.getPhone(), mac);
+        sessionRepository.markPendingSessionsFailedForPhoneAndMac(phone, mac);
 
         int durationHours = resolveDurationHours(pkg);
         String bandwidthProfile = resolveBandwidthProfile(pkg);
@@ -107,8 +128,8 @@ public class HotspotSessionService {
         session.setDevice(device);
         session.setMacAddress(mac);
         session.setIpAddress(request.getClientIp());
-        session.setClientPhone(request.getPhone());
-        session.setPayerPhone(request.getPhone());
+        session.setClientPhone(phone);
+        session.setPayerPhone(phone);
         session.setPackageId(pkg.getIdxno());
         session.setPackageName(pkg.getPackageName());
         session.setBandwidthProfile(bandwidthProfile);
@@ -140,23 +161,28 @@ public class HotspotSessionService {
         // Create TriggerPayment record so the callback can find and activate this session
         TriggerPayment payment = TriggerPayment.builder()
                 .packageId(pkg.getIdxno().intValue())
-                .customerNumber(request.getPhone())
+                .customerNumber(phone)
                 .paymentmode("mpesa")
                 .issuccessfull(false)
                 .status("INITIATING")
                 .build();
         payment = triggerPaymentRepository.save(payment);
 
-        // Trigger STK push
+        // Trigger STK push and persist CheckoutRequestID so callback routing is deterministic.
         try {
             String accountRef = "IBS_HOTSPOT_" + pkg.getIdxno();
             String transactionDesc = "Hotspot Internet Access";
             var stkResponse = mpesaService.initiateStkPush(
-                    request.getPhone(),
+                    phone,
                     pkg.getPrice().toBigInteger().toString(),
                     accountRef,
                     transactionDesc
             );
+            if (stkResponse != null && stkResponse.getCheckoutRequestID() != null && !stkResponse.getCheckoutRequestID().isBlank()) {
+                payment.setCheckoutRequestId(stkResponse.getCheckoutRequestID());
+                triggerPaymentRepository.save(payment);
+            }
+            log.info("[Hotspot] STK push sent to: {}", phone);
             if (stkResponse == null || !"0".equals(stkResponse.getResponseCode())
                     || stkResponse.getCheckoutRequestID() == null || stkResponse.getCheckoutRequestID().isBlank()) {
                 payment.setStatus("INITIATION_FAILED");
@@ -166,25 +192,25 @@ public class HotspotSessionService {
             payment.setCheckoutRequestId(stkResponse.getCheckoutRequestID());
             payment.setStatus("PENDING_USER_PIN");
             triggerPaymentRepository.save(payment);
-            log.info("[Hotspot] STK push sent to {} with CheckoutRequestID {}", request.getPhone(), stkResponse.getCheckoutRequestID());
+            log.info("[Hotspot] STK push sent to {} with CheckoutRequestID {}", phone, stkResponse.getCheckoutRequestID());
         } catch (Exception e) {
             if (!(e instanceof ApiException)) {
                 payment.setStatus("INITIATION_FAILED");
                 triggerPaymentRepository.save(payment);
             }
-            log.error("[Hotspot] STK push failed for {}: {}", request.getPhone(), e.getMessage());
+            log.error("[Hotspot] STK push failed for {}: {}", phone, e.getMessage());
             if (e instanceof RuntimeException runtimeException) {
                 throw runtimeException;
             }
             throw new ApiException("Unable to initiate M-Pesa STK push", HttpStatus.BAD_GATEWAY);
         }
 
-        saveMacHistory(request.getPhone(), mac,
+        saveMacHistory(phone, mac,
                 "TV".equals(pkg.getPackageCategory()) ? "TV Device" : null,
                 pkg.getPackageCategory());
 
         log.info("[Hotspot] PENDING session — MAC: {}, phone: {}, package: {}, device: {}, hours: {}",
-                mac, request.getPhone(), pkg.getPackageName(), device.getName(), durationHours);
+                mac, phone, pkg.getPackageName(), device.getName(), durationHours);
 
         return saved;
     }
@@ -194,6 +220,14 @@ public class HotspotSessionService {
     public Optional<HotspotSession> activateSession(String payerPhone,
                                           String mpesaReference,
                                           BigDecimal amount) {
+        return activateSession(payerPhone, mpesaReference, amount, null);
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public Optional<HotspotSession> activateSession(String payerPhone,
+                                          String mpesaReference,
+                                          BigDecimal amount,
+                                          UUID paymentId) {
 
         List<HotspotSession> pending = sessionRepository.findPendingByPayerPhone(payerPhone);
 
@@ -207,16 +241,36 @@ public class HotspotSessionService {
         session.setMpesaReference(mpesaReference);
         session.setAmountPaid(amount);
         session.setStartedAt(LocalDateTime.now());
-        session.setExpiresAt(LocalDateTime.now().plusHours(session.getDurationHours()));
+        if (timezoneLogged.compareAndSet(false, true)) {
+            log.info("[Hotspot] Business timezone for expiry calc: {}", ZoneId.of("Africa/Nairobi"));
+        }
+        session.setExpiresAt(LocalDateTime.now(ZoneId.of("Africa/Nairobi")).plusHours(session.getDurationHours()));
         
         // Generate voucher code
         String voucherCode = generateVoucherCode();
         session.setVoucherCode(voucherCode);
         session.setConcurrentUserLimit(resolveConcurrentUserLimit(session));
+        if (paymentId != null) {
+            session.setPaymentId(paymentId);
+        }
 
         sessionRepository.save(session);
 
         syncHotspotVoucherToRadius(session);
+
+        if (session.getIpAddress() != null && session.getMacAddress() != null
+            && !session.getMacAddress().equals(session.getVoucherCode())) {
+            // Only auto-login if we have a real MAC + real IP (payment flow).
+            // Manual vouchers (macAddress == voucherCode) don't have a specific device to log in.
+            connectToDevice(session.getDevice());
+            try {
+                loginHotspotUserByVoucher(session);
+            } catch (Exception e) {
+                log.warn("[Hotspot] Auto-login via voucher failed for session {}: {}", session.getId(), e.getMessage());
+            } finally {
+                mikrotikClient.disconnect();
+            }
+        }
 
         log.info("[Hotspot] ACTIVATED (RADIUS) — MAC: {}, voucher: {}, ref: {}, expires: {}, device: {}",
                 session.getMacAddress(), voucherCode, mpesaReference,
@@ -275,6 +329,41 @@ public class HotspotSessionService {
             created.add(saved);
         }
 
+        // Best-effort check for RADIUS configuration on MikroTik
+        if (device != null) {
+            try {
+                connectToDevice(device);
+                List<Map<String, String>> radiusPrint = mikrotikClient.executeCommand("/radius/print", "?service=hotspot");
+                boolean hasRadiusService = radiusPrint.stream()
+                        .anyMatch(r -> {
+                            String service = r.get("service");
+                            return service != null && service.contains("hotspot");
+                        });
+
+                List<Map<String, String>> hotspotPrint = mikrotikClient.executeCommand("/ip/hotspot/print");
+                boolean useRadiusYes = hotspotPrint.stream()
+                        .anyMatch(h -> "yes".equals(h.get("use-radius")));
+
+                if (!hasRadiusService || !useRadiusYes) {
+                    List<String> missing = new ArrayList<>();
+                    if (!hasRadiusService) {
+                        missing.add("RADIUS service=hotspot entry");
+                    }
+                    if (!useRadiusYes) {
+                        missing.add("use-radius=yes");
+                    }
+                    log.warn("[Hotspot] WARNING — MikroTik '{}' may not have RADIUS enabled. Run POST /api/v1/hotspot/provision/radius/{} before manual vouchers will authenticate. Missing: {}",
+                            device.getName(), device.getId(), String.join(", ", missing));
+                }
+            } catch (Exception e) {
+                log.warn("[Hotspot] Failed to check RADIUS configuration on MikroTik device: {}", e.getMessage());
+            } finally {
+                try {
+                    mikrotikClient.disconnect();
+                } catch (Exception ignored) {}
+            }
+        }
+
         log.info("[Hotspot] Created {} manual vouchers for package: {}", created.size(), pkg.getPackageName());
         return created;
     }
@@ -294,13 +383,21 @@ public class HotspotSessionService {
     }
 
     private void syncHotspotVoucherToRadius(HotspotSession session) {
-        hotspotRadiusService.createHotspotUserWithPhoneAndMac(
+        Optional<NetPackage> pkg = session.getPackageId() == null
+                ? Optional.empty()
+                : netPackageRepository.findById(session.getPackageId());
+        hotspotRadiusService.createHotspotUsersBatch(List.of(new HotspotRadiusService.HotspotRadiusBatchRequest(
                 session.getVoucherCode(),
-                session.getClientPhone(),
-                session.getMacAddress(),
                 session.getBandwidthProfile(),
                 session.getExpiresAt(),
-                session.getConcurrentUserLimit());
+                session.getConcurrentUserLimit(),
+                session.getMacAddress(),
+                session.getClientPhone(),
+                pkg.map(NetPackage::getIdleTimeoutSeconds).orElse(null),
+                pkg.map(NetPackage::getDataCapMb).map(this::toIntegerDataCap).orElse(null),
+                pkg.map(NetPackage::getLoginTimeWindow).orElse(null),
+                pkg.map(NetPackage::getAcctInterimIntervalSeconds).orElse(null)
+        )));
     }
 
     // ── Provision MikroTik to use RADIUS for hotspot ──────────────────────
@@ -334,6 +431,8 @@ public class HotspotSessionService {
             
             // Set RADIUS accounting
             mikrotikClient.executeCommand("/ip/hotspot/set", "accounting=yes");
+
+            applyHotspotRadiusFixupCommands();
             
             log.info("[Hotspot-Radius] Provisioned RADIUS on MikroTik: {}", device.getName());
         } catch (Exception e) {
@@ -344,9 +443,106 @@ public class HotspotSessionService {
         }
     }
 
+    @Transactional
+    public void fixupHotspotRadiusProvisioning(Long deviceId) {
+        NetworkDevice device = deviceRepository.findById(deviceId)
+                .orElseThrow(() -> new RuntimeException("Device not found: " + deviceId));
+        try {
+            connectToDevice(device);
+            applyHotspotRadiusFixupCommands();
+            log.info("[Hotspot-Radius] Fixup completed on MikroTik: {}", device.getName());
+        } catch (Exception e) {
+            log.error("[Hotspot-Radius] Fixup failed on {}: {}", device.getName(), e.getMessage());
+            throw new RuntimeException("Failed to fixup hotspot RADIUS: " + e.getMessage());
+        } finally {
+            mikrotikClient.disconnect();
+        }
+    }
+
+    private void applyHotspotRadiusFixupCommands() {
+        List<Map<String, String>> profiles = mikrotikClient.executeCommand("/ip/hotspot/profile/print");
+        for (Map<String, String> profile : profiles) {
+            String id = profile.get(".id");
+            if (id == null) continue;
+            mikrotikClient.executeCommand(
+                    "/ip/hotspot/profile/set",
+                    "=.id=" + id,
+                    "=use-radius=yes",
+                    "=radius-accounting=yes",
+                    "=radius-interim-update=5m",
+                    "=mac-auth-mode=mac-as-username",
+                    "=mac-cookie-timeout=3d"
+            );
+        }
+
+        List<Map<String, String>> radiusRows = mikrotikClient.executeCommand("/radius/print", "?service=hotspot");
+        radiusRows.stream()
+                .map(r -> r.get(".id"))
+                .filter(id -> id != null)
+                .forEach(id -> mikrotikClient.executeCommand("/radius/set", "=.id=" + id, "=interim-update=5m"));
+
+        List<Map<String, String>> userProfiles = mikrotikClient.executeCommand("/ip/hotspot/user/profile/print");
+        for (Map<String, String> userProfile : userProfiles) {
+            String id = userProfile.get(".id");
+            if (id == null) continue;
+            List<String> params = new ArrayList<>();
+            params.add("/ip/hotspot/user/profile/set");
+            params.add("=.id=" + id);
+            params.add("=mac-cookie-timeout=3d");
+            if (userProfile.get("shared-users") == null || userProfile.get("shared-users").isBlank()) {
+                params.add("=shared-users=1");
+            }
+            mikrotikClient.executeCommand(params.get(0), params.subList(1, params.size()).toArray(String[]::new));
+        }
+
+        ensureWalledGardenEntries();
+    }
+
+    private void ensureWalledGardenEntries() {
+        List<Map<String, String>> existing = mikrotikClient.executeCommand("/ip/hotspot/walled-garden/ip/print");
+        addWalledGardenHost(existing, walledGardenApiHost, "IBS-API");
+        if (mpesaTrustedCidrs != null) {
+            for (String cidr : mpesaTrustedCidrs) {
+                addWalledGardenAddress(existing, cidr, "IBS-MPESA");
+            }
+        }
+        if (walledGardenExtraHosts != null) {
+            for (String host : walledGardenExtraHosts) {
+                addWalledGardenHost(existing, host, "IBS-EXTRA");
+            }
+        }
+    }
+
+    private void addWalledGardenHost(List<Map<String, String>> existing, String host, String commentPrefix) {
+        if (host == null || host.isBlank()) return;
+        String trimmed = host.trim();
+        boolean present = existing.stream()
+                .anyMatch(row -> trimmed.equals(row.get("dst-host")) && hasIbsComment(row, commentPrefix));
+        if (!present) {
+            mikrotikClient.executeCommand("/ip/hotspot/walled-garden/ip/add",
+                    "=action=accept", "=dst-host=" + trimmed, "=comment=" + commentPrefix + " " + trimmed);
+        }
+    }
+
+    private void addWalledGardenAddress(List<Map<String, String>> existing, String address, String commentPrefix) {
+        if (address == null || address.isBlank()) return;
+        String trimmed = address.trim();
+        boolean present = existing.stream()
+                .anyMatch(row -> trimmed.equals(row.get("dst-address")) && hasIbsComment(row, commentPrefix));
+        if (!present) {
+            mikrotikClient.executeCommand("/ip/hotspot/walled-garden/ip/add",
+                    "=action=accept", "=dst-address=" + trimmed, "=comment=" + commentPrefix + " " + trimmed);
+        }
+    }
+
+    private boolean hasIbsComment(Map<String, String> row, String commentPrefix) {
+        String comment = row.get("comment");
+        return comment != null && comment.startsWith(commentPrefix);
+    }
+
     // ── STEP 3: Reconnection check ─────────────────────────────────────────
     public ReconnectResponse checkReconnect(String macAddress, String ipAddress) {
-        String mac = normalizeMac(macAddress);
+        String mac = MacUtils.normalize(macAddress);
         Optional<HotspotSession> activeSession =
                 sessionRepository.findActiveSessionByMac(mac, LocalDateTime.now());
 
@@ -356,6 +552,20 @@ public class HotspotSessionService {
             HotspotSession session = activeSession.get();
             session.setIpAddress(ipAddress);
             sessionRepository.save(session);
+
+            // force MikroTik login via RADIUS creds if session has voucherCode + real MAC+IP
+            if (session.getVoucherCode() != null && session.getIpAddress() != null
+                && session.getMacAddress() != null
+                && !session.getMacAddress().equals(session.getVoucherCode())) {
+                try {
+                    connectToDevice(session.getDevice());
+                    loginHotspotUserByVoucher(session);
+                } catch (Exception e) {
+                    log.warn("[Hotspot] Reconnect auto-login failed for voucher {}: {}", session.getVoucherCode(), e.getMessage());
+                } finally {
+                    try { mikrotikClient.disconnect(); } catch (Exception ignored) {}
+                }
+            }
 
             long minutesLeft = ChronoUnit.MINUTES.between(LocalDateTime.now(), session.getExpiresAt());
             response.setHasActiveSession(true);
@@ -374,7 +584,7 @@ public class HotspotSessionService {
     // ── Get saved devices for quick-select ────────────────────────────────
     public List<SavedDeviceResponse> getSavedDevices(String phoneNumber) {
         return macHistoryRepository
-                .findByPhoneNumberOrderByLastUsedAtDesc(phoneNumber)
+                .findByPhoneNumberOrderByLastUsedAtDesc(PhoneUtil.normalizePhone(phoneNumber))
                 .stream()
                 .map(this::toSavedDeviceResponse)
                 .collect(Collectors.toList());
@@ -481,7 +691,7 @@ public class HotspotSessionService {
 
     // ── Get session history for a MAC ─────────────────────────────────────
     public List<HotspotSessionResponse> getSessionsByMac(String mac) {
-        List<HotspotSession> sessions = sessionRepository.findByMacAddressOrderByCreatedAtDesc(normalizeMac(mac));
+        List<HotspotSession> sessions = sessionRepository.findByMacAddressOrderByCreatedAtDesc(MacUtils.normalize(mac));
         if (!com.ikonex.ibs_api.security.SecurityUtils.isSystemOrAdmin()) {
             com.ikonex.ibs_api.security.jwt.UserPrincipal user = com.ikonex.ibs_api.security.SecurityUtils.getCurrentUser();
             if (user != null && user.getStationId() != null && user.getCompanyId() != null) {
@@ -506,6 +716,7 @@ public class HotspotSessionService {
         
         // Delete RADIUS user
         if (session.getVoucherCode() != null) {
+            hotspotRadiusService.deleteHotspotUser(session.getVoucherCode(), session.getMacAddress(), session.getClientPhone());
             hotspotRadiusService.deleteHotspotUserWithPhoneAndMac(
                     session.getVoucherCode(),
                     session.getClientPhone(),
@@ -527,7 +738,7 @@ public class HotspotSessionService {
                     
                     // Delete RADIUS user
                     if (session.getVoucherCode() != null) {
-                        hotspotRadiusService.deleteHotspotUser(session.getVoucherCode());
+                        hotspotRadiusService.deleteHotspotUser(session.getVoucherCode(), session.getMacAddress(), session.getClientPhone());
                     }
                     
                     queueMikrotikUserRemoval(session);
@@ -548,7 +759,7 @@ public class HotspotSessionService {
             session.setIpAddress(request.getFramedIpAddress());
         }
         if (request.getCallingStationId() != null && !request.getCallingStationId().isBlank()) {
-            session.setMacAddress(normalizeMac(request.getCallingStationId()));
+            session.setMacAddress(MacUtils.normalize(request.getCallingStationId()));
         }
         if (request.getAcctInputOctets() != null) {
             session.setDataUploadedBytes(request.getAcctInputOctets());
@@ -558,6 +769,14 @@ public class HotspotSessionService {
         }
 
         String status = request.getAcctStatusType();
+        if ("Interim-Update".equalsIgnoreCase(status)) {
+            log.debug("[Hotspot-Accounting] Interim-Update sessionId={}, voucher={}, bytesIn={}, bytesOut={}, timestamp={}",
+                    request.getAcctSessionId(),
+                    request.getUsername(),
+                    request.getAcctInputOctets(),
+                    request.getAcctOutputOctets(),
+                    LocalDateTime.now(ZoneId.of("Africa/Nairobi")));
+        }
         if ("Start".equalsIgnoreCase(status) || "Alive".equalsIgnoreCase(status) || "Interim-Update".equalsIgnoreCase(status)) {
             if (!"ACTIVE".equals(session.getSessionStatus()) && session.getExpiresAt() != null
                     && session.getExpiresAt().isAfter(LocalDateTime.now())) {
@@ -656,6 +875,25 @@ public class HotspotSessionService {
         } catch (Exception e) {
             log.warn("[MikroTik] Auto-login failed for MAC {} — customer may need to refresh: {}",
                     session.getMacAddress(), e.getMessage());
+        } finally {
+            mikrotikClient.disconnect();
+        }
+    }
+
+    private void loginHotspotUserByVoucher(HotspotSession session) {
+        try {
+            connectToDevice(session.getDevice());
+            mikrotikClient.executeCommand(
+                    "/ip/hotspot/active/login",
+                    "=user=" + session.getVoucherCode(),
+                    "=password=" + session.getVoucherCode(),
+                    "=ip=" + session.getIpAddress(),
+                    "=mac-address=" + session.getMacAddress()
+            );
+            log.info("[MikroTik] RADIUS-mode auto-login via voucher: {}, MAC: {}, IP: {} on {}",
+                    session.getVoucherCode(), session.getMacAddress(), session.getIpAddress(), session.getDevice().getName());
+        } catch (Exception e) {
+            log.warn("[MikroTik] Auto-login via voucher failed for session {}: {}", session.getId(), e.getMessage());
         } finally {
             mikrotikClient.disconnect();
         }
@@ -887,15 +1125,19 @@ public class HotspotSessionService {
         return resolveStoredConcurrentUserLimit(session);
     }
 
+    private Integer toIntegerDataCap(Long dataCapMb) {
+        if (dataCapMb == null) {
+            return null;
+        }
+        if (dataCapMb > Integer.MAX_VALUE) {
+            throw new ApiException("Package data cap exceeds supported RADIUS provisioning range", HttpStatus.BAD_REQUEST);
+        }
+        return dataCapMb.intValue();
+    }
+
     private Integer resolveStoredConcurrentUserLimit(HotspotSession session) {
         Integer limit = session.getConcurrentUserLimit();
         return limit != null && limit > 0 ? limit : 1;
-    }
-
-    // ── Normalize MAC address ─────────────────────────────────────────────
-    private String normalizeMac(String mac) {
-        if (mac == null) return null;
-        return mac.trim().toUpperCase().replace("-", ":");
     }
 
     private String normalizeStatus(String status) {

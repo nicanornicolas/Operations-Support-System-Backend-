@@ -28,6 +28,12 @@ public class MpesaCallbackIpFilter extends OncePerRequestFilter {
     @Value("${mpesa.callback.allowed-ips:}")
     private String allowedIpsConfig;
 
+    // Shared secret that lets a callback bypass the source-IP allowlist. Mirrors
+    // the "isIpValid || isTokenValid" decision in SecurityConfig so this filter
+    // does not independently defeat the token-bypass feature.
+    @Value("${mpesa.callback-auth-token:}")
+    private String callbackAuthToken;
+
     // Official Safaricom Production IP Subnets (to be verified with Safaricom documentation)
     private static final List<String> SAFARICOM_IP_PREFIXES = Arrays.asList(
             "196.201.214.", "196.201.213.", "196.201.212.", "196.201.215.", "41.86.0.", "127.0.0.1"
@@ -42,7 +48,7 @@ public class MpesaCallbackIpFilter extends OncePerRequestFilter {
         if (CALLBACK_PATHS.contains(path)) {
             String clientIp = getClientIp(request);
 
-            if (!isSafaricomIp(clientIp)) {
+            if (!isSafaricomIp(clientIp) && !hasValidCallbackToken(request)) {
                 log.warn("UNAUTHORIZED CALLBACK ATTEMPT: Blocked IP {} on path {}", clientIp, path);
                 response.sendError(HttpServletResponse.SC_FORBIDDEN, "Unauthorized M-Pesa Callback Source IP");
                 return;
@@ -50,6 +56,13 @@ public class MpesaCallbackIpFilter extends OncePerRequestFilter {
         }
 
         filterChain.doFilter(request, response);
+    }
+
+    private boolean hasValidCallbackToken(HttpServletRequest request) {
+        if (callbackAuthToken == null || callbackAuthToken.isEmpty()) {
+            return false;
+        }
+        return callbackAuthToken.equals(request.getHeader("X-Callback-Auth-Token"));
     }
 
     private boolean isSafaricomIp(String ip) {

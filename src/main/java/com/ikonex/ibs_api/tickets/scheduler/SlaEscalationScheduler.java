@@ -1,5 +1,6 @@
 package com.ikonex.ibs_api.tickets.scheduler;
 
+import com.ikonex.ibs_api.common.util.BusinessTime;
 import com.ikonex.ibs_api.tickets.entity.Ticket;
 import com.ikonex.ibs_api.tickets.repository.TicketRepository;
 import com.ikonex.ibs_api.tickets.service.TicketService;
@@ -12,6 +13,7 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 
 @Slf4j
 @Component
@@ -21,16 +23,24 @@ public class SlaEscalationScheduler {
     private final TicketRepository ticketRepository;
     private final TicketService ticketService;
     private static final int BATCH_SIZE = 100;
+    private static final int MAX_BATCH_ITERATIONS = 20;
 
     /**
      * Runs every 10 minutes to check for overdue tickets and escalate them in batches.
      */
     @Scheduled(fixedRate = 600000)
     public void checkSlaBreaches() {
-        log.info("Checking for SLA breaches at {}", LocalDateTime.now());
-        
-        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime now = BusinessTime.nowEat();
+        log.info("Checking for SLA breaches at {}", now);
+        if (!ZoneId.systemDefault().equals(BusinessTime.EAT_ZONE)) {
+            log.debug("SLA scheduler JVM timezone {} differs from business timezone {}; using EAT now {}",
+                    ZoneId.systemDefault(), BusinessTime.EAT_ZONE, now);
+        } else {
+            log.debug("SLA scheduler using EAT now {} with matching JVM timezone {}", now, ZoneId.systemDefault());
+        }
+
         Page<Ticket> overduePage;
+        int iterations = 0;
 
         do {
             // Always fetch the first page because processed tickets will no longer match the criteria
@@ -42,6 +52,11 @@ public class SlaEscalationScheduler {
             }
 
             ticketService.processEscalationBatch(overduePage.getContent());
+            iterations++;
+            if (iterations >= MAX_BATCH_ITERATIONS) {
+                log.error("SLA escalation scheduler exceeded {} batch iterations; remaining tickets will be picked up on the next tick", MAX_BATCH_ITERATIONS);
+                break;
+            }
         } while (overduePage.hasNext());
 
         log.info("SLA breach check completed.");

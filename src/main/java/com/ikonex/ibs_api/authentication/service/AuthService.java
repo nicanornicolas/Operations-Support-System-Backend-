@@ -9,11 +9,11 @@ import com.ikonex.ibs_api.authentication.dto.AuthResponse;
 import com.ikonex.ibs_api.authentication.dto.LoginRequest;
 import com.ikonex.ibs_api.authentication.dto.RegisterRequest;
 import com.ikonex.ibs_api.authentication.dto.ResetPasswordRequest;
-import com.ikonex.ibs_api.authentication.entity.User;
-import com.ikonex.ibs_api.authentication.repository.UserRepository;
 import com.ikonex.ibs_api.common.exception.ApiException;
 import com.ikonex.ibs_api.customer.entity.Customer;
+import com.ikonex.ibs_api.customer.entity.CustomerUser;
 import com.ikonex.ibs_api.customer.repository.CustomerRepository;
+import com.ikonex.ibs_api.customer.repository.CustomerUserRepository;
 import com.ikonex.ibs_api.security.jwt.JwtUtil;
 import com.ikonex.ibs_api.systemsetup.repository.RoleRepository;
 import com.ikonex.ibs_api.systemsetup.entity.Role;
@@ -24,7 +24,7 @@ import lombok.RequiredArgsConstructor;
 @RequiredArgsConstructor
 public class AuthService {
 
-    private final UserRepository userRepository;
+    private final CustomerUserRepository userRepository;
     private final RoleRepository roleRepository;
     private final PasswordEncoder passwordEncoder;
     private final JwtUtil jwtUtil; 
@@ -49,17 +49,17 @@ public class AuthService {
             throw new ApiException("Phone number already exists", HttpStatus.CONFLICT);
         }
 
-        User user = User.builder()
+        CustomerUser user = CustomerUser.builder()
                 .username(request.getUsername())
-                .userId(generateUserId())
+                .userid(generateUserId())
                 .password(passwordEncoder.encode(request.getPassword()))
                 .role(request.getRole())
-                .fname(request.getFname())
+                .firstname(request.getFname())
                 .middleName(request.getMiddleName())
                 .otherName(request.getOtherName())
                 .email(request.getEmail())
                 .phoneNumber(request.getPhoneNumber())
-                .isactive(true)
+                .isActive(true)
                 .stationId(request.getStationId())
                 .companyId(request.getCompanyId())
                 .build();
@@ -83,15 +83,15 @@ public class AuthService {
                 roleRepository.save(adminRole);
             }
             
-            User mogadaUser = userRepository.findByUsername("mogada").orElse(null);
+            CustomerUser mogadaUser = userRepository.findByUsername("mogada").orElse(null);
             if (mogadaUser == null) {
-                mogadaUser = User.builder()
+                mogadaUser = CustomerUser.builder()
                         .username("mogada")
-                        .userId(generateUserId())
+                        .userid(generateUserId())
                         .password(passwordEncoder.encode("pass@word1"))
                         .role("01")
-                        .fname("Mogada")
-                        .isactive(true)
+                        .firstname("Mogada")
+                        .isActive(true)
                         .build();
                 userRepository.save(mogadaUser);
             } else {
@@ -110,7 +110,7 @@ public class AuthService {
             }
         }
 
-        User user = userRepository.findByUsername(request.getUsername())
+        CustomerUser user = userRepository.findByUsername(request.getUsername())
                 .orElseThrow(() ->
                         new ApiException("Invalid username or password", HttpStatus.UNAUTHORIZED));
 
@@ -184,7 +184,7 @@ public class AuthService {
                     HttpStatus.BAD_REQUEST);
         }
 
-        User user = userRepository.findByUsername(request.getUsername())
+        CustomerUser user = userRepository.findByUsername(request.getUsername())
                 .orElseThrow(() -> new ApiException("User not found", HttpStatus.NOT_FOUND));
     
         if (!passwordEncoder.matches(request.getCurrentPassword(), user.getPassword())) {
@@ -206,7 +206,7 @@ public class AuthService {
             throw new ApiException("Passwords do not match", HttpStatus.BAD_REQUEST);
         }
 
-        User user = userRepository.findById(idxno)
+        CustomerUser user = userRepository.findById(idxno)
                 .orElseThrow(() -> new ApiException("User not found", HttpStatus.NOT_FOUND));
 
         user.setPassword(passwordEncoder.encode(request.getNewPassword()));

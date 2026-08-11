@@ -9,7 +9,7 @@ import com.ikonex.ibs_api.finance.expense.enums.ExpenseCategory;
 import com.ikonex.ibs_api.finance.expense.repository.ExpenseRepository;
 import com.ikonex.ibs_api.security.SecurityUtils;
 import com.ikonex.ibs_api.security.jwt.UserPrincipal;
-import com.ikonex.ibs_api.systemsetup.entity.SystemUser;
+import com.ikonex.ibs_api.customer.entity.CustomerUser;
 import com.ikonex.ibs_api.systemsetup.repository.SystemUserRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
@@ -35,7 +35,7 @@ public class ExpenseService {
     @Transactional
     public ExpenseResponse createExpense(ExpenseRequest request) {
         UserPrincipal principal = SecurityUtils.getCurrentUser();
-        SystemUser createdBy = principal != null && principal.getUsername() != null
+        CustomerUser createdBy = principal != null && principal.getUsername() != null
                 ? systemUserRepository.findByUsername(principal.getUsername()).orElse(null)
                 : null;
         Expense expense = Expense.builder()
@@ -143,7 +143,7 @@ public class ExpenseService {
     }
 
     private ExpenseResponse toResponse(Expense expense) {
-        SystemUser createdBy = expense.getCreatedBy();
+        CustomerUser createdBy = expense.getCreatedBy();
         return ExpenseResponse.builder()
                 .id(expense.getId())
                 .amount(scale(expense.getAmount()))

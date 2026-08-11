@@ -13,10 +13,12 @@ import java.util.UUID;
 @Repository
 public interface PppoeSubscriptionRepository extends JpaRepository<PppoeSubscription, UUID> {
     List<PppoeSubscription> findByCustomerIdAndStatus(UUID customerId, PppoeSubscriptionStatus status);
+    List<PppoeSubscription> findByAccount_IdAndStatus(UUID accountId, PppoeSubscriptionStatus status);
     List<PppoeSubscription> findByExpiryDateLessThanEqualAndStatus(LocalDate date, PppoeSubscriptionStatus status);
     List<PppoeSubscription> findByExpiryDateBetweenAndStatus(LocalDate start, LocalDate end, PppoeSubscriptionStatus status);
     List<PppoeSubscription> findByExpiryDateAndStatus(LocalDate date, PppoeSubscriptionStatus status);
     List<PppoeSubscription> findByExpiryDateAndStatusIn(LocalDate date, java.util.Collection<PppoeSubscriptionStatus> statuses);
     List<PppoeSubscription> findByCustomerId(UUID customerId);
+    List<PppoeSubscription> findByAccount_Id(UUID accountId);
     Optional<PppoeSubscription> findFirstByCustomerIdAndStatusOrderByCreatedAtDesc(UUID customerId, PppoeSubscriptionStatus status);
 }

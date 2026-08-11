@@ -23,6 +23,11 @@ public class DeviceStatusResponse {
     
     private List<Map<String, String>> interfaces;
     private List<Map<String, String>> neighbors;
+
+    private Double wanRxMbps = 0.0;
+    private Double wanTxMbps = 0.0;
+    private Double lanRxMbps = 0.0;
+    private Double lanTxMbps = 0.0;
     
     public Long getDeviceId() { return deviceId; }
     public void setDeviceId(Long deviceId) { this.deviceId = deviceId; }
@@ -70,4 +75,16 @@ public class DeviceStatusResponse {
 
     public List<Map<String, String>> getNeighbors() { return neighbors; }
     public void setNeighbors(List<Map<String, String>> neighbors) { this.neighbors = neighbors; }
+
+    public Double getWanRxMbps() { return wanRxMbps; }
+    public void setWanRxMbps(Double wanRxMbps) { this.wanRxMbps = wanRxMbps; }
+
+    public Double getWanTxMbps() { return wanTxMbps; }
+    public void setWanTxMbps(Double wanTxMbps) { this.wanTxMbps = wanTxMbps; }
+
+    public Double getLanRxMbps() { return lanRxMbps; }
+    public void setLanRxMbps(Double lanRxMbps) { this.lanRxMbps = lanRxMbps; }
+
+    public Double getLanTxMbps() { return lanTxMbps; }
+    public void setLanTxMbps(Double lanTxMbps) { this.lanTxMbps = lanTxMbps; }
 }

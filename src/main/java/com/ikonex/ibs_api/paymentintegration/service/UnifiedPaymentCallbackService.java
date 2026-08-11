@@ -120,7 +120,7 @@ public class UnifiedPaymentCallbackService {
             try {
                 java.math.BigDecimal amount = extractAmount(stkCallback);
                 Optional<com.ikonex.ibs_api.networkdevice.entity.HotspotSession> session =
-                        hotspotSessionService.activateSession(phone, mpesaReceipt, amount);
+                        hotspotSessionService.activateSession(phone, mpesaReceipt, amount, payment.getId());
                 if (session.isPresent()) {
                     payment.setVoucherCode(session.get().getVoucherCode());
                 } else {
