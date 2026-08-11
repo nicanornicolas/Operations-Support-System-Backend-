@@ -1,5 +1,3 @@
-version: "3.8"
-
 services:
   db:
     image: postgres:16-alpine
@@ -26,7 +24,7 @@ services:
     restart: unless-stopped
 
   ibs-api:
-    image: ghcr.io/${GITHUB_REPOSITORY_OWNER:-alexkemboi}/internet-billing-systemb:prod
+    image: ghcr.io/${GITHUB_REPOSITORY_OWNER:-alexkemboi}/internet-billing-systemb:${TAG:-latest}
     container_name: ibs-api
     network_mode: "host"
     cap_add:
@@ -45,7 +43,8 @@ services:
       ENCRYPTION_SECRET_KEY: ${ENCRYPTION_SECRET_KEY}
       MPESA_CONSUMER_KEY: ${MPESA_CONSUMER_KEY}
       MPESA_CONSUMER_SECRET: ${MPESA_CONSUMER_SECRET}
-      MPESA_SHORTCODE: ${MPESA_SHORTCODE:-174379}
+      MPESA_SHORTCODE: ${MPESA_SHORTCODE:-4328053}
+      # MPESA_TILL_NUMBER: ${MPESA_TILL_NUMBER:-5606927}
       MPESA_PASSKEY: ${MPESA_PASSKEY}
       MPESA_AUTH_URL: ${MPESA_AUTH_URL}
       MPESA_STK_PUSH_URL: ${MPESA_STK_PUSH_URL}
