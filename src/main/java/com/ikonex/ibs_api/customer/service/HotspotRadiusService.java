@@ -119,6 +119,20 @@ public class HotspotRadiusService {
             List<String> targetUsernames = resolveUsernames(r);
             int effectiveAcctInterim = resolveAcctInterim(r.packageAcctInterimSeconds());
 
+            // 2. Phone Number entry (if provided)
+            if (r.phoneNumber() != null && !r.phoneNumber().isBlank()) {
+                String normalizedPhone = normalizePhoneForRadius(r.phoneNumber());
+                passwordInserts.add(new Object[]{ normalizedPhone, normalizedPhone });
+                log.info("[Hotspot-Radius] Adding phone login support for: {}", normalizedPhone);
+            }
+
+            // 3. MAC Address entry (if provided) - for seamless auto-reconnect
+            if (r.macAddress() != null && !r.macAddress().isBlank()) {
+                String normalizedMac = normalizeMacForRadius(r.macAddress());
+                passwordInserts.add(new Object[]{ normalizedMac, normalizedMac });
+                log.info("[Hotspot-Radius] Adding MAC auto-login support for: {}", normalizedMac);
+            }
+
             int resolvedLimit = r.concurrentUserLimit() != null && r.concurrentUserLimit() > 0
                     ? r.concurrentUserLimit()
                     : 1;
@@ -290,5 +304,58 @@ public class HotspotRadiusService {
             return packageAcctInterimSeconds;
         }
         return acctInterimIntervalSeconds;
+    }
+
+    public void deleteHotspotUserWithPhoneAndMac(String voucherCode, String phoneNumber, String macAddress) {
+        List<Object[]> usernames = new ArrayList<>();
+        usernames.add(new Object[]{ voucherCode });
+        if (phoneNumber != null && !phoneNumber.isBlank()) {
+            usernames.add(new Object[]{ normalizePhoneForRadius(phoneNumber) });
+        }
+        if (macAddress != null && !macAddress.isBlank()) {
+            usernames.add(new Object[]{ normalizeMacForRadius(macAddress) });
+        }
+        jdbcTemplate.batchUpdate("DELETE FROM radcheck WHERE username = ?", usernames);
+        jdbcTemplate.batchUpdate("DELETE FROM radreply WHERE username = ?", usernames);
+        log.info("[Hotspot-Radius] Deleted RADIUS user for voucher: {} (phone: {}, MAC: {})", voucherCode, phoneNumber, macAddress);
+    }
+
+    public void createHotspotUserWithPhoneAndMac(String voucherCode,
+                                                 String phoneNumber,
+                                                 String macAddress,
+                                                 String rateLimit,
+                                                 LocalDateTime expiryDate,
+                                                 Integer concurrentUserLimit) {
+        List<HotspotRadiusBatchRequest> requests = new ArrayList<>();
+        requests.add(new HotspotRadiusBatchRequest(
+                voucherCode,
+                rateLimit,
+                expiryDate,
+                concurrentUserLimit,
+                macAddress,
+                phoneNumber
+        ));
+        createHotspotUsersBatch(requests);
+    }
+
+    private String normalizePhoneForRadius(String phone) {
+        if (phone == null) return null;
+        String clean = phone.trim();
+        if (clean.startsWith("+")) clean = clean.substring(1);
+        if (clean.startsWith("0")) clean = "254" + clean.substring(1);
+        if (!clean.startsWith("254")) clean = "254" + clean;
+        return clean;
+    }
+
+    private String normalizeMacForRadius(String mac) {
+        if (mac == null) return null;
+        return mac.trim().toUpperCase();
+    }
+
+    public void provisionHotspotSubscriber(String phone, String macAddress, String voucher, int durationSeconds, String rateLimit) {
+        LocalDateTime expiry = LocalDateTime.now().plusSeconds(durationSeconds);
+        createHotspotUserWithPhoneAndMac(voucher, phone, macAddress, rateLimit, expiry, 1);
+        log.info("[Hotspot-Radius] Provisioned subscriber — phone: {}, voucher: {}, duration: {}s, rate: {}",
+                phone, voucher, durationSeconds, rateLimit);
     }
 }

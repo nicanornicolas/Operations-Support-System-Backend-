@@ -2,6 +2,7 @@ package com.ikonex.ibs_api.networkdevice.service;
 
 import com.ikonex.ibs_api.common.exception.ApiException;
 import com.ikonex.ibs_api.common.util.MacUtils;
+import com.ikonex.ibs_api.common.util.PhoneUtil;
 import com.ikonex.ibs_api.customer.service.HotspotRadiusService;
 import com.ikonex.ibs_api.networkdevice.client.MikrotikClient;
 import com.ikonex.ibs_api.networkdevice.dto.*;
@@ -23,6 +24,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.annotation.Propagation;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
@@ -70,7 +72,7 @@ public class HotspotSessionService {
     private List<String> mpesaTrustedCidrs;
 
     // ── STEP 1: Initiate payment — create PENDING session ─────────────────
-    @Transactional
+    @Transactional(noRollbackFor = ApiException.class)
     public HotspotSession initiateSession(HotspotPaymentRequest request) {
 
         NetPackage pkg = netPackageRepository.findById(request.getPackageId())
@@ -93,9 +95,16 @@ public class HotspotSessionService {
                     HttpStatus.BAD_REQUEST);
         }
 
+        // Normalize phone to canonical 254XXXXXXXXX so the M-Pesa callback — which looks up
+        // the PENDING session via PhoneUtil.normalizePhone(...) — matches on exact equality.
+        String phone = PhoneUtil.normalizePhone(request.getPhone());
+        if (phone == null || phone.isBlank()) {
+            throw new ApiException("Phone number is required", HttpStatus.BAD_REQUEST);
+        }
+
         // Concurrent device limit validation check
         long activeCount = sessionRepository.countActiveSessionsForPhoneExcludingMac(
-                request.getPhone(), mac, LocalDateTime.now());
+                phone, mac, LocalDateTime.now());
 
         int maxAllowed = pkg.getMaxDevices() != null ? pkg.getMaxDevices() : 1;
         if (activeCount + 1 > maxAllowed) {
@@ -106,7 +115,7 @@ public class HotspotSessionService {
         NetworkDevice device = resolveDeviceFromIp(request.getClientIp());
 
         // Cancel stale PENDING sessions for this MAC
-        sessionRepository.markPendingSessionsFailedForPhoneAndMac(request.getPhone(), mac);
+        sessionRepository.markPendingSessionsFailedForPhoneAndMac(phone, mac);
 
         int durationHours = resolveDurationHours(pkg);
         String bandwidthProfile = resolveBandwidthProfile(pkg);
@@ -119,8 +128,8 @@ public class HotspotSessionService {
         session.setDevice(device);
         session.setMacAddress(mac);
         session.setIpAddress(request.getClientIp());
-        session.setClientPhone(request.getPhone());
-        session.setPayerPhone(request.getPhone());
+        session.setClientPhone(phone);
+        session.setPayerPhone(phone);
         session.setPackageId(pkg.getIdxno());
         session.setPackageName(pkg.getPackageName());
         session.setBandwidthProfile(bandwidthProfile);
@@ -152,49 +161,79 @@ public class HotspotSessionService {
         // Create TriggerPayment record so the callback can find and activate this session
         TriggerPayment payment = TriggerPayment.builder()
                 .packageId(pkg.getIdxno().intValue())
-                .customerNumber(request.getPhone())
+                .customerNumber(phone)
                 .paymentmode("mpesa")
                 .issuccessfull(false)
+                .status("INITIATING")
                 .build();
-        triggerPaymentRepository.save(payment);
+        payment = triggerPaymentRepository.save(payment);
 
         // Trigger STK push and persist CheckoutRequestID so callback routing is deterministic.
         try {
+            String accountRef = "IBS_HOTSPOT_" + pkg.getIdxno();
+            String transactionDesc = "Hotspot Internet Access";
             var stkResponse = mpesaService.initiateStkPush(
-                    request.getPhone(),
+                    phone,
                     pkg.getPrice().toBigInteger().toString(),
-                    pkg.getPackageName()
+                    accountRef,
+                    transactionDesc
             );
             if (stkResponse != null && stkResponse.getCheckoutRequestID() != null && !stkResponse.getCheckoutRequestID().isBlank()) {
                 payment.setCheckoutRequestId(stkResponse.getCheckoutRequestID());
                 triggerPaymentRepository.save(payment);
             }
-            log.info("[Hotspot] STK push sent to: {}", request.getPhone());
+            log.info("[Hotspot] STK push sent to: {}", phone);
+            if (stkResponse == null || !"0".equals(stkResponse.getResponseCode())
+                    || stkResponse.getCheckoutRequestID() == null || stkResponse.getCheckoutRequestID().isBlank()) {
+                payment.setStatus("INITIATION_FAILED");
+                triggerPaymentRepository.save(payment);
+                throw new ApiException("M-Pesa did not accept the STK push", HttpStatus.BAD_GATEWAY);
+            }
+            payment.setCheckoutRequestId(stkResponse.getCheckoutRequestID());
+            payment.setStatus("PENDING_USER_PIN");
+            triggerPaymentRepository.save(payment);
+            log.info("[Hotspot] STK push sent to {} with CheckoutRequestID {}", phone, stkResponse.getCheckoutRequestID());
         } catch (Exception e) {
-            log.error("[Hotspot] STK push failed for {}: {}", request.getPhone(), e.getMessage());
+            if (!(e instanceof ApiException)) {
+                payment.setStatus("INITIATION_FAILED");
+                triggerPaymentRepository.save(payment);
+            }
+            log.error("[Hotspot] STK push failed for {}: {}", phone, e.getMessage());
+            if (e instanceof RuntimeException runtimeException) {
+                throw runtimeException;
+            }
+            throw new ApiException("Unable to initiate M-Pesa STK push", HttpStatus.BAD_GATEWAY);
         }
 
-        saveMacHistory(request.getPhone(), mac,
+        saveMacHistory(phone, mac,
                 "TV".equals(pkg.getPackageCategory()) ? "TV Device" : null,
                 pkg.getPackageCategory());
 
         log.info("[Hotspot] PENDING session — MAC: {}, phone: {}, package: {}, device: {}, hours: {}",
-                mac, request.getPhone(), pkg.getPackageName(), device.getName(), durationHours);
+                mac, phone, pkg.getPackageName(), device.getName(), durationHours);
 
         return saved;
     }
 
     // ── STEP 2: Activate session — called from M-Pesa callback ────────────
-    @Transactional
-    public HotspotSession activateSession(String payerPhone,
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public Optional<HotspotSession> activateSession(String payerPhone,
                                           String mpesaReference,
                                           BigDecimal amount) {
+        return activateSession(payerPhone, mpesaReference, amount, null);
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public Optional<HotspotSession> activateSession(String payerPhone,
+                                          String mpesaReference,
+                                          BigDecimal amount,
+                                          UUID paymentId) {
 
         List<HotspotSession> pending = sessionRepository.findPendingByPayerPhone(payerPhone);
 
         if (pending.isEmpty()) {
             log.warn("[Hotspot] No PENDING session for phone: {}", payerPhone);
-            throw new RuntimeException("No pending session found for phone: " + payerPhone);
+            return Optional.empty();
         }
 
         HotspotSession session = pending.get(0);
@@ -211,6 +250,9 @@ public class HotspotSessionService {
         String voucherCode = generateVoucherCode();
         session.setVoucherCode(voucherCode);
         session.setConcurrentUserLimit(resolveConcurrentUserLimit(session));
+        if (paymentId != null) {
+            session.setPaymentId(paymentId);
+        }
 
         sessionRepository.save(session);
 
@@ -234,7 +276,7 @@ public class HotspotSessionService {
                 session.getMacAddress(), voucherCode, mpesaReference,
                 session.getExpiresAt(), getDeviceName(session));
 
-        return session;
+        return Optional.of(session);
     }
 
     @Transactional
@@ -542,7 +584,7 @@ public class HotspotSessionService {
     // ── Get saved devices for quick-select ────────────────────────────────
     public List<SavedDeviceResponse> getSavedDevices(String phoneNumber) {
         return macHistoryRepository
-                .findByPhoneNumberOrderByLastUsedAtDesc(phoneNumber)
+                .findByPhoneNumberOrderByLastUsedAtDesc(PhoneUtil.normalizePhone(phoneNumber))
                 .stream()
                 .map(this::toSavedDeviceResponse)
                 .collect(Collectors.toList());
@@ -675,6 +717,10 @@ public class HotspotSessionService {
         // Delete RADIUS user
         if (session.getVoucherCode() != null) {
             hotspotRadiusService.deleteHotspotUser(session.getVoucherCode(), session.getMacAddress(), session.getClientPhone());
+            hotspotRadiusService.deleteHotspotUserWithPhoneAndMac(
+                    session.getVoucherCode(),
+                    session.getClientPhone(),
+                    session.getMacAddress());
         }
         
         queueMikrotikUserRemoval(session);

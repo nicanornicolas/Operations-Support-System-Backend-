@@ -11,6 +11,7 @@ import com.ikonex.ibs_api.paymentintegration.entity.TriggerPayment;
 import com.ikonex.ibs_api.paymentintegration.repository.TriggerPaymentRepository;
 import com.ikonex.ibs_api.systemsetup.entity.NetPackage;
 import com.ikonex.ibs_api.systemsetup.repository.NetPackageRepository;
+import com.ikonex.ibs_api.common.util.PhoneUtil;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
@@ -34,6 +35,7 @@ public class TriggerPaymentService {
     private final AccountingService accountingService;
     private static final ZoneId EAT_ZONE = ZoneId.of("Africa/Nairobi");
 
+    @Transactional(noRollbackFor = ApiException.class)
     public TriggerPaymentResponse triggerPayment(TriggerPaymentRequest request) {
         NetPackage netPackage = netPackageRepository.findById(request.getPackageId())
                 .orElseThrow(() -> new ApiException("Package not found with id: " + request.getPackageId(), HttpStatus.NOT_FOUND));
@@ -46,18 +48,30 @@ public class TriggerPaymentService {
                 .customerNumber(request.getCustomerNumber())
                 .paymentmode("mpesa")
                 .issuccessfull(false)
+                .status("INITIATING")
                 .build();
         TriggerPayment saved = triggerPaymentRepository.save(payment);
+        
         try {
+            String accountRef = "IBS_HOTSPOT_" + request.getPackageId();
+            String transactionDesc = "Hotspot Internet Access";
             StkPushResponseDto stkResponse = mpesaService.initiateStkPush(
-                    request.getCustomerNumber(), amount, netPackage.getPackageName());
+                    request.getCustomerNumber(), amount, accountRef, transactionDesc);
             log.info("STK Push sent. CheckoutRequestID: {}", stkResponse.getCheckoutRequestID());
             if (stkResponse != null && stkResponse.getCheckoutRequestID() != null) {
                 saved.setCheckoutRequestId(stkResponse.getCheckoutRequestID());
                 saved = triggerPaymentRepository.save(saved);
             }
         } catch (Exception e) {
-            log.error("STK Push failed: {}", e.getMessage());
+            if (!(e instanceof ApiException)) {
+                saved.setStatus("INITIATION_FAILED");
+                triggerPaymentRepository.save(saved);
+            }
+            log.error("STK Push failed for payment {}: {}", saved.getId(), e.getMessage(), e);
+            if (e instanceof ApiException apiException) {
+                throw apiException;
+            }
+            throw new ApiException("Unable to initiate M-Pesa STK push", HttpStatus.BAD_GATEWAY);
         }
         return toResponse(saved, netPackage.getPackageName());
     }
@@ -84,7 +98,7 @@ public class TriggerPaymentService {
                 log.info("  {} = {}", item.getName(), item.getValue());
                 switch (item.getName()) {
                     case "MpesaReceiptNumber" -> mpesaRefTemp = String.valueOf(item.getValue());
-                    case "PhoneNumber"        -> phoneTemp    = normalizePhone(String.valueOf(item.getValue()));
+                    case "PhoneNumber"        -> phoneTemp    = PhoneUtil.normalizePhone(String.valueOf(item.getValue()));
                     case "Amount"             -> amountTemp   = new BigDecimal(String.valueOf(item.getValue()));
                 }
             }
@@ -112,7 +126,7 @@ public class TriggerPaymentService {
         paymentOpt.ifPresent(p -> {
             p.setIssuccessfull(isSuccessful);
             p.setMerchantRequestId(stkCallback.getMerchantRequestID());
-            log.info("Payment {} marked issuccessfull={}", p.getIdxno(), isSuccessful);
+            log.info("Payment {} marked issuccessfull={}", p.getId(), isSuccessful);
        
             if (isSuccessful && finalPhone != null) {
                 if (finalMpesaRef == null || finalMpesaRef.isBlank()) {
@@ -126,12 +140,12 @@ public class TriggerPaymentService {
                 p.setUpdatedAt(LocalDateTime.now(EAT_ZONE));
                 triggerPaymentRepository.saveAndFlush(p);
                 accountingService.postMpesaReceipt(p, finalAmount, finalMpesaRef);
-                var session = hotspotSessionService.activateSession(finalPhone, finalMpesaRef, finalAmount);
-                p.setVoucherCode(session.getVoucherCode());
-                session.setPaymentId(p.getIdxno());
-                triggerPaymentRepository.save(p);
-                log.info("Hotspot session activated after ledger posting. voucher={}, phoneLast4={}, ref={}",
-                        session.getVoucherCode(), last4(finalPhone), finalMpesaRef);
+                hotspotSessionService.activateSession(finalPhone, finalMpesaRef, finalAmount, p.getId()).ifPresent(session -> {
+                    p.setVoucherCode(session.getVoucherCode());
+                    triggerPaymentRepository.save(p);
+                    log.info("Hotspot session activated after ledger posting. voucher={}, phoneLast4={}, ref={}",
+                            session.getVoucherCode(), last4(finalPhone), finalMpesaRef);
+                });
             } else {
                 triggerPaymentRepository.save(p);
             }
@@ -149,7 +163,7 @@ public class TriggerPaymentService {
 
     private TriggerPaymentResponse toResponse(TriggerPayment payment, String packageName) {
         return TriggerPaymentResponse.builder()
-                .idxno(payment.getIdxno())
+                .id(payment.getId())
                 .packageId(payment.getPackageId().longValue())
                 .packageName(packageName)
                 .customerNumber(payment.getCustomerNumber())
@@ -157,6 +171,8 @@ public class TriggerPaymentService {
                 .issuccessfull(payment.getIssuccessfull())
                 .datecreated(payment.getDatecreated())
                 .voucherCode(payment.getVoucherCode())
+                .checkoutRequestId(payment.getCheckoutRequestId())
+                .status(payment.getStatus())
                 .build();
     }
 

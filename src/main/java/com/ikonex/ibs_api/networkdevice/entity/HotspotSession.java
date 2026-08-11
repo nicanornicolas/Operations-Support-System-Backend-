@@ -3,6 +3,7 @@ package com.ikonex.ibs_api.networkdevice.entity;
 import jakarta.persistence.*;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.util.UUID;
 
 @Entity
 @Table(name = "hotspot_session")
@@ -70,7 +71,7 @@ public class HotspotSession {
     private Integer concurrentUserLimit;
 
     @Column(name = "payment_id")
-    private Integer paymentId;
+    private UUID paymentId;
 
     @Column(name = "data_uploaded_bytes")
     private Long dataUploadedBytes = 0L;
@@ -89,8 +90,8 @@ public class HotspotSession {
     public Integer getConcurrentUserLimit() { return concurrentUserLimit; }
     public void setConcurrentUserLimit(Integer concurrentUserLimit) { this.concurrentUserLimit = concurrentUserLimit; }
     
-    public Integer getPaymentId() { return paymentId; }
-    public void setPaymentId(Integer paymentId) { this.paymentId = paymentId; }
+    public UUID getPaymentId() { return paymentId; }
+    public void setPaymentId(UUID paymentId) { this.paymentId = paymentId; }
 
     public Long getDataUploadedBytes() { return dataUploadedBytes; }
     public void setDataUploadedBytes(Long dataUploadedBytes) { this.dataUploadedBytes = dataUploadedBytes; }

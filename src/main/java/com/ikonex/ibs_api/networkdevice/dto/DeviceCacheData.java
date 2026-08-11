@@ -16,6 +16,8 @@ public class DeviceCacheData
     private List<Map<String,String>> neighbors;
 
     private boolean online;
+    private boolean apiAuthenticated;
+    private String healthDetail;
 
     // SNMP 64-bit high-capacity throughput, Mbps, latest poll
     private Double wanRxMbps = 0.0;
@@ -126,4 +128,9 @@ public class DeviceCacheData
     public void setLanTxMbps(Double lanTxMbps) {
         this.lanTxMbps = lanTxMbps;
     }
+
+    public boolean isApiAuthenticated() { return apiAuthenticated; }
+    public void setApiAuthenticated(boolean apiAuthenticated) { this.apiAuthenticated = apiAuthenticated; }
+    public String getHealthDetail() { return healthDetail; }
+    public void setHealthDetail(String healthDetail) { this.healthDetail = healthDetail; }
 }

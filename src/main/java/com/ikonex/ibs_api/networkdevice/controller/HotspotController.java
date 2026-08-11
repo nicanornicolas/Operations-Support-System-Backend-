@@ -13,6 +13,7 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.format.annotation.DateTimeFormat;
@@ -27,6 +28,7 @@ import java.util.List;
 @RequestMapping("/api/v1/hotspot")
 @RequiredArgsConstructor
 @Tag(name = "Hotspot", description = "Hotspot internet access — packages, payments, sessions")
+@Slf4j
 public class HotspotController {
 
     private final HotspotSessionService sessionService; 
@@ -142,16 +144,18 @@ public class HotspotController {
         return ResponseFactory.success("RADIUS accounting processed", null);
     }
 
-    @Operation(summary = "Hotspot payment callback (M-Pesa)")
+    @Deprecated
+    @Operation(summary = "Hotspot payment callback (M-Pesa) - DEPRECATED: Use /api/v1/payments/mpesa/callback instead")
     @PostMapping("/payment/callback")
     public ResponseEntity<String> hotspotPaymentCallback(@RequestBody MpesaCallbackDto callbackDto) {
+        log.warn("Deprecated endpoint /api/v1/hotspot/payment/callback called. Use /api/v1/payments/mpesa/callback instead.");
         triggerPaymentService.handleCallback(callbackDto);
         auditLogService.log(
                 "SAFARICOM",
                 AuditModules.PAYMENT_INTEGRATION,
                 AuditModules.Sub.PAYMENT_CALLBACK,
                 AuditModules.Action.POST,
-                "Hotspot payment callback received",
+                "Hotspot payment callback received (deprecated endpoint)",
                 "/api/v1/hotspot/payment/callback",
                 true
         );

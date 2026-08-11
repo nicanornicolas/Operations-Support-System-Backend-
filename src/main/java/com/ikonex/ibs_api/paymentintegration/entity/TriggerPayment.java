@@ -18,14 +18,12 @@ public class TriggerPayment {
     private static final ZoneId EAT_ZONE = ZoneId.of("Africa/Nairobi");
 
     @Id
-    @GeneratedValue(strategy = GenerationType.IDENTITY)
-    @Column(columnDefinition = "SERIAL")
-    private Integer idxno;
+    @GeneratedValue(strategy = GenerationType.UUID)
+    private UUID id;
 
     // UUID surrogate (V2026080300). PK stays idxno for backward compatibility; this
     // stable UUID is the ledger's account_postings.source_id for hotspot receipts.
-    @Column(name = "id", updatable = false, unique = true)
-    private UUID id;
+    
 
     @Column(name = "package_id")
     private Integer packageId;
@@ -64,12 +62,14 @@ public class TriggerPayment {
 
     @Column(name = "updated_at")
     private LocalDateTime updatedAt;
-
+    @Column(name = "status", length = 50)
+    private String status;
     @PrePersist
     public void prePersist() {
         if (datecreated == null) datecreated = LocalDateTime.now(EAT_ZONE);
         if (issuccessfull == null) issuccessfull = false;
         if (id == null) id = UUID.randomUUID();
+        if (status == null) status = "INITIATING";
     }
 
     @PreUpdate

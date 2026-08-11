@@ -262,10 +262,12 @@ public class ClientImportService {
                     ));
                 } else if (HOTSPOT.equals(provision.connection())) {
                     hotspotBatch.add(new HotspotRadiusService.HotspotRadiusBatchRequest(
-                            provision.username(),
-                            provision.rateLimit(),
-                            provision.expiryDate(),
-                            1
+                            provision.username(),  // voucherCode
+                            provision.rateLimit(), // rateLimit
+                            provision.expiryDate(),// expiryDate
+                            1,                     // concurrentUserLimit
+                            null,                  // macAddress
+                            null                   // phoneNumber
                     ));
                 }
             }

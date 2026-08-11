@@ -17,18 +17,17 @@ import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.authorization.AuthorizationDecision;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
 import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.CorsConfigurationSource;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 
 import java.util.List;
+import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.beans.factory.annotation.Value;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-
-import jakarta.servlet.http.HttpServletRequest;
-import org.springframework.security.authorization.AuthorizationDecision;
 
 @Configuration
 @EnableWebSecurity
@@ -227,7 +226,7 @@ public class SecurityConfig {
     }
 
     @Bean
-    public SecurityFilterChain filterChain(HttpSecurity http) throws Exception {
+    public SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
         http
             .cors(cors -> cors.configurationSource(corsConfigurationSource()))
             .csrf(csrf -> csrf.disable())
@@ -250,7 +249,6 @@ public class SecurityConfig {
                     return new AuthorizationDecision(isIpValid || isTokenValid);
                 })
                 .requestMatchers(
-                    // Documentation & Health Endpoints
                     "/swagger-ui/**", "/v3/api-docs/**", "/swagger-ui.html",
                     "/actuator/**",                             // Allow health checks
 
@@ -263,8 +261,16 @@ public class SecurityConfig {
 
                     // M-Pesa Callbacks & Payment Triggers
                     "/api/v1/payments/trigger",                 // Allow Hotspot STK Push trigger
+                    "/api/v1/auth/**", "/api/auth/**",
                     
-                    // Public Hotspot & System Resources
+                    // ==========================================================
+                    // M-PESA & PAYMENT ENDPOINTS (PUBLICLY ACCESSIBLE)
+                    // ==========================================================
+                    "/api/v1/payments/**",       // Permits /trigger, /callback, /status
+                    "/api/payments/**",          // Legacy payment paths
+                    "/api/v1/pppoe/payments/**", // PPPoE payment paths
+                    "/api/v1/hotspot/payment/**",// Hotspot payment paths
+                    
                     "/hotspot/**", "/api/hotspot/**", "/api/v1/hotspot/**",
                     "/api/pppoe/**",
                     "/api/v1/system/packages/active"

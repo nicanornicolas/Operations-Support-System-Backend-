@@ -57,7 +57,7 @@ public class AccountingService {
             throw new IllegalStateException("TriggerPayment UUID id is required before ledger posting");
         }
         if (postingRepository.existsBySourceTypeAndSourceIdAndAccountCode(SOURCE_MPESA_RECEIPT, hotspotPayment.getId(), M_PESA_RECEIVABLE)) {
-            log.info("Ledger already posted for hotspot payment idxno {} receipt {}", hotspotPayment.getIdxno(), mpesaReceiptNo);
+            log.info("Ledger already posted for hotspot payment id {} receipt {}", hotspotPayment.getId(), mpesaReceiptNo);
             return;
         }
         BigDecimal canonicalAmount = requirePositive(amount, "Hotspot payment amount");
@@ -66,10 +66,10 @@ public class AccountingService {
                 posting(M_PESA_RECEIVABLE, SOURCE_MPESA_RECEIPT, hotspotPayment.getId(), canonicalAmount, occurredAt,
                         "M-Pesa Receipt: " + mpesaReceiptNo),
                 posting(HOTSPOT_REVENUE, SOURCE_MPESA_RECEIPT, hotspotPayment.getId(), canonicalAmount.negate(), occurredAt,
-                        "Revenue recognition: hotspot payment idxno " + hotspotPayment.getIdxno())
+                        "Revenue recognition: hotspot payment id " + hotspotPayment.getId())
         ));
-        log.info("Ledger postings committed for hotspot payment idxno {} receipt {}. Debit M_PESA_RECEIVABLE +{}, Credit HOTSPOT_REVENUE -{}.",
-                hotspotPayment.getIdxno(), mpesaReceiptNo, canonicalAmount, canonicalAmount);
+        log.info("Ledger postings committed for hotspot payment id {} receipt {}. Debit M_PESA_RECEIVABLE +{}, Credit HOTSPOT_REVENUE -{}.",
+                hotspotPayment.getId(), mpesaReceiptNo, canonicalAmount, canonicalAmount);
     }
 
     @Transactional

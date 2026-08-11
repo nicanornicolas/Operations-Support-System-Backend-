@@ -9,10 +9,11 @@ import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
+import java.util.UUID;
 
-public interface TriggerPaymentRepository extends JpaRepository<TriggerPayment, Integer> {
+public interface TriggerPaymentRepository extends JpaRepository<TriggerPayment, UUID> {
 
-    Optional<TriggerPayment> findByIdxno(Integer idxno);
+    Optional<TriggerPayment> findById(UUID id);
 
     List<TriggerPayment> findByDatecreatedBetween(LocalDateTime start, LocalDateTime end);
 
@@ -59,8 +60,8 @@ public interface TriggerPaymentRepository extends JpaRepository<TriggerPayment, 
             AND tp.datecreated BETWEEN :start AND :end
             """, nativeQuery = true)
     long countBySuccessAndDatecreatedBetween(@Param("successful") boolean successful,
-                                             @Param("start") LocalDateTime start,
-                                             @Param("end") LocalDateTime end);
+                                               @Param("start") LocalDateTime start,
+                                               @Param("end") LocalDateTime end);
 
     @Query(value = """
             SELECT COALESCE(np.package_category, 'HOTSPOT') AS category, COALESCE(SUM(np.price), 0) AS total
@@ -72,4 +73,47 @@ public interface TriggerPaymentRepository extends JpaRepository<TriggerPayment, 
             """, nativeQuery = true)
     List<Object[]> revenueByPackageCategoryBetween(@Param("start") LocalDateTime start,
                                                    @Param("end") LocalDateTime end);
+
+   
+
+    List<TriggerPayment> findByStatusInAndDatecreatedBefore(List<String> statuses, LocalDateTime cutoff);
+
+    @Query(value = """
+            SELECT * FROM trigger_payments 
+            WHERE status IN :statuses 
+            AND datecreated >= :startTime 
+            AND datecreated <= :endTime
+            """, nativeQuery = true)
+    List<TriggerPayment> findPendingPaymentsInTimeWindow(
+            @Param("statuses") List<String> statuses,
+            @Param("startTime") LocalDateTime startTime,
+            @Param("endTime") LocalDateTime endTime);
 }
+
+
+
+
+/*
+package com.ikonex.ibs_api.paymentintegration.repository;
+
+import com.ikonex.ibs_api.paymentintegration.entity.TriggerPayment;
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
+
+import java.util.List;
+
+public interface TriggerPaymentRepository extends JpaRepository<TriggerPayment, Integer> {
+
+    @Query(value = """
+            SELECT * FROM trigger_payments
+            WHERE (:paymentmode IS NULL OR LOWER(paymentmode) = LOWER(CAST(:paymentmode AS VARCHAR)))
+            AND   (:issuccessfull IS NULL OR issuccessfull = CAST(:issuccessfull AS BOOLEAN))
+            """, nativeQuery = true)
+    List<TriggerPayment> findByFilters(
+            @Param("paymentmode") String paymentmode,
+            @Param("issuccessfull") Boolean issuccessfull
+    );
+}
+
+*/
