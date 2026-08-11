@@ -1,0 +1,19 @@
+services:
+  ibs-api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: localdev/internet-billing-systemb:dev
+    environment:
+      SPRING_PROFILES_ACTIVE: dev
+      SPRING_FLYWAY_ENABLED: "false"
+      SPRING_JPA_HIBERNATE_DDL_AUTO: update
+    depends_on:
+      db:
+        condition: service_healthy
+
+  wireguard:
+    profiles: []  # Remove profile restriction for local dev
+
+  radius:
+    profiles: []  # Remove profile restriction for local dev
