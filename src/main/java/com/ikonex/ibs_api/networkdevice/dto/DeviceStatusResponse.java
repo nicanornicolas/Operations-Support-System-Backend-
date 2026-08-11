@@ -2,6 +2,7 @@ package com.ikonex.ibs_api.networkdevice.dto;
 
 import java.util.List;
 import java.util.Map;
+import java.time.LocalDateTime;
 
 public class DeviceStatusResponse {
     private Long deviceId;
@@ -9,6 +10,10 @@ public class DeviceStatusResponse {
     private String ipAddress;
     private String deviceType; 
     private boolean online;
+    private boolean apiAuthenticated;
+    private String healthDetail;
+    private LocalDateTime lastCheckedAt;
+    private LocalDateTime lastSeenAt;
     private String identity;
     private String version;
     private String uptime;
@@ -38,6 +43,14 @@ public class DeviceStatusResponse {
     
     public boolean isOnline() { return online; }
     public void setOnline(boolean online) { this.online = online; }
+    public boolean isApiAuthenticated() { return apiAuthenticated; }
+    public void setApiAuthenticated(boolean apiAuthenticated) { this.apiAuthenticated = apiAuthenticated; }
+    public String getHealthDetail() { return healthDetail; }
+    public void setHealthDetail(String healthDetail) { this.healthDetail = healthDetail; }
+    public LocalDateTime getLastCheckedAt() { return lastCheckedAt; }
+    public void setLastCheckedAt(LocalDateTime lastCheckedAt) { this.lastCheckedAt = lastCheckedAt; }
+    public LocalDateTime getLastSeenAt() { return lastSeenAt; }
+    public void setLastSeenAt(LocalDateTime lastSeenAt) { this.lastSeenAt = lastSeenAt; }
     
     public String getIdentity() { return identity; }
     public void setIdentity(String identity) { this.identity = identity; }

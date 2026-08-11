@@ -27,4 +27,5 @@ public class UpdateDeviceRequest {
 
     private String stationId;
     private String companyId;
+    private String coaSecret;
 }

@@ -48,6 +48,10 @@ public class NetPackageService {
                 .createdBy(request.getCreatedBy())
                 .isApproved(false)
                 .maxDevices(request.getMaxDevices() != null ? request.getMaxDevices() : 1)
+                .idleTimeoutSeconds(request.getIdleTimeoutSeconds())
+                .acctInterimIntervalSeconds(request.getAcctInterimIntervalSeconds())
+                .dataCapMb(request.getDataCapMb())
+                .loginTimeWindow(request.getLoginTimeWindow())
                 .build();
 
         return toResponse(netPackageRepository.save(pkg));
@@ -114,6 +118,10 @@ public class NetPackageService {
             }
             pkg.setMaxDevices(request.getMaxDevices());
         }
+        if (request.getIdleTimeoutSeconds() != null)        pkg.setIdleTimeoutSeconds(request.getIdleTimeoutSeconds());
+        if (request.getAcctInterimIntervalSeconds() != null) pkg.setAcctInterimIntervalSeconds(request.getAcctInterimIntervalSeconds());
+        if (request.getDataCapMb() != null)                 pkg.setDataCapMb(request.getDataCapMb());
+        if (request.getLoginTimeWindow() != null)           pkg.setLoginTimeWindow(request.getLoginTimeWindow());
 
         return toResponse(netPackageRepository.save(pkg));
     }
@@ -159,6 +167,10 @@ public class NetPackageService {
                 .approvedBy(pkg.getApprovedBy())
                 .isApproved(pkg.getIsApproved())
                 .maxDevices(pkg.getMaxDevices() != null ? pkg.getMaxDevices() : 1)
+                .idleTimeoutSeconds(pkg.getIdleTimeoutSeconds())
+                .acctInterimIntervalSeconds(pkg.getAcctInterimIntervalSeconds())
+                .dataCapMb(pkg.getDataCapMb())
+                .loginTimeWindow(pkg.getLoginTimeWindow())
                 .build();
     }
 }

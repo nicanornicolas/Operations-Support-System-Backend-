@@ -43,10 +43,10 @@ public class MpesaCommonCallbackController {
                 tryBoth(callbackDto);
             } else if (isPppoe) {
                 log.info("Dispatching to PPPoE payment service for CRID: {}", checkoutRequestId);
-                pppoePaymentService.handleCallback(callbackDto);
+                trySingle("PPPoE", () -> pppoePaymentService.handleCallback(callbackDto));
             } else if (isHotspot) {
                 log.info("Dispatching to Hotspot payment service for CRID: {}", checkoutRequestId);
-                hotspotPaymentService.handleCallback(callbackDto);
+                trySingle("Hotspot", () -> hotspotPaymentService.handleCallback(callbackDto));
             } else {
                 log.warn("CheckoutRequestID {} not found in either PPPoE or Hotspot records. Trying both as fallback.", checkoutRequestId);
                 tryBoth(callbackDto);
@@ -59,6 +59,14 @@ public class MpesaCommonCallbackController {
         return ResponseEntity.ok("OK");
     }
 
+    private void trySingle(String handler, Runnable callbackHandler) {
+        try {
+            callbackHandler.run();
+        } catch (Exception ex) {
+            log.error("{} M-Pesa callback handler failed. Returning 200 to Safaricom; service transaction rolled back.", handler, ex);
+        }
+    }
+
     private void tryBoth(MpesaCallbackDto callbackDto) {
         boolean pppoeOk = false;
         try {
@@ -66,7 +74,7 @@ public class MpesaCommonCallbackController {
             pppoeOk = true;
             log.info("PPPoE handleCallback processed the callback successfully.");
         } catch (Exception e) {
-            log.debug("PPPoE handleCallback failed to process callback: {}", e.getMessage());
+            log.error("PPPoE handleCallback failed to process callback. Transaction rolled back.", e);
         }
 
         boolean hotspotOk = false;
@@ -75,7 +83,7 @@ public class MpesaCommonCallbackController {
             hotspotOk = true;
             log.info("Hotspot handleCallback processed the callback successfully.");
         } catch (Exception e) {
-            log.debug("Hotspot handleCallback failed to process callback: {}", e.getMessage());
+            log.error("Hotspot handleCallback failed to process callback. Transaction rolled back.", e);
         }
 
         if (!pppoeOk && !hotspotOk) {

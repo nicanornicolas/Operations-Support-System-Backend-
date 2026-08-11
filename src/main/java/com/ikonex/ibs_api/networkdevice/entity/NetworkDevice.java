@@ -57,6 +57,12 @@ public class NetworkDevice {
     @Column(nullable = false)
     private Boolean online = false;
 
+    @Column(name = "api_authenticated", nullable = false)
+    private Boolean apiAuthenticated = false;
+
+    @Column(name = "health_detail", length = 255)
+    private String healthDetail;
+
   
     @Column(name = "last_checked_at")
     private LocalDateTime lastCheckedAt;
@@ -98,6 +104,9 @@ public class NetworkDevice {
    
     @Column(name = "hotspot_subnet", length = 20)
     private String hotspotSubnet;
+
+    @Column(name = "coa_secret", length = 255)
+    private String coaSecret;
     
     @JdbcTypeCode(SqlTypes.JSON)
     @Column(columnDefinition = "jsonb")
@@ -147,6 +156,12 @@ public class NetworkDevice {
     public Boolean getOnline() { return online; }
     public void setOnline(Boolean online) { this.online = online; }
 
+    public Boolean getApiAuthenticated() { return apiAuthenticated; }
+    public void setApiAuthenticated(Boolean apiAuthenticated) { this.apiAuthenticated = apiAuthenticated; }
+
+    public String getHealthDetail() { return healthDetail; }
+    public void setHealthDetail(String healthDetail) { this.healthDetail = healthDetail; }
+
     public LocalDateTime getLastCheckedAt() { return lastCheckedAt; }
     public void setLastCheckedAt(LocalDateTime lastCheckedAt) { this.lastCheckedAt = lastCheckedAt; }
 
@@ -182,6 +197,9 @@ public class NetworkDevice {
 
     public String getHotspotSubnet() { return hotspotSubnet; }
     public void setHotspotSubnet(String hotspotSubnet) { this.hotspotSubnet = hotspotSubnet; }
+
+    public String getCoaSecret() { return coaSecret; }
+    public void setCoaSecret(String coaSecret) { this.coaSecret = coaSecret; }
     
     public String getJsonrecord() 
     {

@@ -6,6 +6,8 @@ import com.ikonex.ibs_api.customer.enums.PppoeSubscriptionStatus;
 import com.ikonex.ibs_api.customer.repository.PppoeAccountRepository;
 import com.ikonex.ibs_api.customer.repository.PppoeSubscriptionRepository;
 import com.ikonex.ibs_api.customer.service.MikrotikService;
+import com.ikonex.ibs_api.radius.coa.CoaResult;
+import com.ikonex.ibs_api.radius.coa.RadiusCoaService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -29,6 +31,7 @@ public class DisconnectScheduler {
     private final PppoeSubscriptionRepository pppoeSubscriptionRepository;
     private final PppoeAccountRepository pppoeAccountRepository;
     private final MikrotikService mikrotikService;
+    private final RadiusCoaService radiusCoaService;
     private final com.ikonex.ibs_api.customer.service.RadiusUserService radiusUserService;
     private final JdbcTemplate jdbcTemplate;
 
@@ -78,7 +81,7 @@ public class DisconnectScheduler {
                     account.setDisconnectAttemptCount(attempt);
                     log.warn("PPPoE disconnect retry {} for user {}", attempt, account.getUsername());
                     try {
-                        mikrotikService.disconnectUser(account);
+                        disconnectWithCoaFallback(account);
                         account.setDisconnectConfirmedAt(now);
                         log.info("PPPoE disconnect confirmed for user {} on retry {}", account.getUsername(), attempt);
                     } catch (Exception ex) {
@@ -96,6 +99,17 @@ public class DisconnectScheduler {
                     .orElse(java.util.Collections.emptyList());
         }
         return pppoeAccountRepository.findByCustomerId(subscription.getCustomerId());
+    }
+
+    private void disconnectWithCoaFallback(PppoeAccount account) {
+        log.info("CoA disconnect attempted before MikroTik fallback for user {}", account.getUsername());
+        CoaResult result = radiusCoaService.disconnectSession(account.getUsername(), account.getRouterIp(), null);
+        if (result == CoaResult.ACK) {
+            log.info("CoA disconnect confirmed for user {}", account.getUsername());
+            return;
+        }
+        log.warn("CoA disconnect failed for user {} with {}. Falling back to MikroTik API.", account.getUsername(), result);
+        mikrotikService.disconnectUser(account);
     }
 
     private boolean tryLock() {

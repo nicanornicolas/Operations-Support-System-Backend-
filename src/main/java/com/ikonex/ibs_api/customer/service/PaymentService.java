@@ -7,6 +7,7 @@ import com.ikonex.ibs_api.customer.enums.PppoePaymentStatus;
 import com.ikonex.ibs_api.customer.repository.PppoePaymentRepository;
 import com.ikonex.ibs_api.paymentintegration.dto.MpesaCallbackDto;
 import com.ikonex.ibs_api.paymentintegration.service.MpesaService;
+import com.ikonex.ibs_api.finance.coa.service.AccountingService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
@@ -19,9 +20,14 @@ import com.ikonex.ibs_api.customer.entity.PppoeAccount;
 import com.ikonex.ibs_api.customer.repository.PppoeSubscriptionRepository;
 import com.ikonex.ibs_api.customer.entity.PppoeSubscription;
 import com.ikonex.ibs_api.customer.enums.PppoeSubscriptionStatus;
+import com.ikonex.ibs_api.customer.service.RadiusUserService;
+import com.ikonex.ibs_api.customer.repository.PppoePackageRepository;
+import com.ikonex.ibs_api.customer.entity.PppoePackage;
+import com.ikonex.ibs_api.networkdevice.util.AesEncryptionUtil;
 
 import java.util.List;
 import java.util.UUID;
+import java.util.Base64;
 
 @Slf4j
 @Service
@@ -33,6 +39,10 @@ public class PaymentService {
     private final CustomerUserRepository customerUserRepository;
     private final PppoeAccountRepository pppoeAccountRepository;
     private final PppoeSubscriptionRepository pppoeSubscriptionRepository;
+    private final AccountingService accountingService;
+    private final RadiusUserService radiusUserService;
+    private final PppoePackageRepository pppoePackageRepository;
+    private final AesEncryptionUtil aesEncryptionUtil;
 
     @Transactional
     public void initiateStkPush(PppoePaymentRequest request) {
@@ -99,10 +109,13 @@ public class PaymentService {
 
         try {
             // Use existing MpesaService for real STK Push
+            String accountRef = "IBS_PPPOE_" + (request.getAccountId() != null ? request.getAccountId() : "DEFAULT");
+            String transactionDesc = "PPPoE Internet Package";
             var stkResponse = mpesaService.initiateStkPush(
                     request.getPhoneNumber(),
                     request.getAmount().toBigInteger().toString(),
-                    "PPPoE Package"
+                    accountRef,
+                    transactionDesc
             );
             if (stkResponse == null || stkResponse.getCheckoutRequestID() == null || stkResponse.getCheckoutRequestID().isBlank()) {
                 throw new ApiException("M-Pesa did not return a CheckoutRequestID", HttpStatus.BAD_GATEWAY);
@@ -155,11 +168,86 @@ public class PaymentService {
         subscriptionService.validatePppoeCustomer(payment.getCustomerId());
         payment.setStatus(PppoePaymentStatus.COMPLETED);
         payment.setMpesaReceipt(trimmedReceipt);
-        pppoePaymentRepository.save(payment);
+        payment = pppoePaymentRepository.saveAndFlush(payment);
+        accountingService.postMpesaReceipt(payment);
 
         UUID accountId = payment.getAccount() != null ? payment.getAccount().getId() : null;
         UUID subscriptionId = payment.getSubscription() != null ? payment.getSubscription().getId() : null;
         subscriptionService.renewOrReactivateSubscriptionForPayment(payment.getCustomerId(), accountId, subscriptionId);
+        subscriptionService.renewOrReactivateSubscription(payment.getCustomerId());
+
+        // Create FreeRADIUS user for PPPoE authentication
+        createPppoeRadiusUser(payment);
+    }
+
+    private void createPppoeRadiusUser(PppoePayment payment) {
+        PppoeAccount account = payment.getAccount();
+        if (account == null) {
+            log.warn("No PPPoE account found for payment {}. Skipping RADIUS user creation.", payment.getId());
+            return;
+        }
+
+        try {
+            // Get active subscription (optimized query - Issue 7 fix)
+            PppoeSubscription subscription = pppoeSubscriptionRepository
+                    .findFirstByCustomerIdAndStatusOrderByCreatedAtDesc(payment.getCustomerId(), PppoeSubscriptionStatus.ACTIVE)
+                    .orElse(null);
+
+            // Get rate limit from package
+            String rateLimit = null;
+            if (subscription != null && subscription.getPackageId() != null) {
+                PppoePackage pppoePackage = pppoePackageRepository.findById(subscription.getPackageId()).orElse(null);
+                if (pppoePackage != null) {
+                    rateLimit = pppoePackage.getMikrotikRateLimit();
+                }
+            }
+
+            // Calculate expiry from subscription (convert LocalDate to LocalDateTime)
+            java.time.LocalDateTime expiry = null;
+            if (subscription != null && subscription.getExpiryDate() != null) {
+                expiry = subscription.getExpiryDate().atTime(23, 59, 59);
+            }
+
+            // Decrypt password if encrypted (check if it looks like encrypted text)
+            String password = account.getPasswordHash();
+            if (password != null && isEncrypted(password)) {
+                try {
+                    password = aesEncryptionUtil.decrypt(password);
+                } catch (Exception e) {
+                    log.error("Failed to decrypt password for account {}: {}", account.getUsername(), e.getMessage());
+                    // Continue with encrypted password - RADIUS may fail but we tried
+                }
+            }
+
+            // Create RADIUS user
+            radiusUserService.createUser(
+                    account.getUsername(),
+                    password,
+                    rateLimit,
+                    expiry
+            );
+
+            log.info("[RADIUS] Created RADIUS user for PPPoE account: {} with expiry: {}",
+                    account.getUsername(), expiry);
+        } catch (Exception e) {
+            log.error("[RADIUS] Failed to create RADIUS user for PPPoE account {}: {}",
+                    account.getUsername(), e.getMessage(), e);
+            // Mark payment with RADIUS provisioning failure (optional - depends on business requirements)
+            // For now, we log the error and continue - payment is still completed
+        }
+    }
+
+    private boolean isEncrypted(String text) {
+        // Simple heuristic: encrypted text is typically Base64 and longer than 20 chars
+        if (text == null || text.length() < 20) {
+            return false;
+        }
+        try {
+            Base64.getDecoder().decode(text);
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
     }
 
     private MpesaCallbackDto.StkCallback extractStkCallback(MpesaCallbackDto callbackDto) {

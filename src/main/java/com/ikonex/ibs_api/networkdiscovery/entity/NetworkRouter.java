@@ -148,4 +148,25 @@ public class NetworkRouter {
 
     @Column(name = "credential_id")
     private Long credentialId;
+
+    @Column(name = "station_idxno")
+    private Long stationIdxno;
+
+    @Column(name = "router_username", length = 100)
+    private String routerUsername;
+
+    @Column(name = "router_password", columnDefinition = "TEXT")
+    private String routerPassword;
+
+    @Column(name = "vpn_ip", length = 50)
+    private String vpnIp;
+
+    @Column(name = "wireguard_public_key", length = 100)
+    private String wireguardPublicKey;
+
+    @Column(name = "pppoe_enabled")
+    private Boolean pppoeEnabled;
+
+    @Column(name = "hotspot_enabled")
+    private Boolean hotspotEnabled;
 }

@@ -40,4 +40,13 @@ public class NetPackagePatchRequest {
     private Boolean isApproved;
 
     private Integer maxDevices;
+
+    // RADIUS quota/policy attributes pushed to FreeRADIUS at provisioning.
+    private Integer idleTimeoutSeconds;
+
+    private Integer acctInterimIntervalSeconds;
+
+    private Long dataCapMb;
+
+    private String loginTimeWindow;
 }

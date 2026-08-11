@@ -11,9 +11,13 @@ public class MpesaConfig {
 
     private String consumerKey;
     private String consumerSecret;
-    private String shortcode;
+    private String shortcode;    // Store Number: 4326865
+    private String tillNumber;   // Till Number: 5606927
     private String passkey;
     private String callbackUrl;
     private String authUrl;
     private String stkPushUrl;
+    private String pullTransactionsUrl;
+    private String queryTransactionStatusUrl;
+    private String stkQueryUrl;
 }

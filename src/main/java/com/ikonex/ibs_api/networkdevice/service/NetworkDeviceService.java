@@ -41,16 +41,22 @@ public class NetworkDeviceService {
     private final WireGuardService wireGuardService;
     private final ObjectMapper objectMapper;
     private final SnmpTelemetryService snmpTelemetryService;
+    private final DeviceHealthService deviceHealthService;
 
-    public NetworkDeviceService(NetworkDeviceRepository deviceRepository,AesEncryptionUtil aesEncryptionUtil,MikrotikClient mikrotikClient,
-                                 WireGuardService wireGuardService, ObjectMapper objectMapper, SnmpTelemetryService snmpTelemetryService)
-    {
+    public NetworkDeviceService(NetworkDeviceRepository deviceRepository,
+                                AesEncryptionUtil aesEncryptionUtil,
+                                MikrotikClient mikrotikClient,
+                                WireGuardService wireGuardService,
+                                ObjectMapper objectMapper,
+                                SnmpTelemetryService snmpTelemetryService,
+                                DeviceHealthService deviceHealthService) {
         this.deviceRepository = deviceRepository;
         this.aesEncryptionUtil = aesEncryptionUtil;
         this.mikrotikClient = mikrotikClient;
         this.wireGuardService = wireGuardService;
         this.objectMapper = objectMapper;
         this.snmpTelemetryService = snmpTelemetryService;
+        this.deviceHealthService = deviceHealthService;
     }
 
    
@@ -142,6 +148,7 @@ public class NetworkDeviceService {
         device.setCreatedAt(LocalDateTime.now());
         device.setStationId(stationId);
         device.setCompanyId(companyId);
+        device.setCoaSecret(request.getCoaSecret());
 
       
         if (request.getWireguardPublicKey() != null
@@ -203,6 +210,9 @@ public class NetworkDeviceService {
         }
         if (request.getDescription() != null) {
             device.setDescription(request.getDescription());
+        }
+        if (request.getCoaSecret() != null) {
+            device.setCoaSecret(request.getCoaSecret());
         }
         
         NetworkDevice updatedDevice = deviceRepository.save(device);
@@ -364,7 +374,11 @@ public class NetworkDeviceService {
         status.setCpuLoad("");
         status.setFreeMemory("");
         status.setTotalMemory("");
-        status.setOnline(false);
+        status.setOnline(Boolean.TRUE.equals(device.getOnline()));
+        status.setApiAuthenticated(Boolean.TRUE.equals(device.getApiAuthenticated()));
+        status.setHealthDetail(device.getHealthDetail());
+        status.setLastCheckedAt(device.getLastCheckedAt());
+        status.setLastSeenAt(device.getLastSeenAt());
         return status;
     }
  
@@ -504,7 +518,7 @@ public class NetworkDeviceService {
     }
 
     private DeviceResponse toResponse(NetworkDevice device) {
-        return new DeviceResponse(
+        DeviceResponse response = new DeviceResponse(
                 device.getId(),
                 device.getName(),
                 device.getIpAddress(),
@@ -519,8 +533,12 @@ public class NetworkDeviceService {
                 device.getCpuLoad(),
                 device.getUptime(),
                 device.getStationId(),
-                device.getCompanyId()
+                device.getCompanyId(),
+                device.getCoaSecret()
         );
+        response.setHealth(device.getApiAuthenticated(), device.getHealthDetail(),
+                device.getLastCheckedAt(), device.getLastSeenAt());
+        return response;
     }
     
     
