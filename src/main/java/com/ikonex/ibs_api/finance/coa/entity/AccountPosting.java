@@ -15,8 +15,9 @@ import lombok.NoArgsConstructor;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
-import java.time.ZoneId;
 import java.util.UUID;
+
+import com.ikonex.ibs_api.common.util.BusinessTime;
 
 @Entity
 @Table(
@@ -28,7 +29,6 @@ import java.util.UUID;
 @NoArgsConstructor
 @AllArgsConstructor
 public class AccountPosting {
-    private static final ZoneId EAT_ZONE = ZoneId.of("Africa/Nairobi");
 
     @Id
     @GeneratedValue(strategy = GenerationType.UUID)
@@ -55,6 +55,40 @@ public class AccountPosting {
     @Column(columnDefinition = "TEXT")
     private String memo;
 
+    @Column(name = "company_id")
+    private UUID companyId;
+
+    @Column(name = "region_id")
+    private Long regionId;
+
+    @Column(name = "location_id")
+    private Long locationId;
+
+    @Column(name = "station_id")
+    private Long stationId;
+
+    @Column(name = "router_id")
+    private Long routerId;
+
+    @Column(name = "investor_id")
+    private UUID investorId;
+
+    @Builder.Default
+    @Column(name = "service_type", length = 20)
+    private String serviceType = "GENERIC";
+
+    @Column(name = "package_id")
+    private Long packageId;
+
+    @Column(name = "pppoe_package_id")
+    private UUID pppoePackageId;
+
+    @Column(name = "customer_id")
+    private Long customerId;
+
+    @Column(name = "transaction_id")
+    private UUID transactionId;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private LocalDateTime createdAt;
 
@@ -63,8 +97,11 @@ public class AccountPosting {
         if (currency == null || currency.isBlank()) {
             currency = "KES";
         }
+        if (serviceType == null) {
+            serviceType = "GENERIC";
+        }
         if (createdAt == null) {
-            createdAt = LocalDateTime.now(EAT_ZONE);
+            createdAt = BusinessTime.nowEat();
         }
     }
 }
