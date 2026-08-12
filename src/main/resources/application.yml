@@ -51,11 +51,11 @@ resilience4j:
   circuitbreaker:
     instances:
       darajaPull:
-        slidingWindowSize: 20
-        minimumNumberOfCalls: 5
+        slidingWindowSize: 5
         failureRateThreshold: 50
-        waitDurationInOpenState: 30s
-        permittedNumberOfCallsInHalfOpenState: 3
+        waitDurationInOpenState: 30000
+        automaticTransitionFromOpenToHalfOpenEnabled: true
+        minimumNumberOfCalls: 5
       darajaQuery:
         slidingWindowSize: 20
         minimumNumberOfCalls: 5
@@ -66,10 +66,11 @@ resilience4j:
     instances:
       darajaCall:
         maxAttempts: 3
-        waitDuration: 1s
+        waitDuration: 1000
+        exponentialBackoffMultiplier: 2
         retryExceptions:
+          - org.springframework.web.client.HttpServerErrorException
           - java.io.IOException
-          - org.springframework.web.reactive.function.client.WebClientResponseException$ServiceUnavailable
 
 mikrotik:
   walled-garden:
