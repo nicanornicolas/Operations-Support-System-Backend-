@@ -1,10 +1,14 @@
 package com.ikonex.ibs_api.paymentintegration.service;
 
+import com.ikonex.ibs_api.domain.company.entity.PaymentAccount;
+import com.ikonex.ibs_api.domain.company.repository.PaymentAccountRepository;
+import com.ikonex.ibs_api.notification.util.EncryptionUtil;
 import com.ikonex.ibs_api.paymentintegration.config.MpesaConfig;
 import com.ikonex.ibs_api.paymentintegration.dto.StkPushResponseDto;
 import com.ikonex.ibs_api.paymentintegration.dto.StkPushQueryResponseDto;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpHeaders;
 import org.springframework.stereotype.Service;
 import org.springframework.web.reactive.function.client.WebClient;
@@ -17,6 +21,7 @@ import java.time.format.DateTimeFormatter;
 import java.util.Base64;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Optional;
 
 @Slf4j
 @Service
@@ -25,6 +30,13 @@ public class MpesaService {
 
     private final MpesaConfig mpesaConfig;
     private final WebClient.Builder webClientBuilder;
+    private final PaymentAccountRepository paymentAccountRepository;
+    private final EncryptionUtil encryptionUtil;
+
+    @Value("${mpesa.default-company-code:}")
+    private String defaultCompanyCode;
+
+    private record MpesaCredentials(String shortCode, String tillNumber, String consumerKey, String consumerSecret, String passkey) {}
 
     public String getAccessToken() {
         String credentials = mpesaConfig.getConsumerKey() + ":" + mpesaConfig.getConsumerSecret();
@@ -60,18 +72,20 @@ public class MpesaService {
     }
 
     public StkPushResponseDto initiateStkPush(String phoneNumber, String amount, String accountRef, String transactionDesc) {
+        return initiateStkPush(phoneNumber, amount, accountRef, transactionDesc, null);
+    }
+
+    public StkPushResponseDto initiateStkPush(String phoneNumber, String amount, String accountRef, String transactionDesc, String companyCode) {
         String token = getAccessToken();
-        
+
         // 1. Force Nairobi TimeZone for Timestamp (UTC+3)
         String timestamp = ZonedDateTime.now(ZoneId.of("Africa/Nairobi"))
                 .format(DateTimeFormatter.ofPattern("yyyyMMddHHmmss"));
 
-        // 2. Calculate Password using Store Number (shortcode)
-        String storeNumber = mpesaConfig.getShortcode();
-        String tillNumber = mpesaConfig.getTillNumber();
-        String passkey = mpesaConfig.getPasskey();
+        // 2. Resolve credentials
+        MpesaCredentials credentials = resolvePaymentCredentials(companyCode);
 
-        String rawPassword = storeNumber + passkey + timestamp;
+        String rawPassword = credentials.shortCode() + credentials.passkey() + timestamp;
         String password = Base64.getEncoder().encodeToString(rawPassword.getBytes(StandardCharsets.UTF_8));
 
         // 3. Format Phone Number (254XXXXXXXXX)
@@ -79,20 +93,20 @@ public class MpesaService {
 
         // 4. Construct Safaricom Buy Goods Payload
         Map<String, Object> requestBody = new HashMap<>();
-        requestBody.put("BusinessShortCode", storeNumber);                // Store Number: 4326865
+        requestBody.put("BusinessShortCode", credentials.shortCode());
         requestBody.put("Password", password);
         requestBody.put("Timestamp", timestamp);
-        requestBody.put("TransactionType", "CustomerBuyGoodsOnline");       // CRITICAL FOR BUY GOODS
+        requestBody.put("TransactionType", "CustomerBuyGoodsOnline");
         requestBody.put("Amount", amount);
         requestBody.put("PartyA", formattedPhone);
-        requestBody.put("PartyB", tillNumber);                             // Till Number: 5606927
+        requestBody.put("PartyB", credentials.tillNumber());
         requestBody.put("PhoneNumber", formattedPhone);
         requestBody.put("CallBackURL", mpesaConfig.getCallbackUrl());
         requestBody.put("AccountReference", accountRef != null ? accountRef : "IBS_WIFI");
         requestBody.put("TransactionDesc", transactionDesc != null ? transactionDesc : "Payment");
 
         log.info("Firing M-Pesa STK Push → Store: {}, Till: {}, Phone: {}, AccountRef: {}, Desc: {}",
-                storeNumber, tillNumber, formattedPhone, accountRef, transactionDesc);
+                credentials.shortCode(), credentials.tillNumber(), formattedPhone, accountRef, transactionDesc);
 
         try {
             StkPushResponseDto response = webClientBuilder.build()
@@ -118,6 +132,10 @@ public class MpesaService {
 
     /** Queries the final state of an accepted STK request when a webhook was not delivered. */
     public StkPushQueryResponseDto queryStkPush(String checkoutRequestId) {
+        return queryStkPush(checkoutRequestId, null);
+    }
+
+    public StkPushQueryResponseDto queryStkPush(String checkoutRequestId, String companyCode) {
         if (checkoutRequestId == null || checkoutRequestId.isBlank()) {
             throw new IllegalArgumentException("CheckoutRequestID is required for an STK query");
         }
@@ -125,11 +143,13 @@ public class MpesaService {
         String token = getAccessToken();
         String timestamp = ZonedDateTime.now(ZoneId.of("Africa/Nairobi"))
                 .format(DateTimeFormatter.ofPattern("yyyyMMddHHmmss"));
+
+        MpesaCredentials credentials = resolvePaymentCredentials(companyCode);
         String password = Base64.getEncoder().encodeToString(
-                (mpesaConfig.getShortcode() + mpesaConfig.getPasskey() + timestamp)
+                (credentials.shortCode() + credentials.passkey() + timestamp)
                         .getBytes(StandardCharsets.UTF_8));
         Map<String, Object> requestBody = new HashMap<>();
-        requestBody.put("BusinessShortCode", mpesaConfig.getShortcode());
+        requestBody.put("BusinessShortCode", credentials.shortCode());
         requestBody.put("Password", password);
         requestBody.put("Timestamp", timestamp);
         requestBody.put("CheckoutRequestID", checkoutRequestId);
@@ -157,6 +177,39 @@ public class MpesaService {
                     e.getStatusCode(), e.getResponseBodyAsString());
             throw new RuntimeException("M-Pesa STK query failed: " + e.getResponseBodyAsString(), e);
         }
+    }
+
+    private MpesaCredentials resolvePaymentCredentials(String companyCode) {
+        String effectiveCompanyCode = (companyCode != null && !companyCode.isBlank())
+                ? companyCode
+                : defaultCompanyCode;
+
+        if (effectiveCompanyCode != null && !effectiveCompanyCode.isBlank()) {
+            Optional<PaymentAccount> accountOpt = paymentAccountRepository
+                    .findByCompanyCodeAndAccountTypeAndIsDefaultTrueAndIsActiveTrue(effectiveCompanyCode, "PAYBILL");
+            if (accountOpt.isPresent()) {
+                PaymentAccount account = accountOpt.get();
+                return new MpesaCredentials(
+                        account.getShortCode(),
+                        account.getShortCode(),
+                        encryptionUtil.decrypt(account.getEncryptedConsumerKey()),
+                        encryptionUtil.decrypt(account.getEncryptedConsumerSecret()),
+                        encryptionUtil.decrypt(account.getEncryptedPasskey())
+                );
+            }
+        }
+
+        if (mpesaConfig.getShortcode() != null) {
+            log.warn("Using static MpesaConfig fallback for company: {}", effectiveCompanyCode);
+            return new MpesaCredentials(
+                    mpesaConfig.getShortcode(),
+                    mpesaConfig.getTillNumber(),
+                    mpesaConfig.getConsumerKey(),
+                    mpesaConfig.getConsumerSecret(),
+                    mpesaConfig.getPasskey()
+            );
+        }
+        throw new IllegalStateException("No M-Pesa credentials found for company: " + effectiveCompanyCode);
     }
 
     private String formatPhoneNumber(String phone) {
