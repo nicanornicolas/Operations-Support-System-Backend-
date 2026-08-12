@@ -19,6 +19,7 @@ import org.apache.pdfbox.pdmodel.common.PDRectangle;
 import org.apache.pdfbox.pdmodel.font.PDType1Font;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.domain.Specification;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -94,18 +95,11 @@ public class StatementService {
     }
 
     @Transactional(readOnly = true)
-    public Page<StatementResponse> getStatementsByCustomer(UUID customerId, Pageable pageable) {
+    public Page<StatementResponse> getStatementsByCustomer(UUID customerId, Specification<Statement> rlsSpec, Pageable pageable) {
         validateCustomerExists(customerId);
-        UserPrincipal currentUser = SecurityUtils.getCurrentUser();
-        Page<Statement> page;
-        if (!SecurityUtils.isSystemOrAdmin() && currentUser != null
-                && currentUser.getStationId() != null && currentUser.getCompanyId() != null) {
-            page = statementRepository.findByCustomerIdAndStationIdAndCompanyId(
-                    customerId, currentUser.getStationId(), currentUser.getCompanyId(), pageable);
-        } else {
-            page = statementRepository.findByCustomerId(customerId, pageable);
-        }
-        return page.map(statement -> toResponse(statement, null));
+        Specification<Statement> customerSpec = (root, query, cb) -> cb.equal(root.get("customerId"), customerId);
+        Specification<Statement> combined = rlsSpec.and(customerSpec);
+        return statementRepository.findAll(combined, pageable).map(statement -> toResponse(statement, null));
     }
 
     private List<StatementLineItem> buildLineItems(UUID customerId, LocalDate startDate, LocalDate endDate) {
