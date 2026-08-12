@@ -176,7 +176,8 @@ public class HotspotSessionService {
                     phone,
                     pkg.getPrice().toBigInteger().toString(),
                     accountRef,
-                    transactionDesc
+                    transactionDesc,
+                    sessionCompanyId
             );
             if (stkResponse != null && stkResponse.getCheckoutRequestID() != null && !stkResponse.getCheckoutRequestID().isBlank()) {
                 payment.setCheckoutRequestId(stkResponse.getCheckoutRequestID());
