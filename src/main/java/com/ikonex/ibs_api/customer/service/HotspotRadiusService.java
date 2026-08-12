@@ -1,7 +1,7 @@
 package com.ikonex.ibs_api.customer.service;
 
 import com.ikonex.ibs_api.common.util.MacUtils;
-import com.ikonex.ibs_api.common.util.NtHashUtil;
+import com.ikonex.ibs_api.radius.service.RadiusPasswordHashService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
@@ -29,6 +29,7 @@ public class HotspotRadiusService {
     private static final ZoneId EAT_ZONE = ZoneId.of("Africa/Nairobi");
 
     private final JdbcTemplate jdbcTemplate;
+    private final RadiusPasswordHashService passwordHashService;
 
     @Value("${radius.acct-interim-interval-seconds:300}")
     private int acctInterimIntervalSeconds = 300;
@@ -139,9 +140,10 @@ public class HotspotRadiusService {
             String limitStr = String.valueOf(resolvedLimit);
 
             for (String username : targetUsernames) {
+                var tripleHashes = passwordHashService.generateTripleHashes(r.voucherCode());
                 passwordInserts.add(new Object[]{ username, "Cleartext-Password", r.voucherCode() });
-                passwordInserts.add(new Object[]{ username, "NT-Password", NtHashUtil.ntHash(r.voucherCode()) });
-                passwordInserts.add(new Object[]{ username, "MD5-Password", NtHashUtil.md5Hash(r.voucherCode()) });
+                passwordInserts.add(new Object[]{ username, "NT-Password", tripleHashes.ntPassword() });
+                passwordInserts.add(new Object[]{ username, "MD5-Password", tripleHashes.md5Password() });
 
                 concurrentLimitInserts.add(new Object[]{ username, limitStr });
                 simultaneousUseInserts.add(new Object[]{ username, limitStr });
