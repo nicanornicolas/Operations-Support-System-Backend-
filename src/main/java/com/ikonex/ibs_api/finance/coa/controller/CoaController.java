@@ -5,14 +5,29 @@ import com.ikonex.ibs_api.finance.coa.entity.ChartOfAccount;
 import com.ikonex.ibs_api.finance.coa.repository.AccountBalanceProjection;
 import com.ikonex.ibs_api.finance.coa.repository.AccountPostingRepository;
 import com.ikonex.ibs_api.finance.coa.repository.ChartOfAccountRepository;
+import com.ikonex.ibs_api.finance.coa.repository.CoaSpecifications;
 import com.ikonex.ibs_api.finance.coa.service.AccountingService;
+import com.ikonex.ibs_api.security.service.ScopedQueryService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.domain.Specification;
 import org.springframework.format.annotation.DateTimeFormat;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+
+import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.stream.Collectors;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
@@ -32,6 +47,7 @@ public class CoaController {
     private final ChartOfAccountRepository accountRepository;
     private final AccountPostingRepository postingRepository;
     private final AccountingService accountingService;
+    private final ScopedQueryService scopedQueryService;
 
     @GetMapping({"", "/"})
     public Map<String, List<AccountNode>> getChartOfAccounts() {
@@ -72,20 +88,16 @@ public class CoaController {
     }
 
     @GetMapping("/postings")
-    public List<AccountPosting> getPostings(@RequestParam(required = false) String accountCode,
-                                            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate fromDate,
-                                            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate toDate,
-                                            @RequestParam(defaultValue = "0") int page,
-                                            @RequestParam(defaultValue = "50") int size) {
-        LocalDate from = fromDate != null ? fromDate : LocalDate.now(EAT_ZONE).minusYears(10);
-        LocalDate to = toDate != null ? toDate : LocalDate.now(EAT_ZONE).plusDays(1);
-        LocalDateTime start = from.atStartOfDay();
-        LocalDateTime end = to.plusDays(1).atStartOfDay();
-        PageRequest pageable = PageRequest.of(Math.max(page, 0), Math.min(Math.max(size, 1), 200));
-        if (accountCode != null && !accountCode.isBlank()) {
-            return postingRepository.findByAccountCodeAndOccurredAtBetweenOrderByOccurredAtDesc(accountCode, start, end, pageable);
-        }
-        return postingRepository.findByOccurredAtBetweenOrderByOccurredAtDesc(start, end, pageable);
+    public ResponseEntity<List<AccountPosting>> getPostings(@RequestParam(required = false) UUID companyId,
+                                            @RequestParam(required = false) String accountCode,
+                                            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime fromDate,
+                                            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime toDate,
+                                            Pageable pageable) {
+        Specification<AccountPosting> rlsSpec = scopedQueryService.buildScopeSpecificationForUUID(companyId, null);
+        Specification<AccountPosting> combinedSpec = rlsSpec
+                .and(CoaSpecifications.hasAccountCode(accountCode))
+                .and(CoaSpecifications.occurredBetween(fromDate, toDate));
+        return ResponseEntity.ok(postingRepository.findAll(combinedSpec, pageable).getContent());
     }
 
     private AccountNode toNode(ChartOfAccount account, Map<String, List<ChartOfAccount>> childrenByParent) {
