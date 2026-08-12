@@ -59,6 +59,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter
                     .role(role)
                     .stationId(stationId)
                     .companyId(companyId)
+                    .companyScope(companyId)
                     .build();
 
             java.util.List<org.springframework.security.core.GrantedAuthority> authorities = new java.util.ArrayList<>();
