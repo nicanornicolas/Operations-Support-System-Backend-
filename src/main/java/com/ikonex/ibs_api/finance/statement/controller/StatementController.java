@@ -34,8 +34,6 @@ import org.springframework.web.bind.annotation.RestController;
 
 import java.util.UUID;
 
-import java.util.UUID;
-
 @RestController
 @RequestMapping("/api/v1/statements")
 @RequiredArgsConstructor
