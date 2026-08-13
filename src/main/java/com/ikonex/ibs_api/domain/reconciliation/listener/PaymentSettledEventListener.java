@@ -20,6 +20,7 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.event.TransactionalEventListener;
 
+import java.security.SecureRandom;
 import java.time.LocalDateTime;
 import java.util.Optional;
 
@@ -27,6 +28,15 @@ import java.util.Optional;
 @Component
 @RequiredArgsConstructor
 public class PaymentSettledEventListener {
+
+    /**
+     * Alphabet chosen to avoid visually ambiguous characters (0/O, 1/l/I) so the
+     * generated secret is easy to read back to a customer.
+     */
+    private static final char[] SECRET_ALPHABET =
+            "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789".toCharArray();
+    private static final SecureRandom SECURE_RANDOM = new SecureRandom();
+    private static final int SECRET_LENGTH = 16;
 
     private final ServiceOrderRepository serviceOrderRepository;
     private final NetPackageRepository netPackageRepository;
@@ -62,9 +72,9 @@ public class PaymentSettledEventListener {
 
         try {
             if (event.getServiceType() == ServiceType.HOTSPOT) {
-                processHotspotProvisioning(event);
+                processHotspotProvisioning(event, order);
             } else if (event.getServiceType() == ServiceType.PPPOE) {
-                processPppoeProvisioning(event);
+                processPppoeProvisioning(event, order);
             } else {
                 log.warn("Unknown service type: {} for order {}", event.getServiceType(), event.getOrderNumber());
             }
@@ -82,9 +92,9 @@ public class PaymentSettledEventListener {
         }
     }
 
-    private void processHotspotProvisioning(PaymentSettledEvent event) {
+    private void processHotspotProvisioning(PaymentSettledEvent event, ServiceOrder order) {
         String username = "hs_" + event.getCustomerId();
-        String password = event.getMpesaReceiptNumber() != null ? event.getMpesaReceiptNumber() : "default";
+        String password = resolveOrGenerateSecret(order);
 
         Optional<NetPackage> netPackageOpt = netPackageRepository.findById(event.getPackageId());
         if (netPackageOpt.isEmpty()) {
@@ -105,9 +115,9 @@ public class PaymentSettledEventListener {
         log.info("Hotspot RADIUS credentials created successfully for username: {}", username);
     }
 
-    private void processPppoeProvisioning(PaymentSettledEvent event) {
+    private void processPppoeProvisioning(PaymentSettledEvent event, ServiceOrder order) {
         String username = "pppoe_" + event.getCustomerId();
-        String password = event.getMpesaReceiptNumber() != null ? event.getMpesaReceiptNumber() : "default";
+        String password = resolveOrGenerateSecret(order);
 
         Optional<PppoePackage> pppoePackageOpt = pppoePackageRepository.findById(event.getPppoePackageId());
         if (pppoePackageOpt.isEmpty()) {
@@ -156,5 +166,33 @@ public class PaymentSettledEventListener {
             log.warn("Unknown validityType: {}, defaulting to days", validityType);
             return now.plusDays(validityValue);
         }
+    }
+
+    /**
+     * Returns the RADIUS password for a settled payment, generating and persisting
+     * a server-side {@link SecureRandom} secret on the order if one does not yet
+     * exist. The order's {@code provisioningSecret} is reused on retry to keep
+     * the credential stable across idempotent re-runs.
+     * <p>
+     * Previously the password was derived from {@code mpesaReceiptNumber} or
+     * {@code orderNumber} — both of which are externally observable (SMS, payment
+     * receipts, customer dashboards) and therefore not a real secret.
+     */
+    private String resolveOrGenerateSecret(ServiceOrder order) {
+        if (order.getProvisioningSecret() != null && !order.getProvisioningSecret().isBlank()) {
+            return order.getProvisioningSecret();
+        }
+        String secret = generateSecureSecret(SECRET_LENGTH);
+        order.setProvisioningSecret(secret);
+        serviceOrderRepository.save(order);
+        return secret;
+    }
+
+    private String generateSecureSecret(int length) {
+        StringBuilder sb = new StringBuilder(length);
+        for (int i = 0; i < length; i++) {
+            sb.append(SECRET_ALPHABET[SECURE_RANDOM.nextInt(SECRET_ALPHABET.length)]);
+        }
+        return sb.toString();
     }
 }
