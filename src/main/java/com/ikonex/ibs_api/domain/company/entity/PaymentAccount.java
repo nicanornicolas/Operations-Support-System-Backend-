@@ -27,8 +27,9 @@ public class PaymentAccount {
     @Column(name = "provider", nullable = false, length = 30)
     private String provider;
 
+    @Enumerated(EnumType.STRING)
     @Column(name = "account_type", nullable = false, length = 30)
-    private String accountType;
+    private PaymentAccountType accountType;
 
     @Column(name = "short_code", nullable = false, length = 50)
     private String shortCode;
