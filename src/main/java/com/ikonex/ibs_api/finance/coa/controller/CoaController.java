@@ -9,7 +9,6 @@ import com.ikonex.ibs_api.finance.coa.repository.CoaSpecifications;
 import com.ikonex.ibs_api.finance.coa.service.AccountingService;
 import com.ikonex.ibs_api.security.service.ScopedQueryService;
 import lombok.RequiredArgsConstructor;
-import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.domain.Specification;
 import org.springframework.format.annotation.DateTimeFormat;
@@ -20,29 +19,17 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.math.BigDecimal;
-import java.time.LocalDate;
 import java.time.LocalDateTime;
-import java.time.ZoneId;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.stream.Collectors;
 
-import java.math.BigDecimal;
-import java.time.LocalDate;
-import java.time.LocalDateTime;
-import java.time.ZoneId;
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Map;
-import java.util.stream.Collectors;
-
 @RestController
 @RequestMapping("/api/v1/finance/coa")
 @RequiredArgsConstructor
 public class CoaController {
-    private static final ZoneId EAT_ZONE = ZoneId.of("Africa/Nairobi");
 
     private final ChartOfAccountRepository accountRepository;
     private final AccountPostingRepository postingRepository;
@@ -94,7 +81,7 @@ public class CoaController {
                                             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime toDate,
                                             Pageable pageable) {
         Specification<AccountPosting> rlsSpec = scopedQueryService.buildScopeSpecificationForUUID(companyId, null);
-        Specification<AccountPosting> combinedSpec = rlsSpec
+        Specification<AccountPosting> combinedSpec = Specification.where(rlsSpec)
                 .and(CoaSpecifications.hasAccountCode(accountCode))
                 .and(CoaSpecifications.occurredBetween(fromDate, toDate));
         return ResponseEntity.ok(postingRepository.findAll(combinedSpec, pageable).getContent());
