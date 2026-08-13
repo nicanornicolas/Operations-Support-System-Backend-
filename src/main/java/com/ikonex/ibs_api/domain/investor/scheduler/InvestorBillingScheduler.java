@@ -1,5 +1,6 @@
 package com.ikonex.ibs_api.domain.investor.scheduler;
 
+import com.ikonex.ibs_api.domain.investor.entity.AgreementStatus;
 import com.ikonex.ibs_api.domain.investor.entity.InvestorAgreement;
 import com.ikonex.ibs_api.domain.investor.entity.InvestorBillingSnapshot;
 import com.ikonex.ibs_api.domain.investor.entity.RevenueShareRule;
@@ -50,7 +51,7 @@ public class InvestorBillingScheduler {
         log.info("Starting month-end billing for period: {}", previousMonth);
 
         List<InvestorAgreement> activeAgreements = agreementRepository.findAll().stream()
-                .filter(a -> a.getStatus() != null && a.getStatus().name().equals("ACTIVE"))
+                .filter(a -> a.getStatus() == AgreementStatus.ACTIVE)
                 .filter(a -> isAgreementEffectiveInPeriod(a, previousMonth))
                 .toList();
 
