@@ -56,6 +56,15 @@ public class ServiceOrder {
     @Column(name = "router_id")
     private Long routerId;
 
+    /**
+     * Server-generated RADIUS provisioning secret. Generated at settlement time
+     * via {@link java.security.SecureRandom} and surfaced to the customer through
+     * an authenticated channel — never derived from externally observable fields
+     * (mpesaReceiptNumber, orderNumber) which are visible in SMS / receipts.
+     */
+    @Column(name = "provisioning_secret", length = 64)
+    private String provisioningSecret;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private LocalDateTime createdAt;
 
