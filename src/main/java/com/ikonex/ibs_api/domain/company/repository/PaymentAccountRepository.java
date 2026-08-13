@@ -13,9 +13,9 @@ public interface PaymentAccountRepository extends JpaRepository<PaymentAccount, 
 
     Optional<PaymentAccount> findByShortCodeAndIsActiveTrue(String shortCode);
 
-    Optional<PaymentAccount> findByCompanyIdAndAccountTypeAndIsDefaultTrueAndIsActiveTrue(UUID companyId, String accountType);
+    Optional<PaymentAccount> findByCompany_IdAndAccountTypeAndIsDefaultTrueAndIsActiveTrue(UUID companyId, String accountType);
 
-    List<PaymentAccount> findByCompanyIdAndIsActiveTrue(UUID companyId);
+    List<PaymentAccount> findByCompany_IdAndIsActiveTrue(UUID companyId);
 
-    Optional<PaymentAccount> findByCompanyCodeAndAccountTypeAndIsDefaultTrueAndIsActiveTrue(String companyCode, String accountType);
+    Optional<PaymentAccount> findByCompany_CodeAndAccountTypeAndIsDefaultTrueAndIsActiveTrue(String companyCode, String accountType);
 }
