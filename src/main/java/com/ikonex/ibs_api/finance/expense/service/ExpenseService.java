@@ -75,7 +75,7 @@ public class ExpenseService {
             return cb.conjunction();
         };
 
-        Specification<Expense> combined = rlsSpec.and(dateSpec).and(categorySpec);
+        Specification<Expense> combined = Specification.where(rlsSpec).and(dateSpec).and(categorySpec);
         return expenseRepository.findAll(combined, pageable).map(this::toResponse);
     }
 
