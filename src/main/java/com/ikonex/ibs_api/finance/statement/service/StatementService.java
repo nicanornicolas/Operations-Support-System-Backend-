@@ -98,7 +98,7 @@ public class StatementService {
     public Page<StatementResponse> getStatementsByCustomer(UUID customerId, Specification<Statement> rlsSpec, Pageable pageable) {
         validateCustomerExists(customerId);
         Specification<Statement> customerSpec = (root, query, cb) -> cb.equal(root.get("customerId"), customerId);
-        Specification<Statement> combined = rlsSpec.and(customerSpec);
+        Specification<Statement> combined = Specification.where(rlsSpec).and(customerSpec);
         return statementRepository.findAll(combined, pageable).map(statement -> toResponse(statement, null));
     }
 
