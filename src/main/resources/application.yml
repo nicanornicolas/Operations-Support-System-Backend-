@@ -53,7 +53,7 @@ resilience4j:
       darajaPull:
         slidingWindowSize: 5
         failureRateThreshold: 50
-        waitDurationInOpenState: 30000
+        waitDurationInOpenState: 30s
         automaticTransitionFromOpenToHalfOpenEnabled: true
         minimumNumberOfCalls: 5
       darajaQuery:
@@ -66,7 +66,7 @@ resilience4j:
     instances:
       darajaCall:
         maxAttempts: 3
-        waitDuration: 1000
+        waitDuration: 1000ms
         exponentialBackoffMultiplier: 2
         retryExceptions:
           - org.springframework.web.client.HttpServerErrorException
