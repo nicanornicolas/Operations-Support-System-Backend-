@@ -10,6 +10,8 @@ import com.ikonex.ibs_api.domain.investor.repository.InvestorBillingSnapshotRepo
 import com.ikonex.ibs_api.domain.investor.repository.RevenueShareRuleRepository;
 import com.ikonex.ibs_api.domain.investor.service.InvestorChargeEngine;
 import com.ikonex.ibs_api.domain.investor.service.RevenueAllocationEngine;
+import com.ikonex.ibs_api.domain.company.entity.Company;
+import com.ikonex.ibs_api.domain.company.repository.CompanyRepository;
 import com.ikonex.ibs_api.finance.coa.dto.FinancialDimensions;
 import com.ikonex.ibs_api.finance.coa.service.AccountingService;
 import lombok.RequiredArgsConstructor;
@@ -43,6 +45,7 @@ public class InvestorBillingScheduler {
     private final InvestorChargeEngine chargeEngine;
     private final AccountingService accountingService;
     private final JdbcTemplate jdbcTemplate;
+    private final CompanyRepository companyRepository;
 
     @Scheduled(cron = "0 0 1 1 * *")
     @Transactional
@@ -176,12 +179,16 @@ public class InvestorBillingScheduler {
     }
 
     private void postAccountingEntries(InvestorBillingSnapshot snapshot, InvestorAgreement agreement,
-                                       BigDecimal hotspotFee, BigDecimal pppoeFee) {
+                                        BigDecimal hotspotFee, BigDecimal pppoeFee) {
         UUID transactionId = snapshot.getId();
         String sourceType = "INVESTOR_BILLING";
 
+        String companyCode = companyRepository.findById(snapshot.getCompanyId())
+            .map(Company::getCode)
+            .orElse(snapshot.getCompanyId().toString());
+        
         FinancialDimensions dimensions = FinancialDimensions.builder()
-                .companyId(snapshot.getCompanyId())
+                .companyId(companyCode)
                 .investorId(snapshot.getInvestorId())
                 .serviceType(null)
                 .build();
