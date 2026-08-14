@@ -14,11 +14,16 @@ import com.ikonex.ibs_api.customer.entity.Customer;
 import com.ikonex.ibs_api.customer.entity.CustomerUser;
 import com.ikonex.ibs_api.customer.repository.CustomerRepository;
 import com.ikonex.ibs_api.customer.repository.CustomerUserRepository;
+import com.ikonex.ibs_api.domain.company.entity.Company;
+import com.ikonex.ibs_api.domain.company.repository.CompanyRepository;
 import com.ikonex.ibs_api.security.jwt.JwtUtil;
+import com.ikonex.ibs_api.security.jwt.UserPrincipal;
 import com.ikonex.ibs_api.systemsetup.repository.RoleRepository;
 import com.ikonex.ibs_api.systemsetup.entity.Role;
 
 import lombok.RequiredArgsConstructor;
+
+import java.util.UUID;
 
 @Service
 @RequiredArgsConstructor
@@ -29,6 +34,7 @@ public class AuthService {
     private final PasswordEncoder passwordEncoder;
     private final JwtUtil jwtUtil; 
     private final CustomerRepository customerRepository;
+    private final CompanyRepository companyRepository;
     private static final int MAX_FAILED_LOGIN_ATTEMPTS = 5;
 
     public AuthResponse register(RegisterRequest request) {
@@ -136,7 +142,8 @@ public class AuthService {
         user.setLastLoginAt(java.time.LocalDateTime.now());
         userRepository.save(user);
 
-        String token = jwtUtil.generateToken(user.getUsername(), user.getRole(), user.getStationId(), user.getCompanyId()); 
+        UserPrincipal userPrincipal = buildUserPrincipal(user);
+        String token = jwtUtil.generateToken(userPrincipal);
 
         return AuthResponse.builder()
                 .username(user.getUsername())
@@ -147,6 +154,40 @@ public class AuthService {
 
     private String generateUserId() {
         return "U" + System.currentTimeMillis();
+    }
+
+    private String resolveCompanyCode(String companyId) {
+        if (companyId == null) return null;
+        try {
+            UUID uuid = UUID.fromString(companyId);
+            return companyRepository.findById(uuid)
+                .map(Company::getCode)
+                .orElse(companyId);
+        } catch (IllegalArgumentException e) {
+            return companyId;
+        }
+    }
+
+    private UserPrincipal buildUserPrincipal(CustomerUser user) {
+        String companyScope = resolveCompanyCode(user.getCompanyId());
+        return UserPrincipal.builder()
+            .username(user.getUsername())
+            .role(user.getRole())
+            .stationId(user.getStationId())
+            .companyId(companyScope)
+            .companyScope(companyScope)
+            .build();
+    }
+
+    private UserPrincipal buildUserPrincipal(Customer customer) {
+        String companyScope = resolveCompanyCode(customer.getCompanyId());
+        return UserPrincipal.builder()
+            .username(customer.getUsername())
+            .role(customer.getRole())
+            .stationId(customer.getStationId())
+            .companyId(companyScope)
+            .companyScope(companyScope)
+            .build();
     }
 
     public AuthResponse custLogin(LoginRequest request) {
@@ -170,7 +211,8 @@ public class AuthService {
             throw new ApiException("Subscription is inactive, please renew", HttpStatus.FORBIDDEN);
         }
 
-        String token = jwtUtil.generateToken(customer.getUsername(), customer.getRole(), customer.getStationId(), customer.getCompanyId());
+        UserPrincipal userPrincipal = buildUserPrincipal(customer);
+        String token = jwtUtil.generateToken(userPrincipal);
 
         return AuthResponse.builder()           
                 .token(token)
