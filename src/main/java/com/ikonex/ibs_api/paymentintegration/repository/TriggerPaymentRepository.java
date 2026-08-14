@@ -88,6 +88,8 @@ public interface TriggerPaymentRepository extends JpaRepository<TriggerPayment, 
             @Param("statuses") List<String> statuses,
             @Param("startTime") LocalDateTime startTime,
             @Param("endTime") LocalDateTime endTime);
+
+    List<TriggerPayment> findByCustomerIdAndDatecreatedBetween(UUID customerId, LocalDateTime start, LocalDateTime end);
 }
 
 
