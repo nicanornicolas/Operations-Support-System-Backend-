@@ -94,15 +94,23 @@ public class RouterTelemetryWorker {
     }
 
     public void collectTelemetryForAllRouters() {
-        List<NetworkRouter> routers = networkRouterRepository.findAll();
+        List<NetworkRouter> routers = networkRouterRepository.findAll().stream()
+                .filter(r -> r.getRouterPassword() != null && !r.getRouterPassword().isBlank())
+                .filter(r -> "AUTHENTICATED".equalsIgnoreCase(r.getAuthenticationStatus()))
+                .toList();
+
         for (NetworkRouter router : routers) {
             collectTelemetryForRouter(router);
         }
-        log.info("Telemetry collection dispatched for {} routers", routers.size());
+        log.info("Telemetry collection dispatched for {} authenticated routers with valid credentials", routers.size());
     }
 
     public List<RouterHealthSnapshot> getLatestSnapshots() {
-        List<NetworkRouter> routers = networkRouterRepository.findAll();
+        List<NetworkRouter> routers = networkRouterRepository.findAll().stream()
+                .filter(r -> r.getRouterPassword() != null && !r.getRouterPassword().isBlank())
+                .filter(r -> "AUTHENTICATED".equalsIgnoreCase(r.getAuthenticationStatus()))
+                .toList();
+
         return routers.stream()
                 .map(r -> snapshotRepository.findLatestByRouterId(r.getIdxno()))
                 .filter(s -> s != null)
