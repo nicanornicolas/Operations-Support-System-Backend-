@@ -26,6 +26,10 @@ public class WireGuardService {
 
     private static final Logger log = LoggerFactory.getLogger(WireGuardService.class);
 
+    private static final String PUBKEY_REGEX = "^[A-Za-z0-9+/=]{44}$";
+    private static final String IP_REGEX = "^10\\.\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}$";
+    private static final String HOSTNAME_REGEX = "^[A-Za-z0-9.-]+$";
+
     @Value("${wireguard.mock:true}")
     private boolean mockMode;
 
@@ -133,6 +137,9 @@ public class WireGuardService {
     }
 
     public void removePeer(String publicKey) {
+        if (!mockMode) {
+            validatePublicKey(publicKey);
+        }
         if (mockMode) {
             log.info("[WireGuard][MOCK] Would remove peer {}", publicKey);
             return;
@@ -140,7 +147,7 @@ public class WireGuardService {
         try {           
             new ProcessBuilder("wg", "set", "wg-billing", "peer", publicKey, "remove")
                     .redirectErrorStream(true).start().waitFor();
-           
+            
             removeFromConfig(wgBillingConfigPath, publicKey);
 
             log.info("[WireGuard] Removed peer: {}", publicKey);
@@ -151,6 +158,12 @@ public class WireGuardService {
   
     private void addPeerToWgBilling(String publicKey, String tunnelIp,
                                      String vpnDnsName, int vpnPort) {
+        if (!mockMode) {
+            validatePublicKey(publicKey);
+            validateTunnelIp(tunnelIp);
+            validateVpnHost(vpnDnsName);
+            validatePort(vpnPort);
+        }
         try {          
             int exit = new ProcessBuilder(
                     "wg", "set", "wg-billing",
@@ -163,7 +176,7 @@ public class WireGuardService {
             if (exit != 0) {
                 log.warn("[WireGuard] wg set wg-billing exited with code: {}", exit);
             }
-     
+    
             String peerBlock = String.format(
                 "%n# %s — added %s%n[Peer]%nPublicKey = %s%n" +
                 "AllowedIPs = %s/32%nEndpoint = %s:%d%nPersistentKeepalive = 15%n",
@@ -213,6 +226,7 @@ public class WireGuardService {
     }
  
     private void removeFromConfig(String configPath, String publicKey) throws IOException {
+        validatePublicKey(publicKey);
         Path path = Path.of(configPath);
         String content = Files.readString(path);
         String cleaned = content.replaceAll(
@@ -221,6 +235,30 @@ public class WireGuardService {
             ""
         ).trim();
         Files.writeString(path, cleaned);
+    }
+
+    private void validatePublicKey(String publicKey) {
+        if (publicKey == null || !publicKey.matches(PUBKEY_REGEX)) {
+            throw new IllegalArgumentException("Invalid WireGuard public key format");
+        }
+    }
+
+    private void validateTunnelIp(String tunnelIp) {
+        if (tunnelIp == null || !tunnelIp.matches(IP_REGEX)) {
+            throw new IllegalArgumentException("Invalid tunnel IP format");
+        }
+    }
+
+    private void validateVpnHost(String host) {
+        if (host == null || !host.matches(HOSTNAME_REGEX)) {
+            throw new IllegalArgumentException("Invalid VPN host format");
+        }
+    }
+
+    private void validatePort(int port) {
+        if (port < 1 || port > 65535) {
+            throw new IllegalArgumentException("Invalid port number");
+        }
     }
 
 

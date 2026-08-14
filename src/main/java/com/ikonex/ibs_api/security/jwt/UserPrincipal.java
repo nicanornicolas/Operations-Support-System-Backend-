@@ -14,4 +14,5 @@ public class UserPrincipal {
     private String role;
     private String stationId;
     private String companyId;
+    private String companyScope;
 }

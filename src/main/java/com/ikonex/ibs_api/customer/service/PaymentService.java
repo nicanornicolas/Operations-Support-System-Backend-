@@ -115,7 +115,8 @@ public class PaymentService {
                     request.getPhoneNumber(),
                     request.getAmount().toBigInteger().toString(),
                     accountRef,
-                    transactionDesc
+                    transactionDesc,
+                    customer.getCompanyId()
             );
             if (stkResponse == null || stkResponse.getCheckoutRequestID() == null || stkResponse.getCheckoutRequestID().isBlank()) {
                 throw new ApiException("M-Pesa did not return a CheckoutRequestID", HttpStatus.BAD_GATEWAY);
