@@ -186,14 +186,32 @@ public class HotspotRadiusService {
             }
         }
 
+        if (!passwordInserts.isEmpty()) {
+            jdbcTemplate.batchUpdate(
+                    "DELETE FROM radcheck WHERE username = ? AND attribute IN ('Cleartext-Password','NT-Password','MD5-Password')",
+                    passwordInserts.stream().map(p -> new Object[]{ p[0] }).toList()
+            );
+        }
         jdbcTemplate.batchUpdate(
                 "INSERT INTO radcheck (username, attribute, op, value) VALUES (?, ?, ':=', ?)",
                 passwordInserts
         );
+        if (!concurrentLimitInserts.isEmpty()) {
+            jdbcTemplate.batchUpdate(
+                    "DELETE FROM radcheck WHERE username = ? AND attribute = 'ConcurrentUserLimit'",
+                    concurrentLimitInserts.stream().map(p -> new Object[]{ p[0] }).toList()
+            );
+        }
         jdbcTemplate.batchUpdate(
                 "INSERT INTO radcheck (username, attribute, op, value) VALUES (?, 'ConcurrentUserLimit', ':=', ?)",
                 concurrentLimitInserts
         );
+        if (!simultaneousUseInserts.isEmpty()) {
+            jdbcTemplate.batchUpdate(
+                    "DELETE FROM radcheck WHERE username = ? AND attribute = 'Simultaneous-Use'",
+                    simultaneousUseInserts.stream().map(p -> new Object[]{ p[0] }).toList()
+            );
+        }
         jdbcTemplate.batchUpdate(
                 "INSERT INTO radcheck (username, attribute, op, value) VALUES (?, 'Simultaneous-Use', ':=', ?)",
                 simultaneousUseInserts
@@ -206,6 +224,10 @@ public class HotspotRadiusService {
             );
         }
         if (!expirationInserts.isEmpty()) {
+            jdbcTemplate.batchUpdate(
+                    "DELETE FROM radcheck WHERE username = ? AND attribute = 'Expiration'",
+                    expirationInserts.stream().map(p -> new Object[]{ p[0] }).toList()
+            );
             jdbcTemplate.batchUpdate(
                     "INSERT INTO radcheck (username, attribute, op, value) VALUES (?, 'Expiration', ':=', ?)",
                     expirationInserts
@@ -237,11 +259,19 @@ public class HotspotRadiusService {
         }
         if (!maxOctetsInserts.isEmpty()) {
             jdbcTemplate.batchUpdate(
+                    "DELETE FROM radcheck WHERE username = ? AND attribute = 'Max-Octets'",
+                    maxOctetsInserts.stream().map(p -> new Object[]{ p[0] }).toList()
+            );
+            jdbcTemplate.batchUpdate(
                     "INSERT INTO radcheck (username, attribute, op, value) VALUES (?, 'Max-Octets', ':=', ?)",
                     maxOctetsInserts
             );
         }
         if (!loginTimeInserts.isEmpty()) {
+            jdbcTemplate.batchUpdate(
+                    "DELETE FROM radcheck WHERE username = ? AND attribute = 'Login-Time'",
+                    loginTimeInserts.stream().map(p -> new Object[]{ p[0] }).toList()
+            );
             jdbcTemplate.batchUpdate(
                     "INSERT INTO radcheck (username, attribute, op, value) VALUES (?, 'Login-Time', ':=', ?)",
                     loginTimeInserts
