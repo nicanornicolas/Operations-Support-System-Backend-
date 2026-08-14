@@ -2,6 +2,8 @@ package com.ikonex.ibs_api.security.jwt;
 
 import java.security.Key;
 import java.util.Date;
+import java.util.HashMap;
+import java.util.Map;
 
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
@@ -32,6 +34,23 @@ public class JwtUtil {
                 .claim("role", roleCode)       
                 .claim("stationId", stationId)       
                 .claim("companyId", companyId)       
+                .setIssuedAt(new Date())
+                .setExpiration(new Date(System.currentTimeMillis() + expirationMs))
+                .signWith(getSigningKey(), SignatureAlgorithm.HS256)
+                .compact();
+    }
+
+    public String generateToken(UserPrincipal userPrincipal) {
+        Map<String, Object> claims = new HashMap<>();
+        claims.put("userId", userPrincipal.getUsername());
+        claims.put("role", userPrincipal.getRole());
+        claims.put("stationId", userPrincipal.getStationId());
+        claims.put("companyId", userPrincipal.getCompanyScope());
+        claims.put("companyScope", userPrincipal.getCompanyScope());
+        
+        return Jwts.builder()
+                .setClaims(claims)
+                .setSubject(userPrincipal.getUsername())
                 .setIssuedAt(new Date())
                 .setExpiration(new Date(System.currentTimeMillis() + expirationMs))
                 .signWith(getSigningKey(), SignatureAlgorithm.HS256)

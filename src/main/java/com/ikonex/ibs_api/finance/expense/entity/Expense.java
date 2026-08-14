@@ -25,6 +25,8 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.UUID;
 
+import com.ikonex.ibs_api.common.util.BusinessTime;
+
 @Entity
 @Table(name = "expenses")
 @Data
@@ -105,12 +107,12 @@ public class Expense {
         if (paymentMethod == null || paymentMethod.isBlank()) {
             paymentMethod = "CASH";
         }
-        createdAt = LocalDateTime.now();
-        updatedAt = LocalDateTime.now();
+        createdAt = BusinessTime.nowEat();
+        updatedAt = BusinessTime.nowEat();
     }
 
     @PreUpdate
     protected void onUpdate() {
-        updatedAt = LocalDateTime.now();
+        updatedAt = BusinessTime.nowEat();
     }
 }

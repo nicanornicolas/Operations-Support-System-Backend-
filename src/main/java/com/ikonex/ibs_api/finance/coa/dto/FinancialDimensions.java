@@ -7,7 +7,7 @@ import java.util.UUID;
 @Getter
 @Builder
 public class FinancialDimensions {
-    private final UUID companyId;
+    private final String companyId;
     private final Long regionId;
     private final Long locationId;
     private final Long stationId;

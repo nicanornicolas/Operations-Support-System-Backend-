@@ -60,6 +60,9 @@ public class TriggerPayment {
     @Column(name = "merchant_request_id", length = 100)
     private String merchantRequestId;
 
+    @Column(name = "customer_id")
+    private UUID customerId;
+
     @Column(name = "updated_at")
     private LocalDateTime updatedAt;
     @Column(name = "status", length = 50)

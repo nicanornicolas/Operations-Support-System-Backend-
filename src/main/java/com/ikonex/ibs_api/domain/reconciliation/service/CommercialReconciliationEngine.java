@@ -11,6 +11,8 @@ import com.ikonex.ibs_api.domain.reconciliation.event.PaymentSettledEvent;
 import com.ikonex.ibs_api.domain.reconciliation.repository.PaymentGatewayEventRepository;
 import com.ikonex.ibs_api.domain.reconciliation.repository.PaymentIntentRepository;
 import com.ikonex.ibs_api.domain.reconciliation.repository.ServiceOrderRepository;
+import com.ikonex.ibs_api.domain.company.entity.Company;
+import com.ikonex.ibs_api.domain.company.repository.CompanyRepository;
 import com.ikonex.ibs_api.finance.coa.dto.FinancialDimensions;
 import com.ikonex.ibs_api.finance.coa.service.AccountingService;
 import lombok.RequiredArgsConstructor;
@@ -32,6 +34,7 @@ public class CommercialReconciliationEngine {
     private final ServiceOrderRepository serviceOrderRepository;
     private final AccountingService accountingService;
     private final org.springframework.context.ApplicationEventPublisher eventPublisher;
+    private final CompanyRepository companyRepository;
 
     @Transactional
     public void reconcileMpesaCallback(String checkoutRequestId, Integer resultCode, String resultDescription,
@@ -70,8 +73,12 @@ public class CommercialReconciliationEngine {
         }
 
         try {
+            String companyCode = companyRepository.findById(order.getCompanyId())
+                .map(Company::getCode)
+                .orElse(order.getCompanyId().toString());
+            
             FinancialDimensions dimensions = FinancialDimensions.builder()
-                    .companyId(order.getCompanyId())
+                    .companyId(companyCode)
                     .stationId(order.getStationId())
                     .routerId(order.getRouterId())
                     .serviceType(order.getServiceType() != null ? order.getServiceType().name() : "GENERIC")

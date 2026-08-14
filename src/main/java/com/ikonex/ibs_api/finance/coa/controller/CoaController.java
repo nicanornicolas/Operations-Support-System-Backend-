@@ -13,6 +13,7 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.domain.Specification;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -23,12 +24,12 @@ import java.time.LocalDateTime;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.UUID;
 import java.util.stream.Collectors;
 
 @RestController
 @RequestMapping("/api/v1/finance/coa")
 @RequiredArgsConstructor
+@PreAuthorize("hasAnyRole('SYSADMIN','ADMIN','01')")
 public class CoaController {
 
     private final ChartOfAccountRepository accountRepository;
@@ -75,12 +76,12 @@ public class CoaController {
     }
 
     @GetMapping("/postings")
-    public ResponseEntity<List<AccountPosting>> getPostings(@RequestParam(required = false) UUID companyId,
+    public ResponseEntity<List<AccountPosting>> getPostings(@RequestParam(required = false) String companyScope,
                                             @RequestParam(required = false) String accountCode,
                                             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime fromDate,
                                             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime toDate,
                                             Pageable pageable) {
-        Specification<AccountPosting> rlsSpec = scopedQueryService.buildScopeSpecificationForUUID(companyId, null);
+        Specification<AccountPosting> rlsSpec = scopedQueryService.buildScopeSpecification(companyScope, null);
         Specification<AccountPosting> combinedSpec = Specification.where(rlsSpec)
                 .and(CoaSpecifications.hasAccountCode(accountCode))
                 .and(CoaSpecifications.occurredBetween(fromDate, toDate));

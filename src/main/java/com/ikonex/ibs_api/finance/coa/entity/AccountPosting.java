@@ -55,8 +55,8 @@ public class AccountPosting {
     @Column(columnDefinition = "TEXT")
     private String memo;
 
-    @Column(name = "company_id")
-    private UUID companyId;
+    @Column(name = "company_id", length = 50)
+    private String companyId;
 
     @Column(name = "region_id")
     private Long regionId;
