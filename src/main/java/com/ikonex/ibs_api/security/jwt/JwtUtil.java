@@ -4,6 +4,7 @@ import java.security.Key;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.UUID;
 
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
@@ -47,6 +48,8 @@ public class JwtUtil {
         claims.put("stationId", userPrincipal.getStationId());
         claims.put("companyId", userPrincipal.getCompanyScope());
         claims.put("companyScope", userPrincipal.getCompanyScope());
+        claims.put("investorScope", userPrincipal.getInvestorScope());
+        claims.put("regionScope", userPrincipal.getRegionScope());
         
         return Jwts.builder()
                 .setClaims(claims)
@@ -71,6 +74,31 @@ public class JwtUtil {
 
     public String extractCompanyId(String token) {
         return getClaims(token).get("companyId", String.class);
+    }
+
+    public UUID extractInvestorScope(String token) {
+        Object value = getClaims(token).get("investorScope");
+        if (value == null) return null;
+        if (value instanceof String) {
+            return UUID.fromString((String) value);
+        }
+        return null;
+    }
+
+    public Long extractRegionScope(String token) {
+        Object value = getClaims(token).get("regionScope");
+        if (value == null) return null;
+        if (value instanceof Number) {
+            return ((Number) value).longValue();
+        }
+        if (value instanceof String) {
+            return Long.parseLong((String) value);
+        }
+        return null;
+    }
+
+    public Date extractExpiration(String token) {
+        return getClaims(token).getExpiration();
     }
 
     public boolean isTokenValid(String token) {
