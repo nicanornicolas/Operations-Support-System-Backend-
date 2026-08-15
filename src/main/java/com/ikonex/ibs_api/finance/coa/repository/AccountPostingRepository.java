@@ -34,4 +34,9 @@ public interface AccountPostingRepository extends JpaRepository<AccountPosting, 
 
     @Query("SELECT COALESCE(SUM(ap.amount), 0) FROM AccountPosting ap")
     BigDecimal sumAllAmounts();
+
+    @Query("SELECT a.accountCode, SUM(a.amount) FROM AccountPosting a " +
+           "WHERE a.accountCode LIKE :accountPrefix AND a.occurredAt BETWEEN :start AND :end " +
+           "GROUP BY a.accountCode")
+    List<Object[]> sumByAccountPrefixAndDateRange(String accountPrefix, LocalDateTime start, LocalDateTime end);
 }
