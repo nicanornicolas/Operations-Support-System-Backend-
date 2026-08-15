@@ -144,6 +144,8 @@ public AuthResponse verify(
             .stationId(null)
             .companyId(null)
             .companyScope(null)
+            .investorScope(null)
+            .regionScope(null)
             .build();
         
         String jwtToken = jwtUtil.generateToken(userPrincipal);

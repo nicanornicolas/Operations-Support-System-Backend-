@@ -176,6 +176,8 @@ public class AuthService {
             .stationId(user.getStationId())
             .companyId(companyScope)
             .companyScope(companyScope)
+            .investorScope(user.getInvestorId())
+            .regionScope(user.getRegionId())
             .build();
     }
 
@@ -187,6 +189,8 @@ public class AuthService {
             .stationId(customer.getStationId())
             .companyId(companyScope)
             .companyScope(companyScope)
+            .investorScope(null)
+            .regionScope(null)
             .build();
     }
 
