@@ -1,6 +1,7 @@
 package com.ikonex.ibs_api.authentication.controller;
 
 import org.springframework.http.HttpStatus;
+import java.util.Date;
 import java.util.Map;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -20,8 +21,12 @@ import com.ikonex.ibs_api.authentication.service.SysAdminAuthService;
 import com.ikonex.ibs_api.common.audit.AuditModules;
 import com.ikonex.ibs_api.common.response.ApiResponse;
 import com.ikonex.ibs_api.common.response.ResponseFactory;
+import com.ikonex.ibs_api.security.jwt.JwtUtil;
+import com.ikonex.ibs_api.security.jwt.UserPrincipal;
+import com.ikonex.ibs_api.security.jwt.service.JwtBlacklistService;
 import com.ikonex.ibs_api.systemsetup.service.AuditLogService;
 import io.swagger.v3.oas.annotations.Operation;
+import jakarta.servlet.http.HttpServletRequest;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -37,6 +42,8 @@ public class AuthController {
     private final AuditLogService auditLogService;
     private final SysAdminAuthService sysAdminAuthService;
     private final PasswordEncoder passwordEncoder;
+    private final JwtUtil jwtUtil;
+    private final JwtBlacklistService jwtBlacklistService;
 
     @Operation(summary = "User Login", security = {})
     @PostMapping("/userlogin")
@@ -114,9 +121,61 @@ public class AuthController {
             );
 
             return ResponseFactory.success("Password reset successfully.", null);
-
+        
         } catch (RuntimeException e) {
             return ResponseFactory.error(HttpStatus.BAD_REQUEST, e.getMessage());
         }
+    }
+
+    @PostMapping("/refresh-token")
+    @Operation(summary = "Refresh an active JWT token before expiration")
+    public ResponseEntity<ApiResponse<Map<String, String>>> refreshToken(HttpServletRequest request) {
+        String authHeader = request.getHeader("Authorization");
+        if (authHeader == null || !authHeader.startsWith("Bearer ")) {
+            return ResponseFactory.error(HttpStatus.BAD_REQUEST, "Authorization Bearer header is required");
+        }
+
+        String token = authHeader.substring(7);
+        if (jwtBlacklistService.isBlacklisted(token)) {
+            return ResponseFactory.error(HttpStatus.UNAUTHORIZED, "Token has been revoked");
+        }
+
+        if (!jwtUtil.isTokenValid(token)) {
+            return ResponseFactory.error(HttpStatus.UNAUTHORIZED, "Invalid or expired token");
+        }
+
+        String username = jwtUtil.extractUsername(token);
+        String role = jwtUtil.extractRole(token);
+        String stationId = jwtUtil.extractStationId(token);
+        String companyId = jwtUtil.extractCompanyId(token);
+        java.util.UUID investorScope = jwtUtil.extractInvestorScope(token);
+        java.lang.Long regionScope = jwtUtil.extractRegionScope(token);
+
+        UserPrincipal principal = UserPrincipal.builder()
+                .username(username)
+                .role(role)
+                .stationId(stationId)
+                .companyId(companyId)
+                .companyScope(companyId)
+                .investorScope(investorScope)
+                .regionScope(regionScope)
+                .build();
+
+        String newToken = jwtUtil.generateToken(principal);
+        return ResponseFactory.success("Token refreshed successfully", Map.of("token", newToken));
+    }
+
+    @PostMapping("/logout")
+    @Operation(summary = "Revoke current JWT token and log out")
+    public ResponseEntity<ApiResponse<String>> logout(HttpServletRequest request) {
+        String authHeader = request.getHeader("Authorization");
+        if (authHeader != null && authHeader.startsWith("Bearer ")) {
+            String token = authHeader.substring(7);
+            String username = jwtUtil.extractUsername(token);
+            Date expiration = jwtUtil.extractExpiration(token);
+
+            jwtBlacklistService.blacklistToken(token, username, expiration);
+        }
+        return ResponseFactory.success("Logged out successfully", "Token revoked");
     }
 }
