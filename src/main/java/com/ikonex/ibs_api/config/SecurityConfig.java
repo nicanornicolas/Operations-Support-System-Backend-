@@ -297,6 +297,8 @@ public class SecurityConfig {
                 .requestMatchers(HttpMethod.POST, "/api/v1/hotspot/provision/radius/*/fixup").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
                 .requestMatchers("/api/v1/customer-devices/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "CUSTOMER")
                 .requestMatchers("/api/v1/finance/coa/**").authenticated()
+                .requestMatchers("/api/v1/expenses/**").hasAnyRole("SYSADMIN", "ADMIN", "01")
+                .requestMatchers("/api/v1/statements/**").hasAnyRole("SYSADMIN", "ADMIN", "01")
                 .requestMatchers(HttpMethod.GET, "/api/v1/payments/mpesa/reconciliation").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
                 .requestMatchers(HttpMethod.POST, "/api/v1/payments/mpesa/reconciliation/trigger").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
                 .requestMatchers(HttpMethod.POST, "/api/v1/payments/mpesa/status").authenticated()
