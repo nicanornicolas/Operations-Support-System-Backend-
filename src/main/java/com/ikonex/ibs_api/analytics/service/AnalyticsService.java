@@ -8,6 +8,7 @@ import com.ikonex.ibs_api.analytics.dto.TopCustomerPayment;
 import com.ikonex.ibs_api.common.exception.ApiException;
 import com.ikonex.ibs_api.customer.enums.PppoePaymentStatus;
 import com.ikonex.ibs_api.customer.repository.PppoePaymentRepository;
+import com.ikonex.ibs_api.finance.coa.repository.AccountPostingRepository;
 import com.ikonex.ibs_api.finance.expense.enums.ExpenseCategory;
 import com.ikonex.ibs_api.finance.expense.repository.ExpenseRepository;
 import com.ikonex.ibs_api.paymentintegration.repository.TriggerPaymentRepository;
@@ -37,6 +38,7 @@ public class AnalyticsService {
     private final PppoePaymentRepository pppoePaymentRepository;
     private final TriggerPaymentRepository triggerPaymentRepository;
     private final ExpenseRepository expenseRepository;
+    private final AccountPostingRepository accountPostingRepository;
 
     @Transactional(readOnly = true)
     public PaymentAnalyticsSummary getPaymentsSummary(LocalDate startDate, LocalDate endDate) {
@@ -122,15 +124,29 @@ public class AnalyticsService {
         validateDateRange(startDate, endDate);
         LocalDateTime start = startDate.atStartOfDay();
         LocalDateTime end = endDate.atTime(LocalTime.MAX);
-        BigDecimal pppoeRevenue = scale(pppoePaymentRepository.sumAmountByStatusAndCreatedAtBetween(PppoePaymentStatus.COMPLETED, start, end));
-        BigDecimal triggerRevenue = scale(triggerPaymentRepository.sumSuccessfulRevenueBetween(start, end));
-        BigDecimal totalRevenue = pppoeRevenue.add(triggerRevenue).setScale(2, RoundingMode.HALF_UP);
-        BigDecimal totalExpenses = scale(expenseRepository.sumByDateRange(startDate, endDate));
+        
+        // Revenue from account postings (account codes starting with 4)
+        List<Object[]> revenuePostings = accountPostingRepository.sumByAccountPrefixAndDateRange("4%", start, end);
+        BigDecimal totalRevenue = revenuePostings.stream()
+            .map(row -> (BigDecimal) row[1])
+            .reduce(BigDecimal.ZERO, BigDecimal::add)
+            .setScale(2, RoundingMode.HALF_UP);
+        
+        // Expenses from account postings (account codes starting with 5,6,7)
+        BigDecimal totalExpenses = accountPostingRepository.sumByAccountPrefixAndDateRange("5%", start, end).stream()
+            .map(row -> (BigDecimal) row[1])
+            .reduce(BigDecimal.ZERO, BigDecimal::add)
+            .add(accountPostingRepository.sumByAccountPrefixAndDateRange("6%", start, end).stream()
+                .map(row -> (BigDecimal) row[1])
+                .reduce(BigDecimal.ZERO, BigDecimal::add))
+            .add(accountPostingRepository.sumByAccountPrefixAndDateRange("7%", start, end).stream()
+                .map(row -> (BigDecimal) row[1])
+                .reduce(BigDecimal.ZERO, BigDecimal::add))
+            .setScale(2, RoundingMode.HALF_UP);
 
         Map<String, BigDecimal> revenueBreakdown = new LinkedHashMap<>();
-        revenueBreakdown.put("PPPOE", pppoeRevenue);
-        for (Object[] row : triggerPaymentRepository.revenueByPackageCategoryBetween(start, end)) {
-            revenueBreakdown.put(String.valueOf(row[0]), scale((BigDecimal) row[1]));
+        for (Object[] row : revenuePostings) {
+            revenueBreakdown.put((String) row[0], scale((BigDecimal) row[1]));
         }
 
         return ProfitAndLossResponse.builder()
