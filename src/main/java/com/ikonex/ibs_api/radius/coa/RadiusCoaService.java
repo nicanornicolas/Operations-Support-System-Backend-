@@ -15,7 +15,7 @@ public class RadiusCoaService {
     @Value("${radius.coa.enabled:true}")
     private boolean enabled;
 
-    @Value("${radius.coa.default-secret:${RADIUS_COA_DEFAULT_SECRET:testing123}}")
+    @Value("${radius.coa.default-secret:${RADIUS_COA_DEFAULT_SECRET:}}")
     private String defaultSecret;
 
     @Value("${radius.coa.port:${RADIUS_COA_PORT:3799}}")

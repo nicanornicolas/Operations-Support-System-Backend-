@@ -7,10 +7,16 @@ import com.ikonex.ibs_api.customer.repository.PppoePaymentRepository;
 import com.ikonex.ibs_api.customer.repository.PppoeAccountRepository;
 import com.ikonex.ibs_api.domain.session.entity.ServiceCredit;
 import com.ikonex.ibs_api.domain.session.repository.ServiceCreditRepository;
+import com.ikonex.ibs_api.finance.refund.entity.Refund;
+import com.ikonex.ibs_api.finance.refund.enums.RefundStatus;
+import com.ikonex.ibs_api.finance.refund.repository.RefundRepository;
 import com.ikonex.ibs_api.finance.statement.dto.StatementLineItem;
 import com.ikonex.ibs_api.finance.statement.dto.StatementResponse;
 import com.ikonex.ibs_api.finance.statement.entity.Statement;
 import com.ikonex.ibs_api.finance.statement.repository.StatementRepository;
+import com.ikonex.ibs_api.finance.writeoff.entity.WriteOff;
+import com.ikonex.ibs_api.finance.writeoff.enums.WriteOffStatus;
+import com.ikonex.ibs_api.finance.writeoff.repository.WriteOffRepository;
 import com.ikonex.ibs_api.paymentintegration.entity.TriggerPayment;
 import com.ikonex.ibs_api.paymentintegration.repository.TriggerPaymentRepository;
 import com.ikonex.ibs_api.security.SecurityUtils;
@@ -50,6 +56,8 @@ public class StatementService {
     private final PppoeAccountRepository pppoeAccountRepository;
     private final TriggerPaymentRepository triggerPaymentRepository;
     private final ServiceCreditRepository serviceCreditRepository;
+    private final RefundRepository refundRepository;
+    private final WriteOffRepository writeOffRepository;
 
     @Transactional
     public StatementResponse generateStatement(UUID customerId, LocalDate startDate, LocalDate endDate) {
@@ -151,6 +159,30 @@ public class StatementService {
                     .payment(BigDecimal.ZERO)
                     .build());
             }
+        }
+        
+        // 4. Refunds
+        List<Refund> refunds = refundRepository.findByCustomerIdAndStatusAndCreatedAtBetween(
+            customerId, RefundStatus.PROCESSED, start, end);
+        for (Refund r : refunds) {
+            items.add(StatementLineItem.builder()
+                .date(r.getProcessedAt().toLocalDate())
+                .description("Refund - " + r.getReason())
+                .charge(r.getAmount().negate())
+                .payment(BigDecimal.ZERO)
+                .build());
+        }
+
+        // 5. Write-offs
+        List<WriteOff> writeOffs = writeOffRepository.findByCustomerIdAndStatusAndCreatedAtBetween(
+            customerId, WriteOffStatus.PROCESSED, start, end);
+        for (WriteOff w : writeOffs) {
+            items.add(StatementLineItem.builder()
+                .date(w.getProcessedAt().toLocalDate())
+                .description("Write-off - " + w.getReason())
+                .charge(w.getAmount().negate())
+                .payment(BigDecimal.ZERO)
+                .build());
         }
         
         items.sort(Comparator.comparing(StatementLineItem::getDate));

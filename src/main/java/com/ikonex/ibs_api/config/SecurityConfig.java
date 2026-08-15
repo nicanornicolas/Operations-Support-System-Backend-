@@ -252,16 +252,15 @@ public class SecurityConfig {
                     "/swagger-ui/**", "/v3/api-docs/**", "/swagger-ui.html",
                     "/actuator/**",                             // Allow health checks
 
-                    // Authentication Endpoints
+                    // Authentication Endpoints (explicitly listed - no wildcards)
                     "/api/v1/auth/userlogin",
+                    "/api/v1/auth/sysadminlogin",
                     "/api/v1/auth/forgot-password",
                     "/api/v1/auth/reset-password",
-                    "/api/v1/auth/sysadminlogin",
                     "/api/v1/auth/sysadminlogin/verify",
 
                     // M-Pesa Callbacks & Payment Triggers
                     "/api/v1/payments/trigger",                 // Allow Hotspot STK Push trigger
-                    "/api/v1/auth/**", "/api/auth/**",
                     
                     // ==========================================================
                     // M-PESA & PAYMENT ENDPOINTS (PUBLICLY ACCESSIBLE)
@@ -297,6 +296,10 @@ public class SecurityConfig {
                 .requestMatchers(HttpMethod.POST, "/api/v1/hotspot/provision/radius/*/fixup").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
                 .requestMatchers("/api/v1/customer-devices/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "CUSTOMER")
                 .requestMatchers("/api/v1/finance/coa/**").authenticated()
+                .requestMatchers("/api/v1/finance/**").hasAnyRole("SYSADMIN", "ADMIN", "01")
+                .requestMatchers("/api/v1/expenses/**").hasAnyRole("SYSADMIN", "ADMIN", "01")
+                .requestMatchers("/api/v1/statements/**").hasAnyRole("SYSADMIN", "ADMIN", "01")
+                .requestMatchers("/api/v1/network/**").hasAnyRole("SYSADMIN", "ADMIN", "01")
                 .requestMatchers(HttpMethod.GET, "/api/v1/payments/mpesa/reconciliation").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
                 .requestMatchers(HttpMethod.POST, "/api/v1/payments/mpesa/reconciliation/trigger").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
                 .requestMatchers(HttpMethod.POST, "/api/v1/payments/mpesa/status").authenticated()

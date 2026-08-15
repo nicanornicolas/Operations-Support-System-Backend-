@@ -44,7 +44,7 @@ radius:
     password: ${RADIUS_BASIC_AUTH_PASSWORD:}
   coa:
     enabled: ${RADIUS_COA_ENABLED:true}
-    default-secret: ${RADIUS_COA_DEFAULT_SECRET:testing123}
+    default-secret: ${RADIUS_COA_DEFAULT_SECRET:}
     port: ${RADIUS_COA_PORT:3799}
 
 resilience4j:

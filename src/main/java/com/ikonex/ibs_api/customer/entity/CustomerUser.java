@@ -5,6 +5,7 @@ import lombok.*;
 import org.hibernate.annotations.CreationTimestamp;
 
 import java.time.LocalDateTime;
+import java.util.UUID;
 
 @Entity
 @Table(name = "users")
@@ -81,6 +82,12 @@ public class CustomerUser {
 
     @Column(name = "last_login_at")
     private LocalDateTime lastLoginAt;
+
+    @Column(name = "investor_id")
+    private UUID investorId;
+
+    @Column(name = "region_id")
+    private Long regionId;
 
     public String getUserId() {
         return userid;

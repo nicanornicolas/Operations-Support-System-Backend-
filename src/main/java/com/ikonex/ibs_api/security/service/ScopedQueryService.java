@@ -50,7 +50,6 @@ public class ScopedQueryService {
 
     public <T> Specification<T> buildScopeSpecification(String requestedCompanyScope,
                                                         String requestedInvestorScope) {
-        // TODO: Enforce investorScope in Phase 2 when Investor User model exists
         UserPrincipal currentUser = getCurrentUser();
 
         if (currentUser != null && !isSuperAdmin(currentUser)) {
@@ -62,7 +61,16 @@ public class ScopedQueryService {
             }
         }
 
-        return buildScopedSpec(currentUser, false, null);
+        UUID investorScopeUuid = null;
+        if (requestedInvestorScope != null) {
+            try {
+                investorScopeUuid = UUID.fromString(requestedInvestorScope);
+            } catch (IllegalArgumentException e) {
+                log.warn("Invalid investor scope UUID: {}", requestedInvestorScope);
+            }
+        }
+
+        return buildScopedSpec(currentUser, false, investorScopeUuid);
     }
 
     public <T> Specification<T> buildScopeSpecificationForUUID(UUID requestedCompanyId) {
@@ -70,8 +78,7 @@ public class ScopedQueryService {
     }
 
     public <T> Specification<T> buildScopeSpecificationForUUID(UUID requestedCompanyId,
-                                                               UUID requestedInvestorId) {
-        // TODO: Enforce investorId in Phase 2 when Investor User model exists
+                                                                UUID requestedInvestorId) {
         UserPrincipal currentUser = getCurrentUser();
 
         if (currentUser != null && !isSuperAdmin(currentUser)) {
@@ -90,7 +97,7 @@ public class ScopedQueryService {
             }
         }
 
-        return buildScopedSpec(currentUser, true, null);
+        return buildScopedSpec(currentUser, true, requestedInvestorId);
     }
 
     /**
@@ -100,9 +107,9 @@ public class ScopedQueryService {
      * @param uuidMode    {@code true} when company scope is a UUID (matched against a
      *                    UUID column); {@code false} when it's the String code (matched
      *                    against a String column, e.g. AccountPosting.companyId)
-     * @param ignored     reserved for future investor-scope filtering
+     * @param requestedInvestorScope the investor scope to filter by (may be null)
      */
-    private <T> Specification<T> buildScopedSpec(UserPrincipal currentUser, boolean uuidMode, UUID ignored) {
+    private <T> Specification<T> buildScopedSpec(UserPrincipal currentUser, boolean uuidMode, UUID requestedInvestorScope) {
         return (root, query, cb) -> {
             // Fail-closed when there is no principal at all (workers, async, cleared context).
             if (currentUser == null) {
@@ -139,13 +146,19 @@ public class ScopedQueryService {
             // Station-level filter is applied identically in both modes.
             addStationPredicateIfApplicable(root, cb, currentUser, predicates);
 
+            // Investor-level filter
+            addInvestorPredicateIfApplicable(root, cb, currentUser, requestedInvestorScope, predicates);
+
+            // Region-level filter
+            addRegionPredicateIfApplicable(root, cb, currentUser, predicates);
+
             return cb.and(predicates.toArray(new Predicate[0]));
         };
     }
 
     private <T> void addStationPredicateIfApplicable(Root<T> root, CriteriaBuilder cb,
-                                                     UserPrincipal currentUser,
-                                                     List<Predicate> predicates) {
+                                                      UserPrincipal currentUser,
+                                                      List<Predicate> predicates) {
         if (currentUser.getStationId() == null) {
             return;
         }
@@ -170,6 +183,36 @@ public class ScopedQueryService {
             return;
         }
         predicates.add(cb.equal(stationPath, typedValue));
+    }
+
+    private <T> void addInvestorPredicateIfApplicable(Root<T> root, CriteriaBuilder cb,
+                                                      UserPrincipal currentUser,
+                                                      UUID requestedInvestorScope,
+                                                      List<Predicate> predicates) {
+        UUID effectiveInvestorScope = requestedInvestorScope != null ? requestedInvestorScope : currentUser.getInvestorScope();
+        if (effectiveInvestorScope == null) {
+            return;
+        }
+        try {
+            predicates.add(cb.equal(root.get("investorId"), effectiveInvestorScope));
+        } catch (IllegalArgumentException ex) {
+            log.debug("RLS: entity {} has no investorId attribute — not applicable.",
+                    root.getJavaType().getSimpleName());
+        }
+    }
+
+    private <T> void addRegionPredicateIfApplicable(Root<T> root, CriteriaBuilder cb,
+                                                    UserPrincipal currentUser,
+                                                    List<Predicate> predicates) {
+        if (currentUser.getRegionScope() == null) {
+            return;
+        }
+        try {
+            predicates.add(cb.equal(root.get("regionId"), currentUser.getRegionScope()));
+        } catch (IllegalArgumentException ex) {
+            log.debug("RLS: entity {} has no regionId attribute — not applicable.",
+                    root.getJavaType().getSimpleName());
+        }
     }
 
     /**
