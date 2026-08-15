@@ -39,4 +39,14 @@ public interface AccountPostingRepository extends JpaRepository<AccountPosting, 
            "WHERE a.accountCode LIKE :accountPrefix AND a.occurredAt BETWEEN :start AND :end " +
            "GROUP BY a.accountCode")
     List<Object[]> sumByAccountPrefixAndDateRange(String accountPrefix, LocalDateTime start, LocalDateTime end);
+
+    @Query("SELECT a.accountCode, SUM(a.amount) FROM AccountPosting a " +
+           "WHERE a.accountCode LIKE :accountPrefix AND a.occurredAt <= :asOfDate " +
+           "GROUP BY a.accountCode")
+    List<Object[]> sumByAccountPrefixAsOfDate(String accountPrefix, LocalDateTime asOfDate);
+
+    @Query("SELECT a.accountCode, SUM(a.amount) FROM AccountPosting a " +
+           "WHERE a.occurredAt <= :asOfDate " +
+           "GROUP BY a.accountCode")
+    List<Object[]> sumAllAsOfDate(LocalDateTime asOfDate);
 }
