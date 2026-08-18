@@ -349,6 +349,10 @@ public class NetworkDeviceService {
             status.setFreeMemory(root.path("freeMemory").asText());
             status.setTotalMemory(root.path("totalMemory").asText());
             status.setOnline(root.path("online").asBoolean());
+            status.setApiAuthenticated(Boolean.TRUE.equals(device.getApiAuthenticated()));
+            status.setHealthDetail(device.getHealthDetail());
+            status.setLastCheckedAt(device.getLastCheckedAt());
+            status.setLastSeenAt(device.getLastSeenAt());
             status.setWanRxMbps(root.path("wanRxMbps").asDouble(0.0));
             status.setWanTxMbps(root.path("wanTxMbps").asDouble(0.0));
             status.setLanRxMbps(root.path("lanRxMbps").asDouble(0.0));
