@@ -99,6 +99,29 @@ public class WireGuardService {
         log.info("[WireGuard] Registered MikroTik peer {} → {}", publicKey, tunnelIp);
     }
 
+    /** Registers a router-initiated ZTP peer. The server must not set a fake endpoint. */
+    public void registerZtpPeer(String publicKey, String tunnelIp) {
+        if (mockMode) {
+            log.info("[WireGuard][MOCK] Would register ZTP peer {} → {}", publicKey, tunnelIp);
+            return;
+        }
+        validatePublicKey(publicKey);
+        validateTunnelIp(tunnelIp);
+        try {
+            int exit = new ProcessBuilder("wg", "set", "wg-billing", "peer", publicKey,
+                    "allowed-ips", tunnelIp + "/32", "persistent-keepalive", "15")
+                    .redirectErrorStream(true).start().waitFor();
+            if (exit != 0) throw new IllegalStateException("wg set wg-billing failed with exit code " + exit);
+            String peerBlock = String.format("%n# ZTP peer%n[Peer]%nPublicKey = %s%nAllowedIPs = %s/32%nPersistentKeepalive = 15%n", publicKey, tunnelIp);
+            Files.writeString(Path.of(wgBillingConfigPath), peerBlock, StandardOpenOption.APPEND);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("Failed to register ZTP WireGuard peer", e);
+        } catch (IOException e) {
+            throw new IllegalStateException("Failed to register ZTP WireGuard peer", e);
+        }
+    }
+
     public String generateZtpScript(String routerName, String clientPublicKey, String vpnIp) {
         return String.format("""
             # ================ ZTP Script for %s ================
