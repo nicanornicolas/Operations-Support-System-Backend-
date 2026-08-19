@@ -4,6 +4,11 @@ import com.ikonex.ibs_api.common.util.BusinessTime;
 import com.ikonex.ibs_api.customer.entity.PppoePackage;
 import com.ikonex.ibs_api.customer.repository.PppoePackageRepository;
 import com.ikonex.ibs_api.customer.service.RadiusUserService;
+import com.ikonex.ibs_api.domain.entitlement.entity.EntitlementStatus;
+import com.ikonex.ibs_api.domain.entitlement.entity.ServiceEntitlement;
+import com.ikonex.ibs_api.domain.entitlement.repository.ServiceEntitlementRepository;
+import com.ikonex.ibs_api.domain.entitlement.service.EntitlementService;
+import com.ikonex.ibs_api.domain.entitlement.service.ExpiryCalculator;
 import com.ikonex.ibs_api.domain.reconciliation.entity.ServiceOrder;
 import com.ikonex.ibs_api.domain.reconciliation.entity.ServiceOrderStatus;
 import com.ikonex.ibs_api.domain.reconciliation.entity.ServiceType;
@@ -43,6 +48,9 @@ public class PaymentSettledEventListener {
     private final PppoePackageRepository pppoePackageRepository;
     private final RadiusUserService radiusUserService;
     private final RadiusCoaService radiusCoaService;
+    private final EntitlementService entitlementService;
+    private final ExpiryCalculator expiryCalculator;
+    private final ServiceEntitlementRepository serviceEntitlementRepository;
 
     @Async
     @TransactionalEventListener(phase = org.springframework.transaction.event.TransactionPhase.AFTER_COMMIT)
@@ -105,14 +113,26 @@ public class PaymentSettledEventListener {
         NetPackage netPackage = netPackageOpt.get();
         String rateLimit = netPackage.getRateLimit();
 
-        // Calculate expiry date based on validityType and validityValue
-        LocalDateTime expiryDate = calculateHotspotExpiry(netPackage);
+        // Use shared ExpiryCalculator
+        LocalDateTime expiryDate = expiryCalculator.calculateHotspotExpiry(event.getPackageId());
+
+        // Create entitlement BEFORE RADIUS provisioning
+        ServiceEntitlement entitlement = entitlementService.createEntitlementFromPayment(
+            event,
+            event.getMacAddress(),
+            event.getIpAddress(),
+            "PHONE"
+        );
 
         log.info("Provisioning Hotspot RADIUS credentials for username: {}, rateLimit: {}, expiry: {}",
                 username, rateLimit, expiryDate);
 
         radiusUserService.createUser(username, password, rateLimit, expiryDate);
         log.info("Hotspot RADIUS credentials created successfully for username: {}", username);
+
+        // Mark entitlement ACTIVE after successful RADIUS provisioning
+        entitlement.setStatus(EntitlementStatus.ACTIVE);
+        serviceEntitlementRepository.save(entitlement);
     }
 
     private void processPppoeProvisioning(PaymentSettledEvent event, ServiceOrder order) {
@@ -128,14 +148,26 @@ public class PaymentSettledEventListener {
         PppoePackage pppoePackage = pppoePackageOpt.get();
         String rateLimit = pppoePackage.getMikrotikRateLimit();
 
-        // Calculate expiry date based on durationDays
-        LocalDateTime expiryDate = BusinessTime.nowEat().plusDays(pppoePackage.getDurationDays());
+        // Use shared ExpiryCalculator
+        LocalDateTime expiryDate = expiryCalculator.calculatePppoeExpiry(event.getPppoePackageId());
+
+        // Create entitlement BEFORE RADIUS provisioning
+        ServiceEntitlement entitlement = entitlementService.createEntitlementFromPayment(
+            event,
+            event.getMacAddress(),
+            event.getIpAddress(),
+            "ROUTER"
+        );
 
         log.info("Provisioning PPPoE RADIUS credentials for username: {}, rateLimit: {}, expiry: {}",
                 username, rateLimit, expiryDate);
 
         radiusUserService.createUser(username, password, rateLimit, expiryDate);
         log.info("PPPoE RADIUS credentials created successfully for username: {}", username);
+
+        // Mark entitlement ACTIVE after successful RADIUS provisioning
+        entitlement.setStatus(EntitlementStatus.ACTIVE);
+        serviceEntitlementRepository.save(entitlement);
 
         // Issue CoA disconnect to force session reconnection with new credentials
         try {
@@ -145,26 +177,6 @@ public class PaymentSettledEventListener {
         } catch (Exception e) {
             log.warn("CoA disconnect failed for username: {}. This is non-critical, customer will reconnect automatically. Error: {}",
                     username, e.getMessage());
-        }
-    }
-
-    private LocalDateTime calculateHotspotExpiry(NetPackage netPackage) {
-        LocalDateTime now = BusinessTime.nowEat();
-        String validityType = netPackage.getValidityType();
-        Integer validityValue = netPackage.getValidityValue();
-
-        if (validityValue == null) {
-            log.warn("NetPackage validityValue is null, defaulting to 1 day");
-            return now.plusDays(1);
-        }
-
-        if ("HOURS".equalsIgnoreCase(validityType)) {
-            return now.plusHours(validityValue);
-        } else if ("DAYS".equalsIgnoreCase(validityType)) {
-            return now.plusDays(validityValue);
-        } else {
-            log.warn("Unknown validityType: {}, defaulting to days", validityType);
-            return now.plusDays(validityValue);
         }
     }
 
