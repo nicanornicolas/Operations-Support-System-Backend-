@@ -150,10 +150,26 @@ public class AccountingService {
         BigDecimal canonicalAmount = requirePositive(amount, "Settlement amount");
         LocalDateTime occurredAt = BusinessTime.nowEat();
 
+        // Determine target revenue account
+        String targetRevenueAccount = revenueAccountCode;
+        if (targetRevenueAccount == null || targetRevenueAccount.isBlank()) {
+            if (dimensions != null && dimensions.getServiceType() != null) {
+                if ("TV".equalsIgnoreCase(dimensions.getServiceType())) {
+                    targetRevenueAccount = "4130";
+                } else if ("PPPOE".equalsIgnoreCase(dimensions.getServiceType())) {
+                    targetRevenueAccount = "4200";
+                } else {
+                    targetRevenueAccount = "4100";
+                }
+            } else {
+                targetRevenueAccount = "4100";
+            }
+        }
+
         AccountPosting debit = posting(receivableAccount, sourceType, transactionId, canonicalAmount, occurredAt,
                 "M-Pesa Receipt: " + transactionId);
-        AccountPosting credit = posting(revenueAccountCode, sourceType, transactionId, canonicalAmount.negate(), occurredAt,
-                "Revenue recognition: " + revenueAccountCode + " transaction " + transactionId);
+        AccountPosting credit = posting(targetRevenueAccount, sourceType, transactionId, canonicalAmount.negate(), occurredAt,
+                "Revenue recognition: " + targetRevenueAccount + " transaction " + transactionId);
 
         populateDimensions(debit, dimensions);
         populateDimensions(credit, dimensions);
@@ -161,7 +177,7 @@ public class AccountingService {
         postingRepository.saveAll(List.of(debit, credit));
 
         log.info("Ledger postings committed for transaction {}. Debit M_PESA_RECEIVABLE +{}, Credit {} -{}.",
-                transactionId, canonicalAmount, revenueAccountCode, canonicalAmount);
+                transactionId, canonicalAmount, targetRevenueAccount, canonicalAmount);
     }
 
     @Transactional
