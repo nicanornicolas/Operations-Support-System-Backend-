@@ -24,4 +24,6 @@ public class PaymentSettledEvent {
     private final Long stationId;
     private final Long routerId;
     private final LocalDateTime settledAt;
+    private final String macAddress;
+    private final String ipAddress;
 }

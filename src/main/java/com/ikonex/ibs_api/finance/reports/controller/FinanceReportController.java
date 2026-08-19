@@ -2,6 +2,7 @@ package com.ikonex.ibs_api.finance.reports.controller;
 
 import com.ikonex.ibs_api.finance.reports.dto.BalanceSheetReport;
 import com.ikonex.ibs_api.finance.reports.dto.CashFlowReport;
+import com.ikonex.ibs_api.finance.reports.dto.FundsFlowSummaryResponse;
 import com.ikonex.ibs_api.finance.reports.dto.ProfitLossReport;
 import com.ikonex.ibs_api.finance.reports.service.FinanceReportService;
 import lombok.RequiredArgsConstructor;
@@ -13,6 +14,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 
 @RestController
@@ -50,5 +52,34 @@ public class FinanceReportController {
         log.info("REST request to get Cash Flow report");
         CashFlowReport report = reportService.generateCashFlow(companyId, startDate, endDate);
         return ResponseEntity.ok(report);
+    }
+
+    @GetMapping("/funds-flow")
+    public ResponseEntity<FundsFlowSummaryResponse> getSystemFundsFlow(
+            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate startDate,
+            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate endDate) {
+        log.info("REST request to get system-wide funds flow");
+        FundsFlowSummaryResponse response = reportService.getFundsFlowSummary(null, null, startDate, endDate);
+        return ResponseEntity.ok(response);
+    }
+
+    @GetMapping("/company-funds-flow")
+    public ResponseEntity<FundsFlowSummaryResponse> getCompanyFundsFlow(
+            @RequestParam String companyId,
+            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate startDate,
+            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate endDate) {
+        log.info("REST request to get company funds flow for company: {}", companyId);
+        FundsFlowSummaryResponse response = reportService.getFundsFlowSummary(companyId, null, startDate, endDate);
+        return ResponseEntity.ok(response);
+    }
+
+    @GetMapping("/station-funds-flow")
+    public ResponseEntity<FundsFlowSummaryResponse> getStationFundsFlow(
+            @RequestParam String stationId,
+            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate startDate,
+            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate endDate) {
+        log.info("REST request to get station funds flow for station: {}", stationId);
+        FundsFlowSummaryResponse response = reportService.getFundsFlowSummary(null, stationId, startDate, endDate);
+        return ResponseEntity.ok(response);
     }
 }

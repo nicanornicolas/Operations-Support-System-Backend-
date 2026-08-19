@@ -102,22 +102,24 @@ public class CommercialReconciliationEngine {
             order.setStatus(ServiceOrderStatus.PAID);
             serviceOrderRepository.save(order);
 
-            PaymentSettledEvent settledEvent = PaymentSettledEvent.builder()
-                    .serviceOrderId(order.getId())
-                    .orderNumber(order.getOrderNumber())
-                    .paymentIntentId(intent.getId())
-                    .paymentGatewayEventId(event.getId())
-                    .customerId(order.getCustomerId())
-                    .packageId(order.getPackageId())
-                    .pppoePackageId(order.getPppoePackageId())
-                    .serviceType(order.getServiceType())
-                    .amount(amount)
-                    .mpesaReceiptNumber(receiptNumber)
-                    .companyId(order.getCompanyId())
-                    .stationId(order.getStationId())
-                    .routerId(order.getRouterId())
-                    .settledAt(BusinessTime.nowEat())
-                    .build();
+             PaymentSettledEvent settledEvent = PaymentSettledEvent.builder()
+                     .serviceOrderId(order.getId())
+                     .orderNumber(order.getOrderNumber())
+                     .paymentIntentId(intent.getId())
+                     .paymentGatewayEventId(event.getId())
+                     .customerId(order.getCustomerId())
+                     .packageId(order.getPackageId())
+                     .pppoePackageId(order.getPppoePackageId())
+                     .serviceType(order.getServiceType())
+                     .amount(amount)
+                     .mpesaReceiptNumber(receiptNumber)
+                     .companyId(order.getCompanyId())
+                     .stationId(order.getStationId())
+                     .routerId(order.getRouterId())
+                     .settledAt(BusinessTime.nowEat())
+                     .macAddress(intent.getMacAddress())
+                     .ipAddress(intent.getIpAddress())
+                     .build();
 
             eventPublisher.publishEvent(settledEvent);
             log.info("PaymentSettledEvent published for order {}", order.getId());

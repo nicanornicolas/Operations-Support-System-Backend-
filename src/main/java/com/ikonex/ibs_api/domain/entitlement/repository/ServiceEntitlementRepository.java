@@ -1,0 +1,22 @@
+package com.ikonex.ibs_api.domain.entitlement.repository;
+
+import com.ikonex.ibs_api.domain.entitlement.entity.EntitlementStatus;
+import com.ikonex.ibs_api.domain.entitlement.entity.ServiceEntitlement;
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
+import org.springframework.stereotype.Repository;
+
+import java.time.LocalDateTime;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+
+@Repository
+public interface ServiceEntitlementRepository extends JpaRepository<ServiceEntitlement, UUID>, JpaSpecificationExecutor<ServiceEntitlement> {
+
+    Optional<ServiceEntitlement> findByEntitlementCode(String entitlementCode);
+    Optional<ServiceEntitlement> findByServiceOrderId(UUID serviceOrderId);
+    List<ServiceEntitlement> findByCustomerIdAndStatus(Long customerId, EntitlementStatus status);
+    Optional<ServiceEntitlement> findByRouterIdAndMacAddressAndStatus(Long routerId, String macAddress, EntitlementStatus status);
+    List<ServiceEntitlement> findByStatusAndExpiresAtBefore(EntitlementStatus status, LocalDateTime cutoffTime);
+}

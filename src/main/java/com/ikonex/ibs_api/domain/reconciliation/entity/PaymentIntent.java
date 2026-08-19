@@ -47,6 +47,12 @@ public class PaymentIntent {
     @Column(name = "phone_number", nullable = false, length = 30)
     private String phoneNumber;
 
+    @Column(name = "mac_address", length = 30)
+    private String macAddress;
+
+    @Column(name = "ip_address", length = 50)
+    private String ipAddress;
+
     @Column(name = "provider", nullable = false, length = 30)
     @Builder.Default
     private String provider = "MPESA";
