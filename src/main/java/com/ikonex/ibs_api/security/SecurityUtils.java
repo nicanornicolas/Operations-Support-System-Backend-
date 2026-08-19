@@ -13,6 +13,8 @@ public class SecurityUtils {
     public static final String ROLE_ADMIN = "ADMIN";
     public static final String ROLE_LEGACY_ADMIN = "01";
     public static final String ROLE_STAFF_ADMIN = "02";
+    public static final String ROLE_FINANCE_MANAGER = "03";
+    public static final String ROLE_INVESTOR = "04";
     public static final String ROLE_CUSTOMER = "05";
     public static final String[] SYSTEM_OR_ADMIN_ROLES = {
             ROLE_SYSADMIN,
@@ -20,8 +22,33 @@ public class SecurityUtils {
             ROLE_LEGACY_ADMIN,
             ROLE_STAFF_ADMIN
     };
+    public static final String[] FINANCE_AUTHORIZED_ROLES = {
+            ROLE_SYSADMIN,
+            ROLE_ADMIN,
+            ROLE_LEGACY_ADMIN,
+            ROLE_FINANCE_MANAGER
+    };
 
     private static final Set<String> SYSTEM_OR_ADMIN_ROLE_SET = Set.of(SYSTEM_OR_ADMIN_ROLES);
+    private static final Set<String> FINANCE_AUTHORIZED_ROLE_SET = Set.of(FINANCE_AUTHORIZED_ROLES);
+
+    public static boolean isFinanceAuthorized() {
+        UserPrincipal user = getCurrentUser();
+        if (user == null) {
+            return false;
+        }
+        String role = user.getRole();
+        return role != null && FINANCE_AUTHORIZED_ROLE_SET.contains(role.toUpperCase());
+    }
+
+    public static boolean isInvestor() {
+        UserPrincipal user = getCurrentUser();
+        if (user == null) {
+            return false;
+        }
+        String role = user.getRole();
+        return ROLE_INVESTOR.equals(role);
+    }
 
     public static UserPrincipal getCurrentUser() {
         Authentication auth = SecurityContextHolder.getContext().getAuthentication();
