@@ -44,7 +44,8 @@ public class HotspotRadiusService {
             Integer idleTimeoutSeconds,
             Integer dataCapMb,
             String loginTimeWindow,
-            Integer packageAcctInterimSeconds
+            Integer packageAcctInterimSeconds,
+            boolean isTvPackage
     ) {
         public HotspotRadiusBatchRequest(
                 String voucherCode,
@@ -52,7 +53,7 @@ public class HotspotRadiusService {
                 LocalDateTime expiryDate,
                 Integer concurrentUserLimit
         ) {
-            this(voucherCode, rateLimit, expiryDate, concurrentUserLimit, null, null, null, null, null, null);
+            this(voucherCode, rateLimit, expiryDate, concurrentUserLimit, null, null, null, null, null, null, false);
         }
 
         public HotspotRadiusBatchRequest(
@@ -63,7 +64,34 @@ public class HotspotRadiusService {
                 String macAddress,
                 String phoneNumber
         ) {
-            this(voucherCode, rateLimit, expiryDate, concurrentUserLimit, macAddress, phoneNumber, null, null, null, null);
+            this(voucherCode, rateLimit, expiryDate, concurrentUserLimit, macAddress, phoneNumber, null, null, null, null, false);
+        }
+
+        public HotspotRadiusBatchRequest(
+                String voucherCode,
+                String rateLimit,
+                LocalDateTime expiryDate,
+                Integer concurrentUserLimit,
+                String macAddress,
+                String phoneNumber,
+                boolean isTvPackage
+        ) {
+            this(voucherCode, rateLimit, expiryDate, concurrentUserLimit, macAddress, phoneNumber, null, null, null, null, isTvPackage);
+        }
+
+        public HotspotRadiusBatchRequest(
+                String voucherCode,
+                String rateLimit,
+                LocalDateTime expiryDate,
+                Integer concurrentUserLimit,
+                String macAddress,
+                String phoneNumber,
+                Integer idleTimeoutSeconds,
+                Integer dataCapMb,
+                String loginTimeWindow,
+                Integer packageAcctInterimSeconds
+        ) {
+            this(voucherCode, rateLimit, expiryDate, concurrentUserLimit, macAddress, phoneNumber, idleTimeoutSeconds, dataCapMb, loginTimeWindow, packageAcctInterimSeconds, false);
         }
     }
 
@@ -113,6 +141,8 @@ public class HotspotRadiusService {
         List<Object[]> idleTimeoutInserts = new ArrayList<>();
         List<Object[]> maxOctetsInserts = new ArrayList<>();
         List<Object[]> loginTimeInserts = new ArrayList<>();
+        List<Object[]> vlanIdInserts = new ArrayList<>();
+        List<Object[]> igmpPolicyInserts = new ArrayList<>();
 
         Instant now = Instant.now();
 
@@ -178,6 +208,12 @@ public class HotspotRadiusService {
                 }
                 if (r.loginTimeWindow() != null && !r.loginTimeWindow().isBlank()) {
                     loginTimeInserts.add(new Object[]{ username, r.loginTimeWindow() });
+                }
+
+                if (r.isTvPackage()) {
+                    vlanIdInserts.add(new Object[]{ username, "30" });
+                    igmpPolicyInserts.add(new Object[]{ username, "1" });
+                    log.info("[Hotspot-Radius] Adding TV package attributes (VLAN 30, IGMP) for username: {}", username);
                 }
 
                 if (!username.equals(r.voucherCode())) {
@@ -276,6 +312,20 @@ public class HotspotRadiusService {
                     "INSERT INTO radcheck (username, attribute, op, value) VALUES (?, 'Login-Time', ':=', ?)",
                     loginTimeInserts
             );
+        }
+        if (!vlanIdInserts.isEmpty()) {
+            jdbcTemplate.batchUpdate(
+                    "INSERT INTO radreply (username, attribute, op, value) VALUES (?, 'Tunnel-Private-Group-ID', ':=', ?)",
+                    vlanIdInserts
+            );
+            log.info("[Hotspot-Radius] Inserted VLAN 30 attributes for TV packages");
+        }
+        if (!igmpPolicyInserts.isEmpty()) {
+            jdbcTemplate.batchUpdate(
+                    "INSERT INTO radreply (username, attribute, op, value) VALUES (?, 'Mikrotik-Group', ':=', ?)",
+                    igmpPolicyInserts
+            );
+            log.info("[Hotspot-Radius] Inserted IGMP policy attributes for TV packages");
         }
 
         log.info("[Hotspot-Radius] Created RADIUS users batch of size: {} with PAP/CHAP/MS-CHAPv2 password forms", requests.size());
