@@ -5,8 +5,10 @@ import com.ikonex.ibs_api.finance.coa.repository.AccountPostingRepository;
 import com.ikonex.ibs_api.finance.coa.repository.ChartOfAccountRepository;
 import com.ikonex.ibs_api.finance.reports.dto.BalanceSheetReport;
 import com.ikonex.ibs_api.finance.reports.dto.CashFlowReport;
+import com.ikonex.ibs_api.finance.reports.dto.FundsFlowSummaryResponse;
 import com.ikonex.ibs_api.finance.reports.dto.ProfitLossReport;
 import com.ikonex.ibs_api.finance.reports.dto.ReportLineItem;
+import com.ikonex.ibs_api.finance.reports.dto.StationCollectionItem;
 import com.ikonex.ibs_api.security.service.ScopedQueryService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -14,6 +16,7 @@ import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
@@ -137,5 +140,65 @@ public class FinanceReportService {
     private Map<String, String> getAccountNameMap() {
         return coaRepository.findAllByIsActiveTrue().stream()
                 .collect(Collectors.toMap(ChartOfAccount::getCode, ChartOfAccount::getName, (a, b) -> a));
+    }
+
+    public FundsFlowSummaryResponse getFundsFlowSummary(String companyId, String stationId, LocalDate startDate, LocalDate endDate) {
+        log.info("Generating funds flow summary for company: {}, station: {}, period: {} to {}", companyId, stationId, startDate, endDate);
+
+        LocalDateTime startDateTime = startDate.atStartOfDay();
+        LocalDateTime endDateTime = endDate.atTime(23, 59, 59);
+
+        BigDecimal mpesaInTransit = postingRepository.sumForAccountInWindow("M_PESA_RECEIVABLE", startDateTime, endDateTime);
+        BigDecimal bankSettledFunds = postingRepository.sumForAccountInWindow("M_PESA_SETTLEMENT", startDateTime, endDateTime);
+        BigDecimal pettyCashFunds = postingRepository.sumForAccountInWindow("PETTY_CASH", startDateTime, endDateTime);
+
+        BigDecimal hotspotRevenue = postingRepository.sumForAccountInWindow("HOTSPOT_REVENUE", startDateTime, endDateTime);
+        BigDecimal pppoeRevenue = postingRepository.sumForAccountInWindow("PPPOE_REVENUE", startDateTime, endDateTime);
+        BigDecimal totalGrossCollected = hotspotRevenue.add(pppoeRevenue);
+
+        BigDecimal totalUnreconciled = mpesaInTransit;
+
+        String scopeLevel = stationId != null ? "STATION" : (companyId != null ? "COMPANY" : "SYSTEM");
+        String scopeId = stationId != null ? stationId : companyId;
+
+        List<StationCollectionItem> stationCollections = getStationCollections(companyId, startDateTime, endDateTime);
+
+        return new FundsFlowSummaryResponse(
+                scopeLevel,
+                scopeId,
+                startDate,
+                endDate,
+                mpesaInTransit,
+                bankSettledFunds,
+                pettyCashFunds,
+                totalGrossCollected,
+                totalUnreconciled,
+                stationCollections
+        );
+    }
+
+    private List<StationCollectionItem> getStationCollections(String companyId, LocalDateTime start, LocalDateTime end) {
+        List<Object[]> results = postingRepository.findRevenueByStation(companyId, start, end);
+        List<StationCollectionItem> items = new ArrayList<>();
+
+        for (Object[] result : results) {
+            Long stationId = ((Number) result[0]).longValue();
+            String stationName = (String) result[1];
+            BigDecimal hotspotCollections = (BigDecimal) result[2];
+            BigDecimal pppoeCollections = (BigDecimal) result[3];
+            BigDecimal totalCollections = hotspotCollections.add(pppoeCollections);
+            Integer activeSubscribers = ((Number) result[4]).intValue();
+
+            items.add(new StationCollectionItem(
+                    stationId,
+                    stationName,
+                    hotspotCollections,
+                    pppoeCollections,
+                    totalCollections,
+                    activeSubscribers
+            ));
+        }
+
+        return items;
     }
 }
