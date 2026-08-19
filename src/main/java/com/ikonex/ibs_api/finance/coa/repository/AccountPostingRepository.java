@@ -49,4 +49,29 @@ public interface AccountPostingRepository extends JpaRepository<AccountPosting, 
            "WHERE a.occurredAt <= :asOfDate " +
            "GROUP BY a.accountCode")
     List<Object[]> sumAllAsOfDate(LocalDateTime asOfDate);
+
+    List<AccountPosting> findByInvestorIdAndOccurredAtBetween(UUID investorId, LocalDateTime start, LocalDateTime end);
+
+    @Query("SELECT ap.routerId, r.name, s.name, " +
+           "SUM(CASE WHEN ap.serviceType = 'HOTSPOT' THEN ap.amount ELSE 0 END), " +
+           "COUNT(DISTINCT CASE WHEN ap.serviceType = 'PPPOE' THEN ap.customerId END), " +
+           "SUM(ap.amount) " +
+           "FROM AccountPosting ap " +
+           "LEFT JOIN Router r ON ap.routerId = r.id " +
+           "LEFT JOIN Station s ON ap.stationId = s.id " +
+           "WHERE ap.investorId = :investorId " +
+           "AND ap.occurredAt BETWEEN :start AND :end " +
+           "GROUP BY ap.routerId, r.name, s.name")
+    List<Object[]> findRevenueByRouterAndInvestor(UUID investorId, LocalDateTime start, LocalDateTime end);
+
+    @Query("SELECT ap.stationId, s.name, " +
+           "SUM(CASE WHEN ap.serviceType = 'HOTSPOT' THEN ap.amount ELSE 0 END), " +
+           "SUM(CASE WHEN ap.serviceType = 'PPPOE' THEN ap.amount ELSE 0 END), " +
+           "COUNT(DISTINCT ap.customerId) " +
+           "FROM AccountPosting ap " +
+           "LEFT JOIN Station s ON ap.stationId = s.id " +
+           "WHERE (:companyId IS NULL OR ap.companyId = :companyId) " +
+           "AND ap.occurredAt BETWEEN :start AND :end " +
+           "GROUP BY ap.stationId, s.name")
+    List<Object[]> findRevenueByStation(String companyId, LocalDateTime start, LocalDateTime end);
 }
