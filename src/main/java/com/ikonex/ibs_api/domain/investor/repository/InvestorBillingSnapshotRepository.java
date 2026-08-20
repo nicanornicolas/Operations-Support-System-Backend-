@@ -23,5 +23,5 @@ public interface InvestorBillingSnapshotRepository extends JpaRepository<Investo
     boolean existsByCompanyIdAndInvestorIdAndPeriodYearMonthAndStatus(
             UUID companyId, UUID investorId, String periodYearMonth, SnapshotStatus status);
 
-    List<InvestorBillingSnapshot> findByInvestorIdOrderByBillingPeriodDesc(UUID investorId);
+    List<InvestorBillingSnapshot> findByInvestorIdOrderByPeriodYearMonthDesc(UUID investorId);
 }

@@ -76,7 +76,7 @@ public class InvestorService {
 
     public List<InvestorBillingSnapshot> getBillingSnapshots(UUID investorId) {
         log.info("Fetching billing snapshots for investor: {}", investorId);
-        return investorBillingSnapshotRepository.findByInvestorIdOrderByBillingPeriodDesc(investorId);
+        return investorBillingSnapshotRepository.findByInvestorIdOrderByPeriodYearMonthDesc(investorId);
     }
 
     private BigDecimal calculateRevenueByServiceType(List<AccountPosting> postings, String serviceType) {
