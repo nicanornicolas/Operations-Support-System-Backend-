@@ -5,6 +5,7 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
@@ -52,26 +53,37 @@ public interface AccountPostingRepository extends JpaRepository<AccountPosting, 
 
     List<AccountPosting> findByInvestorIdAndOccurredAtBetween(UUID investorId, LocalDateTime start, LocalDateTime end);
 
-    @Query("SELECT ap.routerId, r.name, s.name, " +
-           "SUM(CASE WHEN ap.serviceType = 'HOTSPOT' THEN ap.amount ELSE 0 END), " +
-           "COUNT(DISTINCT CASE WHEN ap.serviceType = 'PPPOE' THEN ap.customerId END), " +
-           "SUM(ap.amount) " +
-           "FROM AccountPosting ap " +
-           "LEFT JOIN Router r ON ap.routerId = r.id " +
-           "LEFT JOIN Station s ON ap.stationId = s.id " +
-           "WHERE ap.investorId = :investorId " +
-           "AND ap.occurredAt BETWEEN :start AND :end " +
-           "GROUP BY ap.routerId, r.name, s.name")
-    List<Object[]> findRevenueByRouterAndInvestor(UUID investorId, LocalDateTime start, LocalDateTime end);
+    @Query(value = """
+            SELECT ap.router_id AS routerId,
+                   COALESCE(nd.name, 'Unknown Router') AS routerName,
+                   COALESCE(s.name, 'Default Station') AS stationName,
+                   COALESCE(SUM(CASE WHEN ap.service_type = 'HOTSPOT' THEN ABS(ap.amount) ELSE 0 END), 0) AS hotspotRevenue,
+                   COUNT(DISTINCT CASE WHEN ap.service_type = 'PPPOE' THEN ap.customer_id END) AS pppoeSubCount,
+                   COALESCE(SUM(ABS(ap.amount)), 0) AS totalRevenue
+            FROM account_postings ap
+            LEFT JOIN network_device nd ON ap.router_id = nd.id
+            LEFT JOIN stations s ON ap.station_id = s.idxno
+            WHERE ap.investor_id = :investorId
+              AND ap.occurred_at BETWEEN :start AND :end
+            GROUP BY ap.router_id, nd.name, s.name
+            """, nativeQuery = true)
+    List<Object[]> findRevenueByRouterAndInvestor(@Param("investorId") UUID investorId,
+                                                  @Param("start") LocalDateTime start,
+                                                  @Param("end") LocalDateTime end);
 
-    @Query("SELECT ap.stationId, s.name, " +
-           "SUM(CASE WHEN ap.serviceType = 'HOTSPOT' THEN ap.amount ELSE 0 END), " +
-           "SUM(CASE WHEN ap.serviceType = 'PPPOE' THEN ap.amount ELSE 0 END), " +
-           "COUNT(DISTINCT ap.customerId) " +
-           "FROM AccountPosting ap " +
-           "LEFT JOIN Station s ON ap.stationId = s.id " +
-           "WHERE (:companyId IS NULL OR ap.companyId = :companyId) " +
-           "AND ap.occurredAt BETWEEN :start AND :end " +
-           "GROUP BY ap.stationId, s.name")
-    List<Object[]> findRevenueByStation(String companyId, LocalDateTime start, LocalDateTime end);
+    @Query(value = """
+            SELECT ap.station_id AS stationId,
+                   COALESCE(s.name, 'Default Station') AS stationName,
+                   COALESCE(SUM(CASE WHEN ap.service_type = 'HOTSPOT' THEN ABS(ap.amount) ELSE 0 END), 0) AS hotspotRevenue,
+                   COALESCE(SUM(CASE WHEN ap.service_type = 'PPPOE' THEN ABS(ap.amount) ELSE 0 END), 0) AS pppoeRevenue,
+                   COUNT(DISTINCT ap.customer_id) AS customerCount
+            FROM account_postings ap
+            LEFT JOIN stations s ON ap.station_id = s.idxno
+            WHERE (CAST(:companyId AS varchar) IS NULL OR ap.company_id = :companyId)
+              AND ap.occurred_at BETWEEN :start AND :end
+            GROUP BY ap.station_id, s.name
+            """, nativeQuery = true)
+    List<Object[]> findRevenueByStation(@Param("companyId") String companyId,
+                                        @Param("start") LocalDateTime start,
+                                        @Param("end") LocalDateTime end);
 }
