@@ -7,6 +7,7 @@ import com.ikonex.ibs_api.customer.enums.PppoePaymentStatus;
 import com.ikonex.ibs_api.customer.repository.PppoePaymentRepository;
 import com.ikonex.ibs_api.paymentintegration.dto.MpesaCallbackDto;
 import com.ikonex.ibs_api.paymentintegration.service.MpesaService;
+import com.ikonex.ibs_api.finance.coa.dto.FinancialDimensions;
 import com.ikonex.ibs_api.finance.coa.service.AccountingService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -170,7 +171,35 @@ public class PaymentService {
         payment.setStatus(PppoePaymentStatus.COMPLETED);
         payment.setMpesaReceipt(trimmedReceipt);
         payment = pppoePaymentRepository.saveAndFlush(payment);
-        accountingService.postMpesaReceipt(payment);
+
+        // Post to dimensional ledger with PPPoE dimensions
+        if (payment.getAccount() != null) {
+            PppoeAccount account = payment.getAccount();
+            FinancialDimensions dimensions = FinancialDimensions.builder()
+                    .companyId(account.getCompanyId())
+                    .stationId(account.getStationId())
+                    .routerId(account.getNetworkDeviceId())
+                    .customerId(payment.getCustomerIdxno())
+                    .serviceType("PPPOE")
+                    .packageId(payment.getSubscription() != null ?
+                             payment.getSubscription().getPackageId() : null)
+                    .pppoePackageId(payment.getSubscription() != null ?
+                              payment.getSubscription().getPackageId() : null)
+                    .transactionId(payment.getId())
+                    .build();
+
+            accountingService.postPaymentSettlement(
+                    payment.getId(),
+                    "MPESA_PPPOE",
+                    payment.getAmount(),
+                    dimensions,
+                    "4200"
+            );
+            log.info("[LEDGER] Posted PPPoE payment {} to ledger", payment.getId());
+        } else {
+            // Fallback to legacy method if no account dimensions available
+            accountingService.postMpesaReceipt(payment);
+        }
 
         UUID accountId = payment.getAccount() != null ? payment.getAccount().getId() : null;
         UUID subscriptionId = payment.getSubscription() != null ? payment.getSubscription().getId() : null;
