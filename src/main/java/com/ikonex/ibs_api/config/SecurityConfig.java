@@ -238,6 +238,7 @@ public class SecurityConfig {
             .authorizeHttpRequests(auth -> auth
                 .requestMatchers(HttpMethod.GET, "/api/v1/provision/bootstrap").permitAll()
                 .requestMatchers(HttpMethod.POST, "/api/v1/provision/bootstrap-tokens").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
+                .requestMatchers(HttpMethod.GET, "/api/v1/hotspot/packages").permitAll()
                 .requestMatchers(HttpMethod.POST,
                     "/api/v1/pppoe/payments/callback",
                     "/api/v1/hotspot/payment/callback",
