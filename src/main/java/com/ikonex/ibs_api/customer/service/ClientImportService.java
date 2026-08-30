@@ -19,6 +19,7 @@ import com.ikonex.ibs_api.networkdevice.repository.NetworkDeviceRepository;
 import com.ikonex.ibs_api.security.SecurityUtils;
 import com.ikonex.ibs_api.security.jwt.UserPrincipal;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.csv.CSVFormat;
 import org.apache.commons.csv.CSVParser;
 import org.apache.commons.csv.CSVRecord;
@@ -54,6 +55,7 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 
 @Service
+@Slf4j
 @RequiredArgsConstructor
 public class ClientImportService {
 
@@ -461,7 +463,7 @@ public class ClientImportService {
                                 ? PppoeAccountStatus.ACTIVE
                                 : PppoeAccountStatus.SUSPENDED)
                         .isActive(row.row().getActive() == null || Boolean.TRUE.equals(row.row().getActive()))
-                        .stationId(stationId)
+                        .stationId(parseStationIdToLong(stationId))
                         .companyId(companyId)
                         .build();
                 pppoeAccountsToSave.add(account);
@@ -688,6 +690,18 @@ public class ClientImportService {
 
     private String resolveRequired(String value, String fallback) {
         return hasText(value) ? value : fallback;
+    }
+
+    private Long parseStationIdToLong(String stationId) {
+        if (!hasText(stationId)) {
+            return null;
+        }
+        try {
+            return Long.parseLong(stationId.trim());
+        } catch (NumberFormatException ex) {
+            log.warn("[CLIENT_IMPORT] stationId '{}' is not numeric; storing null on PppoeAccount", stationId);
+            return null;
+        }
     }
 
     private String clean(String value) {
