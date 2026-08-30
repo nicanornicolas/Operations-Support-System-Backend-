@@ -86,7 +86,7 @@ public class PppoeAccountService {
                     .routerPasswordEncrypted(hasText(request.getRouterPassword()) ? aesEncryptionUtil.encrypt(request.getRouterPassword()) : null)
                     .status(PppoeAccountStatus.ACTIVE)
                     .isActive(true)
-                    .stationId(stationId)
+                    .stationId(parseStationIdToLong(stationId))
                     .companyId(companyId)
                     .build();
 
@@ -213,13 +213,25 @@ public class PppoeAccountService {
                 .routerIp(account.getRouterIp())
                 .physicalLocation(account.getPhysicalLocation())
                 .status(account.getStatus())
-                .stationId(account.getStationId())
+                .stationId(account.getStationId() == null ? null : account.getStationId().toString())
                 .companyId(account.getCompanyId())
                 .build();
     }
 
     private boolean hasText(String value) {
         return value != null && !value.trim().isEmpty();
+    }
+
+    private Long parseStationIdToLong(String stationId) {
+        if (!hasText(stationId)) {
+            return null;
+        }
+        try {
+            return Long.parseLong(stationId.trim());
+        } catch (NumberFormatException ex) {
+            log.warn("[PPPOE_ACCOUNT] stationId '{}' is not numeric; storing null on PppoeAccount", stationId);
+            return null;
+        }
     }
 
     private record RouterMapping(Long networkDeviceId, String routerIp) {

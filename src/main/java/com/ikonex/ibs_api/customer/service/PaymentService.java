@@ -181,8 +181,8 @@ public class PaymentService {
                     .routerId(account.getNetworkDeviceId())
                     .customerId(payment.getCustomerIdxno())
                     .serviceType("PPPOE")
-                    .packageId(payment.getSubscription() != null ?
-                             payment.getSubscription().getPackageId() : null)
+                    .packageId(payment.getSubscription() != null && payment.getSubscription().getPackageId() != null ?
+                             foldUuidToLong(payment.getSubscription().getPackageId()) : null)
                     .pppoePackageId(payment.getSubscription() != null ?
                               payment.getSubscription().getPackageId() : null)
                     .transactionId(payment.getId())
@@ -278,6 +278,17 @@ public class PaymentService {
         } catch (Exception e) {
             return false;
         }
+    }
+
+    /**
+     * Fold a UUID into a deterministic Long so it fits into FinancialDimensions.packageId (Long).
+     * XORs the most-significant and least-significant bits, preserving uniqueness in practice.
+     */
+    private Long foldUuidToLong(UUID uuid) {
+        if (uuid == null) {
+            return null;
+        }
+        return uuid.getMostSignificantBits() ^ uuid.getLeastSignificantBits();
     }
 
     private MpesaCallbackDto.StkCallback extractStkCallback(MpesaCallbackDto callbackDto) {

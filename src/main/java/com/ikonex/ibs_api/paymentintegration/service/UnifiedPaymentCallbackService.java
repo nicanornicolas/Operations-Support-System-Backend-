@@ -151,8 +151,8 @@ public class UnifiedPaymentCallbackService {
             if (payment.getAmount() != null) {
                 try {
                     Long customerIdxno = null;
-                    if (payment.getCustomerId() != null) {
-                        var customerOpt = customerUserRepository.findById(payment.getCustomerId());
+                    if (phone != null && !phone.isBlank()) {
+                        var customerOpt = customerUserRepository.findByPhoneNumber(phone);
                         if (customerOpt.isPresent()) {
                             customerIdxno = customerOpt.get().getIdxno();
                         }
