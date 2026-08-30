@@ -69,8 +69,8 @@ public class PppoeAccount {
         updatedAt = LocalDateTime.now();
     }
 
-    @Column(name = "station_id", length = 50)
-    private String stationId;
+    @Column(name = "station_id")
+    private Long stationId;
 
     @Column(name = "company_id", length = 50)
     private String companyId;
