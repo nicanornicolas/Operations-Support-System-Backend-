@@ -177,6 +177,22 @@
 			<artifactId>resilience4j-retry</artifactId>
 			<version>2.2.0</version>
 		</dependency>
+
+		<!-- Pact JVM Provider for contract testing -->
+		<dependency>
+			<groupId>au.com.dius.pact.provider</groupId>
+			<artifactId>junit5</artifactId>
+			<version>4.6.17</version>
+			<scope>test</scope>
+		</dependency>
+
+		<!-- Karate for live smoke/contract testing -->
+		<dependency>
+			<groupId>com.intuit.karate</groupId>
+			<artifactId>karate-junit5</artifactId>
+			<version>1.4.1</version>
+			<scope>test</scope>
+		</dependency>
 	</dependencies>
 		<build>
 	    <plugins>

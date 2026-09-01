@@ -1,0 +1,25 @@
+name: Post-Deploy Smoke
+
+'on':
+  deployment_status:
+    state: success
+
+jobs:
+  karate-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+          cache: maven
+
+      - name: Run Karate Smoke
+        run: |
+          ./mvnw test -Dtest=ContractTestRunner \
+            -Dkarate.env=staging \
+            -DbaseUrl=https://staging.api.beesmartbedak.com
+        continue-on-error: true

@@ -24,6 +24,7 @@ public class RouterTelemetryWorker {
     private final NetworkRouterRepository networkRouterRepository;
     private final RouterHealthSnapshotRepository snapshotRepository;
     private final MikrotikClientManager mikrotikClientManager;
+    private final RouterTelemetryBroker telemetryBroker;
 
     @Async("taskExecutor")
     public void collectTelemetryForRouter(NetworkRouter router) {
@@ -81,6 +82,7 @@ public class RouterTelemetryWorker {
                     .build();
 
             snapshotRepository.save(snapshot);
+            telemetryBroker.publish(router.getIdxno(), snapshot);
             log.debug("Telemetry collected for router {}: CPU={}%, Mem={}%, PPPoE={}, Hotspot={}",
                     router.getName(), snapshot.getCpuUsage(),
                     snapshot.getTotalMemory() > 0

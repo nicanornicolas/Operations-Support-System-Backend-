@@ -2,8 +2,11 @@ package com.ikonex.ibs_api.paymentintegration.service;
 
 import com.ikonex.ibs_api.common.exception.ApiException;
 import com.ikonex.ibs_api.common.util.PhoneUtil;
+import com.ikonex.ibs_api.customer.repository.CustomerUserRepository;
 import com.ikonex.ibs_api.customer.service.HotspotRadiusService;
 import com.ikonex.ibs_api.customer.service.PaymentService;
+import com.ikonex.ibs_api.finance.coa.dto.FinancialDimensions;
+import com.ikonex.ibs_api.finance.coa.service.AccountingService;
 import com.ikonex.ibs_api.networkdevice.service.HotspotSessionService;
 import com.ikonex.ibs_api.paymentintegration.dto.MpesaCallbackDto;
 import com.ikonex.ibs_api.paymentintegration.entity.TriggerPayment;
@@ -36,6 +39,8 @@ public class UnifiedPaymentCallbackService {
     private final PaymentService paymentService;
     private final HotspotRadiusService hotspotRadiusService;
     private final NetPackageRepository netPackageRepository;
+    private final AccountingService accountingService;
+    private final CustomerUserRepository customerUserRepository;
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void processCallback(MpesaCallbackDto callbackDto) {
@@ -141,6 +146,41 @@ public class UnifiedPaymentCallbackService {
             payment.setIssuccessfull(true);
             payment.setStatus("COMPLETED");
             triggerPaymentRepository.save(payment);
+
+            // Post to dimensional ledger
+            if (payment.getAmount() != null) {
+                try {
+                    Long customerIdxno = null;
+                    if (phone != null && !phone.isBlank()) {
+                        var customerOpt = customerUserRepository.findByPhoneNumber(phone);
+                        if (customerOpt.isPresent()) {
+                            customerIdxno = customerOpt.get().getIdxno();
+                        }
+                    }
+
+                    FinancialDimensions dimensions = FinancialDimensions.builder()
+                            .companyId(payment.getCompanyId() != null ?
+                                     payment.getCompanyId() : "CMP-BSM-001")
+                            .stationId(payment.getStationId())
+                            .routerId(payment.getRouterId())
+                            .customerId(customerIdxno)
+                            .serviceType("HOTSPOT")
+                            .transactionId(payment.getId())
+                            .build();
+
+                    accountingService.postPaymentSettlement(
+                            payment.getId(),
+                            "MPESA_HOTSPOT",
+                            payment.getAmount(),
+                            dimensions,
+                            "4100"
+                    );
+                    log.info("[LEDGER] Posted Hotspot payment {} to ledger", payment.getId());
+                } catch (Exception e) {
+                    log.error("[LEDGER] Failed to post Hotspot payment {} to ledger: {}",
+                               payment.getId(), e.getMessage(), e);
+                }
+            }
 
             log.info("[CALLBACK] Hotspot Payment & RADIUS Provisioning COMPLETED successfully for Phone: {}, Receipt: {}", phone, mpesaReceipt);
 

@@ -44,12 +44,24 @@ public class ThreeWayReconciliationController {
     @GetMapping("/three-way")
     @Operation(summary = "Calculate 3-way variance report between Gateway, Ledger, and Service Delivery")
     public ResponseEntity<ApiResponse<ThreeWayReportResponse>> getThreeWayReport() {
-        // Gateway inflows (M-Pesa receipts with result_code = 0)
-        String mpesaSql = "SELECT COALESCE(SUM(amount), 0) FROM payment_gateway_events WHERE result_code = 0";
+        // Gateway inflows (from actual payment tables: trigger_payment + pppoe_payment)
+        String mpesaSql = """
+            SELECT COALESCE(SUM(amount), 0) FROM (
+                SELECT amount FROM trigger_payments WHERE issuccessfull = true AND status = 'COMPLETED'
+                UNION ALL
+                SELECT amount FROM pppoe_payments WHERE status = 'COMPLETED'
+            ) AS combined
+            """;
         BigDecimal totalMpesa = Optional.ofNullable(jdbcTemplate.queryForObject(mpesaSql, BigDecimal.class)).orElse(BigDecimal.ZERO);
 
-        // Matched orders (status = PAID or COMPLETED)
-        String ordersSql = "SELECT COALESCE(SUM(amount), 0) FROM service_orders WHERE status IN ('PAID', 'COMPLETED')";
+        // Matched orders (from actual payment tables)
+        String ordersSql = """
+            SELECT COALESCE(SUM(amount), 0) FROM (
+                SELECT amount FROM trigger_payments WHERE issuccessfull = true AND status = 'COMPLETED'
+                UNION ALL
+                SELECT amount FROM pppoe_payments WHERE status = 'COMPLETED'
+            ) AS combined
+            """;
         BigDecimal matchedOrders = Optional.ofNullable(jdbcTemplate.queryForObject(ordersSql, BigDecimal.class)).orElse(BigDecimal.ZERO);
 
         // Delivered service value (ledger postings to revenue accounts)

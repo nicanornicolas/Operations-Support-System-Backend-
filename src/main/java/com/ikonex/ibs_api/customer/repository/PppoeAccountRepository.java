@@ -17,6 +17,6 @@ public interface PppoeAccountRepository extends JpaRepository<PppoeAccount, UUID
     boolean existsByCustomerId(UUID customerId);
     long countByNetworkDeviceId(Long networkDeviceId);
 
-    List<PppoeAccount> findByStationIdAndCompanyId(String stationId, String companyId);
+    List<PppoeAccount> findByStationIdAndCompanyId(Long stationId, String companyId);
     List<PppoeAccount> findByStatusAndDisconnectAttemptedAtIsNotNullAndDisconnectConfirmedAtIsNull(PppoeAccountStatus status);
 }

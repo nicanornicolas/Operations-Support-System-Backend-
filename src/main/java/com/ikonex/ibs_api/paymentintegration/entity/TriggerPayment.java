@@ -63,6 +63,16 @@ public class TriggerPayment {
     @Column(name = "customer_id")
     private UUID customerId;
 
+    // Dimension fields for financial reporting (multi-tenant finance)
+    @Column(name = "company_id", length = 50)
+    private String companyId;
+
+    @Column(name = "station_id")
+    private Long stationId;
+
+    @Column(name = "router_id")
+    private Long routerId;
+
     @Column(name = "updated_at")
     private LocalDateTime updatedAt;
     @Column(name = "status", length = 50)
