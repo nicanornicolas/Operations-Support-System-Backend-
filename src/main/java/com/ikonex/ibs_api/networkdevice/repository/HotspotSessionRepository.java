@@ -56,6 +56,7 @@ public interface HotspotSessionRepository extends JpaRepository<HotspotSession, 
     List<HotspotSession> findByStationIdAndCompanyId(String stationId, String companyId);
 
     long countBySessionStatus(String sessionStatus);
+    long countByDeviceId(Long deviceId);
     long countByDeviceIdAndSessionStatus(Long deviceId, String sessionStatus);
     long countByClientPhoneAndSessionStatus(String clientPhone, String sessionStatus);
 

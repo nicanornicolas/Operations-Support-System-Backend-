@@ -11,7 +11,10 @@ import com.ikonex.ibs_api.networkdevice.dto.DeviceHealthSummary;
 import com.ikonex.ibs_api.networkdevice.dto.WgPeerResponse;
 import com.ikonex.ibs_api.networkdevice.entity.NetworkDevice;
 import com.ikonex.ibs_api.networkdevice.enums.DeviceType;
+import com.ikonex.ibs_api.customer.repository.PppoeAccountRepository;
+import com.ikonex.ibs_api.networkdevice.repository.HotspotSessionRepository;
 import com.ikonex.ibs_api.networkdevice.repository.NetworkDeviceRepository;
+import com.ikonex.ibs_api.networkdevice.repository.ProvisioningSessionRepository;
 import com.ikonex.ibs_api.networkdevice.util.AesEncryptionUtil;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -42,6 +45,9 @@ public class NetworkDeviceService {
     private final ObjectMapper objectMapper;
     private final SnmpTelemetryService snmpTelemetryService;
     private final DeviceHealthService deviceHealthService;
+    private final HotspotSessionRepository hotspotSessionRepository;
+    private final PppoeAccountRepository pppoeAccountRepository;
+    private final ProvisioningSessionRepository provisioningSessionRepository;
 
     public NetworkDeviceService(NetworkDeviceRepository deviceRepository,
                                 AesEncryptionUtil aesEncryptionUtil,
@@ -49,7 +55,10 @@ public class NetworkDeviceService {
                                 WireGuardService wireGuardService,
                                 ObjectMapper objectMapper,
                                 SnmpTelemetryService snmpTelemetryService,
-                                DeviceHealthService deviceHealthService) {
+                                DeviceHealthService deviceHealthService,
+                                HotspotSessionRepository hotspotSessionRepository,
+                                PppoeAccountRepository pppoeAccountRepository,
+                                ProvisioningSessionRepository provisioningSessionRepository) {
         this.deviceRepository = deviceRepository;
         this.aesEncryptionUtil = aesEncryptionUtil;
         this.mikrotikClient = mikrotikClient;
@@ -57,6 +66,9 @@ public class NetworkDeviceService {
         this.objectMapper = objectMapper;
         this.snmpTelemetryService = snmpTelemetryService;
         this.deviceHealthService = deviceHealthService;
+        this.hotspotSessionRepository = hotspotSessionRepository;
+        this.pppoeAccountRepository = pppoeAccountRepository;
+        this.provisioningSessionRepository = provisioningSessionRepository;
     }
 
    
@@ -215,6 +227,50 @@ public class NetworkDeviceService {
             device.setCoaSecret(request.getCoaSecret());
         }
         
+        NetworkDevice updatedDevice = deviceRepository.save(device);
+        return toResponse(updatedDevice);
+    }
+
+    @Transactional
+    public Map<String, Object> deleteDevice(Long id) {
+        NetworkDevice device = deviceRepository.findById(id)
+                .orElseThrow(() -> new ApiException("Device not found with id: " + id, HttpStatus.NOT_FOUND));
+
+        long hotspotSessionCount = hotspotSessionRepository.countByDeviceId(id);
+        if (hotspotSessionCount > 0) {
+            throw new ApiException("Cannot delete device (id=" + id + "): " + hotspotSessionCount
+                    + " hotspot session(s) reference this device. Historical audit data must be preserved. Use deactivate instead.",
+                    HttpStatus.CONFLICT);
+        }
+
+        long pppoeAccountCount = pppoeAccountRepository.countByNetworkDeviceId(id);
+        if (pppoeAccountCount > 0) {
+            throw new ApiException("Cannot delete device (id=" + id + "): " + pppoeAccountCount
+                    + " PPPoE account(s) are homed on this router. Reassign or delete the accounts first.",
+                    HttpStatus.CONFLICT);
+        }
+
+        provisioningSessionRepository.deleteByDeviceId(id);
+
+        String publicKey = device.getWireguardPublicKey();
+        if (publicKey != null && !publicKey.isBlank()) {
+            wireGuardService.removePeer(publicKey);
+        }
+
+        deviceRepository.delete(device);
+        return Map.of(
+                "id", device.getId(),
+                "name", device.getName(),
+                "ipAddress", device.getIpAddress()
+        );
+    }
+
+    @Transactional
+    public DeviceResponse deactivateDevice(Long id) {
+        NetworkDevice device = deviceRepository.findById(id)
+                .orElseThrow(() -> new ApiException("Device not found with id: " + id, HttpStatus.NOT_FOUND));
+
+        device.setActive(false);
         NetworkDevice updatedDevice = deviceRepository.save(device);
         return toResponse(updatedDevice);
     }

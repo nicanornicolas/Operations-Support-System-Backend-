@@ -139,4 +139,24 @@ public class NetworkDeviceController {
                 "Updated device ID: " + id, "/api/v1/network-devices/" + id, true);
         return ResponseFactory.<DeviceResponse>success("Device updated successfully", response);
     }
+
+    @Operation(summary = "Delete a network device", security = @SecurityRequirement(name = "bearerAuth"))
+    @DeleteMapping("/{id}")
+    public ResponseEntity<ApiResponse<Map<String, Object>>> deleteDevice(@PathVariable Long id) {
+        Map<String, Object> response = deviceService.deleteDevice(id);
+        auditLogService.log("anonymous", AuditModules.SYSTEM_SETUP, "Delete Device", AuditModules.Action.DELETE,
+                "Deleted device: " + response.get("name") + " (" + response.get("ipAddress") + "), id=" + response.get("id"),
+                "/api/v1/network-devices/" + id, true);
+        return ResponseFactory.success("Device deleted successfully", response);
+    }
+
+    @Operation(summary = "Deactivate a network device (soft delete)", security = @SecurityRequirement(name = "bearerAuth"))
+    @PutMapping("/{id}/deactivate")
+    public ResponseEntity<ApiResponse<DeviceResponse>> deactivateDevice(@PathVariable Long id) {
+        DeviceResponse response = deviceService.deactivateDevice(id);
+        auditLogService.log("anonymous", AuditModules.SYSTEM_SETUP, "Deactivate Device", AuditModules.Action.PUT,
+                "Deactivated MikroTik device: " + response.getName() + " (" + response.getIpAddress() + ")",
+                "/api/v1/network-devices/" + id + "/deactivate", true);
+        return ResponseFactory.success("Device deactivated successfully", response);
+    }
 }
