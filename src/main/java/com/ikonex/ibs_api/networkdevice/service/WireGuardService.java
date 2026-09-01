@@ -168,14 +168,22 @@ public class WireGuardService {
             return;
         }
         try {           
-            new ProcessBuilder("wg", "set", "wg-billing", "peer", publicKey, "remove")
+            int exit = new ProcessBuilder("wg", "set", "wg-billing", "peer", publicKey, "remove")
                     .redirectErrorStream(true).start().waitFor();
+            if (exit != 0) {
+                throw new IllegalStateException("wg set wg-billing peer remove failed with exit code " + exit);
+            }
             
             removeFromConfig(wgBillingConfigPath, publicKey);
 
             log.info("[WireGuard] Removed peer: {}", publicKey);
-        } catch (IOException | InterruptedException e) {
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
             log.error("[WireGuard] Failed to remove peer {}: {}", publicKey, e.getMessage());
+            throw new IllegalStateException("Failed to remove WireGuard peer: " + publicKey, e);
+        } catch (IOException e) {
+            log.error("[WireGuard] Failed to remove peer {}: {}", publicKey, e.getMessage());
+            throw new IllegalStateException("Failed to remove WireGuard peer: " + publicKey, e);
         }
     }
   
