@@ -15,6 +15,7 @@ public interface PppoeAccountRepository extends JpaRepository<PppoeAccount, UUID
     List<PppoeAccount> findByUsernameIn(java.util.Collection<String> usernames);
     List<PppoeAccount> findByCustomerId(UUID customerId);
     boolean existsByCustomerId(UUID customerId);
+    long countByNetworkDeviceId(Long networkDeviceId);
 
     List<PppoeAccount> findByStationIdAndCompanyId(String stationId, String companyId);
     List<PppoeAccount> findByStatusAndDisconnectAttemptedAtIsNotNullAndDisconnectConfirmedAtIsNull(PppoeAccountStatus status);
