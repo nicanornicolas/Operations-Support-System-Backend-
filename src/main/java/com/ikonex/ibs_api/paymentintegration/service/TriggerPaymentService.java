@@ -1,6 +1,9 @@
 package com.ikonex.ibs_api.paymentintegration.service;
 
 import com.ikonex.ibs_api.common.exception.ApiException;
+import com.ikonex.ibs_api.customer.entity.Customer;
+import com.ikonex.ibs_api.customer.repository.CustomerRepository;
+import com.ikonex.ibs_api.customer.repository.CustomerUserRepository;
 import com.ikonex.ibs_api.finance.coa.service.AccountingService;
 import com.ikonex.ibs_api.networkdevice.service.HotspotSessionService;
 import com.ikonex.ibs_api.paymentintegration.dto.MpesaCallbackDto;
@@ -33,6 +36,8 @@ public class TriggerPaymentService {
     private final MpesaService mpesaService;
     private final HotspotSessionService hotspotSessionService;
     private final AccountingService accountingService;
+    private final CustomerUserRepository customerUserRepository;
+    private final CustomerRepository customerRepository;
     private static final ZoneId EAT_ZONE = ZoneId.of("Africa/Nairobi");
 
     @Transactional(noRollbackFor = ApiException.class)
@@ -52,11 +57,21 @@ public class TriggerPaymentService {
                 .build();
         TriggerPayment saved = triggerPaymentRepository.save(payment);
         
+        // Populate customerId by looking up Customer by phone number
+        java.util.Optional<Customer> customerOpt = customerRepository.findByPhoneNumber(request.getCustomerNumber());
+        if (customerOpt.isPresent()) {
+            saved.setCustomerId(customerOpt.get().getCustomerId());
+            saved = triggerPaymentRepository.save(saved);
+        }
+        
         try {
             String accountRef = "IBS_HOTSPOT_" + request.getPackageId();
             String transactionDesc = "Hotspot Internet Access";
+            String companyCode = customerUserRepository.findByPhoneNumber(request.getCustomerNumber())
+                    .map(com.ikonex.ibs_api.customer.entity.CustomerUser::getCompanyId)
+                    .orElse(null);
             StkPushResponseDto stkResponse = mpesaService.initiateStkPush(
-                    request.getCustomerNumber(), amount, accountRef, transactionDesc);
+                    request.getCustomerNumber(), amount, accountRef, transactionDesc, companyCode);
             log.info("STK Push sent. CheckoutRequestID: {}", stkResponse.getCheckoutRequestID());
             if (stkResponse != null && stkResponse.getCheckoutRequestID() != null) {
                 saved.setCheckoutRequestId(stkResponse.getCheckoutRequestID());

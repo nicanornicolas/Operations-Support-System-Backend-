@@ -18,6 +18,7 @@ import com.ikonex.ibs_api.authentication.repository.ApiUserRepository;
 import com.ikonex.ibs_api.authentication.repository.OtpTokenRepository;
 import com.ikonex.ibs_api.notification.service.EmailSenderService;
 import com.ikonex.ibs_api.security.jwt.JwtUtil;
+import com.ikonex.ibs_api.security.jwt.UserPrincipal;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -134,18 +135,25 @@ public AuthResponse verify(
     token.setUsed(true);
     otpTokenRepository.save(token);
 
-    user.setAccesstime(LocalDateTime.now());
-    apiUserRepository.save(user);
+        user.setAccesstime(LocalDateTime.now());
+        apiUserRepository.save(user);
 
-    String jwtToken =
-            jwtUtil.generateToken(
-                    user.getUsername(),
-                    "SYSADMIN");
-
-    return AuthResponse.builder()
-            .token(jwtToken)
+        UserPrincipal userPrincipal = UserPrincipal.builder()
+            .username(user.getUsername())
+            .role("SYSADMIN")
+            .stationId(null)
+            .companyId(null)
+            .companyScope(null)
+            .investorScope(null)
+            .regionScope(null)
             .build();
-}
+        
+        String jwtToken = jwtUtil.generateToken(userPrincipal);
+
+        return AuthResponse.builder()
+                .token(jwtToken)
+                .build();
+    }
 
 private String generateOtp()
 {

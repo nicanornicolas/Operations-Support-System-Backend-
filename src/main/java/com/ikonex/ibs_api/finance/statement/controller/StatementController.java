@@ -5,7 +5,9 @@ import com.ikonex.ibs_api.common.response.ApiResponse;
 import com.ikonex.ibs_api.common.response.ResponseFactory;
 import com.ikonex.ibs_api.finance.statement.dto.StatementRequest;
 import com.ikonex.ibs_api.finance.statement.dto.StatementResponse;
+import com.ikonex.ibs_api.finance.statement.entity.Statement;
 import com.ikonex.ibs_api.finance.statement.service.StatementService;
+import com.ikonex.ibs_api.security.service.ScopedQueryService;
 import com.ikonex.ibs_api.systemsetup.service.AuditLogService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -16,6 +18,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.core.io.ByteArrayResource;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.domain.Specification;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -26,6 +29,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.UUID;
@@ -39,6 +43,7 @@ import java.util.UUID;
 public class StatementController {
 
     private final StatementService statementService;
+    private final ScopedQueryService scopedQueryService;
     private final AuditLogService auditLogService;
 
     @PostMapping("/generate")
@@ -69,8 +74,10 @@ public class StatementController {
     @Operation(summary = "Get generated statements for a customer")
     public ResponseEntity<ApiResponse<Page<StatementResponse>>> getStatementsByCustomer(
             @PathVariable UUID customerId,
+            @RequestParam(required = false) String companyId,
             Pageable pageable) {
+        Specification<Statement> rlsSpec = scopedQueryService.buildScopeSpecification(companyId, null);
         return ResponseFactory.success("Statements retrieved successfully",
-                statementService.getStatementsByCustomer(customerId, pageable));
+                statementService.getStatementsByCustomer(customerId, rlsSpec, pageable));
     }
 }

@@ -4,6 +4,9 @@ import com.ikonex.ibs_api.networkdevice.repository.NetworkDeviceRepository;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
+import java.util.HashSet;
+import java.util.Set;
+
 @Component
 public class TunnelIpAllocator {
 
@@ -32,5 +35,24 @@ public class TunnelIpAllocator {
                     return baseIp + "." + last;
                 })
                 .orElse(baseIp + ".2"); // very first device
+    }
+
+    /** Allocates from the configured CIDR without changing legacy allocation behavior. */
+    public String assignNextZtpTunnelIp() {
+        String[] cidr = baseIp.split("/");
+        if (cidr.length != 2 || !"16".equals(cidr[1])) {
+            throw new IllegalStateException("ZTP requires wireguard.tunnel.base-ip to be an IPv4 /16 CIDR");
+        }
+        String[] octets = cidr[0].split("\\.");
+        if (octets.length != 4) throw new IllegalStateException("Invalid WireGuard tunnel CIDR");
+        int first = Integer.parseInt(octets[0]);
+        int second = Integer.parseInt(octets[1]);
+        Set<String> assigned = new HashSet<>();
+        deviceRepository.findAll().forEach(d -> { if (d.getVpnIp() != null) assigned.add(d.getVpnIp().replaceAll("/.*$", "")); });
+        for (int host = 2; host < 65535; host++) {
+            String candidate = first + "." + second + "." + (host / 256) + "." + (host % 256);
+            if (!assigned.contains(candidate)) return candidate;
+        }
+        throw new IllegalStateException("WireGuard ZTP tunnel pool is exhausted");
     }
 }

@@ -1,7 +1,7 @@
 package com.ikonex.ibs_api.customer.service;
 
 import com.ikonex.ibs_api.common.util.MacUtils;
-import com.ikonex.ibs_api.common.util.NtHashUtil;
+import com.ikonex.ibs_api.radius.service.RadiusPasswordHashService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
@@ -29,6 +29,7 @@ public class HotspotRadiusService {
     private static final ZoneId EAT_ZONE = ZoneId.of("Africa/Nairobi");
 
     private final JdbcTemplate jdbcTemplate;
+    private final RadiusPasswordHashService passwordHashService;
 
     @Value("${radius.acct-interim-interval-seconds:300}")
     private int acctInterimIntervalSeconds = 300;
@@ -43,7 +44,8 @@ public class HotspotRadiusService {
             Integer idleTimeoutSeconds,
             Integer dataCapMb,
             String loginTimeWindow,
-            Integer packageAcctInterimSeconds
+            Integer packageAcctInterimSeconds,
+            boolean isTvPackage
     ) {
         public HotspotRadiusBatchRequest(
                 String voucherCode,
@@ -51,7 +53,7 @@ public class HotspotRadiusService {
                 LocalDateTime expiryDate,
                 Integer concurrentUserLimit
         ) {
-            this(voucherCode, rateLimit, expiryDate, concurrentUserLimit, null, null, null, null, null, null);
+            this(voucherCode, rateLimit, expiryDate, concurrentUserLimit, null, null, null, null, null, null, false);
         }
 
         public HotspotRadiusBatchRequest(
@@ -62,7 +64,34 @@ public class HotspotRadiusService {
                 String macAddress,
                 String phoneNumber
         ) {
-            this(voucherCode, rateLimit, expiryDate, concurrentUserLimit, macAddress, phoneNumber, null, null, null, null);
+            this(voucherCode, rateLimit, expiryDate, concurrentUserLimit, macAddress, phoneNumber, null, null, null, null, false);
+        }
+
+        public HotspotRadiusBatchRequest(
+                String voucherCode,
+                String rateLimit,
+                LocalDateTime expiryDate,
+                Integer concurrentUserLimit,
+                String macAddress,
+                String phoneNumber,
+                boolean isTvPackage
+        ) {
+            this(voucherCode, rateLimit, expiryDate, concurrentUserLimit, macAddress, phoneNumber, null, null, null, null, isTvPackage);
+        }
+
+        public HotspotRadiusBatchRequest(
+                String voucherCode,
+                String rateLimit,
+                LocalDateTime expiryDate,
+                Integer concurrentUserLimit,
+                String macAddress,
+                String phoneNumber,
+                Integer idleTimeoutSeconds,
+                Integer dataCapMb,
+                String loginTimeWindow,
+                Integer packageAcctInterimSeconds
+        ) {
+            this(voucherCode, rateLimit, expiryDate, concurrentUserLimit, macAddress, phoneNumber, idleTimeoutSeconds, dataCapMb, loginTimeWindow, packageAcctInterimSeconds, false);
         }
     }
 
@@ -112,6 +141,8 @@ public class HotspotRadiusService {
         List<Object[]> idleTimeoutInserts = new ArrayList<>();
         List<Object[]> maxOctetsInserts = new ArrayList<>();
         List<Object[]> loginTimeInserts = new ArrayList<>();
+        List<Object[]> vlanIdInserts = new ArrayList<>();
+        List<Object[]> igmpPolicyInserts = new ArrayList<>();
 
         Instant now = Instant.now();
 
@@ -139,9 +170,10 @@ public class HotspotRadiusService {
             String limitStr = String.valueOf(resolvedLimit);
 
             for (String username : targetUsernames) {
+                var tripleHashes = passwordHashService.generateTripleHashes(r.voucherCode());
                 passwordInserts.add(new Object[]{ username, "Cleartext-Password", r.voucherCode() });
-                passwordInserts.add(new Object[]{ username, "NT-Password", NtHashUtil.ntHash(r.voucherCode()) });
-                passwordInserts.add(new Object[]{ username, "MD5-Password", NtHashUtil.md5Hash(r.voucherCode()) });
+                passwordInserts.add(new Object[]{ username, "NT-Password", tripleHashes.ntPassword() });
+                passwordInserts.add(new Object[]{ username, "MD5-Password", tripleHashes.md5Password() });
 
                 concurrentLimitInserts.add(new Object[]{ username, limitStr });
                 simultaneousUseInserts.add(new Object[]{ username, limitStr });
@@ -178,20 +210,44 @@ public class HotspotRadiusService {
                     loginTimeInserts.add(new Object[]{ username, r.loginTimeWindow() });
                 }
 
+                if (r.isTvPackage()) {
+                    vlanIdInserts.add(new Object[]{ username, "30" });
+                    igmpPolicyInserts.add(new Object[]{ username, "1" });
+                    log.info("[Hotspot-Radius] Adding TV package attributes (VLAN 30, IGMP) for username: {}", username);
+                }
+
                 if (!username.equals(r.voucherCode())) {
                     userNameRewriteInserts.add(new Object[]{ username, r.voucherCode() });
                 }
             }
         }
 
+        if (!passwordInserts.isEmpty()) {
+            jdbcTemplate.batchUpdate(
+                    "DELETE FROM radcheck WHERE username = ? AND attribute IN ('Cleartext-Password','NT-Password','MD5-Password')",
+                    passwordInserts.stream().map(p -> new Object[]{ p[0] }).toList()
+            );
+        }
         jdbcTemplate.batchUpdate(
                 "INSERT INTO radcheck (username, attribute, op, value) VALUES (?, ?, ':=', ?)",
                 passwordInserts
         );
+        if (!concurrentLimitInserts.isEmpty()) {
+            jdbcTemplate.batchUpdate(
+                    "DELETE FROM radcheck WHERE username = ? AND attribute = 'ConcurrentUserLimit'",
+                    concurrentLimitInserts.stream().map(p -> new Object[]{ p[0] }).toList()
+            );
+        }
         jdbcTemplate.batchUpdate(
                 "INSERT INTO radcheck (username, attribute, op, value) VALUES (?, 'ConcurrentUserLimit', ':=', ?)",
                 concurrentLimitInserts
         );
+        if (!simultaneousUseInserts.isEmpty()) {
+            jdbcTemplate.batchUpdate(
+                    "DELETE FROM radcheck WHERE username = ? AND attribute = 'Simultaneous-Use'",
+                    simultaneousUseInserts.stream().map(p -> new Object[]{ p[0] }).toList()
+            );
+        }
         jdbcTemplate.batchUpdate(
                 "INSERT INTO radcheck (username, attribute, op, value) VALUES (?, 'Simultaneous-Use', ':=', ?)",
                 simultaneousUseInserts
@@ -204,6 +260,10 @@ public class HotspotRadiusService {
             );
         }
         if (!expirationInserts.isEmpty()) {
+            jdbcTemplate.batchUpdate(
+                    "DELETE FROM radcheck WHERE username = ? AND attribute = 'Expiration'",
+                    expirationInserts.stream().map(p -> new Object[]{ p[0] }).toList()
+            );
             jdbcTemplate.batchUpdate(
                     "INSERT INTO radcheck (username, attribute, op, value) VALUES (?, 'Expiration', ':=', ?)",
                     expirationInserts
@@ -235,15 +295,37 @@ public class HotspotRadiusService {
         }
         if (!maxOctetsInserts.isEmpty()) {
             jdbcTemplate.batchUpdate(
+                    "DELETE FROM radcheck WHERE username = ? AND attribute = 'Max-Octets'",
+                    maxOctetsInserts.stream().map(p -> new Object[]{ p[0] }).toList()
+            );
+            jdbcTemplate.batchUpdate(
                     "INSERT INTO radcheck (username, attribute, op, value) VALUES (?, 'Max-Octets', ':=', ?)",
                     maxOctetsInserts
             );
         }
         if (!loginTimeInserts.isEmpty()) {
             jdbcTemplate.batchUpdate(
+                    "DELETE FROM radcheck WHERE username = ? AND attribute = 'Login-Time'",
+                    loginTimeInserts.stream().map(p -> new Object[]{ p[0] }).toList()
+            );
+            jdbcTemplate.batchUpdate(
                     "INSERT INTO radcheck (username, attribute, op, value) VALUES (?, 'Login-Time', ':=', ?)",
                     loginTimeInserts
             );
+        }
+        if (!vlanIdInserts.isEmpty()) {
+            jdbcTemplate.batchUpdate(
+                    "INSERT INTO radreply (username, attribute, op, value) VALUES (?, 'Tunnel-Private-Group-ID', ':=', ?)",
+                    vlanIdInserts
+            );
+            log.info("[Hotspot-Radius] Inserted VLAN 30 attributes for TV packages");
+        }
+        if (!igmpPolicyInserts.isEmpty()) {
+            jdbcTemplate.batchUpdate(
+                    "INSERT INTO radreply (username, attribute, op, value) VALUES (?, 'Mikrotik-Group', ':=', ?)",
+                    igmpPolicyInserts
+            );
+            log.info("[Hotspot-Radius] Inserted IGMP policy attributes for TV packages");
         }
 
         log.info("[Hotspot-Radius] Created RADIUS users batch of size: {} with PAP/CHAP/MS-CHAPv2 password forms", requests.size());

@@ -1,7 +1,7 @@
 package com.ikonex.ibs_api.customer.service;
 
 import com.ikonex.ibs_api.common.util.MacUtils;
-import com.ikonex.ibs_api.common.util.NtHashUtil;
+import com.ikonex.ibs_api.radius.service.RadiusPasswordHashService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
@@ -25,6 +25,7 @@ public class RadiusUserService {
     private static final ZoneId EAT_ZONE = ZoneId.of("Africa/Nairobi");
 
     private final JdbcTemplate jdbcTemplate;
+    private final RadiusPasswordHashService passwordHashService;
 
     @Value("${radius.acct-interim-interval-seconds:300}")
     private int acctInterimIntervalSeconds = 300;
@@ -82,11 +83,11 @@ public class RadiusUserService {
             );
             jdbcTemplate.update(
                     "INSERT INTO radcheck (username, attribute, op, value) VALUES (?, 'NT-Password', ':=', ?)",
-                    normalizedMac, NtHashUtil.ntHash(username)
+                    normalizedMac, passwordHashService.generateTripleHashes(username).ntPassword()
             );
             jdbcTemplate.update(
                     "INSERT INTO radcheck (username, attribute, op, value) VALUES (?, 'MD5-Password', ':=', ?)",
-                    normalizedMac, NtHashUtil.md5Hash(username)
+                    normalizedMac, passwordHashService.generateTripleHashes(username).md5Password()
             );
             log.info("Inserted PPPoE MAC alias triple-password RADIUS rows for {}", normalizedMac);
         }
@@ -190,9 +191,10 @@ public class RadiusUserService {
             for (String username : targets(r.username(), normalizedMac)) {
                 if (r.password() != null && !r.password().isEmpty()) {
                     String plaintextPassword = username.equals(normalizedMac) ? r.username() : r.password();
+                    var tripleHashes = passwordHashService.generateTripleHashes(plaintextPassword);
                     passwordInserts.add(new Object[]{ username, "Cleartext-Password", plaintextPassword });
-                    passwordInserts.add(new Object[]{ username, "NT-Password", NtHashUtil.ntHash(plaintextPassword) });
-                    passwordInserts.add(new Object[]{ username, "MD5-Password", NtHashUtil.md5Hash(plaintextPassword) });
+                    passwordInserts.add(new Object[]{ username, "NT-Password", tripleHashes.ntPassword() });
+                    passwordInserts.add(new Object[]{ username, "MD5-Password", tripleHashes.md5Password() });
                     log.info("Queued PPPoE triple-password RADIUS rows for {}", username);
                 } else {
                     List<PasswordRow> existingRows = passwordSnapshot.get(username);

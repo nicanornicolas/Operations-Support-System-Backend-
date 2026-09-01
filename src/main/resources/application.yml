@@ -44,18 +44,18 @@ radius:
     password: ${RADIUS_BASIC_AUTH_PASSWORD:}
   coa:
     enabled: ${RADIUS_COA_ENABLED:true}
-    default-secret: ${RADIUS_COA_DEFAULT_SECRET:testing123}
+    default-secret: ${RADIUS_COA_DEFAULT_SECRET:}
     port: ${RADIUS_COA_PORT:3799}
 
 resilience4j:
   circuitbreaker:
     instances:
       darajaPull:
-        slidingWindowSize: 20
-        minimumNumberOfCalls: 5
+        slidingWindowSize: 5
         failureRateThreshold: 50
         waitDurationInOpenState: 30s
-        permittedNumberOfCallsInHalfOpenState: 3
+        automaticTransitionFromOpenToHalfOpenEnabled: true
+        minimumNumberOfCalls: 5
       darajaQuery:
         slidingWindowSize: 20
         minimumNumberOfCalls: 5
@@ -66,10 +66,11 @@ resilience4j:
     instances:
       darajaCall:
         maxAttempts: 3
-        waitDuration: 1s
+        waitDuration: 1000ms
+        exponentialBackoffMultiplier: 2
         retryExceptions:
+          - org.springframework.web.client.HttpServerErrorException
           - java.io.IOException
-          - org.springframework.web.reactive.function.client.WebClientResponseException$ServiceUnavailable
 
 mikrotik:
   walled-garden:

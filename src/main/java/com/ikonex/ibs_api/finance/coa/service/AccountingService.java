@@ -1,6 +1,8 @@
 package com.ikonex.ibs_api.finance.coa.service;
 
+import com.ikonex.ibs_api.common.util.BusinessTime;
 import com.ikonex.ibs_api.customer.entity.PppoePayment;
+import com.ikonex.ibs_api.finance.coa.dto.FinancialDimensions;
 import com.ikonex.ibs_api.finance.coa.entity.AccountPosting;
 import com.ikonex.ibs_api.finance.coa.repository.AccountBalanceProjection;
 import com.ikonex.ibs_api.finance.coa.repository.AccountPostingRepository;
@@ -15,14 +17,13 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
-import java.time.ZoneId;
 import java.util.List;
+import java.util.UUID;
 
 @Slf4j
 @Service
 @RequiredArgsConstructor
 public class AccountingService {
-    private static final ZoneId EAT_ZONE = ZoneId.of("Africa/Nairobi");
     private static final String SOURCE_MPESA_RECEIPT = "MPESA_RECEIPT";
     private static final String SOURCE_EXPENSE = "EXPENSE";
     private static final String M_PESA_RECEIVABLE = "M_PESA_RECEIVABLE";
@@ -82,7 +83,7 @@ public class AccountingService {
         BigDecimal amount = requirePositive(expense.getAmount(), "Expense amount");
         LocalDateTime occurredAt = expense.getExpenseDate() != null
                 ? expense.getExpenseDate().atStartOfDay()
-                : LocalDateTime.now(EAT_ZONE);
+                : BusinessTime.nowEat();
         postingRepository.saveAll(List.of(
                 posting(expenseAccount, SOURCE_EXPENSE, expense.getId(), amount, occurredAt, expense.getDescription()),
                 posting(M_PESA_SETTLEMENT, SOURCE_EXPENSE, expense.getId(), amount.negate(), occurredAt,
@@ -114,7 +115,7 @@ public class AccountingService {
                 .sourceId(sourceId)
                 .amount(amount)
                 .currency("KES")
-                .occurredAt(occurredAt != null ? occurredAt : LocalDateTime.now(EAT_ZONE))
+                .occurredAt(occurredAt != null ? occurredAt : BusinessTime.nowEat())
                 .memo(memo)
                 .build();
     }
@@ -134,5 +135,88 @@ public class AccountingService {
             case UTILITIES -> "BANDWIDTH_COST";
             default -> "OPERATING_EXPENSE";
         };
+    }
+
+    @Transactional
+    public void postPaymentSettlement(UUID transactionId, String sourceType, BigDecimal amount,
+                                     FinancialDimensions dimensions, String revenueAccountCode) {
+        String receivableAccount = "M_PESA_RECEIVABLE";
+
+        if (postingRepository.existsBySourceTypeAndSourceIdAndAccountCode(sourceType, transactionId, receivableAccount)) {
+            log.info("Ledger already posted for transaction {}", transactionId);
+            return;
+        }
+
+        BigDecimal canonicalAmount = requirePositive(amount, "Settlement amount");
+        LocalDateTime occurredAt = BusinessTime.nowEat();
+
+        // Determine target revenue account
+        String targetRevenueAccount = revenueAccountCode;
+        if (targetRevenueAccount == null || targetRevenueAccount.isBlank()) {
+            if (dimensions != null && dimensions.getServiceType() != null) {
+                if ("TV".equalsIgnoreCase(dimensions.getServiceType())) {
+                    targetRevenueAccount = "4130";
+                } else if ("PPPOE".equalsIgnoreCase(dimensions.getServiceType())) {
+                    targetRevenueAccount = "4200";
+                } else {
+                    targetRevenueAccount = "4100";
+                }
+            } else {
+                targetRevenueAccount = "4100";
+            }
+        }
+
+        AccountPosting debit = posting(receivableAccount, sourceType, transactionId, canonicalAmount, occurredAt,
+                "M-Pesa Receipt: " + transactionId);
+        AccountPosting credit = posting(targetRevenueAccount, sourceType, transactionId, canonicalAmount.negate(), occurredAt,
+                "Revenue recognition: " + targetRevenueAccount + " transaction " + transactionId);
+
+        populateDimensions(debit, dimensions);
+        populateDimensions(credit, dimensions);
+
+        postingRepository.saveAll(List.of(debit, credit));
+
+        log.info("Ledger postings committed for transaction {}. Debit M_PESA_RECEIVABLE +{}, Credit {} -{}.",
+                transactionId, canonicalAmount, targetRevenueAccount, canonicalAmount);
+    }
+
+    @Transactional
+    public void postInvestorLiability(UUID transactionId, String sourceType, BigDecimal amount,
+                                     FinancialDimensions dimensions, String expenseAccountCode, String liabilityAccountCode) {
+        if (postingRepository.existsBySourceTypeAndSourceIdAndAccountCode(sourceType, transactionId, expenseAccountCode)) {
+            log.info("Ledger already posted for investor liability transaction {}", transactionId);
+            return;
+        }
+
+        BigDecimal canonicalAmount = requirePositive(amount, "Investor liability amount");
+        LocalDateTime occurredAt = BusinessTime.nowEat();
+
+        AccountPosting debit = posting(expenseAccountCode, sourceType, transactionId, canonicalAmount, occurredAt,
+                "Investor expense: " + transactionId);
+        AccountPosting credit = posting(liabilityAccountCode, sourceType, transactionId, canonicalAmount.negate(), occurredAt,
+                "Investor liability: " + transactionId);
+
+        populateDimensions(debit, dimensions);
+        populateDimensions(credit, dimensions);
+
+        postingRepository.saveAll(List.of(debit, credit));
+
+        log.info("Ledger postings committed for investor liability {}. Debit {} +{}, Credit {} -{}.",
+                transactionId, expenseAccountCode, canonicalAmount, liabilityAccountCode, canonicalAmount);
+    }
+
+    private void populateDimensions(AccountPosting posting, FinancialDimensions dimensions) {
+        if (dimensions == null) return;
+        posting.setCompanyId(dimensions.getCompanyId());
+        posting.setRegionId(dimensions.getRegionId());
+        posting.setLocationId(dimensions.getLocationId());
+        posting.setStationId(dimensions.getStationId());
+        posting.setRouterId(dimensions.getRouterId());
+        posting.setInvestorId(dimensions.getInvestorId());
+        posting.setServiceType(dimensions.getServiceType());
+        posting.setPackageId(dimensions.getPackageId());
+        posting.setPppoePackageId(dimensions.getPppoePackageId());
+        posting.setCustomerId(dimensions.getCustomerId());
+        posting.setTransactionId(dimensions.getTransactionId());
     }
 }

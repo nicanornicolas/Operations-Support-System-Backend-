@@ -24,6 +24,7 @@ public class RouterTelemetryWorker {
     private final NetworkRouterRepository networkRouterRepository;
     private final RouterHealthSnapshotRepository snapshotRepository;
     private final MikrotikClientManager mikrotikClientManager;
+    private final RouterTelemetryBroker telemetryBroker;
 
     @Async("taskExecutor")
     public void collectTelemetryForRouter(NetworkRouter router) {
@@ -81,6 +82,7 @@ public class RouterTelemetryWorker {
                     .build();
 
             snapshotRepository.save(snapshot);
+            telemetryBroker.publish(router.getIdxno(), snapshot);
             log.debug("Telemetry collected for router {}: CPU={}%, Mem={}%, PPPoE={}, Hotspot={}",
                     router.getName(), snapshot.getCpuUsage(),
                     snapshot.getTotalMemory() > 0
@@ -94,15 +96,23 @@ public class RouterTelemetryWorker {
     }
 
     public void collectTelemetryForAllRouters() {
-        List<NetworkRouter> routers = networkRouterRepository.findAll();
+        List<NetworkRouter> routers = networkRouterRepository.findAll().stream()
+                .filter(r -> r.getRouterPassword() != null && !r.getRouterPassword().isBlank())
+                .filter(r -> "AUTHENTICATED".equalsIgnoreCase(r.getAuthenticationStatus()))
+                .toList();
+
         for (NetworkRouter router : routers) {
             collectTelemetryForRouter(router);
         }
-        log.info("Telemetry collection dispatched for {} routers", routers.size());
+        log.info("Telemetry collection dispatched for {} authenticated routers with valid credentials", routers.size());
     }
 
     public List<RouterHealthSnapshot> getLatestSnapshots() {
-        List<NetworkRouter> routers = networkRouterRepository.findAll();
+        List<NetworkRouter> routers = networkRouterRepository.findAll().stream()
+                .filter(r -> r.getRouterPassword() != null && !r.getRouterPassword().isBlank())
+                .filter(r -> "AUTHENTICATED".equalsIgnoreCase(r.getAuthenticationStatus()))
+                .toList();
+
         return routers.stream()
                 .map(r -> snapshotRepository.findLatestByRouterId(r.getIdxno()))
                 .filter(s -> s != null)

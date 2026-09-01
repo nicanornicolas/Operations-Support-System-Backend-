@@ -14,6 +14,7 @@ import com.ikonex.ibs_api.systemsetup.repository.SystemUserRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.domain.Specification;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -57,21 +58,25 @@ public class ExpenseService {
     }
 
     @Transactional(readOnly = true)
-    public Page<ExpenseResponse> getExpenses(LocalDate startDate, LocalDate endDate, ExpenseCategory category, Pageable pageable) {
+    public Page<ExpenseResponse> getExpenses(Specification<Expense> rlsSpec, LocalDate startDate, LocalDate endDate, ExpenseCategory category, Pageable pageable) {
         validateDateRange(startDate, endDate);
-        UserPrincipal principal = SecurityUtils.getCurrentUser();
-        Page<Expense> expenses;
-        if (!SecurityUtils.isSystemOrAdmin() && principal != null
-                && principal.getStationId() != null && principal.getCompanyId() != null) {
-            expenses = category == null
-                    ? expenseRepository.findByExpenseDateBetweenAndStationIdAndCompanyId(startDate, endDate, principal.getStationId(), principal.getCompanyId(), pageable)
-                    : expenseRepository.findByCategoryAndExpenseDateBetweenAndStationIdAndCompanyId(category, startDate, endDate, principal.getStationId(), principal.getCompanyId(), pageable);
-        } else {
-            expenses = category == null
-                    ? expenseRepository.findByExpenseDateBetween(startDate, endDate, pageable)
-                    : expenseRepository.findByCategoryAndExpenseDateBetween(category, startDate, endDate, pageable);
-        }
-        return expenses.map(this::toResponse);
+
+        Specification<Expense> dateSpec = (root, query, cb) -> {
+            if (startDate != null && endDate != null) {
+                return cb.between(root.get("expenseDate"), startDate, endDate);
+            }
+            return cb.conjunction();
+        };
+
+        Specification<Expense> categorySpec = (root, query, cb) -> {
+            if (category != null) {
+                return cb.equal(root.get("category"), category);
+            }
+            return cb.conjunction();
+        };
+
+        Specification<Expense> combined = Specification.where(rlsSpec).and(dateSpec).and(categorySpec);
+        return expenseRepository.findAll(combined, pageable).map(this::toResponse);
     }
 
     @Transactional

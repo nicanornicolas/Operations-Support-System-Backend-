@@ -16,6 +16,8 @@ public interface NetworkDeviceRepository extends JpaRepository<NetworkDevice, Lo
 
     Optional<NetworkDevice> findByIpAddress(String ipAddress);
 
+    Optional<NetworkDevice> findByNameAndCompanyId(String name, String companyId);
+
     List<NetworkDevice> findByIpAddressIn(List<String> ipAddresses);
 
     List<NetworkDevice> findByNameIn(List<String> names);
