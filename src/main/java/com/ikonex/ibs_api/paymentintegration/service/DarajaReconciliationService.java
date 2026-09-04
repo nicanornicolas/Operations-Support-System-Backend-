@@ -70,7 +70,10 @@ public class DarajaReconciliationService {
                             "ShortCode", mpesaConfig.getShortcode(),
                             "StartDate", from.format(DARAJA_DATE_TIME),
                             "EndDate", to.format(DARAJA_DATE_TIME),
-                            "OffSet", 0
+                            // Safaricom's Pull Transactions validator rejects missing/absent
+                            // pagination as "OffSetValue is not a number"; it must be sent as
+                            // a numeric string under the exact key OffSetValue (NOT "OffSet").
+                            "OffSetValue", "0"
                     ))
                     .retrieve()
                     .bodyToMono(String.class)
