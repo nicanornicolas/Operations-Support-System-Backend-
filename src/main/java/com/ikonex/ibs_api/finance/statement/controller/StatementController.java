@@ -39,7 +39,7 @@ import java.util.UUID;
 @RequiredArgsConstructor
 @Tag(name = "Statements", description = "Customer statement generation and download APIs")
 @SecurityRequirement(name = "bearerAuth")
-@PreAuthorize("hasAnyRole('SYSADMIN','ADMIN','01')")
+@PreAuthorize("hasAnyRole('SYSADMIN','ADMIN','01','02')")
 public class StatementController {
 
     private final StatementService statementService;

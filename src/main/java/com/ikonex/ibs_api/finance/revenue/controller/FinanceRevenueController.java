@@ -28,7 +28,7 @@ import java.util.UUID;
 @RequiredArgsConstructor
 @Tag(name = "Finance Revenue & Transactions", description = "Dashboard revenue summary and paginated ledger transaction drill-down")
 @SecurityRequirement(name = "bearerAuth")
-@PreAuthorize("hasAnyRole('SYSADMIN','ADMIN','01')")
+@PreAuthorize("hasAnyRole('SYSADMIN','ADMIN','01','02')")
 public class FinanceRevenueController {
 
     private final AccountPostingRepository postingRepository;
