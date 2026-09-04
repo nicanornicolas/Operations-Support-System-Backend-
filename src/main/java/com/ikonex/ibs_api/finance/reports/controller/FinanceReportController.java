@@ -30,10 +30,12 @@ public class FinanceReportController {
     @GetMapping("/profit-loss")
     public ResponseEntity<ProfitLossReport> getProfitLoss(
             @RequestParam(required = false) String companyId,
-            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime startDate,
-            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime endDate) {
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime startDate,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime endDate) {
         log.info("REST request to get Profit & Loss report");
-        ProfitLossReport report = reportService.generateProfitLoss(companyId, startDate, endDate);
+        LocalDateTime effectiveEnd = endDate != null ? endDate : LocalDateTime.now();
+        LocalDateTime effectiveStart = startDate != null ? startDate : effectiveEnd.minusDays(30);
+        ProfitLossReport report = reportService.generateProfitLoss(companyId, effectiveStart, effectiveEnd);
         return ResponseEntity.ok(report);
     }
 
@@ -49,10 +51,12 @@ public class FinanceReportController {
     @GetMapping("/cash-flow")
     public ResponseEntity<CashFlowReport> getCashFlow(
             @RequestParam(required = false) String companyId,
-            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime startDate,
-            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime endDate) {
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime startDate,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime endDate) {
         log.info("REST request to get Cash Flow report");
-        CashFlowReport report = reportService.generateCashFlow(companyId, startDate, endDate);
+        LocalDateTime effectiveEnd = endDate != null ? endDate : LocalDateTime.now();
+        LocalDateTime effectiveStart = startDate != null ? startDate : effectiveEnd.minusDays(30);
+        CashFlowReport report = reportService.generateCashFlow(companyId, effectiveStart, effectiveEnd);
         return ResponseEntity.ok(report);
     }
 

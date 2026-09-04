@@ -490,12 +490,24 @@ public class NetworkDeviceService {
 
     private DeviceType parseDeviceType(String value) {
         if (value == null || value.isBlank()) {
-            throw new RuntimeException("deviceType is required. Allowed values: MIKROTIK, CISCO, UBIQUITI, OTHER");
+            return DeviceType.MIKROTIK; // Safe default for ISP edge nodes
         }
+        String normalized = value.trim().toUpperCase();
+
+        // Map common frontend synonyms
+        if (normalized.equals("ROUTER") || normalized.equals("MIKROTIK") || normalized.equals("ROUTEROS")) {
+            return DeviceType.MIKROTIK;
+        } else if (normalized.equals("SWITCH") || normalized.equals("CISCO")) {
+            return DeviceType.CISCO;
+        } else if (normalized.equals("AP") || normalized.equals("ACCESS_POINT") || normalized.equals("UBIQUITI")) {
+            return DeviceType.UBIQUITI;
+        }
+
         try {
-            return DeviceType.valueOf(value.trim().toUpperCase());
+            return DeviceType.valueOf(normalized);
         } catch (IllegalArgumentException ex) {
-            throw new RuntimeException("Invalid deviceType. Allowed values: MIKROTIK, CISCO, UBIQUITI, OTHER");
+            log.warn("Unknown deviceType '{}', defaulting to MIKROTIK", value);
+            return DeviceType.MIKROTIK;
         }
     }
 
