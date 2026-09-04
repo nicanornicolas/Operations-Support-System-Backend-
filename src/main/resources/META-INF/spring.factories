@@ -1,0 +1,1 @@
+org.springframework.boot.env.EnvironmentPostProcessor=com.ikonex.ibs_api.config.env.DotEnvEnvironmentPostProcessor

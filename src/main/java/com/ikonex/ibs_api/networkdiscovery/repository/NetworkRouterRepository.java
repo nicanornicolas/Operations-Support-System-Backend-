@@ -1,5 +1,6 @@
 package com.ikonex.ibs_api.networkdiscovery.repository;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 
@@ -18,4 +19,5 @@ public interface NetworkRouterRepository extends JpaRepository<NetworkRouter, Lo
             Long parentMikrotikId
     );
     List<NetworkRouter> findByStationIdxno(Long stationIdxno);
+    List<NetworkRouter> findByIdxnoIn(Collection<Long> idxnos);
 }
