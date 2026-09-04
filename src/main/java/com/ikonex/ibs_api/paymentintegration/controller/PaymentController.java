@@ -9,6 +9,7 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.AssertTrue;
 import lombok.RequiredArgsConstructor;
 import org.springframework.format.annotation.DateTimeFormat;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -29,6 +30,7 @@ public class PaymentController {
     private final MpesaReconciliationEntryRepository reconciliationRepository;
 
     @PostMapping("/status")
+    @PreAuthorize("isAuthenticated()")
     public Map<String, Object> queryStatus(@Valid @RequestBody MpesaStatusRequest request) {
         var status = darajaReconciliationService.queryTransactionStatus(request.checkoutRequestId(), request.receiptNo());
         List<MpesaTransactionStatusAudit> auditTrail =
@@ -37,6 +39,7 @@ public class PaymentController {
     }
 
     @GetMapping("/reconciliation")
+    @PreAuthorize("hasAnyRole('SYSADMIN','ADMIN','01','02')")
     public Map<String, Object> getReconciliation(@RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date) {
         List<MpesaReconciliationEntry> entries = reconciliationRepository.findByReconciliationDate(date);
         return Map.of(
@@ -47,6 +50,7 @@ public class PaymentController {
     }
 
     @PostMapping("/reconciliation/trigger")
+    @PreAuthorize("hasAnyRole('SYSADMIN','ADMIN','01','02')")
     public DarajaReconciliationService.ReconciliationSummary triggerReconciliation(
             @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date) {
         return darajaReconciliationService.reconcileWindow(date);

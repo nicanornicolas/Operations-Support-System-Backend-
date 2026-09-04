@@ -4,6 +4,10 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ikonex.ibs_api.customer.enums.PppoePaymentStatus;
 import com.ikonex.ibs_api.customer.repository.PppoePaymentRepository;
+import com.ikonex.ibs_api.domain.reconciliation.entity.PaymentGatewayEvent;
+import com.ikonex.ibs_api.domain.reconciliation.entity.PaymentIntent;
+import com.ikonex.ibs_api.domain.reconciliation.repository.PaymentGatewayEventRepository;
+import com.ikonex.ibs_api.domain.reconciliation.repository.PaymentIntentRepository;
 import com.ikonex.ibs_api.paymentintegration.config.MpesaConfig;
 import com.ikonex.ibs_api.paymentintegration.entity.MpesaReconciliationEntry;
 import com.ikonex.ibs_api.paymentintegration.entity.MpesaTransactionStatusAudit;
@@ -29,7 +33,9 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 @Slf4j
 @Service
@@ -46,6 +52,9 @@ public class DarajaReconciliationService {
     private final TriggerPaymentRepository triggerPaymentRepository;
     private final MpesaTransactionStatusAuditRepository auditRepository;
     private final MpesaReconciliationEntryRepository reconciliationRepository;
+    private final PaymentIntentRepository paymentIntentRepository;
+    private final PaymentGatewayEventRepository paymentGatewayEventRepository;
+    private final DarajaAutoHealService darajaAutoHealService;
 
     @CircuitBreaker(name = "darajaPull", fallbackMethod = "pullTransactionsFallback")
     @Retry(name = "darajaCall")
@@ -88,6 +97,26 @@ public class DarajaReconciliationService {
         int matched = 0;
         int unmatchedInIbs = 0;
         int ambiguous = 0;
+        int autoHealed = 0;
+
+        // Batch-resolve heal candidates once (2 set-based queries) instead of
+        // querying per unmatched transaction inside the loop.
+        Set<String> allCheckouts = darajaTransactions.stream()
+                .map(DarajaTransaction::checkoutRequestId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+        Set<String> allReceipts = darajaTransactions.stream()
+                .map(DarajaTransaction::receiptNo)
+                .collect(Collectors.toSet());
+        Map<String, PaymentIntent> intentsByCheckout = allCheckouts.isEmpty()
+                ? Map.of()
+                : paymentIntentRepository.findByCheckoutRequestIdIn(allCheckouts).stream()
+                        .collect(Collectors.toMap(PaymentIntent::getCheckoutRequestId, java.util.function.Function.identity(), (a, b) -> a));
+        Set<String> eventReceipts = allReceipts.isEmpty()
+                ? Set.of()
+                : paymentGatewayEventRepository.findByReceiptNumberIn(allReceipts).stream()
+                        .map(PaymentGatewayEvent::getReceiptNumber)
+                        .collect(Collectors.toSet());
 
         for (DarajaTransaction transaction : darajaTransactions) {
             darajaReceipts.add(transaction.receiptNo());
@@ -106,10 +135,15 @@ public class DarajaReconciliationService {
                 resolved = true;
                 notes = "Auto-matched on receipt number";
                 matched++;
+            } else if (healUnmatched(transaction, intentsByCheckout, eventReceipts)) {
+                outcome = "AUTO_HEALED";
+                resolved = true;
+                notes = "Auto-healed via Daraja Pull API (orphaned PaymentIntent settled)";
+                autoHealed++;
             } else {
                 outcome = "UNMATCHED_IN_IBS";
                 resolved = false;
-                notes = "Auto-heal skipped: cannot determine PPPoE vs Hotspot from available data. Manual review required.";
+                notes = "Auto-heal skipped: no matching PaymentIntent or duplicate receipt. Manual review required.";
                 unmatchedInIbs++;
             }
             upsertEntry(day, transaction.receiptNo(), transaction.checkoutRequestId(), transaction.amount(),
@@ -137,9 +171,41 @@ public class DarajaReconciliationService {
         ReconciliationSummary summary = new ReconciliationSummary(day, darajaTransactions.size(),
                 pppoePaymentRepository.findByStatusAndCreatedAtBetween(PppoePaymentStatus.COMPLETED, start, end).size()
                         + triggerPaymentRepository.findByIssuccessfullTrueAndDatecreatedBetween(start, end).size(),
-                matched, unmatchedInIbs, unmatchedInDaraja, ambiguous, 0);
+                matched, unmatchedInIbs, unmatchedInDaraja, ambiguous, autoHealed);
         log.info("Reconciliation for date {} SUMMARY: {}", day, summary);
         return summary;
+    }
+
+    private boolean healUnmatched(DarajaTransaction transaction,
+                                  Map<String, PaymentIntent> intentsByCheckout,
+                                  Set<String> eventReceipts) {
+        String checkoutRequestId = transaction.checkoutRequestId();
+        if (checkoutRequestId == null || checkoutRequestId.isBlank() || !intentsByCheckout.containsKey(checkoutRequestId)) {
+            return false;
+        }
+        if (eventReceipts.contains(transaction.receiptNo())) {
+            // Already settled by a prior sweep (or a webhook event): keep the
+            // stable AUTO_HEALED outcome instead of flipping back to UNMATCHED_IN_IBS.
+            log.info("Receipt {} already settled for checkoutRequestId {}; keeping AUTO_HEALED",
+                    transaction.receiptNo(), checkoutRequestId);
+            return true;
+        }
+        try {
+            darajaAutoHealService.heal(
+                    checkoutRequestId,
+                    transaction.receiptNo(),
+                    transaction.amount(),
+                    transaction.phoneNumber() != null ? transaction.phoneNumber() : transaction.msisdn(),
+                    transaction.transactionDate(),
+                    transaction.rawPayload());
+            log.info("Auto-healed PaymentIntent for checkoutRequestId {} via Daraja Pull receipt {}",
+                    checkoutRequestId, transaction.receiptNo());
+            return true;
+        } catch (Exception ex) {
+            log.error("Auto-heal failed for checkoutRequestId {} receipt {}",
+                    checkoutRequestId, transaction.receiptNo(), ex);
+            return false;
+        }
     }
 
     @CircuitBreaker(name = "darajaQuery", fallbackMethod = "queryStatusFallback")
@@ -189,7 +255,8 @@ public class DarajaReconciliationService {
                         decimal(node, "Amount"),
                         parseDate(text(node, "TransactionDate", null)),
                         text(node, "PhoneNumber", null),
-                        text(node, "MSISDN", null)
+                        text(node, "MSISDN", null),
+                        node.toString()
                 ));
             }
         }
@@ -240,7 +307,8 @@ public class DarajaReconciliationService {
     }
 
     public record DarajaTransaction(String receiptNo, String checkoutRequestId, BigDecimal amount,
-                                    LocalDateTime transactionDate, String phoneNumber, String msisdn) {
+                                    LocalDateTime transactionDate, String phoneNumber, String msisdn,
+                                    String rawPayload) {
     }
 
     public record ReconciliationSummary(LocalDate day, int totalDaraja, int totalIbs, int matched,
