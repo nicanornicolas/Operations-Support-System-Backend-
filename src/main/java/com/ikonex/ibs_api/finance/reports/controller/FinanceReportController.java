@@ -1,5 +1,6 @@
 package com.ikonex.ibs_api.finance.reports.controller;
 
+import com.ikonex.ibs_api.common.util.BusinessTime;
 import com.ikonex.ibs_api.finance.reports.dto.BalanceSheetReport;
 import com.ikonex.ibs_api.finance.reports.dto.CashFlowReport;
 import com.ikonex.ibs_api.finance.reports.dto.FundsFlowSummaryResponse;
@@ -33,7 +34,7 @@ public class FinanceReportController {
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime startDate,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime endDate) {
         log.info("REST request to get Profit & Loss report");
-        LocalDateTime effectiveEnd = endDate != null ? endDate : LocalDateTime.now();
+        LocalDateTime effectiveEnd = endDate != null ? endDate : BusinessTime.nowEat();
         LocalDateTime effectiveStart = startDate != null ? startDate : effectiveEnd.minusDays(30);
         ProfitLossReport report = reportService.generateProfitLoss(companyId, effectiveStart, effectiveEnd);
         return ResponseEntity.ok(report);
@@ -54,7 +55,7 @@ public class FinanceReportController {
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime startDate,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime endDate) {
         log.info("REST request to get Cash Flow report");
-        LocalDateTime effectiveEnd = endDate != null ? endDate : LocalDateTime.now();
+        LocalDateTime effectiveEnd = endDate != null ? endDate : BusinessTime.nowEat();
         LocalDateTime effectiveStart = startDate != null ? startDate : effectiveEnd.minusDays(30);
         CashFlowReport report = reportService.generateCashFlow(companyId, effectiveStart, effectiveEnd);
         return ResponseEntity.ok(report);

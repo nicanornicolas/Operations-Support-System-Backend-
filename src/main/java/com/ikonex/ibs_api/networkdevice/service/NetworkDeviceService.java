@@ -91,7 +91,7 @@ public class NetworkDeviceService {
 
     public DeviceResponse addDevice(AddDeviceRequest request)
     {  
-        DeviceType deviceType = parseDeviceType(request.getDeviceType());
+        DeviceType deviceType = parseDeviceType(request.getDeviceType(), "addDevice");
         Optional<NetworkDevice> existingPlaceholder = deviceRepository.findByIpAddressAndWireguardStatus(request.getIpAddress(), "PENDING");
 
         NetworkDevice device = existingPlaceholder.orElseGet(() -> {
@@ -193,7 +193,7 @@ public class NetworkDeviceService {
             device.setPort(request.getPort());
         }
         if (request.getDeviceType() != null) {
-            DeviceType deviceType = parseDeviceType(request.getDeviceType());
+            DeviceType deviceType = parseDeviceType(request.getDeviceType(), "updateDevice");
             device.setDeviceType(deviceType.name());
         }
         if (request.getUsername() != null) {
@@ -488,7 +488,7 @@ public class NetworkDeviceService {
         return deviceRepository.findById(id) .orElseThrow(() -> new RuntimeException("Device not found: " + id));
     }
 
-    private DeviceType parseDeviceType(String value) {
+    private DeviceType parseDeviceType(String value, String operation) {
         if (value == null || value.isBlank()) {
             return DeviceType.MIKROTIK; // Safe default for ISP edge nodes
         }
@@ -506,7 +506,7 @@ public class NetworkDeviceService {
         try {
             return DeviceType.valueOf(normalized);
         } catch (IllegalArgumentException ex) {
-            log.warn("Unknown deviceType '{}', defaulting to MIKROTIK", value);
+            log.error("Unknown deviceType '{}' during {}; defaulting to MIKROTIK - verify the value is intended", value, operation);
             return DeviceType.MIKROTIK;
         }
     }
