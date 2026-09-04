@@ -23,6 +23,7 @@ import org.springframework.http.MediaType;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.reactive.function.client.WebClient;
+import org.springframework.web.reactive.function.client.WebClientResponseException;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
@@ -79,8 +80,17 @@ public class DarajaReconciliationService {
                     .rawPayload(rawPayload == null ? "{}" : rawPayload)
                     .build());
             return parseTransactions(rawPayload);
+        } catch (WebClientResponseException.BadRequest ex) {
+            // Safaricom rejects the pull (e.g. test shortcode not enabled for Transaction Pull).
+            // Log the exact body and degrade gracefully so the reconciliation sweep returns a
+            // clean 200 OK summary instead of an unhandled 500.
+            String safaricomError = ex.getResponseBodyAsString();
+            log.warn("[Daraja Pull] Safaricom 400 Bad Request: {}. Shortcode {} may not be enabled for Pull.",
+                    safaricomError, mpesaConfig.getShortcode());
+            return List.of();
         } catch (Exception ex) {
-            throw new ReconciliationException("Daraja PullTransactions failed", ex);
+            log.error("[Daraja Pull] Sweep call failed: {}", ex.getMessage(), ex);
+            return List.of();
         }
     }
 
