@@ -29,7 +29,7 @@ import java.util.stream.Collectors;
 @RestController
 @RequestMapping("/api/v1/finance/coa")
 @RequiredArgsConstructor
-@PreAuthorize("hasAnyRole('SYSADMIN','ADMIN','01')")
+@PreAuthorize("hasAnyRole('SYSADMIN','ADMIN','01','02')")
 public class CoaController {
 
     private final ChartOfAccountRepository accountRepository;
