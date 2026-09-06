@@ -6,7 +6,7 @@ import com.ikonex.ibs_api.networkdevice.repository.NetworkDeviceRepository;
 import com.ikonex.ibs_api.networkdiscovery.entity.NetworkRouter;
 import com.ikonex.ibs_api.networkdiscovery.notification.RouterNotificationService;
 import com.ikonex.ibs_api.networkdiscovery.repository.NetworkRouterRepository;
-import com.ikonex.ibs_api.networkdevice.util.AesEncryptionUtil;
+import com.ikonex.ibs_api.networkdevice.util.RouterCredentialService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -23,7 +23,7 @@ public class RouterDiscoveryService {
     private final NetworkDeviceRepository networkDeviceRepository;
     private final NetworkRouterRepository networkRouterRepository;
     private final RouterNotificationService routerNotificationService;
-    private final AesEncryptionUtil aesEncryptionUtil;
+    private final RouterCredentialService routerCredentialService;
     private final MikrotikClient mikrotikClient;
 
     public void discoverRouters() {
@@ -38,7 +38,14 @@ public class RouterDiscoveryService {
 
                 log.info("Scanning MikroTik: {} ({})", mikrotik.getName(), mikrotik.getIpAddress());
 
-                String password = aesEncryptionUtil.decrypt(mikrotik.getPassword());
+                String password = routerCredentialService.decryptWithFallback(
+                        mikrotik.getPassword(),
+                        newGcmCiphertext -> {
+                            // Opportunistic migration: persist upgraded AES-256-GCM ciphertext
+                            mikrotik.setPassword(newGcmCiphertext);
+                            networkDeviceRepository.save(mikrotik);
+                        }
+                );
 
                 mikrotikClient.connect(mikrotik.getIpAddress(),mikrotik.getPort(),mikrotik.getUsername(),password);
 
