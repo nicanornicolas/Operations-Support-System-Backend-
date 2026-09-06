@@ -1,21 +1,28 @@
 package com.ikonex.ibs_api.network.infrastructure.controller;
 
 import com.ikonex.ibs_api.common.audit.AuditModules;
+import com.ikonex.ibs_api.common.exception.ApiException;
 import com.ikonex.ibs_api.common.response.ApiResponse;
 import com.ikonex.ibs_api.common.response.ResponseFactory;
 import com.ikonex.ibs_api.network.infrastructure.dto.*;
 import com.ikonex.ibs_api.network.infrastructure.service.InfrastructureService;
 import com.ikonex.ibs_api.network.infrastructure.service.ServicePlaneOrchestrator;
+import com.ikonex.ibs_api.networkdevice.entity.NetworkDevice;
+import com.ikonex.ibs_api.networkdevice.repository.NetworkDeviceRepository;
 import com.ikonex.ibs_api.networkdevice.service.WireGuardService;
 import com.ikonex.ibs_api.networkdevice.util.TunnelIpAllocator;
 import com.ikonex.ibs_api.networkdiscovery.entity.NetworkRouter;
 import com.ikonex.ibs_api.networkdiscovery.repository.NetworkRouterRepository;
+import com.ikonex.ibs_api.security.SecurityUtils;
 import com.ikonex.ibs_api.systemsetup.service.AuditLogService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
@@ -23,10 +30,12 @@ import java.util.List;
 @RestController
 @RequestMapping("/api/v1/network/routers")
 @RequiredArgsConstructor
+@Slf4j
 public class RouterOnboardingController {
 
     private final InfrastructureService infrastructureService;
     private final NetworkRouterRepository networkRouterRepository;
+    private final NetworkDeviceRepository networkDeviceRepository;
     private final AuditLogService auditLogService;
     private final WireGuardService wireGuardService;
     private final TunnelIpAllocator tunnelIpAllocator;
@@ -124,5 +133,32 @@ public class RouterOnboardingController {
                 "/api/v1/network/routers/" + routerIdxno + "/provision-service-plane", true);
 
         return ResponseFactory.success("AAA Service Plane provisioned successfully. Router is now a PPPoE/Hotspot NAS.", null);
+    }
+
+    @Operation(summary = "Delete edge router and deactivate its monitoring device", security = @SecurityRequirement(name = "bearerAuth"))
+    @DeleteMapping("/{idxno}")
+    @Transactional
+    public ResponseEntity<ApiResponse<Void>> deleteRouter(@PathVariable Long idxno) {
+        log.info("Deleting edge router with idxno: {}", idxno);
+
+        NetworkRouter router = networkRouterRepository.findById(idxno)
+                .orElseThrow(() -> new ApiException("Router not found with id: " + idxno, HttpStatus.NOT_FOUND));
+
+        // Deactivate the parallel monitoring row so discovery does not re-create this router.
+        networkDeviceRepository.findByIpAddress(router.getIpAddress())
+                .ifPresent(device -> {
+                    device.setActive(false);
+                    device.setOnline(false);
+                    networkDeviceRepository.save(device);
+                });
+
+        networkRouterRepository.delete(router);
+
+        auditLogService.log(SecurityUtils.getCurrentUsername(), AuditModules.SYSTEM_SETUP, "Delete Edge Router",
+                AuditModules.Action.DELETE, "Deleted edge router " + router.getName()
+                        + " (idxno " + idxno + ") and deactivated its monitoring device",
+                "/api/v1/network/routers/" + idxno, true);
+
+        return ResponseFactory.success("Edge router deleted successfully", null);
     }
 }

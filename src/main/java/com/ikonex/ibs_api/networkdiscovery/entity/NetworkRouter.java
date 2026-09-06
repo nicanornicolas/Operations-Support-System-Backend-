@@ -169,4 +169,15 @@ public class NetworkRouter {
 
     @Column(name = "hotspot_enabled")
     private Boolean hotspotEnabled;
+
+    /**
+     * Architectural Guard: guarantees vpn_ip is never null when ip_address is provided.
+     */
+    @PrePersist
+    @PreUpdate
+    public void ensureVpnIpPopulated() {
+        if ((this.vpnIp == null || this.vpnIp.trim().isEmpty()) && this.ipAddress != null) {
+            this.vpnIp = this.ipAddress.trim();
+        }
+    }
 }

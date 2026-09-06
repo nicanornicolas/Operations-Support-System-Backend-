@@ -230,6 +230,10 @@ public class InfrastructureServiceImpl implements InfrastructureService {
             NetworkRouter router = new NetworkRouter();
             router.setName(assetCode);
             router.setIpAddress(request.getIpAddress());
+            String targetVpnIp = (request.getVpnIp() != null && !request.getVpnIp().trim().isEmpty())
+                    ? request.getVpnIp().trim()
+                    : request.getIpAddress().trim();
+            router.setVpnIp(targetVpnIp);
             router.setModel(hardwareInfo.getModel());
             router.setSerialNumber(hardwareInfo.getSerialNumber());
             router.setFirmwareVersion(hardwareInfo.getRouterosVersion());

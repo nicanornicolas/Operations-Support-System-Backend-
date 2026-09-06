@@ -31,4 +31,7 @@ public class RouterOnboardRequest {
 
     /** Optional company code (e.g. "BDK", "BSM", "ADR"). Defaults to CMP-BDK-001 when absent. */
     private String companyCode;
+
+    /** Optional explicit VPN IP. If omitted, vpn_ip mirrors ip_address. */
+    private String vpnIp;
 }
