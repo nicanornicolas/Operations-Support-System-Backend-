@@ -25,4 +25,10 @@ public class RouterOnboardRequest {
 
     @NotBlank(message = "Password is required")
     private String password;
+
+    /** Optional operator-supplied asset code (e.g. "RTR-BDK-MSA-001"). If omitted, the naming engine derives one. */
+    private String routerName;
+
+    /** Optional company code (e.g. "BDK", "BSM", "ADR"). Defaults to CMP-BDK-001 when absent. */
+    private String companyCode;
 }
