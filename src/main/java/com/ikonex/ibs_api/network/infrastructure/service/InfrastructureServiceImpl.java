@@ -6,6 +6,8 @@ import com.ikonex.ibs_api.network.infrastructure.entity.*;
 import com.ikonex.ibs_api.network.infrastructure.repository.*;
 import com.ikonex.ibs_api.networkdevice.client.MikrotikClientManager;
 import com.ikonex.ibs_api.networkdevice.client.MikrotikConnection;
+import com.ikonex.ibs_api.networkdevice.entity.NetworkDevice;
+import com.ikonex.ibs_api.networkdevice.repository.NetworkDeviceRepository;
 import com.ikonex.ibs_api.networkdevice.util.AesEncryptionUtil;
 import com.ikonex.ibs_api.networkdiscovery.entity.NetworkRouter;
 import com.ikonex.ibs_api.networkdiscovery.repository.NetworkRouterRepository;
@@ -14,6 +16,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
@@ -29,6 +32,8 @@ public class InfrastructureServiceImpl implements InfrastructureService {
     private final MikrotikClientManager mikrotikClientManager;
     private final AesEncryptionUtil aesEncryptionUtil;
     private final NetworkRouterRepository networkRouterRepository;
+    private final NetworkDeviceRepository networkDeviceRepository;
+    private final RouterNamingService routerNamingService;
 
     @Override
     public RegionResponse createRegion(RegionRequest request) {
@@ -190,8 +195,40 @@ public class InfrastructureServiceImpl implements InfrastructureService {
         try {
             String encryptedPassword = aesEncryptionUtil.encrypt(request.getPassword());
 
+            // ── Standardized asset naming (RTR-<CO>-<STN>-<SEQ>) ────────────────
+            String assetCode = routerNamingService.generateAssetCode(
+                    request.getRouterName(), request.getCompanyCode(), station.getName(),
+                    networkRouterRepository.findAll());
+            String friendlyLabel = routerNamingService.friendlyLabel(
+                    request.getRouterName() != null && !request.getRouterName().isBlank()
+                            ? request.getRouterName() : hardwareInfo.getIdentity(),
+                    station.getName());
+
+            // ── Write #1: network_device (authoritative monitoring/SNMP table) ──
+            NetworkDevice device = networkDeviceRepository.findByIpAddress(request.getIpAddress())
+                    .orElseGet(NetworkDevice::new);
+            device.setName(assetCode);
+            device.setDescription(friendlyLabel);
+            device.setIpAddress(request.getIpAddress());
+            device.setPort(request.getPort() != null ? request.getPort() : 8728);
+            device.setDeviceType("ROUTER");
+            device.setUsername(request.getUsername());
+            device.setPassword(encryptedPassword);
+            device.setActive(true);
+            device.setOnline(true);
+            device.setApiAuthenticated(true);
+            device.setStationId(station.getLocation() != null
+                    ? String.valueOf(station.getLocation().getIdxno())
+                    : null);
+            device.setCompanyId(request.getCompanyCode() != null && !request.getCompanyCode().isBlank()
+                    ? request.getCompanyCode() : "CMP-BDK-001");
+            device.setLastCheckedAt(LocalDateTime.now());
+            device.setLastSeenAt(LocalDateTime.now());
+            networkDeviceRepository.save(device);
+
+            // ── Write #2: network_routers (topology/inventory table) ─────────────
             NetworkRouter router = new NetworkRouter();
-            router.setName(hardwareInfo.getIdentity());
+            router.setName(assetCode);
             router.setIpAddress(request.getIpAddress());
             router.setModel(hardwareInfo.getModel());
             router.setSerialNumber(hardwareInfo.getSerialNumber());
@@ -200,6 +237,12 @@ public class InfrastructureServiceImpl implements InfrastructureService {
             router.setStationIdxno(station.getIdxno());
             router.setRouterUsername(request.getUsername());
             router.setRouterPassword(encryptedPassword);
+            router.setApiPort(request.getPort() != null ? request.getPort() : 8728);
+            router.setAuthenticationStatus("AUTHENTICATED");
+            router.setDiscoveryStatus("PROVISIONED");
+            router.setNodeStatus("ONLINE");
+            router.setNotes(friendlyLabel);
+            router.setLastDiscoveredAt(LocalDateTime.now());
 
             return networkRouterRepository.save(router);
 
