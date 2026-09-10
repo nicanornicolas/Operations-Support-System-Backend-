@@ -216,11 +216,29 @@ public class NetworkDevice {
     @Column(name = "company_id", length = 50)
     private String companyId;
 
+    @Column(name = "router_role", length = 50)
+    private String routerRole;
+
+    @Column(name = "sub_location", length = 50)
+    private String subLocation;
+
+    @Column(name = "suffix_letter", length = 1)
+    private String suffixLetter;
+
     public String getStationId() { return stationId; }
     public void setStationId(String stationId) { this.stationId = stationId; }
 
     public String getCompanyId() { return companyId; }
     public void setCompanyId(String companyId) { this.companyId = companyId; }
+
+    public String getRouterRole() { return routerRole; }
+    public void setRouterRole(String routerRole) { this.routerRole = routerRole; }
+
+    public String getSubLocation() { return subLocation; }
+    public void setSubLocation(String subLocation) { this.subLocation = subLocation; }
+
+    public String getSuffixLetter() { return suffixLetter; }
+    public void setSuffixLetter(String suffixLetter) { this.suffixLetter = suffixLetter; }
 
     // SNMP interface indices for throughput polling (nullable; service defaults 1/2)
     @Column(name = "wan_if_index")
