@@ -12,6 +12,7 @@ public class StationResponse {
     private Long idxno;
     private Long locationIdxno;
     private String locationName;
+    private String companyId;
     private String name;
     private String powerType;
     private String backhaulType;

@@ -10,83 +10,121 @@ import java.util.regex.Pattern;
 /**
  * Standardized router asset-code engine.
  *
- * Canonical form: {@code RTR-<COMPANY>-<STATION>-<SEQ>}
- *     e.g. RTR-BDK-MSA-001  (Bedak Network → Mombasa South POP #1)
+ * Canonical form: {@code RTR-<COMPANY>[-<SUBLOCATION>]-<LETTER>}
+ *     e.g. RTR-BSM-A          (Beesmart, central hub, unit A)
+ *          RTR-ADR-UKD-A      (Adrinold → Ukunda, unit A)
+ *          RTR-BDK-MSA-A      (Bedak → Mombasa, unit A)
  *
  * Rules:
- *   - COMPANY  = first 3 alphanumerics of the company code, upper-cased
- *                ("CMP-BDK-001" → "BDK", "BEESMART" → "BEE", "BDK" → "BDK").
- *   - STATION  = first 3 alphanumerics of the station name, upper-cased
- *                ("Mombasa Station 01" → "MSA", "Likoni Tower" → "LIK").
- *   - SEQ      = next free 3-digit sequence under the generated prefix
- *                (derived from existing router inventory, collision-safe).
+ *   - COMPANY  = curated abbreviation from the company code
+ *                ("CMP-BSM-001"/"BEESMART"/"BSM" → "BSM",
+ *                 "CMP-BDK-001"/"BEDAK"/"BDK"   → "BDK",
+ *                 "CMP-ADR-001"/"ADRINOLD"/"ADR" → "ADR").
+ *   - SUBLOCATION = curated abbreviation of the Location (sub-location) name
+ *                ("Ukunda" → "UKD", "Mombasa" → "MSA", "Likoni" → "LIK").
+ *                Omitted when the company operates a single central hub (Beesmart).
+ *   - LETTER  = next free capital letter (A, B, C, ...) under the computed
+ *                prefix, derived from existing router inventory (collision-safe).
  *
  * An operator-supplied routerName that already looks like an asset code
- * (matches RTR-...-NNN) is accepted verbatim.
+ * (new letter-suffix form or the legacy 3-digit form) is accepted verbatim.
  */
 @Component
 public class RouterNamingService {
 
     private static final Pattern ASSET_CODE =
+            Pattern.compile("^RTR-[A-Z0-9]{1,4}(-[A-Z0-9]{1,4})?-[A-Z]$", Pattern.CASE_INSENSITIVE);
+
+    private static final Pattern LEGACY_ASSET_CODE =
             Pattern.compile("^RTR-[A-Z0-9]{1,4}-[A-Z0-9]{1,4}-(\\d{3})$", Pattern.CASE_INSENSITIVE);
 
-    /** Derive the operator's 3-char company abbreviation from an arbitrary company code. */
+    /** Curated company abbreviation from an arbitrary company code. */
     public String companyAbbreviation(String companyCode) {
         if (companyCode == null || companyCode.isBlank()) return "BDK";
-        String normalized = companyCode.toUpperCase(Locale.ROOT)
-                .replaceAll("(?i)^(CMP|COMP|-|_)", "")
-                .replaceAll("[^A-Z0-9]", "");
-        return normalized.isEmpty() ? "BDK" : normalized.substring(0, Math.min(3, normalized.length()));
+        String normalized = companyCode.toUpperCase(Locale.ROOT);
+        if (normalized.contains("BSM") || normalized.contains("BEESMART")) return "BSM";
+        if (normalized.contains("ADR") || normalized.contains("ADRINOLD")) return "ADR";
+        if (normalized.contains("BDK") || normalized.contains("BEDAK")) return "BDK";
+        String cleaned = normalized.replaceAll("[^A-Z0-9]", "");
+        return cleaned.isEmpty() ? "BDK" : cleaned.substring(0, Math.min(3, cleaned.length()));
     }
 
-    /** Derive the 3-char station abbreviation from a station name. */
-    public String stationAbbreviation(String stationName) {
-        if (stationName == null || stationName.isBlank()) return "POP";
-        String normalized = stationName.toUpperCase(Locale.ROOT).replaceAll("[^A-Z0-9]", "");
-        return normalized.isEmpty() ? "POP" : normalized.substring(0, Math.min(3, normalized.length()));
+    /** Curated sub-location abbreviation from a Location (sub-location) name. */
+    public String subLocationAbbreviation(String subLocationName) {
+        if (subLocationName == null || subLocationName.isBlank()) return null;
+        String normalized = subLocationName.toUpperCase(Locale.ROOT);
+        if (normalized.contains("UKUNDA")) return "UKD";
+        if (normalized.contains("MOMBASA")) return "MSA";
+        if (normalized.contains("LIKONI")) return "LIK";
+        String cleaned = normalized.replaceAll("[^A-Z0-9]", "");
+        return cleaned.isEmpty() ? null : cleaned.substring(0, Math.min(3, cleaned.length()));
+    }
+
+    /** Human-readable company display name from a company code. */
+    public String companyDisplayName(String companyCode) {
+        return switch (companyAbbreviation(companyCode)) {
+            case "BSM" -> "Beesmart";
+            case "ADR" -> "Adrinold";
+            default -> "Bedak";
+        };
+    }
+
+    /** Human-readable display name: "Beesmart-A", "Adrinold Ukunda A", ... */
+    public String displayName(String companyCode, String subLocationName, String suffixLetter) {
+        String company = companyDisplayName(companyCode);
+        String letter = suffixLetter != null && !suffixLetter.isBlank() ? suffixLetter : "A";
+        String sub = subLocationName != null && !subLocationName.isBlank()
+                ? subLocationName.trim() + " "
+                : "";
+        return sub.isEmpty() ? company + "-" + letter : company + " " + sub + letter;
     }
 
     /**
      * Compute the final asset code for a router being onboarded.
      *
-     * @param routerName     optional operator-supplied asset code or friendly identity
-     * @param companyCode    optional company code (e.g. "BDK")
-     * @param stationName    the target station POP name
-     * @param existing       current router inventory (used for sequence allocation)
+     * @param routerName      optional operator-supplied asset code or friendly identity
+     * @param companyCode     optional company code (e.g. "CMP-BDK-001", "BDK")
+     * @param subLocationName the target Location (sub-location) name
+     * @param existing        current router inventory (used for letter allocation)
      * @return a unique, standardized asset code for this router
      */
-    public String generateAssetCode(String routerName, String companyCode, String stationName,
+    public String generateAssetCode(String routerName, String companyCode, String subLocationName,
                                     List<NetworkRouter> existing) {
-        if (routerName != null && !routerName.isBlank() && ASSET_CODE.matcher(routerName).matches()) {
-            return routerName.toUpperCase(Locale.ROOT);
+        if (routerName != null && !routerName.isBlank()) {
+            String upper = routerName.toUpperCase(Locale.ROOT);
+            if (ASSET_CODE.matcher(upper).matches() || LEGACY_ASSET_CODE.matcher(upper).matches()) {
+                return upper;
+            }
         }
 
         String co = companyAbbreviation(companyCode);
-        String stn = stationAbbreviation(stationName);
-        String prefix = "RTR-" + co + "-" + stn + "-";
+        String sub = "BSM".equals(co) ? null : subLocationAbbreviation(subLocationName);
+        String prefix = "RTR-" + co + (sub != null ? "-" + sub : "") + "-";
 
-        int nextSequence = 1;
+        int nextLetter = 0;
         if (existing != null) {
             for (NetworkRouter router : existing) {
                 String name = router.getName();
                 if (name == null) continue;
-                if (name.toUpperCase(Locale.ROOT).startsWith(prefix)) {
-                    String tail = name.substring(prefix.length());
-                    if (tail.matches("\\d{3,}")) {
-                        nextSequence = Math.max(nextSequence, Integer.parseInt(tail) + 1);
+                String upper = name.toUpperCase(Locale.ROOT);
+                if (upper.startsWith(prefix)) {
+                    String tail = upper.substring(prefix.length());
+                    if (tail.matches("[A-Z]")) {
+                        nextLetter = Math.max(nextLetter, tail.charAt(0) - 'A' + 1);
                     }
                 }
             }
         }
 
-        return String.format("%s%03d", prefix, nextSequence);
+        return prefix + (char) ('A' + nextLetter);
     }
 
-    /** Human-readable friendly label derived from optional operator identity + station. */
-    public String friendlyLabel(String routerName, String stationName) {
-        if (routerName != null && !routerName.isBlank()) return routerName.trim();
-        return stationName != null && !stationName.isBlank()
-                ? stationName.trim() + " Edge Router"
-                : "Edge Router";
+    /** Human-readable friendly label derived from optional operator identity + location. */
+    public String friendlyLabel(String routerName, String companyCode, String subLocationName, String suffixLetter) {
+        if (routerName != null && !routerName.isBlank()
+                && (ASSET_CODE.matcher(routerName).matches() || LEGACY_ASSET_CODE.matcher(routerName).matches())) {
+            return displayName(companyCode, subLocationName, suffixLetter);
+        }
+        return displayName(companyCode, subLocationName, suffixLetter);
     }
 }

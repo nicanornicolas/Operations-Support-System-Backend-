@@ -45,6 +45,9 @@ public class Location {
     @Column(name = "longitude", precision = 10, scale = 6)
     private BigDecimal longitude;
 
+    @Column(name = "company_id", length = 50)
+    private String companyId;
+
     @Builder.Default
     @Column(name = "is_active", nullable = false)
     private Boolean isActive = true;
