@@ -46,6 +46,9 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 public class HotspotSessionService {
 
+    /** The zero/placeholder MAC the frontend falls back to outside a router redirect. */
+    private static final String ZERO_MAC_ADDRESS = "00:00:00:00:00:00";
+
     private final HotspotSessionRepository sessionRepository;
     private final DeviceMacHistoryRepository macHistoryRepository;
     private final NetworkDeviceRepository deviceRepository;
@@ -83,16 +86,21 @@ public class HotspotSessionService {
             throw new ApiException("Package is inactive", HttpStatus.BAD_REQUEST);
         }
 
-        // MAC resolution
-        String mac;
-        if (request.getMacAddress() != null && !request.getMacAddress().isBlank()) {
-            mac = MacUtils.normalize(request.getMacAddress());
-        } else if (request.getClientMac() != null && !request.getClientMac().isBlank()) {
-            mac = MacUtils.normalize(request.getClientMac());
-        } else {
-            throw new ApiException(
-                    "MAC address could not be determined. For TV packages please enter the device MAC.",
-                    HttpStatus.BAD_REQUEST);
+        // MAC resolution — with CNA safeguard. iOS/Android WebSheet strips the
+        // router's `mac`/`ip` redirect params, so the frontend can legitimately
+        // submit 00:00:00:00:00:00 + empty IP. The zero MAC is a *valid*
+        // 12-hex value for MacUtils (it never throws); treat it as "missing"
+        // and resolve the real hardware MAC from the router's active-host table
+        // below, before we ever persist 00:00:00:00:00:00.
+        String mac = null;
+        String requestedMac = request.getMacAddress() != null && !request.getMacAddress().isBlank()
+                ? request.getMacAddress()
+                : request.getClientMac();
+        if (requestedMac != null && !requestedMac.isBlank()) {
+            String normalized = MacUtils.normalize(requestedMac);
+            if (!ZERO_MAC_ADDRESS.equals(normalized)) {
+                mac = normalized;
+            }
         }
 
         // Normalize phone to canonical 254XXXXXXXXX so the M-Pesa callback — which looks up
@@ -100,6 +108,33 @@ public class HotspotSessionService {
         String phone = PhoneUtil.normalizePhone(request.getPhone());
         if (phone == null || phone.isBlank()) {
             throw new ApiException("Phone number is required", HttpStatus.BAD_REQUEST);
+        }
+
+        // Resolve MikroTik device — uses subnet matching for multi-device setups
+        NetworkDevice device = resolveDeviceFromIp(request.getClientIp());
+
+        // ── CNA SAFEGUARD: resolve the physical hardware MAC from the router ──
+        // The router's `/ip/hotspot/host` table is the authoritative DHCP binding
+        // between the client IP and its real MAC — durable even when the captive
+        // portal lost the URL params. Applies only when the MAC is missing/zero.
+        if (mac == null) {
+            String clientIp = request.getClientIp();
+            Optional<String> resolvedMac = resolvePhysicalMacFromRouter(device, clientIp);
+            if (resolvedMac.isPresent()) {
+                mac = resolvedMac.get();
+                log.info("[CNA-Safeguard] Overwrote missing/zero MAC with physical MAC {} for IP {}",
+                        mac, clientIp);
+            } else {
+                log.warn("[CNA-Safeguard] Could not resolve physical MAC from router for IP {}. "
+                        + "Proceeding without a device-bound MAC; direct hotspot access may fail.",
+                        clientIp);
+            }
+        }
+
+        if (mac == null) {
+            throw new ApiException(
+                    "MAC address could not be determined. For TV packages please enter the device MAC.",
+                    HttpStatus.BAD_REQUEST);
         }
 
         // Concurrent device limit validation check
@@ -110,9 +145,6 @@ public class HotspotSessionService {
         if (activeCount + 1 > maxAllowed) {
             throw new ApiException("Concurrent device limit exceeded for this package. Max allowed: " + maxAllowed, HttpStatus.BAD_REQUEST);
         }
-
-        // Resolve MikroTik device — uses subnet matching for multi-device setups
-        NetworkDevice device = resolveDeviceFromIp(request.getClientIp());
 
         // Cancel stale PENDING sessions for this MAC
         sessionRepository.markPendingSessionsFailedForPhoneAndMac(phone, mac);
@@ -964,6 +996,47 @@ public class HotspotSessionService {
         String password = aesEncryptionUtil.decrypt(device.getPassword());
         mikrotikClient.connect(device.getIpAddress(), device.getPort(),
                 device.getUsername(), password);
+    }
+
+    /**
+     * CNA SAFEGUARD — resolve the physical hardware MAC for a client IP.
+     *
+     * iOS/Android Captive Network Assistant (WebSheet) often strips the
+     * `mac`/`ip` query params the MikroTik redirect injects; the frontend then
+     * submits 00:00:00:00:00:00 + empty IP. The router is the authoritative
+     * source: `/ip/hotspot/host` binds every DHCP client IP to its physical
+     * MAC. Query it over TCP 8728 and return the real MAC (normalized to the
+     * `AA:BB:CC:DD:EE:FF` form) when found.
+     */
+    private Optional<String> resolvePhysicalMacFromRouter(NetworkDevice device, String clientIp) {
+        if (device == null || clientIp == null || clientIp.isBlank()) {
+            return Optional.empty();
+        }
+        try {
+            connectToDevice(device);
+            try {
+                // RouterOS sentence query: `/ip/hotspot/host/print ?address=<ip>`
+                List<Map<String, String>> hosts = mikrotikClient.executeCommand(
+                        "/ip/hotspot/host/print", "?address=" + clientIp.trim());
+                if (hosts != null && !hosts.isEmpty()) {
+                    String rawMac = hosts.get(0).get("mac-address");
+                    if (rawMac != null && !rawMac.isBlank() && !"00:00:00:00:00:00".equals(rawMac)) {
+                        String normalized = MacUtils.normalize(rawMac);
+                        log.info("[CNA-Safeguard] Resolved physical MAC {} for IP {} on router {}",
+                                normalized, clientIp, device.getName());
+                        return Optional.of(normalized);
+                    }
+                }
+                log.warn("[CNA-Safeguard] No hotspot host row for IP {} on router {}",
+                        clientIp, device.getName());
+            } finally {
+                mikrotikClient.disconnect();
+            }
+        } catch (Exception e) {
+            log.warn("[CNA-Safeguard] Could not resolve physical MAC on router {}: {}",
+                    device.getName(), e.getMessage());
+        }
+        return Optional.empty();
     }
 
     // ── Resolve which MikroTik device serves this client IP ───────────────
