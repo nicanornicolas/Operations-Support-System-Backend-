@@ -150,20 +150,6 @@ public class HotspotRadiusService {
             List<String> targetUsernames = resolveUsernames(r);
             int effectiveAcctInterim = resolveAcctInterim(r.packageAcctInterimSeconds());
 
-            // 2. Phone Number entry (if provided)
-            if (r.phoneNumber() != null && !r.phoneNumber().isBlank()) {
-                String normalizedPhone = normalizePhoneForRadius(r.phoneNumber());
-                passwordInserts.add(new Object[]{ normalizedPhone, normalizedPhone });
-                log.info("[Hotspot-Radius] Adding phone login support for: {}", normalizedPhone);
-            }
-
-            // 3. MAC Address entry (if provided) - for seamless auto-reconnect
-            if (r.macAddress() != null && !r.macAddress().isBlank()) {
-                String normalizedMac = normalizeMacForRadius(r.macAddress());
-                passwordInserts.add(new Object[]{ normalizedMac, normalizedMac });
-                log.info("[Hotspot-Radius] Adding MAC auto-login support for: {}", normalizedMac);
-            }
-
             int resolvedLimit = r.concurrentUserLimit() != null && r.concurrentUserLimit() > 0
                     ? r.concurrentUserLimit()
                     : 1;
@@ -228,10 +214,12 @@ public class HotspotRadiusService {
                     passwordInserts.stream().map(p -> new Object[]{ p[0] }).toList()
             );
         }
-        jdbcTemplate.batchUpdate(
-                "INSERT INTO radcheck (username, attribute, op, value) VALUES (?, ?, ':=', ?)",
-                passwordInserts
-        );
+        if (!passwordInserts.isEmpty()) {
+            jdbcTemplate.batchUpdate(
+                    "INSERT INTO radcheck (username, attribute, op, value) VALUES (?, ?, ':=', ?)",
+                    passwordInserts
+            );
+        }
         if (!concurrentLimitInserts.isEmpty()) {
             jdbcTemplate.batchUpdate(
                     "DELETE FROM radcheck WHERE username = ? AND attribute = 'ConcurrentUserLimit'",
@@ -376,7 +364,7 @@ public class HotspotRadiusService {
             }
         }
         if (r.phoneNumber() != null && !r.phoneNumber().isBlank() && !"MANUAL".equalsIgnoreCase(r.phoneNumber())) {
-            usernames.add(r.phoneNumber());
+            usernames.add(normalizePhoneForRadius(r.phoneNumber()));
         }
         return usernames.stream().distinct().toList();
     }

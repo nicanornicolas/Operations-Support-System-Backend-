@@ -142,6 +142,11 @@ public class UnifiedPaymentCallbackService {
                 return;
             }
 
+            java.math.BigDecimal callbackAmount = extractAmount(stkCallback);
+            if (callbackAmount != null && callbackAmount.signum() > 0) {
+                payment.setAmount(callbackAmount);
+            }
+
             payment.setMpesaReceipt(mpesaReceipt);
             payment.setIssuccessfull(true);
             payment.setStatus("COMPLETED");
