@@ -20,4 +20,5 @@ public interface NetworkRouterRepository extends JpaRepository<NetworkRouter, Lo
     );
     List<NetworkRouter> findByStationIdxno(Long stationIdxno);
     List<NetworkRouter> findByIdxnoIn(Collection<Long> idxnos);
+    List<NetworkRouter> findByCompanyId(String companyId);
 }

@@ -34,4 +34,11 @@ public class RouterOnboardRequest {
 
     /** Optional explicit VPN IP. If omitted, vpn_ip mirrors ip_address. */
     private String vpnIp;
+
+    /** Optional router role (CORE, DISTRIBUTION, PPPOE, HOTSPOT). Mapped to a clean label on persist. */
+    private String routerRole;
+
+    private Boolean pppoeEnabled;
+    private Boolean hotspotEnabled;
+    private Boolean monitoringEnabled;
 }

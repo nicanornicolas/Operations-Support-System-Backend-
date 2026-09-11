@@ -4,6 +4,7 @@ import com.ikonex.ibs_api.domain.company.entity.PaymentAccount;
 import com.ikonex.ibs_api.domain.company.entity.PaymentAccountType;
 import com.ikonex.ibs_api.domain.company.repository.PaymentAccountRepository;
 import com.ikonex.ibs_api.notification.util.EncryptionUtil;
+import com.ikonex.ibs_api.paymentintegration.config.CompanyMpesaCredentialsResolver;
 import com.ikonex.ibs_api.paymentintegration.config.MpesaConfig;
 import com.ikonex.ibs_api.paymentintegration.dto.StkPushResponseDto;
 import com.ikonex.ibs_api.paymentintegration.dto.StkPushQueryResponseDto;
@@ -22,6 +23,7 @@ import java.time.format.DateTimeFormatter;
 import java.util.Base64;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Optional;
 
 @Slf4j
 @Service
@@ -32,6 +34,7 @@ public class MpesaService {
     private final WebClient.Builder webClientBuilder;
     private final PaymentAccountRepository paymentAccountRepository;
     private final EncryptionUtil encryptionUtil;
+    private final CompanyMpesaCredentialsResolver companyMpesaCredentialsResolver;
 
     @Value("${mpesa.default-company-code:}")
     private String defaultCompanyCode;
@@ -191,6 +194,7 @@ public class MpesaService {
         String effectiveCompanyCode = companyWasSupplied ? companyCode : defaultCompanyCode;
 
         if (effectiveCompanyCode != null && !effectiveCompanyCode.isBlank()) {
+            // 1. DB-first: runtime multi-tenant payment_accounts (AES-decrypted).
             PaymentAccount account = paymentAccountRepository
                     .findByCompany_CodeAndAccountTypeAndIsDefaultTrueAndIsActiveTrue(
                             effectiveCompanyCode, PaymentAccountType.PAYBILL)
@@ -201,9 +205,33 @@ public class MpesaService {
             if (account != null) {
                 return credentialsFor(account);
             }
+
+            // 2. Company-specific environment fallback (MPESA_<COMPANY>_*).
+            Optional<CompanyMpesaCredentialsResolver.EnvMpesaCredentials> envCreds =
+                    companyMpesaCredentialsResolver.forCompany(effectiveCompanyCode);
+            if (envCreds.isPresent()) {
+                CompanyMpesaCredentialsResolver.EnvMpesaCredentials c = envCreds.get();
+                log.warn("No DB payment account for company {} — using MPESA_* env credentials fallback.",
+                        effectiveCompanyCode);
+                return new MpesaCredentials(PaymentAccountType.PAYBILL, c.shortCode(), c.shortCode(),
+                        c.consumerKey(), c.consumerSecret(), c.passkey());
+            }
+
             if (companyWasSupplied) {
-                throw new IllegalStateException("No default active PAYBILL or TILL payment account found for company: "
-                        + effectiveCompanyCode);
+                log.warn("No DB payment account and no env credentials for company {} — falling back to the default company.",
+                        effectiveCompanyCode);
+            }
+        }
+
+        // 3. Default-company env fallback, then legacy YAML.
+        if (defaultCompanyCode != null && !defaultCompanyCode.isBlank()) {
+            Optional<CompanyMpesaCredentialsResolver.EnvMpesaCredentials> defaultCreds =
+                    companyMpesaCredentialsResolver.forCompany(defaultCompanyCode);
+            if (defaultCreds.isPresent()) {
+                CompanyMpesaCredentialsResolver.EnvMpesaCredentials c = defaultCreds.get();
+                log.warn("Using default-company env credentials for company {}", defaultCompanyCode);
+                return new MpesaCredentials(PaymentAccountType.PAYBILL, c.shortCode(), c.shortCode(),
+                        c.consumerKey(), c.consumerSecret(), c.passkey());
             }
         }
 

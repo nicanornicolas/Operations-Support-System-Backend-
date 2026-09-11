@@ -5,6 +5,7 @@ import com.ikonex.ibs_api.common.exception.ApiException;
 import com.ikonex.ibs_api.common.response.ApiResponse;
 import com.ikonex.ibs_api.common.response.ResponseFactory;
 import com.ikonex.ibs_api.network.infrastructure.dto.*;
+import com.ikonex.ibs_api.network.infrastructure.service.CompanyAssignmentCascade;
 import com.ikonex.ibs_api.network.infrastructure.service.InfrastructureService;
 import com.ikonex.ibs_api.network.infrastructure.service.ServicePlaneOrchestrator;
 import com.ikonex.ibs_api.networkdevice.entity.NetworkDevice;
@@ -14,6 +15,7 @@ import com.ikonex.ibs_api.networkdevice.util.TunnelIpAllocator;
 import com.ikonex.ibs_api.networkdiscovery.entity.NetworkRouter;
 import com.ikonex.ibs_api.networkdiscovery.repository.NetworkRouterRepository;
 import com.ikonex.ibs_api.security.SecurityUtils;
+import com.ikonex.ibs_api.security.jwt.UserPrincipal;
 import com.ikonex.ibs_api.systemsetup.service.AuditLogService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
@@ -40,6 +42,7 @@ public class RouterOnboardingController {
     private final WireGuardService wireGuardService;
     private final TunnelIpAllocator tunnelIpAllocator;
     private final ServicePlaneOrchestrator servicePlaneOrchestrator;
+    private final CompanyAssignmentCascade companyAssignmentCascade;
 
     @Operation(summary = "Validate router connectivity and extract hardware info", security = @SecurityRequirement(name = "bearerAuth"))
     @PostMapping("/validate-connectivity")
@@ -70,6 +73,7 @@ public class RouterOnboardingController {
             security = @SecurityRequirement(name = "bearerAuth"))
     @PostMapping("/onboard-vpn")
     public ResponseEntity<ApiResponse<OnboardRouterVpnResponse>> onboardVpn(@Valid @RequestBody OnboardRouterVpnRequest request) {
+        String effectiveCompany = companyAssignmentCascade.resolve(request.getCompanyCode(), request.getStationIdxno());
         String vpnIp = tunnelIpAllocator.assignNextTunnelIp();
 
         wireGuardService.registerMikrotikPeer(request.getMikrotikPublicKey(), vpnIp);
@@ -83,6 +87,7 @@ public class RouterOnboardingController {
         router.setNodeStatus("PROVISIONING");
         router.setDiscoveryStatus("MANAGED");
         router.setStatus(true);
+        router.setCompanyId(effectiveCompany);
         if (request.getStationIdxno() != null) router.setStationIdxno(request.getStationIdxno());
         if (request.getLocation() != null) router.setLocation(request.getLocation());
         if (request.getDescription() != null) router.setNotes(request.getDescription());
@@ -109,7 +114,14 @@ public class RouterOnboardingController {
     @Operation(summary = "Retrieve all onboarded routers from inventory", security = @SecurityRequirement(name = "bearerAuth"))
     @GetMapping
     public ResponseEntity<ApiResponse<List<NetworkRouter>>> getAllRouters() {
-        List<NetworkRouter> routers = networkRouterRepository.findAll();
+        UserPrincipal principal = SecurityUtils.getCurrentUser();
+        List<NetworkRouter> routers;
+        if (principal != null && !CompanyAssignmentCascade.isPlatformAdmin(principal)
+                && principal.getCompanyScope() != null) {
+            routers = networkRouterRepository.findByCompanyId(principal.getCompanyScope());
+        } else {
+            routers = networkRouterRepository.findAll();
+        }
 
         auditLogService.log("anonymous", AuditModules.SYSTEM_SETUP, "Get All Routers",
                 AuditModules.Action.GET, "Retrieved router inventory (" + routers.size() + " routers)",

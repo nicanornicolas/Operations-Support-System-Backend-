@@ -15,6 +15,7 @@ public class LocationResponse {
     private Long regionIdxno;
     private String regionName;
     private String name;
+    private String companyId;
     private BigDecimal latitude;
     private BigDecimal longitude;
     private Boolean isActive;
