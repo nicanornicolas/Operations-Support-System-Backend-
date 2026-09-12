@@ -25,7 +25,7 @@ public class HotspotRadiusService {
     private static final DateTimeFormatter RADIUS_EXPIRATION_FORMAT =
             DateTimeFormatter.ofPattern("dd MMM yyyy HH:mm:ss", Locale.ENGLISH);
 
-    private static final ZoneId RADIUS_ZONE = ZoneId.of("UTC");
+    private static final ZoneId RADIUS_ZONE = ZoneId.of("Africa/Nairobi");
     private static final ZoneId EAT_ZONE = ZoneId.of("Africa/Nairobi");
 
     private final JdbcTemplate jdbcTemplate;
@@ -169,8 +169,7 @@ public class HotspotRadiusService {
                 }
 
                 if (r.expiryDate() != null) {
-                    String expirationVal = r.expiryDate().atZone(EAT_ZONE)
-                            .withZoneSameInstant(RADIUS_ZONE)
+                    String expirationVal = r.expiryDate().atZone(RADIUS_ZONE)
                             .format(RADIUS_EXPIRATION_FORMAT);
                     expirationInserts.add(new Object[]{ username, expirationVal });
 
