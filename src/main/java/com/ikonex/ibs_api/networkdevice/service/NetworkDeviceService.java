@@ -91,7 +91,7 @@ public class NetworkDeviceService {
 
     public DeviceResponse addDevice(AddDeviceRequest request)
     {  
-        DeviceType deviceType = parseDeviceType(request.getDeviceType());
+        DeviceType deviceType = parseDeviceType(request.getDeviceType(), "addDevice");
         Optional<NetworkDevice> existingPlaceholder = deviceRepository.findByIpAddressAndWireguardStatus(request.getIpAddress(), "PENDING");
 
         NetworkDevice device = existingPlaceholder.orElseGet(() -> {
@@ -193,7 +193,7 @@ public class NetworkDeviceService {
             device.setPort(request.getPort());
         }
         if (request.getDeviceType() != null) {
-            DeviceType deviceType = parseDeviceType(request.getDeviceType());
+            DeviceType deviceType = parseDeviceType(request.getDeviceType(), "updateDevice");
             device.setDeviceType(deviceType.name());
         }
         if (request.getUsername() != null) {
@@ -488,14 +488,26 @@ public class NetworkDeviceService {
         return deviceRepository.findById(id) .orElseThrow(() -> new RuntimeException("Device not found: " + id));
     }
 
-    private DeviceType parseDeviceType(String value) {
+    private DeviceType parseDeviceType(String value, String operation) {
         if (value == null || value.isBlank()) {
-            throw new RuntimeException("deviceType is required. Allowed values: MIKROTIK, CISCO, UBIQUITI, OTHER");
+            return DeviceType.MIKROTIK; // Safe default for ISP edge nodes
         }
+        String normalized = value.trim().toUpperCase();
+
+        // Map common frontend synonyms
+        if (normalized.equals("ROUTER") || normalized.equals("MIKROTIK") || normalized.equals("ROUTEROS")) {
+            return DeviceType.MIKROTIK;
+        } else if (normalized.equals("SWITCH") || normalized.equals("CISCO")) {
+            return DeviceType.CISCO;
+        } else if (normalized.equals("AP") || normalized.equals("ACCESS_POINT") || normalized.equals("UBIQUITI")) {
+            return DeviceType.UBIQUITI;
+        }
+
         try {
-            return DeviceType.valueOf(value.trim().toUpperCase());
+            return DeviceType.valueOf(normalized);
         } catch (IllegalArgumentException ex) {
-            throw new RuntimeException("Invalid deviceType. Allowed values: MIKROTIK, CISCO, UBIQUITI, OTHER");
+            log.error("Unknown deviceType '{}' during {}; defaulting to MIKROTIK - verify the value is intended", value, operation);
+            return DeviceType.MIKROTIK;
         }
     }
 

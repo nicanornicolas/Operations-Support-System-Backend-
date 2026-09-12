@@ -152,6 +152,18 @@ public class NetworkRouter {
     @Column(name = "station_idxno")
     private Long stationIdxno;
 
+    @Column(name = "company_id", length = 50)
+    private String companyId;
+
+    @Column(name = "router_role", length = 50)
+    private String routerRole;
+
+    @Column(name = "sub_location", length = 50)
+    private String subLocation;
+
+    @Column(name = "suffix_letter", length = 1)
+    private String suffixLetter;
+
     @Column(name = "router_username", length = 100)
     private String routerUsername;
 
@@ -169,4 +181,15 @@ public class NetworkRouter {
 
     @Column(name = "hotspot_enabled")
     private Boolean hotspotEnabled;
+
+    /**
+     * Architectural Guard: guarantees vpn_ip is never null when ip_address is provided.
+     */
+    @PrePersist
+    @PreUpdate
+    public void ensureVpnIpPopulated() {
+        if ((this.vpnIp == null || this.vpnIp.trim().isEmpty()) && this.ipAddress != null) {
+            this.vpnIp = this.ipAddress.trim();
+        }
+    }
 }

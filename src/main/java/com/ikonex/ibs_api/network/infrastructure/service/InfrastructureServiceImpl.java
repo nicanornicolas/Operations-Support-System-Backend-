@@ -6,14 +6,19 @@ import com.ikonex.ibs_api.network.infrastructure.entity.*;
 import com.ikonex.ibs_api.network.infrastructure.repository.*;
 import com.ikonex.ibs_api.networkdevice.client.MikrotikClientManager;
 import com.ikonex.ibs_api.networkdevice.client.MikrotikConnection;
+import com.ikonex.ibs_api.networkdevice.entity.NetworkDevice;
+import com.ikonex.ibs_api.networkdevice.repository.NetworkDeviceRepository;
 import com.ikonex.ibs_api.networkdevice.util.AesEncryptionUtil;
 import com.ikonex.ibs_api.networkdiscovery.entity.NetworkRouter;
 import com.ikonex.ibs_api.networkdiscovery.repository.NetworkRouterRepository;
+import com.ikonex.ibs_api.security.SecurityUtils;
+import com.ikonex.ibs_api.security.jwt.UserPrincipal;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
@@ -29,6 +34,9 @@ public class InfrastructureServiceImpl implements InfrastructureService {
     private final MikrotikClientManager mikrotikClientManager;
     private final AesEncryptionUtil aesEncryptionUtil;
     private final NetworkRouterRepository networkRouterRepository;
+    private final NetworkDeviceRepository networkDeviceRepository;
+    private final RouterNamingService routerNamingService;
+    private final CompanyAssignmentCascade companyAssignmentCascade;
 
     @Override
     public RegionResponse createRegion(RegionRequest request) {
@@ -46,22 +54,24 @@ public class InfrastructureServiceImpl implements InfrastructureService {
     @Override
     @Transactional(readOnly = true)
     public List<RegionResponse> getAllRegions(boolean tree) {
+        String scope = currentCompanyScopeOrNull();
         if (tree) {
             return regionRepository.findAllActiveWithChildNodes().stream()
-                    .map(r -> mapToRegionResponse(r, true))
+                    .map(r -> mapToRegionResponse(r, true, scope))
                     .collect(Collectors.toList());
         }
         return regionRepository.findAll().stream()
-                .map(r -> mapToRegionResponse(r, false))
+                .map(r -> mapToRegionResponse(r, false, scope))
                 .collect(Collectors.toList());
     }
 
     @Override
     @Transactional(readOnly = true)
     public RegionResponse getRegionById(Long id) {
+        String scope = currentCompanyScopeOrNull();
         Region region = regionRepository.findById(id)
                 .orElseThrow(() -> new ApiException("Region not found with ID: " + id, HttpStatus.NOT_FOUND));
-        return mapToRegionResponse(region, true);
+        return mapToRegionResponse(region, true, scope);
     }
 
     @Override
@@ -91,8 +101,14 @@ public class InfrastructureServiceImpl implements InfrastructureService {
     @Override
     @Transactional(readOnly = true)
     public List<LocationResponse> getLocationsByRegion(Long regionId) {
+        String scope = currentCompanyScopeOrNull();
+        if (scope != null) {
+            return locationRepository.findByRegionIdxnoAndCompanyId(regionId, scope).stream()
+                    .map(l -> mapToLocationResponse(l, true, scope))
+                    .collect(Collectors.toList());
+        }
         return locationRepository.findByRegionIdxno(regionId).stream()
-                .map(l -> mapToLocationResponse(l, true))
+                .map(l -> mapToLocationResponse(l, true, null))
                 .collect(Collectors.toList());
     }
 
@@ -123,6 +139,14 @@ public class InfrastructureServiceImpl implements InfrastructureService {
     @Override
     @Transactional(readOnly = true)
     public List<StationResponse> getStationsByLocation(Long locationId) {
+        String scope = currentCompanyScopeOrNull();
+        if (scope != null) {
+            Location location = locationRepository.findById(locationId).orElse(null);
+            if (location == null || location.getCompanyId() == null
+                    || !location.getCompanyId().equalsIgnoreCase(scope)) {
+                return List.of();
+            }
+        }
         return stationRepository.findByLocationIdxno(locationId).stream()
                 .map(this::mapToStationResponse)
                 .collect(Collectors.toList());
@@ -178,6 +202,8 @@ public class InfrastructureServiceImpl implements InfrastructureService {
         Station station = stationRepository.findById(request.getStationIdxno())
                 .orElseThrow(() -> new ApiException("Target Station POP not found", HttpStatus.NOT_FOUND));
 
+        String effectiveCompany = companyAssignmentCascade.resolve(request.getCompanyCode(), station.getIdxno());
+
         RouterConnectionRequest testConn = RouterConnectionRequest.builder()
                 .ipAddress(request.getIpAddress())
                 .port(request.getPort())
@@ -190,9 +216,51 @@ public class InfrastructureServiceImpl implements InfrastructureService {
         try {
             String encryptedPassword = aesEncryptionUtil.encrypt(request.getPassword());
 
+            String locationName = station.getLocation() != null && station.getLocation().getName() != null
+                    ? station.getLocation().getName().trim()
+                    : station.getName();
+
+            // ── Standardized asset naming (RTR-<CMP>[-<SUBLOC>]-<LETTER>) ───────
+            String assetCode = routerNamingService.generateAssetCode(
+                    request.getRouterName(), effectiveCompany, locationName,
+                    networkRouterRepository.findAll());
+            String suffixLetter = assetCode.substring(assetCode.length() - 1);
+            String friendlyLabel = routerNamingService.friendlyLabel(
+                    request.getRouterName(), effectiveCompany, locationName, suffixLetter);
+            String roleLabel = mapRouterRole(request.getRouterRole());
+
+            // ── Write `#1`: network_device (authoritative monitoring/SNMP table) ──
+            NetworkDevice device = networkDeviceRepository.findByIpAddress(request.getIpAddress())
+                    .orElseGet(NetworkDevice::new);
+            device.setName(assetCode);
+            device.setDescription(friendlyLabel);
+            device.setIpAddress(request.getIpAddress());
+            device.setPort(request.getPort() != null ? request.getPort() : 8728);
+            device.setDeviceType("ROUTER");
+            device.setUsername(request.getUsername());
+            device.setPassword(encryptedPassword);
+            device.setActive(true);
+            device.setOnline(true);
+            device.setApiAuthenticated(true);
+            device.setStationId(station.getLocation() != null
+                    ? String.valueOf(station.getLocation().getIdxno())
+                    : null);
+            device.setCompanyId(effectiveCompany);
+            device.setRouterRole(roleLabel);
+            device.setSubLocation(locationName);
+            device.setSuffixLetter(suffixLetter);
+            device.setLastCheckedAt(LocalDateTime.now());
+            device.setLastSeenAt(LocalDateTime.now());
+            networkDeviceRepository.save(device);
+
+            // ── Write `#2`: network_routers (topology/inventory table) ─────────────
             NetworkRouter router = new NetworkRouter();
-            router.setName(hardwareInfo.getIdentity());
+            router.setName(assetCode);
             router.setIpAddress(request.getIpAddress());
+            String targetVpnIp = (request.getVpnIp() != null && !request.getVpnIp().trim().isEmpty())
+                    ? request.getVpnIp().trim()
+                    : request.getIpAddress().trim();
+            router.setVpnIp(targetVpnIp);
             router.setModel(hardwareInfo.getModel());
             router.setSerialNumber(hardwareInfo.getSerialNumber());
             router.setFirmwareVersion(hardwareInfo.getRouterosVersion());
@@ -200,6 +268,18 @@ public class InfrastructureServiceImpl implements InfrastructureService {
             router.setStationIdxno(station.getIdxno());
             router.setRouterUsername(request.getUsername());
             router.setRouterPassword(encryptedPassword);
+            router.setApiPort(request.getPort() != null ? request.getPort() : 8728);
+            router.setAuthenticationStatus("AUTHENTICATED");
+            router.setDiscoveryStatus("PROVISIONED");
+            router.setNodeStatus("ONLINE");
+            router.setNotes(friendlyLabel);
+            router.setCompanyId(effectiveCompany);
+            router.setRouterRole(roleLabel);
+            router.setSubLocation(locationName);
+            router.setSuffixLetter(suffixLetter);
+            if (request.getPppoeEnabled() != null) router.setPppoeEnabled(request.getPppoeEnabled());
+            if (request.getHotspotEnabled() != null) router.setHotspotEnabled(request.getHotspotEnabled());
+            router.setLastDiscoveredAt(LocalDateTime.now());
 
             return networkRouterRepository.save(router);
 
@@ -209,6 +289,18 @@ public class InfrastructureServiceImpl implements InfrastructureService {
     }
 
     private RegionResponse mapToRegionResponse(Region region, boolean fetchTree) {
+        return mapToRegionResponse(region, fetchTree, null);
+    }
+
+    private RegionResponse mapToRegionResponse(Region region, boolean fetchTree, String scope) {
+        List<LocationResponse> locations = null;
+        if (fetchTree && region.getLocations() != null) {
+            locations = region.getLocations().stream()
+                    .filter(l -> scope == null || (l.getCompanyId() != null
+                            && l.getCompanyId().equalsIgnoreCase(scope)))
+                    .map(l -> mapToLocationResponse(l, true, scope))
+                    .collect(Collectors.toList());
+        }
         return RegionResponse.builder()
                 .idxno(region.getIdxno())
                 .regionCode(region.getRegionCode())
@@ -216,38 +308,70 @@ public class InfrastructureServiceImpl implements InfrastructureService {
                 .description(region.getDescription())
                 .isActive(region.getIsActive())
                 .createdAt(region.getCreatedAt())
-                .locations(fetchTree ? region.getLocations().stream()
-                        .map(l -> mapToLocationResponse(l, true))
-                        .collect(Collectors.toList()) : null)
+                .locations(locations)
                 .build();
     }
 
-    private LocationResponse mapToLocationResponse(Location location, boolean fetchTree) {
+    private LocationResponse mapToLocationResponse(Location location, boolean fetchStations) {
+        return mapToLocationResponse(location, fetchStations, null);
+    }
+
+    private LocationResponse mapToLocationResponse(Location location, boolean fetchStations, String scope) {
+        List<StationResponse> stations = null;
+        if (fetchStations && location.getStations() != null) {
+            stations = location.getStations().stream()
+                    .filter(s -> scope == null || (location.getCompanyId() != null
+                            && location.getCompanyId().equalsIgnoreCase(scope)))
+                    .map(this::mapToStationResponse)
+                    .collect(Collectors.toList());
+        }
         return LocationResponse.builder()
                 .idxno(location.getIdxno())
                 .regionIdxno(location.getRegion().getIdxno())
                 .regionName(location.getRegion().getName())
                 .name(location.getName())
+                .companyId(location.getCompanyId())
                 .latitude(location.getLatitude())
                 .longitude(location.getLongitude())
                 .isActive(location.getIsActive())
                 .createdAt(location.getCreatedAt())
-                .stations(fetchTree ? location.getStations().stream()
-                        .map(this::mapToStationResponse)
-                        .collect(Collectors.toList()) : null)
+                .stations(stations)
                 .build();
     }
 
     private StationResponse mapToStationResponse(Station station) {
+        String companyId = station.getLocation() != null ? station.getLocation().getCompanyId() : null;
         return StationResponse.builder()
                 .idxno(station.getIdxno())
                 .locationIdxno(station.getLocation().getIdxno())
                 .locationName(station.getLocation().getName())
+                .companyId(companyId)
                 .name(station.getName())
                 .powerType(station.getPowerType())
                 .backhaulType(station.getBackhaulType())
                 .isActive(station.getIsActive())
                 .createdAt(station.getCreatedAt())
                 .build();
+    }
+
+    /** Company scope for non-platform users; null for platform admins (see everything). */
+    private String currentCompanyScopeOrNull() {
+        UserPrincipal principal = SecurityUtils.getCurrentUser();
+        if (principal == null || CompanyAssignmentCascade.isPlatformAdmin(principal)) {
+            return null;
+        }
+        return principal.getCompanyScope();
+    }
+
+    /** Map the wizard role enum to a clean operational label for router_role. */
+    private String mapRouterRole(String routerRole) {
+        if (routerRole == null || routerRole.isBlank()) return "Hotspot POP";
+        return switch (routerRole.trim().toUpperCase()) {
+            case "CORE" -> "Core Gateway";
+            case "DISTRIBUTION" -> "Distribution Node";
+            case "PPPOE" -> "Residential PPPoE Node";
+            case "HOTSPOT" -> "Hotspot POP";
+            default -> routerRole.trim();
+        };
     }
 }

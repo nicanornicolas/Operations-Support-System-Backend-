@@ -18,4 +18,7 @@ public class OnboardRouterVpnRequest {
     private Long stationIdxno;
     private String location;
     private String description;
+
+    /** Optional company code (e.g. "CMP-BDK-001", "BDK"). Super-admin explicit override; staff locked to scope. */
+    private String companyCode;
 }

@@ -13,6 +13,7 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.List;
 
 /** Recovery path for accepted STK requests whose callback was never delivered. */
@@ -68,6 +69,18 @@ public class PaymentReconciliationScheduler {
         stkCallback.setCheckoutRequestID(checkoutRequestId);
         stkCallback.setResultCode(result.getResultCode());
         stkCallback.setResultDesc(result.getResultDesc());
+        if (result.getCallbackMetadata() != null && result.getCallbackMetadata().getItem() != null) {
+            List<MpesaCallbackDto.CallbackItem> items = new ArrayList<>();
+            for (StkPushQueryResponseDto.CallbackItem sourceItem : result.getCallbackMetadata().getItem()) {
+                MpesaCallbackDto.CallbackItem item = new MpesaCallbackDto.CallbackItem();
+                item.setName(sourceItem.getName());
+                item.setValue(sourceItem.getValue());
+                items.add(item);
+            }
+            MpesaCallbackDto.CallbackMetadata metadata = new MpesaCallbackDto.CallbackMetadata();
+            metadata.setItem(items);
+            stkCallback.setCallbackMetadata(metadata);
+        }
         MpesaCallbackDto.Body body = new MpesaCallbackDto.Body();
         body.setStkCallback(stkCallback);
         MpesaCallbackDto callback = new MpesaCallbackDto();

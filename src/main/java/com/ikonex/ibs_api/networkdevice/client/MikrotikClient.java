@@ -28,17 +28,19 @@ public class MikrotikClient {
     private String wireguardServerIp;
 
 
-    public void connect(String host, int port, String username, String password) {
+    public void connect(String host, Integer port, String username, String password) {
+        // RouterOS API socket defaults to 8728; guard against null/0 from nullable entity columns.
+        int effectivePort = (port == null || port <= 0) ? 8728 : port;
         disconnect();
         try {
-            Socket socket = new Socket(host, port);
+            Socket socket = new Socket(host, effectivePort);
             socket.setSoTimeout(TIMEOUT_MS);
             ConnectionState state = new ConnectionState(
                     socket,
                     socket.getInputStream(),
                     socket.getOutputStream(),
                     host,
-                    port,
+                    effectivePort,
                     username,
                     password
             );
@@ -46,7 +48,7 @@ public class MikrotikClient {
             login(state, username, password);
         } catch (Exception e) {
             disconnect();
-            throw new RuntimeException("Failed to connect to MikroTik at " + host + ":" + port + " - " + e.getMessage(), e);
+            throw new RuntimeException("Failed to connect to MikroTik at " + host + ":" + effectivePort + " - " + e.getMessage(), e);
         }
     }
 

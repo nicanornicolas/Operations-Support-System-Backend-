@@ -51,12 +51,12 @@ public class IpMappingController {
                 CASE WHEN acctstoptime IS NULL THEN 'ONLINE' ELSE 'EXPIRED' END AS status
             FROM radacct 
             WHERE framedipaddress IS NOT NULL
-              AND (? IS NULL OR framedipaddress::text LIKE ?)
+              AND (?::text IS NULL OR framedipaddress::text LIKE ?::text)
             ORDER BY acctstarttime DESC
             LIMIT ? OFFSET ?
             """;
 
-        String searchPattern = searchIp != null ? "%" + searchIp + "%" : null;
+        String searchPattern = (searchIp != null && !searchIp.isBlank()) ? "%" + searchIp.trim() + "%" : null;
 
         List<IpMappingResponse> items = jdbcTemplate.query(sql, (rs, rowNum) -> IpMappingResponse.builder()
                 .ipAddress(rs.getString("ip"))

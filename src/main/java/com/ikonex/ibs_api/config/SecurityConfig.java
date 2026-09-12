@@ -243,7 +243,8 @@ public class SecurityConfig {
                     "/api/v1/pppoe/payments/callback",
                     "/api/v1/hotspot/payment/callback",
                     "/api/payments/mpesa/callback",
-                    "/api/v1/payments/mpesa/callback"
+                    "/api/v1/payments/mpesa/callback",
+                    "/api/v1/payments/callback"
                 ).access((authentication, context) -> {
                     HttpServletRequest req = context.getRequest();
                     String tokenHeader = req.getHeader("X-Callback-Auth-Token");
@@ -262,17 +263,20 @@ public class SecurityConfig {
                     "/api/v1/auth/reset-password",
                     "/api/v1/auth/sysadminlogin/verify",
 
-                    // M-Pesa Callbacks & Payment Triggers
-                    "/api/v1/payments/trigger",                 // Allow Hotspot STK Push trigger
-                    
                     // ==========================================================
-                    // M-PESA & PAYMENT ENDPOINTS (PUBLICLY ACCESSIBLE)
+                    // M-PESA & PAYMENT WEBHOOKS (PRECISE PUBLIC ALLOW-LIST)
+                    // Non-callback payment reads/writes are NOT public: they fall
+                    // through to the dedicated rules below (reconciliation, status)
+                    // or to anyRequest().authenticated() (e.g. GET /api/v1/payments).
                     // ==========================================================
-                    "/api/v1/payments/**",       // Permits /trigger, /callback, /status
-                    "/api/payments/**",          // Legacy payment paths
-                    "/api/v1/pppoe/payments/**", // PPPoE payment paths
-                    "/api/v1/hotspot/payment/**",// Hotspot payment paths
-                    
+                    "/api/v1/payments/trigger",             // Hotspot STK Push trigger (public by design)
+                    "/api/payments/**",                     // Legacy: only /api/payments/mpesa/callback exists (IP/token-gated above)
+
+                    // NOTE: /api/v1/hotspot/** is intentionally broad — the captive portal
+                    // calls /initiate, /reconnect, /radius/accounting, /vouchers/create etc.
+                    // WITHOUT a bearer token. The M-Pesa payment callback under it
+                    // (/api/v1/hotspot/payment/callback) is IP/token-gated by the
+                    // .access() rule above, which matches BEFORE this permitAll list.
                     "/hotspot/**", "/api/hotspot/**", "/api/v1/hotspot/**",
                     "/api/pppoe/**",
                     "/api/v1/system/packages/active"
@@ -298,14 +302,16 @@ public class SecurityConfig {
                 .requestMatchers(HttpMethod.POST, "/api/v1/pppoe/payments/stk-push").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "CUSTOMER", "05")
                 .requestMatchers(HttpMethod.POST, "/api/v1/hotspot/provision/radius/*/fixup").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
                 .requestMatchers("/api/v1/customer-devices/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "CUSTOMER")
-                .requestMatchers("/api/v1/finance/coa/**").authenticated()
-                .requestMatchers("/api/v1/finance/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "03")
-                .requestMatchers("/api/v1/expenses/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "03")
-                .requestMatchers("/api/v1/statements/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "03")
+                .requestMatchers("/api/v1/finance/coa/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "03")
+                .requestMatchers("/api/v1/finance/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "03")
+                .requestMatchers("/api/v1/expenses/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "03")
+                .requestMatchers("/api/v1/statements/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "03")
+                .requestMatchers("/api/v1/analytics/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "03")
                 .requestMatchers("/api/v1/investor/**").hasAnyRole("SYSADMIN", "ADMIN", "04")
-                .requestMatchers("/api/v1/network/**").hasAnyRole("SYSADMIN", "ADMIN", "01")
-                .requestMatchers(HttpMethod.GET, "/api/v1/payments/mpesa/reconciliation").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
-                .requestMatchers(HttpMethod.POST, "/api/v1/payments/mpesa/reconciliation/trigger").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
+                .requestMatchers("/api/v1/network/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
+                .requestMatchers(HttpMethod.GET, "/api/v1/payments/mpesa/reconciliation").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "03")
+                .requestMatchers(HttpMethod.POST, "/api/v1/payments/mpesa/reconciliation/trigger").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "03")
+                .requestMatchers(HttpMethod.POST, "/api/v1/payments/mpesa/pull/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "03")
                 .requestMatchers(HttpMethod.POST, "/api/v1/payments/mpesa/status").authenticated()
                 .anyRequest().authenticated()
             )

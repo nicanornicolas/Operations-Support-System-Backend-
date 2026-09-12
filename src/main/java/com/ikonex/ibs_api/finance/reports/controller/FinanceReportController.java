@@ -1,5 +1,6 @@
 package com.ikonex.ibs_api.finance.reports.controller;
 
+import com.ikonex.ibs_api.common.util.BusinessTime;
 import com.ikonex.ibs_api.finance.reports.dto.BalanceSheetReport;
 import com.ikonex.ibs_api.finance.reports.dto.CashFlowReport;
 import com.ikonex.ibs_api.finance.reports.dto.FundsFlowSummaryResponse;
@@ -9,6 +10,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -21,6 +23,7 @@ import java.time.LocalDateTime;
 @RequestMapping("/api/v1/finance/reports")
 @RequiredArgsConstructor
 @Slf4j
+@PreAuthorize("hasAnyRole('SYSADMIN','ADMIN','01','02')")
 public class FinanceReportController {
 
     private final FinanceReportService reportService;
@@ -28,10 +31,12 @@ public class FinanceReportController {
     @GetMapping("/profit-loss")
     public ResponseEntity<ProfitLossReport> getProfitLoss(
             @RequestParam(required = false) String companyId,
-            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime startDate,
-            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime endDate) {
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime startDate,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime endDate) {
         log.info("REST request to get Profit & Loss report");
-        ProfitLossReport report = reportService.generateProfitLoss(companyId, startDate, endDate);
+        LocalDateTime effectiveEnd = endDate != null ? endDate : BusinessTime.nowEat();
+        LocalDateTime effectiveStart = startDate != null ? startDate : effectiveEnd.minusDays(30);
+        ProfitLossReport report = reportService.generateProfitLoss(companyId, effectiveStart, effectiveEnd);
         return ResponseEntity.ok(report);
     }
 
@@ -47,10 +52,12 @@ public class FinanceReportController {
     @GetMapping("/cash-flow")
     public ResponseEntity<CashFlowReport> getCashFlow(
             @RequestParam(required = false) String companyId,
-            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime startDate,
-            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime endDate) {
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime startDate,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime endDate) {
         log.info("REST request to get Cash Flow report");
-        CashFlowReport report = reportService.generateCashFlow(companyId, startDate, endDate);
+        LocalDateTime effectiveEnd = endDate != null ? endDate : BusinessTime.nowEat();
+        LocalDateTime effectiveStart = startDate != null ? startDate : effectiveEnd.minusDays(30);
+        CashFlowReport report = reportService.generateCashFlow(companyId, effectiveStart, effectiveEnd);
         return ResponseEntity.ok(report);
     }
 
