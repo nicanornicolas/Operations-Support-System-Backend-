@@ -131,7 +131,6 @@ public class HotspotRadiusService {
         }
 
         List<Object[]> passwordInserts = new ArrayList<>();
-        List<Object[]> concurrentLimitInserts = new ArrayList<>();
         List<Object[]> simultaneousUseInserts = new ArrayList<>();
         List<Object[]> rateLimitInserts = new ArrayList<>();
         List<Object[]> expirationInserts = new ArrayList<>();
@@ -163,7 +162,6 @@ public class HotspotRadiusService {
                 passwordInserts.add(new Object[]{ username, "NT-Password", tripleHashes.ntPassword() });
                 passwordInserts.add(new Object[]{ username, "MD5-Password", tripleHashes.md5Password() });
 
-                concurrentLimitInserts.add(new Object[]{ username, limitStr });
                 simultaneousUseInserts.add(new Object[]{ username, limitStr });
 
                 if (r.rateLimit() != null && !r.rateLimit().isBlank()) {
@@ -221,16 +219,6 @@ public class HotspotRadiusService {
                     passwordInserts
             );
         }
-        if (!concurrentLimitInserts.isEmpty()) {
-            jdbcTemplate.batchUpdate(
-                    "DELETE FROM radcheck WHERE username = ? AND attribute = 'ConcurrentUserLimit'",
-                    concurrentLimitInserts.stream().map(p -> new Object[]{ p[0] }).toList()
-            );
-        }
-        jdbcTemplate.batchUpdate(
-                "INSERT INTO radcheck (username, attribute, op, value) VALUES (?, 'ConcurrentUserLimit', ':=', ?)",
-                concurrentLimitInserts
-        );
         if (!simultaneousUseInserts.isEmpty()) {
             jdbcTemplate.batchUpdate(
                     "DELETE FROM radcheck WHERE username = ? AND attribute = 'Simultaneous-Use'",
