@@ -856,10 +856,11 @@ public class HotspotSessionService {
     // ── Expire sessions (called by scheduler) ─────────────────────────────
     @Transactional
     public void expireOldSessions() {
-        sessionRepository.findSessionsExpiringSoon(LocalDateTime.now())
+        LocalDateTime now = BusinessTime.nowEat();
+        sessionRepository.findSessionsExpiringSoon(now)
                 .forEach(session -> {
                     session.setSessionStatus("EXPIRED");
-                    session.setEndedAt(LocalDateTime.now());
+                    session.setEndedAt(now);
                     sessionRepository.save(session);
                     
                     // Delete RADIUS user
