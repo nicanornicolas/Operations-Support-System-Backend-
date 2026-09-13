@@ -41,6 +41,15 @@ public class MpesaReconciliationEntry {
     @Column(name = "checkout_request_id", length = 100)
     private String checkoutRequestId;
 
+    @Column(name = "phone_number", length = 30)
+    private String phoneNumber;
+
+    @Column(name = "customer_name", length = 120)
+    private String customerName;
+
+    @Column(name = "service_type", length = 20)
+    private String serviceType;
+
     @Column(nullable = false, precision = 19, scale = 2)
     private BigDecimal amount;
 

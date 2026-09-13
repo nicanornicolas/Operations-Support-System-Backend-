@@ -19,4 +19,7 @@ public class TriggerPaymentResponse {
     private String voucherCode;
     private String checkoutRequestId;
     private String status;
+    private java.math.BigDecimal amount;
+    private String mpesaReceipt;
+    private LocalDateTime updatedAt;
 }

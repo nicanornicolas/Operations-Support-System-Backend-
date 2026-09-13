@@ -145,6 +145,16 @@ public class UnifiedPaymentCallbackService {
             java.math.BigDecimal callbackAmount = extractAmount(stkCallback);
             if (callbackAmount != null && callbackAmount.signum() > 0) {
                 payment.setAmount(callbackAmount);
+            } else if (payment.getPackageId() != null) {
+                // STK Query callbacks carry no CallbackMetadata, so extractAmount()
+                // returns ZERO. Fall back to the package price (STK push price ==
+                // package price at initiation) instead of silently skipping the GL post.
+                netPackageRepository.findById(payment.getPackageId().longValue())
+                        .filter(np -> np.getPrice() != null && np.getPrice().signum() > 0)
+                        .ifPresent(np -> payment.setAmount(np.getPrice()));
+            }
+            if (payment.getAmount() != null && payment.getAmount().signum() <= 0) {
+                payment.setAmount(null);
             }
 
             payment.setMpesaReceipt(mpesaReceipt);
@@ -184,6 +194,15 @@ public class UnifiedPaymentCallbackService {
                 } catch (Exception e) {
                     log.error("[LEDGER] Failed to post Hotspot payment {} to ledger: {}",
                                payment.getId(), e.getMessage(), e);
+                    // Keep the receipt visible and force-postable: the STK push DID
+                    // settle, only the GL write failed.
+                    payment.setStatus("PAID_GL_PENDING");
+                    try {
+                        triggerPaymentRepository.save(payment);
+                    } catch (Exception saveEx) {
+                        log.error("[LEDGER] Failed to mark payment {} PAID_GL_PENDING",
+                                payment.getId(), saveEx);
+                    }
                 }
             }
 

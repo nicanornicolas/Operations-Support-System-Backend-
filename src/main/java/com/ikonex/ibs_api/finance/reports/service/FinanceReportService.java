@@ -148,12 +148,12 @@ public class FinanceReportService {
         LocalDateTime startDateTime = startDate.atStartOfDay();
         LocalDateTime endDateTime = endDate.atTime(23, 59, 59);
 
-        BigDecimal mpesaInTransit = postingRepository.sumForAccountInWindow("M_PESA_RECEIVABLE", startDateTime, endDateTime);
-        BigDecimal bankSettledFunds = postingRepository.sumForAccountInWindow("M_PESA_SETTLEMENT", startDateTime, endDateTime);
-        BigDecimal pettyCashFunds = postingRepository.sumForAccountInWindow("PETTY_CASH", startDateTime, endDateTime);
+        BigDecimal mpesaInTransit = postingRepository.sumForAccountInWindow("1110", startDateTime, endDateTime);
+        BigDecimal bankSettledFunds = postingRepository.sumForAccountInWindow("2100", startDateTime, endDateTime);
+        BigDecimal pettyCashFunds = postingRepository.sumForAccountInWindow("1130", startDateTime, endDateTime);
 
-        BigDecimal hotspotRevenue = postingRepository.sumForAccountInWindow("HOTSPOT_REVENUE", startDateTime, endDateTime);
-        BigDecimal pppoeRevenue = postingRepository.sumForAccountInWindow("PPPOE_REVENUE", startDateTime, endDateTime);
+        BigDecimal hotspotRevenue = postingRepository.sumForAccountInWindow("4100", startDateTime, endDateTime);
+        BigDecimal pppoeRevenue = postingRepository.sumForAccountInWindow("4200", startDateTime, endDateTime);
         BigDecimal totalGrossCollected = hotspotRevenue.add(pppoeRevenue);
 
         BigDecimal totalUnreconciled = mpesaInTransit;

@@ -147,15 +147,26 @@ public class TriggerPaymentService {
                 if (finalMpesaRef == null || finalMpesaRef.isBlank()) {
                     throw new ApiException("Successful M-Pesa callback missing receipt", HttpStatus.BAD_REQUEST);
                 }
-                if (finalAmount == null || finalAmount.signum() <= 0) {
+                BigDecimal resolvedAmount = finalAmount;
+                if ((resolvedAmount == null || resolvedAmount.signum() <= 0) && p.getPackageId() != null) {
+                    // Metadata-less STK Query callback: fall back to the package price
+                    // (STK push price == package price at initiation) instead of
+                    // dropping a confirmed successful receipt from the ledger.
+                    NetPackage netPackage = netPackageRepository.findById(p.getPackageId().longValue()).orElse(null);
+                    if (netPackage != null) {
+                        resolvedAmount = netPackage.getPrice();
+                    }
+                }
+                if (resolvedAmount == null || resolvedAmount.signum() <= 0) {
                     throw new ApiException("Successful M-Pesa callback missing amount", HttpStatus.BAD_REQUEST);
                 }
-                p.setAmount(finalAmount);
+                p.setAmount(resolvedAmount);
                 p.setMpesaReceipt(finalMpesaRef);
+                final BigDecimal ledgerAmount = resolvedAmount;
                 p.setUpdatedAt(LocalDateTime.now(EAT_ZONE));
                 triggerPaymentRepository.saveAndFlush(p);
-                accountingService.postMpesaReceipt(p, finalAmount, finalMpesaRef);
-                hotspotSessionService.activateSession(finalPhone, finalMpesaRef, finalAmount, p.getId()).ifPresent(session -> {
+                accountingService.postMpesaReceipt(p, ledgerAmount, finalMpesaRef);
+                hotspotSessionService.activateSession(finalPhone, finalMpesaRef, ledgerAmount, p.getId()).ifPresent(session -> {
                     p.setVoucherCode(session.getVoucherCode());
                     triggerPaymentRepository.save(p);
                     log.info("Hotspot session activated after ledger posting. voucher={}, phoneLast4={}, ref={}",
@@ -188,6 +199,9 @@ public class TriggerPaymentService {
                 .voucherCode(payment.getVoucherCode())
                 .checkoutRequestId(payment.getCheckoutRequestId())
                 .status(payment.getStatus())
+                .amount(payment.getAmount())
+                .mpesaReceipt(payment.getMpesaReceipt())
+                .updatedAt(payment.getUpdatedAt())
                 .build();
     }
 
