@@ -1,6 +1,7 @@
 package com.ikonex.ibs_api.networkdevice.service;
 
 import com.ikonex.ibs_api.common.exception.ApiException;
+import com.ikonex.ibs_api.common.util.BusinessTime;
 import com.ikonex.ibs_api.common.util.MacUtils;
 import com.ikonex.ibs_api.common.util.PhoneUtil;
 import com.ikonex.ibs_api.customer.service.HotspotRadiusService;
@@ -10,7 +11,7 @@ import com.ikonex.ibs_api.networkdevice.entity.*;
 import com.ikonex.ibs_api.networkdevice.repository.*;
 import com.ikonex.ibs_api.paymentintegration.entity.TriggerPayment;
 import com.ikonex.ibs_api.paymentintegration.repository.TriggerPaymentRepository;
-import com.ikonex.ibs_api.networkdevice.util.AesEncryptionUtil;
+import com.ikonex.ibs_api.networkdevice.util.RouterCredentialService;
 import com.ikonex.ibs_api.paymentintegration.service.MpesaService;
 import com.ikonex.ibs_api.systemsetup.entity.NetPackage;
 import com.ikonex.ibs_api.systemsetup.repository.NetPackageRepository;
@@ -52,7 +53,7 @@ public class HotspotSessionService {
     private final HotspotSessionRepository sessionRepository;
     private final DeviceMacHistoryRepository macHistoryRepository;
     private final NetworkDeviceRepository deviceRepository;
-    private final AesEncryptionUtil aesEncryptionUtil;
+    private final RouterCredentialService routerCredentialService;
     private final MikrotikClient mikrotikClient;
     private final NetPackageRepository netPackageRepository;
     private final MpesaService mpesaService;
@@ -333,7 +334,7 @@ public class HotspotSessionService {
         String bandwidthProfile = resolveBandwidthProfile(pkg);
         Integer concurrentUserLimit = resolveConcurrentUserLimit(pkg);
         NetworkDevice device = resolveManualVoucherDevice(request);
-        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime now = BusinessTime.nowEat();
 
         List<HotspotSession> created = new ArrayList<>(request.getCount());
         for (int i = 0; i < request.getCount(); i++) {
@@ -401,6 +402,75 @@ public class HotspotSessionService {
         return created;
     }
 
+    // ── Activate a voucher from the captive portal ───────────────────────
+    @Transactional
+    public HotspotSession activateVoucher(String voucherCode, String macAddress, String clientIp) {
+        String code = voucherCode == null ? null : voucherCode.trim().toUpperCase();
+        if (code == null || code.isBlank()) {
+            throw new ApiException("Voucher code is required.", HttpStatus.BAD_REQUEST);
+        }
+
+        HotspotSession session = sessionRepository.findFirstByVoucherCodeOrderByCreatedAtDesc(code)
+                .orElseThrow(() -> new ApiException("Invalid or expired voucher code.", HttpStatus.NOT_FOUND));
+
+        // Revocation gate — never resurrect an admin-disconnected, failed, or revoked voucher.
+        String status = session.getSessionStatus() != null ? session.getSessionStatus().toUpperCase() : "";
+        if ("DISCONNECTED".equals(status) || "FAILED".equals(status)
+                || "EXPIRED".equals(status) || "REVOKED".equals(status)) {
+            log.warn("[Hotspot] Activation attempted for disabled/revoked voucher — code: {}", code);
+            throw new ApiException("This voucher has been disabled or revoked.", HttpStatus.GONE);
+        }
+
+        if (session.getExpiresAt() != null && session.getExpiresAt().isBefore(BusinessTime.nowEat())) {
+            throw new ApiException("This voucher has already expired.", HttpStatus.GONE);
+        }
+
+        String macToBind = null;
+        if (macAddress != null && !macAddress.isBlank() && !ZERO_MAC_ADDRESS.equals(macAddress.trim())) {
+            try {
+                macToBind = MacUtils.normalize(macAddress);
+            } catch (IllegalArgumentException e) {
+                throw new ApiException("Invalid MAC address format.", HttpStatus.BAD_REQUEST);
+            }
+        }
+
+        // Re-bind guard — only bind a MAC to unbound manual-voucher sessions; a session already
+        // carrying a real bound MAC (e.g. M-Pesa direct purchase) is owned by that device.
+        String existingMac = session.getMacAddress();
+        boolean isManualVoucherSentinel = existingMac == null
+                || existingMac.isBlank()
+                || ZERO_MAC_ADDRESS.equals(existingMac)
+                || existingMac.equalsIgnoreCase(session.getVoucherCode());
+        if (macToBind != null) {
+            if (isManualVoucherSentinel) {
+                session.setMacAddress(macToBind);
+            } else if (!existingMac.equalsIgnoreCase(macToBind)) {
+                log.warn("[Hotspot] Voucher hijacking attempt — code {} already bound to {} but requested by {}",
+                        code, existingMac, macToBind);
+                throw new ApiException("This voucher is already bound to another device.", HttpStatus.CONFLICT);
+            }
+        }
+
+        syncHotspotVoucherToRadius(session, macToBind);
+
+        if (!"ACTIVE".equals(status)) {
+            session.setSessionStatus("ACTIVE");
+        }
+        if (clientIp != null && !clientIp.isBlank()) {
+            session.setIpAddress(clientIp);
+        }
+        sessionRepository.save(session);
+
+        try {
+            loginHotspotUserByVoucher(session);
+        } catch (Exception e) {
+            log.warn("[Hotspot] Voucher activate auto-login failed for session {}: {}", session.getId(), e.getMessage());
+        }
+
+        log.info("[Hotspot] Voucher activated — code: {}, MAC: {}", code, macToBind);
+        return session;
+    }
+
     // ── Generate random voucher code ───────────────────────────────────────
     private String generateVoucherCode() {
         String uuid = UUID.randomUUID().toString().replace("-", "").toUpperCase();
@@ -416,6 +486,10 @@ public class HotspotSessionService {
     }
 
     private void syncHotspotVoucherToRadius(HotspotSession session) {
+        syncHotspotVoucherToRadius(session, session.getMacAddress());
+    }
+
+    private void syncHotspotVoucherToRadius(HotspotSession session, String macToBind) {
         Optional<NetPackage> pkg = session.getPackageId() == null
                 ? Optional.empty()
                 : netPackageRepository.findById(session.getPackageId());
@@ -424,7 +498,7 @@ public class HotspotSessionService {
                 session.getBandwidthProfile(),
                 session.getExpiresAt(),
                 session.getConcurrentUserLimit(),
-                session.getMacAddress(),
+                macToBind != null ? macToBind : session.getMacAddress(),
                 session.getClientPhone(),
                 pkg.map(NetPackage::getIdleTimeoutSeconds).orElse(null),
                 pkg.map(NetPackage::getDataCapMb).map(this::toIntegerDataCap).orElse(null),
@@ -497,22 +571,41 @@ public class HotspotSessionService {
         for (Map<String, String> profile : profiles) {
             String id = profile.get(".id");
             if (id == null) continue;
-            mikrotikClient.executeCommand(
-                    "/ip/hotspot/profile/set",
+            List<String> baseParams = new ArrayList<>(List.of(
                     "=.id=" + id,
                     "=use-radius=yes",
                     "=radius-accounting=yes",
                     "=radius-interim-update=5m",
-                    "=mac-auth-mode=mac-as-username",
+                    "=mac-auth-mode=mac-as-username-and-password",
+                    "=login-by=cookie,http-pap,http-chap,mac",
                     "=mac-cookie-timeout=3d"
-            );
+            ));
+            boolean applied = false;
+            // RouterOS v7 names the property radius-mac-format; older v6 uses mac-auth-format.
+            for (String formatKey : List.of("radius-mac-format", "mac-auth-format")) {
+                try {
+                    List<String> command = new ArrayList<>(baseParams);
+                    command.add("=" + formatKey + "=XX:XX:XX:XX:XX:XX");
+                    mikrotikClient.executeCommand("/ip/hotspot/profile/set", command.toArray(String[]::new));
+                    applied = true;
+                    break;
+                } catch (Exception e) {
+                    log.warn("[Hotspot-Radius] profile set with {} failed for profile {} (older v6 router?): {}",
+                            formatKey, id, e.getMessage());
+                }
+            }
+            if (!applied) {
+                log.error("[Hotspot-Radius] Failed to apply radius profile settings on profile {}: "
+                        + "both radius-mac-format and mac-auth-format were rejected", id);
+            }
         }
 
         List<Map<String, String>> radiusRows = mikrotikClient.executeCommand("/radius/print", "?service=hotspot");
         radiusRows.stream()
                 .map(r -> r.get(".id"))
                 .filter(id -> id != null)
-                .forEach(id -> mikrotikClient.executeCommand("/radius/set", "=.id=" + id, "=interim-update=5m"));
+                .forEach(id -> mikrotikClient.executeCommand(
+                        "/radius/set", "=.id=" + id, "=interim-update=5m", "=timeout=3s"));
 
         List<Map<String, String>> userProfiles = mikrotikClient.executeCommand("/ip/hotspot/user/profile/print");
         for (Map<String, String> userProfile : userProfiles) {
@@ -993,7 +1086,10 @@ public class HotspotSessionService {
 
     // ── Connect to MikroTik device ────────────────────────────────────────
     private void connectToDevice(NetworkDevice device) {
-        String password = aesEncryptionUtil.decrypt(device.getPassword());
+        String password = routerCredentialService.decryptWithFallback(device.getPassword(), newCipher -> {
+            device.setPassword(newCipher);
+            deviceRepository.save(device);
+        });
         mikrotikClient.connect(device.getIpAddress(), device.getPort(),
                 device.getUsername(), password);
     }
