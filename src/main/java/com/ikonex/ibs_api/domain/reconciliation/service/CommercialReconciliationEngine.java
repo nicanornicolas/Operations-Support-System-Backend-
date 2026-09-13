@@ -182,13 +182,16 @@ public class CommercialReconciliationEngine {
     }
 
     private String getRevenueAccountCode(ServiceType serviceType) {
+        // Canonical GAAP codes only: the alias rows (HOTSPOT_REVENUE, GENERIC_REVENUE)
+        // exist in the seed/COA but postings must land on numeric codes after the
+        // canonicalization migration, so the auto-heal write path stays in lock-step
+        // with AccountingService's canonical resolver.
         if (serviceType == null) {
-            return "GENERIC_REVENUE";
+            return "4100";
         }
         return switch (serviceType) {
-            case PPPOE -> "PPPOE_REVENUE";
-            case HOTSPOT -> "HOTSPOT_REVENUE";
-            default -> "GENERIC_REVENUE";
+            case PPPOE -> "4200";
+            default -> "4100";
         };
     }
 }
