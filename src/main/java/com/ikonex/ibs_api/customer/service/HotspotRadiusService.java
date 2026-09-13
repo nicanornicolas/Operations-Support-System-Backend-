@@ -156,8 +156,10 @@ public class HotspotRadiusService {
             String limitStr = String.valueOf(resolvedLimit);
 
             for (String username : targetUsernames) {
-                var tripleHashes = passwordHashService.generateTripleHashes(r.voucherCode());
-                passwordInserts.add(new Object[]{ username, "Cleartext-Password", r.voucherCode() });
+                boolean isMacUsername = username.matches("^([0-9A-F]{2}:){5}[0-9A-F]{2}$");
+                String plaintextPassword = isMacUsername ? username : r.voucherCode();
+                var tripleHashes = passwordHashService.generateTripleHashes(plaintextPassword);
+                passwordInserts.add(new Object[]{ username, "Cleartext-Password", plaintextPassword });
                 passwordInserts.add(new Object[]{ username, "NT-Password", tripleHashes.ntPassword() });
                 passwordInserts.add(new Object[]{ username, "MD5-Password", tripleHashes.md5Password() });
 
@@ -356,7 +358,8 @@ public class HotspotRadiusService {
             return usernames;
         }
         usernames.add(r.voucherCode());
-        if (r.macAddress() != null && !r.macAddress().isBlank()) {
+        if (r.macAddress() != null && !r.macAddress().isBlank()
+                && !r.macAddress().equalsIgnoreCase(r.voucherCode())) {
             String normalizedMac = MacUtils.normalize(r.macAddress());
             if (!normalizedMac.equals(r.voucherCode())) {
                 usernames.add(normalizedMac);

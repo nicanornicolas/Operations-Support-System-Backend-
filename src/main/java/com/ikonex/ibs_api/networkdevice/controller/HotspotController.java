@@ -73,6 +73,24 @@ public class HotspotController {
         return ResponseFactory.created("Manual vouchers created successfully", sessions);
     }
 
+    @Operation(summary = "Manually activate a voucher code from the captive portal (public)")
+    @PostMapping("/vouchers/activate")
+    public ResponseEntity<ApiResponse<HotspotSessionResponse>> activateVoucher(
+            @RequestBody VoucherActivationRequest request) {
+        HotspotSession session = sessionService.activateVoucher(
+                request.getVoucherCode(), request.getMacAddress(), request.getClientIp());
+        auditLogService.log(
+                "VOUCHER",
+                AuditModules.PAYMENT_INTEGRATION,
+                "Hotspot Voucher Activated",
+                AuditModules.Action.POST,
+                "Voucher activated — code: " + session.getVoucherCode() + ", MAC: " + session.getMacAddress(),
+                "/api/v1/hotspot/vouchers/activate",
+                true
+        );
+        return ResponseFactory.success("Voucher activated successfully. You are connected!", toResponse(session));
+    }
+
     @Operation(summary = "Check reconnect status for a device (public)")
     @PostMapping("/reconnect")
     public ResponseEntity<ApiResponse<ReconnectResponse>> checkReconnect(@RequestBody HotspotConnectRequest request) {
