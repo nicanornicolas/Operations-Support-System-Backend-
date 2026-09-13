@@ -132,11 +132,12 @@ public class RadiusUserService {
                         String.valueOf(bytes)
                 );
             }
-            if (loginTimeWindow != null && !loginTimeWindow.isBlank()) {
+            if (loginTimeWindow != null && !loginTimeWindow.isBlank()
+                    && !loginTimeWindow.equalsIgnoreCase("string")) {
                 jdbcTemplate.update(
                         "INSERT INTO radcheck (username, attribute, op, value) VALUES (?, 'Login-Time', ':=', ?)",
                         target,
-                        loginTimeWindow
+                        loginTimeWindow.trim()
                 );
             }
         }
@@ -192,9 +193,12 @@ public class RadiusUserService {
                 if (r.password() != null && !r.password().isEmpty()) {
                     String plaintextPassword = username.equals(normalizedMac) ? r.username() : r.password();
                     var tripleHashes = passwordHashService.generateTripleHashes(plaintextPassword);
+                    boolean isMacUsername = username.equals(normalizedMac);
                     passwordInserts.add(new Object[]{ username, "Cleartext-Password", plaintextPassword });
-                    passwordInserts.add(new Object[]{ username, "NT-Password", tripleHashes.ntPassword() });
-                    passwordInserts.add(new Object[]{ username, "MD5-Password", tripleHashes.md5Password() });
+                    if (!isMacUsername) {
+                        passwordInserts.add(new Object[]{ username, "NT-Password", tripleHashes.ntPassword() });
+                        passwordInserts.add(new Object[]{ username, "MD5-Password", tripleHashes.md5Password() });
+                    }
                     log.info("Queued PPPoE triple-password RADIUS rows for {}", username);
                 } else {
                     List<PasswordRow> existingRows = passwordSnapshot.get(username);
@@ -222,8 +226,9 @@ public class RadiusUserService {
                     long bytes = (long) r.dataCapMb() * 1024L * 1024L;
                     maxOctetsInserts.add(new Object[]{ username, String.valueOf(bytes) });
                 }
-                if (r.loginTimeWindow() != null && !r.loginTimeWindow().isBlank()) {
-                    loginTimeInserts.add(new Object[]{ username, r.loginTimeWindow() });
+                if (r.loginTimeWindow() != null && !r.loginTimeWindow().isBlank()
+                        && !r.loginTimeWindow().equalsIgnoreCase("string")) {
+                    loginTimeInserts.add(new Object[]{ username, r.loginTimeWindow().trim() });
                 }
             }
         }
