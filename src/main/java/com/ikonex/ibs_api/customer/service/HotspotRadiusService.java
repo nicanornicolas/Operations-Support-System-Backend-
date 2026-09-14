@@ -7,6 +7,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Duration;
 import java.time.Instant;
@@ -95,6 +96,7 @@ public class HotspotRadiusService {
         }
     }
 
+    @Transactional
     public void createHotspotUser(String voucherCode,
                                   String rateLimit,
                                   LocalDateTime expiryDate,
@@ -102,6 +104,7 @@ public class HotspotRadiusService {
         createHotspotUser(voucherCode, rateLimit, expiryDate, concurrentUserLimit, null, null);
     }
 
+    @Transactional
     public void createHotspotUser(String voucherCode,
                                   String rateLimit,
                                   LocalDateTime expiryDate,
@@ -112,6 +115,7 @@ public class HotspotRadiusService {
                 voucherCode, rateLimit, expiryDate, concurrentUserLimit, macAddress, phoneNumber)));
     }
 
+    @Transactional
     public void createHotspotUsersBatch(List<HotspotRadiusBatchRequest> requests) {
         if (requests == null || requests.isEmpty()) {
             return;
@@ -383,6 +387,7 @@ public class HotspotRadiusService {
         log.info("[Hotspot-Radius] Deleted RADIUS user for voucher: {} (phone: {}, MAC: {})", voucherCode, phoneNumber, macAddress);
     }
 
+    @Transactional
     public void createHotspotUserWithPhoneAndMac(String voucherCode,
                                                  String phoneNumber,
                                                  String macAddress,
@@ -415,6 +420,7 @@ public class HotspotRadiusService {
         return mac.trim().toUpperCase();
     }
 
+    @Transactional
     public void provisionHotspotSubscriber(String phone, String macAddress, String voucher, int durationSeconds, String rateLimit) {
         LocalDateTime expiry = LocalDateTime.now().plusSeconds(durationSeconds);
         createHotspotUserWithPhoneAndMac(voucher, phone, macAddress, rateLimit, expiry, 1);
