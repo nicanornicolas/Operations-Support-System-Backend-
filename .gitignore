@@ -44,6 +44,7 @@ docs/
 **/*.md
 **/*.MD
 !README.md
+api-docs.json
 
 ### Verification Scripts ###
 verify.sh
