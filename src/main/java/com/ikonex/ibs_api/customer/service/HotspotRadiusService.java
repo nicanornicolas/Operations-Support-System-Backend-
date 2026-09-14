@@ -131,7 +131,6 @@ public class HotspotRadiusService {
         }
 
         List<Object[]> passwordInserts = new ArrayList<>();
-        List<Object[]> concurrentLimitInserts = new ArrayList<>();
         List<Object[]> simultaneousUseInserts = new ArrayList<>();
         List<Object[]> rateLimitInserts = new ArrayList<>();
         List<Object[]> expirationInserts = new ArrayList<>();
@@ -156,12 +155,15 @@ public class HotspotRadiusService {
             String limitStr = String.valueOf(resolvedLimit);
 
             for (String username : targetUsernames) {
-                var tripleHashes = passwordHashService.generateTripleHashes(r.voucherCode());
-                passwordInserts.add(new Object[]{ username, "Cleartext-Password", r.voucherCode() });
-                passwordInserts.add(new Object[]{ username, "NT-Password", tripleHashes.ntPassword() });
-                passwordInserts.add(new Object[]{ username, "MD5-Password", tripleHashes.md5Password() });
+                boolean isMacUsername = username.matches("^([0-9A-F]{2}:){5}[0-9A-F]{2}$");
+                String plaintextPassword = isMacUsername ? username : r.voucherCode();
+                var tripleHashes = passwordHashService.generateTripleHashes(plaintextPassword);
+                passwordInserts.add(new Object[]{ username, "Cleartext-Password", plaintextPassword });
+                if (!isMacUsername) {
+                    passwordInserts.add(new Object[]{ username, "NT-Password", tripleHashes.ntPassword() });
+                    passwordInserts.add(new Object[]{ username, "MD5-Password", tripleHashes.md5Password() });
+                }
 
-                concurrentLimitInserts.add(new Object[]{ username, limitStr });
                 simultaneousUseInserts.add(new Object[]{ username, limitStr });
 
                 if (r.rateLimit() != null && !r.rateLimit().isBlank()) {
@@ -191,8 +193,9 @@ public class HotspotRadiusService {
                     long bytes = (long) r.dataCapMb() * 1024L * 1024L;
                     maxOctetsInserts.add(new Object[]{ username, String.valueOf(bytes) });
                 }
-                if (r.loginTimeWindow() != null && !r.loginTimeWindow().isBlank()) {
-                    loginTimeInserts.add(new Object[]{ username, r.loginTimeWindow() });
+                if (r.loginTimeWindow() != null && !r.loginTimeWindow().isBlank()
+                        && !r.loginTimeWindow().equalsIgnoreCase("string")) {
+                    loginTimeInserts.add(new Object[]{ username, r.loginTimeWindow().trim() });
                 }
 
                 if (r.isTvPackage()) {
@@ -219,16 +222,6 @@ public class HotspotRadiusService {
                     passwordInserts
             );
         }
-        if (!concurrentLimitInserts.isEmpty()) {
-            jdbcTemplate.batchUpdate(
-                    "DELETE FROM radcheck WHERE username = ? AND attribute = 'ConcurrentUserLimit'",
-                    concurrentLimitInserts.stream().map(p -> new Object[]{ p[0] }).toList()
-            );
-        }
-        jdbcTemplate.batchUpdate(
-                "INSERT INTO radcheck (username, attribute, op, value) VALUES (?, 'ConcurrentUserLimit', ':=', ?)",
-                concurrentLimitInserts
-        );
         if (!simultaneousUseInserts.isEmpty()) {
             jdbcTemplate.batchUpdate(
                     "DELETE FROM radcheck WHERE username = ? AND attribute = 'Simultaneous-Use'",
@@ -356,7 +349,8 @@ public class HotspotRadiusService {
             return usernames;
         }
         usernames.add(r.voucherCode());
-        if (r.macAddress() != null && !r.macAddress().isBlank()) {
+        if (r.macAddress() != null && !r.macAddress().isBlank()
+                && !r.macAddress().equalsIgnoreCase(r.voucherCode())) {
             String normalizedMac = MacUtils.normalize(r.macAddress());
             if (!normalizedMac.equals(r.voucherCode())) {
                 usernames.add(normalizedMac);

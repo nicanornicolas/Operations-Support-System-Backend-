@@ -311,6 +311,7 @@ public class SecurityConfig {
                 .requestMatchers("/api/v1/network/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
                 .requestMatchers(HttpMethod.GET, "/api/v1/payments/mpesa/reconciliation").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "03")
                 .requestMatchers(HttpMethod.POST, "/api/v1/payments/mpesa/reconciliation/trigger").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "03")
+                .requestMatchers(HttpMethod.POST, "/api/v1/payments/mpesa/reconciliation/force-post").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
                 .requestMatchers(HttpMethod.POST, "/api/v1/payments/mpesa/pull/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "03")
                 .requestMatchers(HttpMethod.POST, "/api/v1/payments/mpesa/status").authenticated()
                 .anyRequest().authenticated()

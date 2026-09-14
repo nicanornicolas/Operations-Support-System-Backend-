@@ -8,8 +8,11 @@ services:
       POSTGRES_DB: ibsdb
       POSTGRES_USER: ${DB_USERNAME:?DB_USERNAME is required}
       POSTGRES_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD is required}
+      TZ: Africa/Nairobi
     volumes:
       - ./postgres/data:/var/lib/postgresql/data
+      - /etc/localtime:/etc/localtime:ro
+      - /etc/timezone:/etc/timezone:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${DB_USERNAME:?DB_USERNAME is required} -d ibsdb"]
       interval: 10s
@@ -40,6 +43,7 @@ services:
       SPRING_DATASOURCE_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD is required}
       JWT_SECRET: ${JWT_SECRET}
       JWT_EXPIRATION_MS: ${JWT_EXPIRATION_MS:-3600000}
+      TZ: Africa/Nairobi
       ENCRYPTION_SECRET_KEY: ${ENCRYPTION_SECRET_KEY}
       MPESA_CONSUMER_KEY: ${MPESA_CONSUMER_KEY}
       MPESA_CONSUMER_SECRET: ${MPESA_CONSUMER_SECRET}
@@ -65,6 +69,8 @@ services:
       RADIUS_BASIC_AUTH_PASSWORD: ${RADIUS_BASIC_AUTH_PASSWORD:-}
       MPESA_CALLBACK_AUTH_TOKEN: ${MPESA_CALLBACK_AUTH_TOKEN:-}
     volumes:
+      - /etc/localtime:/etc/localtime:ro
+      - /etc/timezone:/etc/timezone:ro
       - /etc/wireguard:/etc/wireguard
     logging:
       driver: "json-file"
@@ -78,10 +84,14 @@ services:
     container_name: ibs-nginx
     ports:
       - "30:80"
+    environment:
+      TZ: Africa/Nairobi
     extra_hosts:
       - "host.docker.internal:host-gateway"
     volumes:
       - ./nginx/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      - /etc/localtime:/etc/localtime:ro
+      - /etc/timezone:/etc/timezone:ro
     depends_on:
       - ibs-api
     logging:
@@ -111,6 +121,8 @@ services:
     volumes:
       - ./wire-guardconfig:/config
       - /lib/modules:/lib/modules:ro
+      - /etc/localtime:/etc/localtime:ro
+      - /etc/timezone:/etc/timezone:ro
     sysctls:
       net.ipv4.conf.all.src_valid_mark: "1"
 
@@ -123,7 +135,10 @@ services:
       - "1813:1813/udp"
     volumes:
       - ./radius:/etc/freeradius/3.0
+      - /etc/localtime:/etc/localtime:ro
+      - /etc/timezone:/etc/timezone:ro
     environment:
+      TZ: Africa/Nairobi
       RADIUS_SQL_HOST: ${RADIUS_SQL_HOST:?RADIUS_SQL_HOST is required}
       RADIUS_SQL_PORT: ${RADIUS_SQL_PORT:-5432}
       RADIUS_SQL_USER: ${RADIUS_SQL_USER:?RADIUS_SQL_USER is required}

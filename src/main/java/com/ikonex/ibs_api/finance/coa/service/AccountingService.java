@@ -18,6 +18,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 @Slf4j
@@ -31,25 +32,52 @@ public class AccountingService {
     private static final String PPPOE_REVENUE = "PPPOE_REVENUE";
     private static final String HOTSPOT_REVENUE = "HOTSPOT_REVENUE";
 
+    /**
+     * Legacy string aliases → canonical GAAP numeric codes. Every posting
+     * method resolves both legs through {@link #canonical(String)} BEFORE the
+     * idempotency guard and BEFORE saving, so the unique index
+     * (source_type, source_id, account_code) is keyed on canonical codes and a
+     * post-migration duplicate callback can never re-post under an alias.
+     */
+    private static final Map<String, String> CANONICAL_ACCOUNT_CODES = Map.of(
+            M_PESA_RECEIVABLE, "1110",
+            M_PESA_SETTLEMENT, "2100",
+            "HOTSPOT_REVENUE", "4100",
+            "PPPOE_REVENUE", "4200",
+            "REFUND_REVENUE", "4400",
+            "BANDWIDTH_COST", "5100",
+            "OPERATING_EXPENSE", "6100",
+            "WRITE_OFF_EXPENSE", "6500",
+            "PETTY_CASH", "1130",
+            "GENERIC_REVENUE", "4100"
+    );
+
+    private static String canonical(String accountCode) {
+        if (accountCode == null) return null;
+        return CANONICAL_ACCOUNT_CODES.getOrDefault(accountCode, accountCode);
+    }
+
     private final AccountPostingRepository postingRepository;
     private final ChartOfAccountRepository accountRepository;
 
     @Transactional
     public void postMpesaReceipt(PppoePayment payment) {
-        if (postingRepository.existsBySourceTypeAndSourceIdAndAccountCode(SOURCE_MPESA_RECEIPT, payment.getId(), M_PESA_RECEIVABLE)) {
+        String receivableAccount = canonical(M_PESA_RECEIVABLE);
+        String revenueAccount = canonical(PPPOE_REVENUE);
+        if (postingRepository.existsBySourceTypeAndSourceIdAndAccountCode(SOURCE_MPESA_RECEIPT, payment.getId(), receivableAccount)) {
             log.info("Ledger already posted for PPPoE payment {} receipt {}", payment.getId(), payment.getMpesaReceipt());
             return;
         }
         BigDecimal amount = requirePositive(payment.getAmount(), "PPPoE payment amount");
         LocalDateTime occurredAt = payment.getUpdatedAt() != null ? payment.getUpdatedAt() : payment.getCreatedAt();
         postingRepository.saveAll(List.of(
-                posting(M_PESA_RECEIVABLE, SOURCE_MPESA_RECEIPT, payment.getId(), amount, occurredAt,
+                posting(receivableAccount, SOURCE_MPESA_RECEIPT, payment.getId(), amount, occurredAt,
                         "M-Pesa Receipt: " + payment.getMpesaReceipt()),
-                posting(PPPOE_REVENUE, SOURCE_MPESA_RECEIPT, payment.getId(), amount.negate(), occurredAt,
+                posting(revenueAccount, SOURCE_MPESA_RECEIPT, payment.getId(), amount.negate(), occurredAt,
                         "Revenue recognition: PPPoE payment id " + payment.getId())
         ));
-        log.info("Ledger postings committed for PPPoE payment {} receipt {}. Debit M_PESA_RECEIVABLE +{}, Credit PPPOE_REVENUE -{}.",
-                payment.getId(), payment.getMpesaReceipt(), amount, amount);
+        log.info("Ledger postings committed for PPPoE payment {} receipt {}. Debit {} +{}, Credit {} -{}.",
+                payment.getId(), payment.getMpesaReceipt(), receivableAccount, revenueAccount, amount, amount);
     }
 
     @Transactional
@@ -57,25 +85,28 @@ public class AccountingService {
         if (hotspotPayment.getId() == null) {
             throw new IllegalStateException("TriggerPayment UUID id is required before ledger posting");
         }
-        if (postingRepository.existsBySourceTypeAndSourceIdAndAccountCode(SOURCE_MPESA_RECEIPT, hotspotPayment.getId(), M_PESA_RECEIVABLE)) {
+        String receivableAccount = canonical(M_PESA_RECEIVABLE);
+        String revenueAccount = canonical(HOTSPOT_REVENUE);
+        if (postingRepository.existsBySourceTypeAndSourceIdAndAccountCode(SOURCE_MPESA_RECEIPT, hotspotPayment.getId(), receivableAccount)) {
             log.info("Ledger already posted for hotspot payment id {} receipt {}", hotspotPayment.getId(), mpesaReceiptNo);
             return;
         }
         BigDecimal canonicalAmount = requirePositive(amount, "Hotspot payment amount");
         LocalDateTime occurredAt = hotspotPayment.getUpdatedAt() != null ? hotspotPayment.getUpdatedAt() : hotspotPayment.getDatecreated();
         postingRepository.saveAll(List.of(
-                posting(M_PESA_RECEIVABLE, SOURCE_MPESA_RECEIPT, hotspotPayment.getId(), canonicalAmount, occurredAt,
+                posting(receivableAccount, SOURCE_MPESA_RECEIPT, hotspotPayment.getId(), canonicalAmount, occurredAt,
                         "M-Pesa Receipt: " + mpesaReceiptNo),
-                posting(HOTSPOT_REVENUE, SOURCE_MPESA_RECEIPT, hotspotPayment.getId(), canonicalAmount.negate(), occurredAt,
+                posting(revenueAccount, SOURCE_MPESA_RECEIPT, hotspotPayment.getId(), canonicalAmount.negate(), occurredAt,
                         "Revenue recognition: hotspot payment id " + hotspotPayment.getId())
         ));
-        log.info("Ledger postings committed for hotspot payment id {} receipt {}. Debit M_PESA_RECEIVABLE +{}, Credit HOTSPOT_REVENUE -{}.",
-                hotspotPayment.getId(), mpesaReceiptNo, canonicalAmount, canonicalAmount);
+        log.info("Ledger postings committed for hotspot payment id {} receipt {}. Debit {} +{}, Credit {} -{}.",
+                hotspotPayment.getId(), mpesaReceiptNo, receivableAccount, revenueAccount, canonicalAmount, canonicalAmount);
     }
 
     @Transactional
     public void postExpense(Expense expense) {
-        String expenseAccount = mapExpenseAccount(expense.getCategory());
+        String expenseAccount = canonical(mapExpenseAccount(expense.getCategory()));
+        String settlementAccount = canonical(M_PESA_SETTLEMENT);
         if (postingRepository.existsBySourceTypeAndSourceIdAndAccountCode(SOURCE_EXPENSE, expense.getId(), expenseAccount)) {
             log.info("Ledger already posted for expense {}", expense.getId());
             return;
@@ -86,11 +117,11 @@ public class AccountingService {
                 : BusinessTime.nowEat();
         postingRepository.saveAll(List.of(
                 posting(expenseAccount, SOURCE_EXPENSE, expense.getId(), amount, occurredAt, expense.getDescription()),
-                posting(M_PESA_SETTLEMENT, SOURCE_EXPENSE, expense.getId(), amount.negate(), occurredAt,
+                posting(settlementAccount, SOURCE_EXPENSE, expense.getId(), amount.negate(), occurredAt,
                         "Settlement credit for expense " + expense.getId())
         ));
-        log.info("Ledger postings committed for expense {}. Debit {} +{}, Credit M_PESA_SETTLEMENT -{}.",
-                expense.getId(), expenseAccount, amount, amount);
+        log.info("Ledger postings committed for expense {}. Debit {} +{}, Credit {} -{}.",
+                expense.getId(), expenseAccount, amount, settlementAccount, amount);
     }
 
     public List<AccountBalanceProjection> getAllBalances() {
@@ -137,10 +168,19 @@ public class AccountingService {
         };
     }
 
+    /**
+     * Legacy alias→canonical resolution that lands AFTER this method returns —
+     * not feasible inside the guard key. Callers pass revenue codes that may be
+     * legacy aliases (e.g. {@code HOTSPOT_REVENUE} / {@code PPPOE_REVENUE} /
+     * {@code GENERIC_REVENUE}); resolve the target revenue account here so the
+     * {sourceType, sourceId, accountCode} idempotency key and the persisted rows
+     * are always canonical.
+     */
     @Transactional
     public void postPaymentSettlement(UUID transactionId, String sourceType, BigDecimal amount,
-                                     FinancialDimensions dimensions, String revenueAccountCode) {
-        String receivableAccount = "M_PESA_RECEIVABLE";
+                                      FinancialDimensions dimensions, String revenueAccountCode) {
+        String receivableAccount = canonical(M_PESA_RECEIVABLE);
+        String targetRevenueAccount = canonical(resolveRevenueAccount(revenueAccountCode, dimensions));
 
         if (postingRepository.existsBySourceTypeAndSourceIdAndAccountCode(sourceType, transactionId, receivableAccount)) {
             log.info("Ledger already posted for transaction {}", transactionId);
@@ -149,22 +189,6 @@ public class AccountingService {
 
         BigDecimal canonicalAmount = requirePositive(amount, "Settlement amount");
         LocalDateTime occurredAt = BusinessTime.nowEat();
-
-        // Determine target revenue account
-        String targetRevenueAccount = revenueAccountCode;
-        if (targetRevenueAccount == null || targetRevenueAccount.isBlank()) {
-            if (dimensions != null && dimensions.getServiceType() != null) {
-                if ("TV".equalsIgnoreCase(dimensions.getServiceType())) {
-                    targetRevenueAccount = "4130";
-                } else if ("PPPOE".equalsIgnoreCase(dimensions.getServiceType())) {
-                    targetRevenueAccount = "4200";
-                } else {
-                    targetRevenueAccount = "4100";
-                }
-            } else {
-                targetRevenueAccount = "4100";
-            }
-        }
 
         AccountPosting debit = posting(receivableAccount, sourceType, transactionId, canonicalAmount, occurredAt,
                 "M-Pesa Receipt: " + transactionId);
@@ -176,14 +200,30 @@ public class AccountingService {
 
         postingRepository.saveAll(List.of(debit, credit));
 
-        log.info("Ledger postings committed for transaction {}. Debit M_PESA_RECEIVABLE +{}, Credit {} -{}.",
-                transactionId, canonicalAmount, targetRevenueAccount, canonicalAmount);
+        log.info("Ledger postings committed for transaction {}. Debit {} +{}, Credit {} -{}.",
+                transactionId, receivableAccount, canonicalAmount, targetRevenueAccount, canonicalAmount);
+    }
+
+    private String resolveRevenueAccount(String revenueAccountCode, FinancialDimensions dimensions) {
+        if (revenueAccountCode != null && !revenueAccountCode.isBlank()) {
+            return revenueAccountCode;
+        }
+        if (dimensions != null && dimensions.getServiceType() != null) {
+            return switch (dimensions.getServiceType().toUpperCase()) {
+                case "TV" -> "4130";
+                case "PPPOE" -> "4200";
+                default -> "4100";
+            };
+        }
+        return "4100";
     }
 
     @Transactional
     public void postInvestorLiability(UUID transactionId, String sourceType, BigDecimal amount,
                                      FinancialDimensions dimensions, String expenseAccountCode, String liabilityAccountCode) {
-        if (postingRepository.existsBySourceTypeAndSourceIdAndAccountCode(sourceType, transactionId, expenseAccountCode)) {
+        String canonicalExpense = canonical(expenseAccountCode);
+        String canonicalLiability = canonical(liabilityAccountCode);
+        if (postingRepository.existsBySourceTypeAndSourceIdAndAccountCode(sourceType, transactionId, canonicalExpense)) {
             log.info("Ledger already posted for investor liability transaction {}", transactionId);
             return;
         }
@@ -191,9 +231,9 @@ public class AccountingService {
         BigDecimal canonicalAmount = requirePositive(amount, "Investor liability amount");
         LocalDateTime occurredAt = BusinessTime.nowEat();
 
-        AccountPosting debit = posting(expenseAccountCode, sourceType, transactionId, canonicalAmount, occurredAt,
+        AccountPosting debit = posting(canonicalExpense, sourceType, transactionId, canonicalAmount, occurredAt,
                 "Investor expense: " + transactionId);
-        AccountPosting credit = posting(liabilityAccountCode, sourceType, transactionId, canonicalAmount.negate(), occurredAt,
+        AccountPosting credit = posting(canonicalLiability, sourceType, transactionId, canonicalAmount.negate(), occurredAt,
                 "Investor liability: " + transactionId);
 
         populateDimensions(debit, dimensions);
@@ -202,7 +242,7 @@ public class AccountingService {
         postingRepository.saveAll(List.of(debit, credit));
 
         log.info("Ledger postings committed for investor liability {}. Debit {} +{}, Credit {} -{}.",
-                transactionId, expenseAccountCode, canonicalAmount, liabilityAccountCode, canonicalAmount);
+                transactionId, canonicalExpense, canonicalAmount, canonicalLiability, canonicalAmount);
     }
 
     private void populateDimensions(AccountPosting posting, FinancialDimensions dimensions) {
