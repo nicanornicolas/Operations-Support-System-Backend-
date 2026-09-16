@@ -9,4 +9,5 @@ public class ManualVoucherRequest {
     private Integer count;
     private String stationId;
     private String companyId;
+    private String voucherType;
 }
