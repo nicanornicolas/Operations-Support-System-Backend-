@@ -239,6 +239,18 @@ public class SecurityConfig {
                 .requestMatchers(HttpMethod.GET, "/api/v1/provision/bootstrap").permitAll()
                 .requestMatchers(HttpMethod.POST, "/api/v1/provision/bootstrap-tokens").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
                 .requestMatchers(HttpMethod.GET, "/api/v1/hotspot/packages").permitAll()
+                .requestMatchers(HttpMethod.GET, "/api/v1/hotspot/vouchers/statistics").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "03")
+                .requestMatchers(HttpMethod.GET, "/api/v1/hotspot/vouchers/export/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "03")
+                .requestMatchers(HttpMethod.GET, "/api/v1/hotspot/vouchers").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "03")
+                .requestMatchers(HttpMethod.GET, "/api/v1/hotspot/vouchers/{code}").permitAll()
+                .requestMatchers(HttpMethod.POST, "/api/v1/hotspot/vouchers/activate").permitAll()
+                .requestMatchers("/api/v1/hotspot/vouchers/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "03")
+                .requestMatchers(HttpMethod.POST, "/api/v1/hotspot/initiate").permitAll()
+                .requestMatchers(HttpMethod.POST, "/api/v1/hotspot/reconnect").permitAll()
+                .requestMatchers(HttpMethod.GET, "/api/v1/hotspot/devices/**").permitAll()
+                .requestMatchers(HttpMethod.POST, "/api/v1/hotspot/radius/accounting").permitAll()
+                .requestMatchers(HttpMethod.POST, "/api/v1/hotspot/provision/radius/*").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
+                .requestMatchers(HttpMethod.POST, "/api/v1/hotspot/provision/radius/*/fixup").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
                 .requestMatchers(HttpMethod.POST,
                     "/api/v1/pppoe/payments/callback",
                     "/api/v1/hotspot/payment/callback",
@@ -272,12 +284,7 @@ public class SecurityConfig {
                     "/api/v1/payments/trigger",             // Hotspot STK Push trigger (public by design)
                     "/api/payments/**",                     // Legacy: only /api/payments/mpesa/callback exists (IP/token-gated above)
 
-                    // NOTE: /api/v1/hotspot/** is intentionally broad — the captive portal
-                    // calls /initiate, /reconnect, /radius/accounting, /vouchers/create etc.
-                    // WITHOUT a bearer token. The M-Pesa payment callback under it
-                    // (/api/v1/hotspot/payment/callback) is IP/token-gated by the
-                    // .access() rule above, which matches BEFORE this permitAll list.
-                    "/hotspot/**", "/api/hotspot/**", "/api/v1/hotspot/**",
+                    "/hotspot/**", "/api/hotspot/**",
                     "/api/pppoe/**",
                     "/api/v1/system/packages/active"
                 ).permitAll()

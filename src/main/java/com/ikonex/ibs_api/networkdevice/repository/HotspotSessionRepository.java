@@ -29,6 +29,8 @@ public interface HotspotSessionRepository extends JpaRepository<HotspotSession, 
 
     Optional<HotspotSession> findFirstByVoucherCodeOrderByCreatedAtDesc(String voucherCode);
 
+    Optional<HotspotSession> findFirstByVoucherCodeIgnoreCaseOrderByCreatedAtDesc(String voucherCode);
+
     List<HotspotSession> findByDeviceIdOrderByCreatedAtDesc(Long deviceId);
 
     List<HotspotSession> findByMacAddressOrderByCreatedAtDesc(String macAddress);
@@ -67,4 +69,14 @@ public interface HotspotSessionRepository extends JpaRepository<HotspotSession, 
             AND (:clientPhone IS NULL OR s.clientPhone = :clientPhone)
             """)
     Object[] sumUsage(@Param("deviceId") Long deviceId, @Param("clientPhone") String clientPhone);
+
+    @Query("""
+            SELECT COUNT(DISTINCT s.voucherBatchId)
+            FROM HotspotSession s
+            WHERE s.voucherCode IS NOT NULL AND s.voucherCode <> ''
+            AND s.voucherBatchId IS NOT NULL AND s.voucherBatchId <> ''
+            AND (:stationId IS NULL OR s.stationId = :stationId)
+            AND (:companyId IS NULL OR s.companyId = :companyId)
+            """)
+    long countDistinctVoucherBatchIds(@Param("stationId") String stationId, @Param("companyId") String companyId);
 }

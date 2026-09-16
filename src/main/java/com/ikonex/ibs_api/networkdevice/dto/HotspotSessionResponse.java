@@ -22,6 +22,13 @@ public class HotspotSessionResponse {
     private Long dataUploadedBytes;
     private Long dataDownloadedBytes;
     private String ipAddress;
+    private LocalDateTime redeemedAt;
+    private String voucherBatchId;
+    private String voucherType;
+    private String voucherState;
+    private String packageSpeedLabel;
+    private String packageValidityLabel;
+    private String packageCurrencyAmount;
 
     public Long getSessionId() { return sessionId; }
     public void setSessionId(Long sessionId) { this.sessionId = sessionId; }
@@ -73,6 +80,27 @@ public class HotspotSessionResponse {
 
     public String getIpAddress() { return ipAddress; }
     public void setIpAddress(String ipAddress) { this.ipAddress = ipAddress; }
+
+    public LocalDateTime getRedeemedAt() { return redeemedAt; }
+    public void setRedeemedAt(LocalDateTime redeemedAt) { this.redeemedAt = redeemedAt; }
+
+    public String getVoucherBatchId() { return voucherBatchId; }
+    public void setVoucherBatchId(String voucherBatchId) { this.voucherBatchId = voucherBatchId; }
+
+    public String getVoucherType() { return voucherType; }
+    public void setVoucherType(String voucherType) { this.voucherType = voucherType; }
+
+    public String getVoucherState() { return voucherState; }
+    public void setVoucherState(String voucherState) { this.voucherState = voucherState; }
+
+    public String getPackageSpeedLabel() { return packageSpeedLabel; }
+    public void setPackageSpeedLabel(String packageSpeedLabel) { this.packageSpeedLabel = packageSpeedLabel; }
+
+    public String getPackageValidityLabel() { return packageValidityLabel; }
+    public void setPackageValidityLabel(String packageValidityLabel) { this.packageValidityLabel = packageValidityLabel; }
+
+    public String getPackageCurrencyAmount() { return packageCurrencyAmount; }
+    public void setPackageCurrencyAmount(String packageCurrencyAmount) { this.packageCurrencyAmount = packageCurrencyAmount; }
 
     private String stationId;
     private String companyId;

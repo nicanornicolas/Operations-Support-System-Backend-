@@ -28,8 +28,11 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.annotation.Propagation;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.text.DecimalFormat;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
 import java.time.temporal.ChronoUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.math.BigInteger;
@@ -49,6 +52,10 @@ public class HotspotSessionService {
 
     /** The zero/placeholder MAC the frontend falls back to outside a router redirect. */
     private static final String ZERO_MAC_ADDRESS = "00:00:00:00:00:00";
+    private static final ZoneId EAT_ZONE = ZoneId.of("Africa/Nairobi");
+    private static final DateTimeFormatter VOUCHER_BATCH_FORMAT =
+            DateTimeFormatter.ofPattern("'VBH-'yyyyMMdd'-'HHmmss");
+    private static final DecimalFormat KSH_FORMAT = new DecimalFormat("0.##");
 
     private final HotspotSessionRepository sessionRepository;
     private final DeviceMacHistoryRepository macHistoryRepository;
@@ -276,14 +283,17 @@ public class HotspotSessionService {
         session.setAmountPaid(amount);
         session.setStartedAt(LocalDateTime.now());
         if (timezoneLogged.compareAndSet(false, true)) {
-            log.info("[Hotspot] Business timezone for expiry calc: {}", ZoneId.of("Africa/Nairobi"));
+            log.info("[Hotspot] Business timezone for expiry calc: {}", EAT_ZONE);
         }
-        session.setExpiresAt(LocalDateTime.now(ZoneId.of("Africa/Nairobi")).plusHours(session.getDurationHours()));
+        session.setExpiresAt(LocalDateTime.now(EAT_ZONE).plusHours(session.getDurationHours()));
         
         // Generate voucher code
         String voucherCode = generateVoucherCode();
         session.setVoucherCode(voucherCode);
         session.setConcurrentUserLimit(resolveConcurrentUserLimit(session));
+        session.setVoucherType("PAID");
+        session.setVoucherBatchId(paymentId != null ? "HOT-" + paymentId : "HOT-" + session.getId());
+        session.setRedeemedAt(session.getStartedAt());
         if (paymentId != null) {
             session.setPaymentId(paymentId);
         }
@@ -335,6 +345,10 @@ public class HotspotSessionService {
         Integer concurrentUserLimit = resolveConcurrentUserLimit(pkg);
         NetworkDevice device = resolveManualVoucherDevice(request);
         LocalDateTime now = BusinessTime.nowEat();
+        String batchId = generateVoucherBatchId();
+        String voucherType = normalizeVoucherType(request.getVoucherType());
+
+        warnIfHotspotRadiusMissing(device);
 
         List<HotspotSession> created = new ArrayList<>(request.getCount());
         for (int i = 0; i < request.getCount(); i++) {
@@ -350,11 +364,13 @@ public class HotspotSessionService {
             session.setDurationHours(durationHours);
             session.setSessionTimeout((long) durationHours * 3600);
             session.setConcurrentUserLimit(concurrentUserLimit);
-            session.setAmountPaid(BigDecimal.ZERO);
+            session.setAmountPaid(pkg.getPrice());
             session.setSessionStatus("ACTIVE");
             session.setStartedAt(now);
             session.setExpiresAt(now.plusHours(durationHours));
             session.setVoucherCode(voucherCode);
+            session.setVoucherBatchId(batchId);
+            session.setVoucherType(voucherType);
             session.setStationId(resolveManualStationId(request, device));
             session.setCompanyId(resolveManualCompanyId(request, device));
 
@@ -363,42 +379,8 @@ public class HotspotSessionService {
             created.add(saved);
         }
 
-        // Best-effort check for RADIUS configuration on MikroTik
-        if (device != null) {
-            try {
-                connectToDevice(device);
-                List<Map<String, String>> radiusPrint = mikrotikClient.executeCommand("/radius/print", "?service=hotspot");
-                boolean hasRadiusService = radiusPrint.stream()
-                        .anyMatch(r -> {
-                            String service = r.get("service");
-                            return service != null && service.contains("hotspot");
-                        });
-
-                List<Map<String, String>> hotspotPrint = mikrotikClient.executeCommand("/ip/hotspot/print");
-                boolean useRadiusYes = hotspotPrint.stream()
-                        .anyMatch(h -> "yes".equals(h.get("use-radius")));
-
-                if (!hasRadiusService || !useRadiusYes) {
-                    List<String> missing = new ArrayList<>();
-                    if (!hasRadiusService) {
-                        missing.add("RADIUS service=hotspot entry");
-                    }
-                    if (!useRadiusYes) {
-                        missing.add("use-radius=yes");
-                    }
-                    log.warn("[Hotspot] WARNING — MikroTik '{}' may not have RADIUS enabled. Run POST /api/v1/hotspot/provision/radius/{} before manual vouchers will authenticate. Missing: {}",
-                            device.getName(), device.getId(), String.join(", ", missing));
-                }
-            } catch (Exception e) {
-                log.warn("[Hotspot] Failed to check RADIUS configuration on MikroTik device: {}", e.getMessage());
-            } finally {
-                try {
-                    mikrotikClient.disconnect();
-                } catch (Exception ignored) {}
-            }
-        }
-
-        log.info("[Hotspot] Created {} manual vouchers for package: {}", created.size(), pkg.getPackageName());
+        log.info("[Hotspot] Created manual voucher batch — batchId: {}, count: {}, package: {}, voucherType: {}",
+                batchId, created.size(), pkg.getPackageName(), voucherType);
         return created;
     }
 
@@ -437,20 +419,23 @@ public class HotspotSessionService {
         // Re-bind guard — only bind a MAC to unbound manual-voucher sessions; a session already
         // carrying a real bound MAC (e.g. M-Pesa direct purchase) is owned by that device.
         String existingMac = session.getMacAddress();
-        boolean isManualVoucherSentinel = existingMac == null
-                || existingMac.isBlank()
-                || ZERO_MAC_ADDRESS.equals(existingMac)
-                || existingMac.equalsIgnoreCase(session.getVoucherCode());
+        boolean isManualVoucherSentinel = isUnboundVoucherSentinel(existingMac, session.getVoucherCode());
         if (macToBind != null) {
             if (isManualVoucherSentinel) {
                 session.setMacAddress(macToBind);
+                if (session.getRedeemedAt() == null) {
+                    session.setRedeemedAt(BusinessTime.nowEat());
+                }
             } else if (!existingMac.equalsIgnoreCase(macToBind)) {
                 log.warn("[Hotspot] Voucher hijacking attempt — code {} already bound to {} but requested by {}",
                         code, existingMac, macToBind);
                 throw new ApiException("This voucher is already bound to another device.", HttpStatus.CONFLICT);
+            } else if (session.getRedeemedAt() == null) {
+                session.setRedeemedAt(session.getStartedAt() != null ? session.getStartedAt() : BusinessTime.nowEat());
             }
         }
 
+        warnIfHotspotRadiusMissing(session.getDevice());
         syncHotspotVoucherToRadius(session, macToBind);
 
         if (!"ACTIVE".equals(status)) {
@@ -471,6 +456,16 @@ public class HotspotSessionService {
         return session;
     }
 
+    @Transactional(readOnly = true)
+    public HotspotSession getVoucherStatus(String voucherCode) {
+        String code = voucherCode == null ? null : voucherCode.trim().toUpperCase();
+        if (code == null || code.isBlank()) {
+            throw new ApiException("Voucher code is required.", HttpStatus.BAD_REQUEST);
+        }
+        return sessionRepository.findFirstByVoucherCodeIgnoreCaseOrderByCreatedAtDesc(code)
+                .orElseThrow(() -> new ApiException("Voucher code not found. Please check the code and try again.", HttpStatus.NOT_FOUND));
+    }
+
     // ── Generate random voucher code ───────────────────────────────────────
     private String generateVoucherCode() {
         String uuid = UUID.randomUUID().toString().replace("-", "").toUpperCase();
@@ -483,6 +478,21 @@ public class HotspotSessionService {
             voucherCode = generateVoucherCode();
         } while (sessionRepository.findFirstByVoucherCodeOrderByCreatedAtDesc(voucherCode).isPresent());
         return voucherCode;
+    }
+
+    private String generateVoucherBatchId() {
+        return LocalDateTime.now(EAT_ZONE).format(VOUCHER_BATCH_FORMAT);
+    }
+
+    private String normalizeVoucherType(String voucherType) {
+        if (voucherType == null || voucherType.isBlank()) {
+            return "PAID";
+        }
+        String normalized = voucherType.trim().toUpperCase();
+        if (!"DEMO".equals(normalized) && !"PAID".equals(normalized)) {
+            throw new ApiException("voucherType must be DEMO or PAID", HttpStatus.BAD_REQUEST);
+        }
+        return normalized;
     }
 
     private void syncHotspotVoucherToRadius(HotspotSession session) {
@@ -505,6 +515,37 @@ public class HotspotSessionService {
                 pkg.map(NetPackage::getLoginTimeWindow).orElse(null),
                 pkg.map(NetPackage::getAcctInterimIntervalSeconds).orElse(null)
         )));
+    }
+
+    private void warnIfHotspotRadiusMissing(NetworkDevice device) {
+        if (device == null) {
+            return;
+        }
+        try {
+            connectToDevice(device);
+            List<Map<String, String>> radiusPrint = mikrotikClient.executeCommand("/radius/print", "?service=hotspot");
+            boolean hasRadiusService = radiusPrint.stream()
+                    .anyMatch(r -> {
+                        String service = r.get("service");
+                        return service != null && service.toLowerCase().contains("hotspot");
+                    });
+
+            List<Map<String, String>> hotspotPrint = mikrotikClient.executeCommand("/ip/hotspot/print");
+            boolean useRadiusYes = hotspotPrint.stream()
+                    .anyMatch(h -> "yes".equalsIgnoreCase(h.get("use-radius")));
+
+            if (!hasRadiusService || !useRadiusYes) {
+                log.warn("[Hotspot-Radius-Provisioning-Missing] deviceId={} deviceName={} missingRadiusService={} missingUseRadius={} commands=\"/radius/add service=hotspot address=92.205.59.234 secret=IBS_AAA_Secure_Secret_2026! authentication-port=1812 accounting-port=1813 timeout=3s; /ip/hotspot/set [find] use-radius=yes accounting=yes\"",
+                        device.getId(), device.getName(), !hasRadiusService, !useRadiusYes);
+            }
+        } catch (Exception e) {
+            log.warn("[Hotspot-Radius-Provisioning-Check-Failed] deviceId={} deviceName={} error={}",
+                    device.getId(), device.getName(), e.getMessage());
+        } finally {
+            try {
+                mikrotikClient.disconnect();
+            } catch (Exception ignored) {}
+        }
     }
 
     // ── Provision MikroTik to use RADIUS for hotspot ──────────────────────
@@ -740,11 +781,75 @@ public class HotspotSessionService {
                                                        LocalDateTime startDate,
                                                        LocalDateTime endDate,
                                                        Pageable pageable) {
+        return searchSessions(clientPhone, deviceId, status, startDate, endDate,
+                null, null, null, null, null, pageable);
+    }
+
+    public Page<HotspotSessionResponse> searchSessions(String clientPhone,
+                                                       Long deviceId,
+                                                       String status,
+                                                       LocalDateTime startDate,
+                                                       LocalDateTime endDate,
+                                                       String voucherCode,
+                                                       String voucherBatchId,
+                                                       String voucherState,
+                                                       String stationId,
+                                                       String companyId,
+                                                       Pageable pageable) {
         if (startDate != null && endDate != null && endDate.isBefore(startDate)) {
             throw new ApiException("endDate cannot be before startDate", HttpStatus.BAD_REQUEST);
         }
-        String stationId = null;
-        String companyId = null;
+        TenantScope scope = resolveTenantScope(stationId, companyId);
+        return sessionRepository.findAll(sessionSearchSpec(clientPhone, deviceId, normalizeStatus(status),
+                        startDate, endDate, scope.stationId(), scope.companyId(), voucherCode, voucherBatchId,
+                        normalizeVoucherState(voucherState), null, false), pageable)
+                .map(this::toSessionResponse);
+    }
+
+    public Page<HotspotSessionResponse> searchVouchers(String search,
+                                                       String voucherState,
+                                                       String stationId,
+                                                       String companyId,
+                                                       Pageable pageable) {
+        TenantScope scope = resolveTenantScope(stationId, companyId);
+        return sessionRepository.findAll(sessionSearchSpec(null, null, null, null, null,
+                        scope.stationId(), scope.companyId(), null, null,
+                        normalizeVoucherState(voucherState), search, true), pageable)
+                .map(this::toSessionResponse);
+    }
+
+    public List<HotspotSessionResponse> exportVouchers(String search,
+                                                       String voucherState,
+                                                       String voucherBatchId,
+                                                       String stationId,
+                                                       String companyId) {
+        TenantScope scope = resolveTenantScope(stationId, companyId);
+        return sessionRepository.findAll(sessionSearchSpec(null, null, null, null, null,
+                        scope.stationId(), scope.companyId(), null, voucherBatchId,
+                        normalizeVoucherState(voucherState), search, true))
+                .stream()
+                .map(this::toSessionResponse)
+                .toList();
+    }
+
+    public List<HotspotSessionResponse> getPrintableVouchers(String voucherBatchId,
+                                                             String stationId,
+                                                             String companyId) {
+        if (voucherBatchId == null || voucherBatchId.isBlank()) {
+            throw new ApiException("voucherBatchId is required", HttpStatus.BAD_REQUEST);
+        }
+        TenantScope scope = resolveTenantScope(stationId, companyId);
+        return sessionRepository.findAll(sessionSearchSpec(null, null, null, null, null,
+                        scope.stationId(), scope.companyId(), null, voucherBatchId,
+                        null, null, true))
+                .stream()
+                .map(this::toSessionResponse)
+                .toList();
+    }
+
+    private TenantScope resolveTenantScope(String requestedStationId, String requestedCompanyId) {
+        String stationId = blankToNull(requestedStationId);
+        String companyId = blankToNull(requestedCompanyId);
         if (!com.ikonex.ibs_api.security.SecurityUtils.isSystemOrAdmin()) {
             com.ikonex.ibs_api.security.jwt.UserPrincipal user = com.ikonex.ibs_api.security.SecurityUtils.getCurrentUser();
             if (user != null) {
@@ -752,10 +857,10 @@ public class HotspotSessionService {
                 companyId = user.getCompanyId();
             }
         }
-        return sessionRepository.findAll(sessionSearchSpec(clientPhone, deviceId, normalizeStatus(status),
-                        startDate, endDate, stationId, companyId), pageable)
-                .map(this::toSessionResponse);
+        return new TenantScope(stationId, companyId);
     }
+
+    private record TenantScope(String stationId, String companyId) {}
 
     public HotspotSessionStatsResponse getSessionStats(Long deviceId, String clientPhone) {
         long total = sessionRepository.count(sessionSearchSpec(clientPhone, deviceId, null, null, null, null, null));
@@ -768,6 +873,28 @@ public class HotspotSessionService {
                 .failedSessions(countStatus(deviceId, clientPhone, "FAILED"))
                 .totalUploadedBytes(toLong(usage[0]))
                 .totalDownloadedBytes(toLong(usage[1]))
+                .build();
+    }
+
+    public HotspotVoucherStatsResponse getVoucherStats(String stationId, String companyId) {
+        TenantScope scope = resolveTenantScope(stationId, companyId);
+        long total = sessionRepository.count(sessionSearchSpec(null, null, null, null, null,
+                scope.stationId(), scope.companyId(), null, null, null, null, true));
+        long used = sessionRepository.count(sessionSearchSpec(null, null, null, null, null,
+                scope.stationId(), scope.companyId(), null, null, "USED", null, true));
+        long unused = sessionRepository.count(sessionSearchSpec(null, null, null, null, null,
+                scope.stationId(), scope.companyId(), null, null, "UNUSED", null, true));
+        long batches = sessionRepository.countDistinctVoucherBatchIds(scope.stationId(), scope.companyId());
+        long redemptionRate = total == 0 ? 0 : BigDecimal.valueOf(used)
+                .multiply(BigDecimal.valueOf(100))
+                .divide(BigDecimal.valueOf(total), 0, RoundingMode.HALF_UP)
+                .longValue();
+        return HotspotVoucherStatsResponse.builder()
+                .totalVoucherCodes(total)
+                .usedCodes(used)
+                .unusedCodes(unused)
+                .batches(batches)
+                .redemptionRatePercent(redemptionRate)
                 .build();
     }
 
@@ -788,6 +915,22 @@ public class HotspotSessionService {
                                                             LocalDateTime endDate,
                                                             String stationId,
                                                             String companyId) {
+        return sessionSearchSpec(clientPhone, deviceId, status, startDate, endDate, stationId, companyId,
+                null, null, null, null, false);
+    }
+
+    private Specification<HotspotSession> sessionSearchSpec(String clientPhone,
+                                                            Long deviceId,
+                                                            String status,
+                                                            LocalDateTime startDate,
+                                                            LocalDateTime endDate,
+                                                            String stationId,
+                                                            String companyId,
+                                                            String voucherCode,
+                                                            String voucherBatchId,
+                                                            String voucherState,
+                                                            String search,
+                                                            boolean voucherOnly) {
         return (root, query, cb) -> {
             java.util.List<jakarta.persistence.criteria.Predicate> predicates = new java.util.ArrayList<>();
             if (clientPhone != null && !clientPhone.isBlank()) {
@@ -811,7 +954,53 @@ public class HotspotSessionService {
             if (companyId != null && !companyId.isBlank()) {
                 predicates.add(cb.equal(root.get("companyId"), companyId));
             }
+            if (voucherCode != null && !voucherCode.isBlank()) {
+                predicates.add(cb.like(cb.upper(root.get("voucherCode")), "%" + voucherCode.trim().toUpperCase() + "%"));
+            }
+            if (voucherBatchId != null && !voucherBatchId.isBlank()) {
+                predicates.add(cb.like(cb.upper(root.get("voucherBatchId")), "%" + voucherBatchId.trim().toUpperCase() + "%"));
+            }
+            if (voucherState != null && !voucherState.isBlank() && !"ALL".equals(voucherState)) {
+                predicates.add(buildVoucherStatePredicate(root, cb, voucherState));
+            }
+            if (search != null && !search.isBlank()) {
+                String like = "%" + search.trim().toUpperCase() + "%";
+                predicates.add(cb.or(
+                        cb.like(cb.upper(root.get("voucherCode")), like),
+                        cb.like(cb.upper(root.get("packageName")), like),
+                        cb.like(cb.upper(root.get("voucherBatchId")), like)
+                ));
+            }
+            if (voucherOnly) {
+                predicates.add(cb.isNotNull(root.get("voucherCode")));
+                predicates.add(cb.notEqual(root.get("voucherCode"), ""));
+            }
             return cb.and(predicates.toArray(jakarta.persistence.criteria.Predicate[]::new));
+        };
+    }
+
+    private jakarta.persistence.criteria.Predicate buildVoucherStatePredicate(
+            jakarta.persistence.criteria.Root<HotspotSession> root,
+            jakarta.persistence.criteria.CriteriaBuilder cb,
+            String voucherState) {
+        var status = cb.upper(root.get("sessionStatus"));
+        var mac = cb.upper(root.get("macAddress"));
+        var voucher = cb.upper(root.get("voucherCode"));
+        var redeemedAt = root.get("redeemedAt");
+        var unboundMac = cb.or(
+                cb.isNull(root.get("macAddress")),
+                cb.equal(cb.trim(root.get("macAddress")), ""),
+                cb.equal(mac, ZERO_MAC_ADDRESS),
+                cb.equal(mac, voucher)
+        );
+        return switch (voucherState) {
+            case "UNUSED" -> cb.and(cb.equal(status, "ACTIVE"), cb.isNull(redeemedAt), unboundMac);
+            case "USED" -> cb.and(cb.equal(status, "ACTIVE"), cb.or(cb.isNotNull(redeemedAt), cb.not(unboundMac)));
+            case "EXPIRED" -> cb.equal(status, "EXPIRED");
+            case "VOID" -> cb.or(cb.equal(status, "DISCONNECTED"), cb.equal(status, "REVOKED"));
+            case "PENDING" -> cb.equal(status, "PENDING");
+            case "FAILED" -> cb.equal(status, "FAILED");
+            default -> throw new ApiException("Unsupported voucherState: " + voucherState, HttpStatus.BAD_REQUEST);
         };
     }
 
@@ -843,10 +1032,6 @@ public class HotspotSessionService {
         // Delete RADIUS user
         if (session.getVoucherCode() != null) {
             hotspotRadiusService.deleteHotspotUser(session.getVoucherCode(), session.getMacAddress(), session.getClientPhone());
-            hotspotRadiusService.deleteHotspotUserWithPhoneAndMac(
-                    session.getVoucherCode(),
-                    session.getClientPhone(),
-                    session.getMacAddress());
         }
         
         queueMikrotikUserRemoval(session);
@@ -1315,6 +1500,63 @@ public class HotspotSessionService {
         return status == null || status.isBlank() ? null : status.trim().toUpperCase();
     }
 
+    private String normalizeVoucherState(String voucherState) {
+        if (voucherState == null || voucherState.isBlank()) {
+            return null;
+        }
+        String normalized = voucherState.trim().toUpperCase();
+        if ("ALL".equals(normalized)
+                || "UNUSED".equals(normalized)
+                || "USED".equals(normalized)
+                || "EXPIRED".equals(normalized)
+                || "VOID".equals(normalized)
+                || "PENDING".equals(normalized)
+                || "FAILED".equals(normalized)) {
+            return normalized;
+        }
+        throw new ApiException("Unsupported voucherState: " + voucherState, HttpStatus.BAD_REQUEST);
+    }
+
+    private String blankToNull(String value) {
+        return value == null || value.isBlank() ? null : value.trim();
+    }
+
+    public String deriveVoucherStateForTest(HotspotSession session) {
+        return deriveVoucherState(session);
+    }
+
+    public String generateVoucherCodeForTest() {
+        return generateVoucherCode();
+    }
+
+    private String deriveVoucherState(HotspotSession session) {
+        String status = session.getSessionStatus() == null ? "" : session.getSessionStatus().trim().toUpperCase();
+        return switch (status) {
+            case "EXPIRED" -> "EXPIRED";
+            case "DISCONNECTED", "REVOKED" -> "VOID";
+            case "PENDING" -> "PENDING";
+            case "FAILED" -> "FAILED";
+            case "ACTIVE" -> {
+                boolean unbound = isUnboundVoucherSentinel(session.getMacAddress(), session.getVoucherCode());
+                yield session.getRedeemedAt() == null && unbound ? "UNUSED" : "USED";
+            }
+            default -> "FAILED";
+        };
+    }
+
+    private boolean isUnboundVoucherSentinel(String macAddress, String voucherCode) {
+        if (macAddress == null || macAddress.isBlank()) {
+            return true;
+        }
+        String mac = macAddress.trim();
+        if (ZERO_MAC_ADDRESS.equalsIgnoreCase(mac)) {
+            return true;
+        }
+        return voucherCode != null
+                && voucherCode.matches("(?i)^[0-9a-f]{8}$")
+                && mac.equalsIgnoreCase(voucherCode);
+    }
+
     private long countStatus(Long deviceId, String clientPhone, String status) {
         if (deviceId != null && clientPhone != null && !clientPhone.isBlank()) {
             return sessionRepository.count(sessionSearchSpec(clientPhone, deviceId, status, null, null, null, null));
@@ -1354,6 +1596,13 @@ public class HotspotSessionService {
         r.setIpAddress(s.getIpAddress());
         r.setDataUploadedBytes(s.getDataUploadedBytes() != null ? s.getDataUploadedBytes() : 0L);
         r.setDataDownloadedBytes(s.getDataDownloadedBytes() != null ? s.getDataDownloadedBytes() : 0L);
+        r.setRedeemedAt(s.getRedeemedAt());
+        r.setVoucherBatchId(s.getVoucherBatchId());
+        r.setVoucherType(s.getVoucherType() != null ? s.getVoucherType() : "PAID");
+        r.setVoucherState(deriveVoucherState(s));
+        r.setPackageSpeedLabel(resolvePackageSpeedLabel(s));
+        r.setPackageValidityLabel(resolvePackageValidityLabel(s));
+        r.setPackageCurrencyAmount(formatCurrencyAmount(s.getAmountPaid()));
         LocalDateTime durationEnd = s.getEndedAt() != null ? s.getEndedAt() : LocalDateTime.now();
         if (s.getStartedAt() != null) {
             r.setDurationSeconds(Math.max(0, ChronoUnit.SECONDS.between(s.getStartedAt(), durationEnd)));
@@ -1365,6 +1614,47 @@ public class HotspotSessionService {
                      ChronoUnit.MINUTES.between(LocalDateTime.now(), s.getExpiresAt())));
         }
         return r;
+    }
+
+    private String resolvePackageSpeedLabel(HotspotSession session) {
+        if (session.getBandwidthProfile() != null && !session.getBandwidthProfile().isBlank()) {
+            return session.getBandwidthProfile();
+        }
+        return session.getPackageId() == null ? null : netPackageRepository.findById(session.getPackageId())
+                .map(this::resolveBandwidthProfile)
+                .orElse(null);
+    }
+
+    private String resolvePackageValidityLabel(HotspotSession session) {
+        if (session.getPackageId() != null) {
+            Optional<NetPackage> pkg = netPackageRepository.findById(session.getPackageId());
+            if (pkg.isPresent() && pkg.get().getValidityValue() != null && pkg.get().getValidityType() != null) {
+                return pkg.get().getValidityValue() + " " + titleCase(pkg.get().getValidityType());
+            }
+        }
+        if (session.getDurationHours() == null) {
+            return null;
+        }
+        if (session.getDurationHours() % 24 == 0) {
+            long days = session.getDurationHours() / 24L;
+            return days + (days == 1 ? " Day" : " Days");
+        }
+        return session.getDurationHours() + (session.getDurationHours() == 1 ? " Hour" : " Hours");
+    }
+
+    private String formatCurrencyAmount(BigDecimal amount) {
+        BigDecimal safe = amount != null ? amount : BigDecimal.ZERO;
+        synchronized (KSH_FORMAT) {
+            return "Ksh " + KSH_FORMAT.format(safe);
+        }
+    }
+
+    private String titleCase(String value) {
+        if (value == null || value.isBlank()) {
+            return value;
+        }
+        String trimmed = value.trim().toLowerCase();
+        return trimmed.substring(0, 1).toUpperCase() + trimmed.substring(1);
     }
 
     private SavedDeviceResponse toSavedDeviceResponse(DeviceMacHistory h) {
