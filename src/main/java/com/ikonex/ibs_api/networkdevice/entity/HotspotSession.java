@@ -82,6 +82,15 @@ public class HotspotSession {
     @Column(name = "created_at")
     private LocalDateTime createdAt = LocalDateTime.now();
 
+    @Column(name = "redeemed_at")
+    private LocalDateTime redeemedAt;
+
+    @Column(name = "voucher_batch_id", length = 50)
+    private String voucherBatchId;
+
+    @Column(name = "voucher_type", nullable = false, length = 10)
+    private String voucherType = "PAID";
+
     public Long getId() { return id; }
     
     public Long getSessionTimeout() { return sessionTimeout; }
@@ -150,6 +159,15 @@ public class HotspotSession {
     
     public LocalDateTime getCreatedAt() { return createdAt; }
     public void setCreatedAt(LocalDateTime createdAt) { this.createdAt = createdAt; }
+
+    public LocalDateTime getRedeemedAt() { return redeemedAt; }
+    public void setRedeemedAt(LocalDateTime redeemedAt) { this.redeemedAt = redeemedAt; }
+
+    public String getVoucherBatchId() { return voucherBatchId; }
+    public void setVoucherBatchId(String voucherBatchId) { this.voucherBatchId = voucherBatchId; }
+
+    public String getVoucherType() { return voucherType; }
+    public void setVoucherType(String voucherType) { this.voucherType = voucherType; }
 
     @Column(name = "station_id", length = 50)
     private String stationId;
