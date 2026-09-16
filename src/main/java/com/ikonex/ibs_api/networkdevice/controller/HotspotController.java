@@ -14,12 +14,20 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.csv.CSVFormat;
+import org.apache.commons.csv.CSVPrinter;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.format.annotation.DateTimeFormat;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
+import java.io.IOException;
+import java.io.StringWriter;
+import java.nio.charset.StandardCharsets;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
 
@@ -73,6 +81,13 @@ public class HotspotController {
         return ResponseFactory.created("Manual vouchers created successfully", sessions);
     }
 
+    @Operation(summary = "Read voucher status from captive portal (public, read-only)")
+    @GetMapping("/vouchers/{code}")
+    public ResponseEntity<ApiResponse<HotspotSessionResponse>> getVoucherStatus(@PathVariable String code) {
+        return ResponseFactory.success("Voucher status loaded",
+                toResponse(sessionService.getVoucherStatus(code)));
+    }
+
     @Operation(summary = "Manually activate a voucher code from the captive portal (public)")
     @PostMapping("/vouchers/activate")
     public ResponseEntity<ApiResponse<HotspotSessionResponse>> activateVoucher(
@@ -89,6 +104,77 @@ public class HotspotController {
                 true
         );
         return ResponseFactory.success("Voucher activated successfully. You are connected!", toResponse(session));
+    }
+
+    @Operation(summary = "Get hotspot voucher KPI statistics")
+    @GetMapping("/vouchers/statistics")
+    public ResponseEntity<ApiResponse<HotspotVoucherStatsResponse>> getVoucherStatistics(
+            @RequestParam(required = false) String stationId,
+            @RequestParam(required = false) String companyId) {
+        return ResponseFactory.success("Voucher statistics loaded",
+                sessionService.getVoucherStats(stationId, companyId));
+    }
+
+    @Operation(summary = "Search hotspot vouchers for finance dashboard")
+    @GetMapping("/vouchers")
+    public ResponseEntity<ApiResponse<Page<HotspotSessionResponse>>> getVouchers(
+            @RequestParam(required = false) String search,
+            @RequestParam(required = false) String voucherState,
+            @RequestParam(required = false) String stationId,
+            @RequestParam(required = false) String companyId,
+            Pageable pageable) {
+        return ResponseFactory.success("Vouchers loaded",
+                sessionService.searchVouchers(search, voucherState, stationId, companyId, pageable));
+    }
+
+    @Operation(summary = "Export hotspot vouchers as CSV")
+    @GetMapping(value = "/vouchers/export/csv", produces = "text/csv")
+    public ResponseEntity<byte[]> exportVouchersCsv(
+            @RequestParam(required = false) String search,
+            @RequestParam(required = false) String voucherState,
+            @RequestParam(required = false) String voucherBatchId,
+            @RequestParam(required = false) String stationId,
+            @RequestParam(required = false) String companyId) throws IOException {
+        List<HotspotSessionResponse> rows = sessionService.exportVouchers(
+                search, voucherState, voucherBatchId, stationId, companyId);
+        StringWriter out = new StringWriter();
+        try (CSVPrinter printer = new CSVPrinter(out, CSVFormat.RFC4180.builder()
+                .setHeader("Code", "Package", "Status", "Voucher State", "Expires", "Created",
+                        "Redeemed", "Price", "MAC", "Phone", "Batch", "Voucher Type")
+                .build())) {
+            for (HotspotSessionResponse row : rows) {
+                printer.printRecord(
+                        row.getVoucherCode(),
+                        row.getPackageName(),
+                        row.getSessionStatus(),
+                        row.getVoucherState(),
+                        row.getExpiresAt(),
+                        row.getStartedAt(),
+                        row.getRedeemedAt(),
+                        row.getPackageCurrencyAmount(),
+                        row.getMacAddress(),
+                        row.getClientPhone(),
+                        row.getVoucherBatchId(),
+                        row.getVoucherType()
+                );
+            }
+        }
+        byte[] csv = ("\uFEFF" + out).getBytes(StandardCharsets.UTF_8);
+        return ResponseEntity.ok()
+                .header(HttpHeaders.CONTENT_DISPOSITION,
+                        "attachment; filename=\"vouchers-" + LocalDate.now() + ".csv\"")
+                .contentType(MediaType.parseMediaType("text/csv; charset=UTF-8"))
+                .body(csv);
+    }
+
+    @Operation(summary = "Get printable voucher batch")
+    @GetMapping("/vouchers/export/print")
+    public ResponseEntity<ApiResponse<List<HotspotSessionResponse>>> exportVouchersPrint(
+            @RequestParam String voucherBatchId,
+            @RequestParam(required = false) String stationId,
+            @RequestParam(required = false) String companyId) {
+        return ResponseFactory.success("Printable vouchers loaded",
+                sessionService.getPrintableVouchers(voucherBatchId, stationId, companyId));
     }
 
     @Operation(summary = "Check reconnect status for a device (public)")
@@ -125,11 +211,17 @@ public class HotspotController {
             @RequestParam(required = false) String clientPhone,
             @RequestParam(required = false) Long deviceId,
             @RequestParam(required = false) String status,
+            @RequestParam(required = false) String voucherCode,
+            @RequestParam(required = false) String voucherBatchId,
+            @RequestParam(required = false) String voucherState,
+            @RequestParam(required = false) String stationId,
+            @RequestParam(required = false) String companyId,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime startDate,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime endDate,
             Pageable pageable) {
         return ResponseFactory.success("Session history loaded",
-                sessionService.searchSessions(clientPhone, deviceId, status, startDate, endDate, pageable));
+                sessionService.searchSessions(clientPhone, deviceId, status, startDate, endDate,
+                        voucherCode, voucherBatchId, voucherState, stationId, companyId, pageable));
     }
 
     @Operation(summary = "Get session statistics per device or customer phone")
