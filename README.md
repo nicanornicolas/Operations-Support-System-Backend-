@@ -8,6 +8,12 @@
 
 A full-featured ISP billing and network management platform with RADIUS AAA, WireGuard VPN, M-Pesa integration, and comprehensive device monitoring.
 
+> **NOC / user-story regression analysis (2026-09-04):** see
+> **[`NOC_USER_STORY_REGRESSION_ANALYSIS.md`](./NOC_USER_STORY_REGRESSION_ANALYSIS.md)** for the consolidated
+> role-routing matrix, end-to-end user-story verification, and flagged gaps (hotspot public-exposure C,
+> captive-portal polling gap D, superseded `payments/status/{checkoutRequestId}` D2, and frontend contract
+> gaps R-06..R-19).
+
 ---
 
 ##  Table of Contents
