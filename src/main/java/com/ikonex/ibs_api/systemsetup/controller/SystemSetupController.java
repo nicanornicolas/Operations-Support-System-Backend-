@@ -8,6 +8,7 @@ import java.util.Collections;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -52,6 +53,7 @@ public class SystemSetupController {
 // Add System Users
 	   @Operation(summary = "Add System User",security = @SecurityRequirement(name = "bearerAuth"))
 	    @PostMapping("user/register")
+	    @PreAuthorize("hasAnyRole('SYSADMIN','ADMIN','01')")
 	    public ResponseEntity<ApiResponse<AuthResponse>> register(@Valid @RequestBody RegisterRequest request) {
 	        return ResponseFactory.created("User created successfully", authService.register(request));
 	    }
@@ -74,6 +76,7 @@ public class SystemSetupController {
 	    
 	    @Operation(summary = "Create Role",security = @SecurityRequirement(name = "bearerAuth"))
 	    @PostMapping("/add-role")
+	    @PreAuthorize("hasRole('SYSADMIN')")
 	    public ResponseEntity<ApiResponse<Role>> create(@RequestBody CreateRoleRequest request) {
 	        return ResponseFactory.created("Role created successfully",roleService.create(request));
 	    }
@@ -92,6 +95,7 @@ public class SystemSetupController {
 
 	    @Operation(summary = "Update Role",security = @SecurityRequirement(name = "bearerAuth"))
 	    @PutMapping("update-role/{id}")
+	    @PreAuthorize("hasRole('SYSADMIN')")
 	    public ResponseEntity<ApiResponse<Role>> update(@PathVariable Long id,@RequestBody UpdateRoleRequest request) {
 	        return ResponseFactory.success("Role updated successfully",roleService.update(id, request)
 	        );
@@ -124,6 +128,7 @@ public class SystemSetupController {
 
 	    @Operation(summary = "Assign Menu To RoleCode",security = @SecurityRequirement(name = "bearerAuth"))
 	    @PostMapping("/{roleCode}/menus")
+	    @PreAuthorize("hasRole('SYSADMIN')")
 	    public ResponseEntity<ApiResponse<String>> assignPermission(@PathVariable String roleCode,@RequestBody RoleMenuPermissionRequest request)
 	    {
 	        rservice.savePermission(roleCode, request);
