@@ -106,9 +106,12 @@ public class StatementService {
     @Transactional(readOnly = true)
     public byte[] downloadStatement(UUID statementId) {
         // R-05: statement downloads must honor RLS — never look up a statement
-        // outside the caller's company/station scope.
-        Specification<Statement> rlsSpec = scopedQueryService.buildScopeSpecification(null, null)
-                .and((root, query, cb) -> cb.equal(root.get("id"), statementId));
+        // outside the caller's company/station scope. The explicit <Statement>
+        // type witness pins the generic aggregation so javac never infers
+        // Specification<Object> from the (null, null) arguments.
+        Specification<Statement> rlsSpec =
+                scopedQueryService.<Statement>buildScopeSpecification(null, null)
+                        .and((root, query, cb) -> cb.equal(root.get("id"), statementId));
         Statement statement = statementRepository.findOne(rlsSpec)
                 .orElseThrow(() -> new ApiException("Statement not found", HttpStatus.NOT_FOUND));
         return renderPdf(toResponse(statement, buildLineItems(statement.getCustomerId(), statement.getStartDate(), statement.getEndDate())));
