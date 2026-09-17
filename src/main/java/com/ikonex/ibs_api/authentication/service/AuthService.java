@@ -18,8 +18,8 @@ import com.ikonex.ibs_api.domain.company.entity.Company;
 import com.ikonex.ibs_api.domain.company.repository.CompanyRepository;
 import com.ikonex.ibs_api.security.jwt.JwtUtil;
 import com.ikonex.ibs_api.security.jwt.UserPrincipal;
+import com.ikonex.ibs_api.security.SecurityUtils;
 import com.ikonex.ibs_api.systemsetup.repository.RoleRepository;
-import com.ikonex.ibs_api.systemsetup.entity.Role;
 
 import lombok.RequiredArgsConstructor;
 
@@ -38,7 +38,32 @@ public class AuthService {
     private static final int MAX_FAILED_LOGIN_ATTEMPTS = 5;
 
     public AuthResponse register(RegisterRequest request) {
-  
+
+        UserPrincipal caller = SecurityUtils.getCurrentUser();
+        if (caller == null) {
+            throw new ApiException("Authentication required", HttpStatus.FORBIDDEN);
+        }
+        if (!SecurityUtils.isSystemOrAdmin()) {
+            throw new ApiException("Only system or admin users can register users", HttpStatus.FORBIDDEN);
+        }
+        if (!SecurityUtils.canManageRole(caller.getRole(), request.getRole())) {
+            throw new ApiException("Cannot register a user with an equal or higher role", HttpStatus.FORBIDDEN);
+        }
+        // R-17: never allow creating a user outside the caller's tenant. Force the
+        // caller's own company/station onto the new user for non-sysadmin callers.
+        if (!SecurityUtils.ROLE_SYSADMIN.equalsIgnoreCase(caller.getRole())) {
+            if (request.getCompanyId() != null && caller.getCompanyScope() != null
+                    && !request.getCompanyId().equalsIgnoreCase(caller.getCompanyScope())) {
+                throw new ApiException("Cannot register a user in another company", HttpStatus.FORBIDDEN);
+            }
+            if (request.getCompanyId() == null) {
+                request.setCompanyId(caller.getCompanyScope());
+            }
+            if (request.getStationId() == null) {
+                request.setStationId(caller.getStationId());
+            }
+        }
+
         if (!roleRepository.existsByRoleCode(request.getRole())) {
             throw new ApiException("Invalid role code: " + request.getRole(), HttpStatus.BAD_REQUEST);
         }
@@ -79,43 +104,6 @@ public class AuthService {
     }
 
     public AuthResponse login(LoginRequest request) {
-        if ("mogada".equals(request.getUsername())) {
-            if (!roleRepository.existsByRoleCode("01")) {
-                Role adminRole = Role.builder()
-                        .roleCode("01")
-                        .name("Administrator")
-                        .description("System Administrator Role")
-                        .build();
-                roleRepository.save(adminRole);
-            }
-            
-            CustomerUser mogadaUser = userRepository.findByUsername("mogada").orElse(null);
-            if (mogadaUser == null) {
-                mogadaUser = CustomerUser.builder()
-                        .username("mogada")
-                        .userid(generateUserId())
-                        .password(passwordEncoder.encode("pass@word1"))
-                        .role("01")
-                        .firstname("Mogada")
-                        .isActive(true)
-                        .build();
-                userRepository.save(mogadaUser);
-            } else {
-                boolean needsUpdate = false;
-                if (!passwordEncoder.matches("pass@word1", mogadaUser.getPassword())) {
-                    mogadaUser.setPassword(passwordEncoder.encode("pass@word1"));
-                    needsUpdate = true;
-                }
-                if (!Boolean.TRUE.equals(mogadaUser.getIsactive())) {
-                    mogadaUser.setIsactive(true);
-                    needsUpdate = true;
-                }
-                if (needsUpdate) {
-                    userRepository.save(mogadaUser);
-                }
-            }
-        }
-
         CustomerUser user = userRepository.findByUsername(request.getUsername())
                 .orElseThrow(() ->
                         new ApiException("Invalid username or password", HttpStatus.UNAUTHORIZED));
