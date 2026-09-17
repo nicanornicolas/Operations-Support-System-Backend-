@@ -62,7 +62,6 @@ import java.util.stream.Collectors;
 public class DarajaReconciliationService {
     private static final ZoneId EAT_ZONE = ZoneId.of("Africa/Nairobi");
     private static final DateTimeFormatter DARAJA_DATE_TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
-    private static final String DEFAULT_COMPANY_CODE = "CMP-BSM-001";
 
     private final MpesaService mpesaService;
     private final MpesaConfig mpesaConfig;
@@ -440,6 +439,12 @@ public class DarajaReconciliationService {
     }
 
     private FinancialDimensions hotspotDimensions(TriggerPayment payment) {
+        // R-03: no default-company fallback — a payment without company context
+        // must not be postable to the GL.
+        if (payment.getCompanyId() == null || payment.getCompanyId().isBlank()) {
+            throw new ApiException("No company context for hotspot payment " + payment.getId(),
+                    HttpStatus.BAD_REQUEST);
+        }
         Long customerIdxno = null;
         String phone = payment.getCustomerNumber();
         if (phone != null && !phone.isBlank()) {
@@ -452,7 +457,7 @@ public class DarajaReconciliationService {
             }
         }
         return FinancialDimensions.builder()
-                .companyId(payment.getCompanyId() != null ? payment.getCompanyId() : DEFAULT_COMPANY_CODE)
+                .companyId(payment.getCompanyId())
                 .stationId(payment.getStationId())
                 .routerId(payment.getRouterId())
                 .customerId(customerIdxno)
@@ -463,10 +468,15 @@ public class DarajaReconciliationService {
 
     private FinancialDimensions pppoeDimensions(PppoePayment payment) {
         var account = payment.getAccount();
+        if (account == null || account.getCompanyId() == null || account.getCompanyId().isBlank()) {
+            // R-03: fail closed — never force-post without a company context.
+            throw new ApiException("No company context for PPPoE payment " + payment.getId(),
+                    HttpStatus.BAD_REQUEST);
+        }
         FinancialDimensions.FinancialDimensionsBuilder builder = FinancialDimensions.builder()
-                .companyId(account != null && account.getCompanyId() != null ? account.getCompanyId() : DEFAULT_COMPANY_CODE)
-                .stationId(account != null ? account.getStationId() : null)
-                .routerId(account != null ? account.getNetworkDeviceId() : null)
+                .companyId(account.getCompanyId())
+                .stationId(account.getStationId())
+                .routerId(account.getNetworkDeviceId())
                 .customerId(payment.getCustomerIdxno())
                 .serviceType("PPPOE")
                 .transactionId(payment.getId());

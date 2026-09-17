@@ -1,5 +1,6 @@
 package com.ikonex.ibs_api.paymentintegration.service;
 
+import com.ikonex.ibs_api.common.exception.ApiException;
 import com.ikonex.ibs_api.domain.company.entity.PaymentAccount;
 import com.ikonex.ibs_api.domain.company.entity.PaymentAccountType;
 import com.ikonex.ibs_api.domain.company.repository.PaymentAccountRepository;
@@ -10,8 +11,8 @@ import com.ikonex.ibs_api.paymentintegration.dto.StkPushResponseDto;
 import com.ikonex.ibs_api.paymentintegration.dto.StkPushQueryResponseDto;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.web.reactive.function.client.WebClient;
 import org.springframework.web.reactive.function.client.WebClientResponseException;
@@ -35,9 +36,6 @@ public class MpesaService {
     private final PaymentAccountRepository paymentAccountRepository;
     private final EncryptionUtil encryptionUtil;
     private final CompanyMpesaCredentialsResolver companyMpesaCredentialsResolver;
-
-    @Value("${mpesa.default-company-code:}")
-    private String defaultCompanyCode;
 
     record MpesaCredentials(PaymentAccountType accountType, String shortCode, String partyB,
                             String consumerKey, String consumerSecret, String passkey) {}
@@ -190,53 +188,41 @@ public class MpesaService {
     }
 
     MpesaCredentials resolvePaymentCredentials(String companyCode) {
-        boolean companyWasSupplied = companyCode != null && !companyCode.isBlank();
-        String effectiveCompanyCode = companyWasSupplied ? companyCode : defaultCompanyCode;
-
-        if (effectiveCompanyCode != null && !effectiveCompanyCode.isBlank()) {
-            // 1. DB-first: runtime multi-tenant payment_accounts (AES-decrypted).
-            PaymentAccount account = paymentAccountRepository
-                    .findByCompany_CodeAndAccountTypeAndIsDefaultTrueAndIsActiveTrue(
-                            effectiveCompanyCode, PaymentAccountType.PAYBILL)
-                    .or(() -> paymentAccountRepository
-                            .findByCompany_CodeAndAccountTypeAndIsDefaultTrueAndIsActiveTrue(
-                                    effectiveCompanyCode, PaymentAccountType.TILL))
-                    .orElse(null);
-            if (account != null) {
-                return credentialsFor(account);
-            }
-
-            // 2. Company-specific environment fallback (MPESA_<COMPANY>_*).
-            Optional<CompanyMpesaCredentialsResolver.EnvMpesaCredentials> envCreds =
-                    companyMpesaCredentialsResolver.forCompany(effectiveCompanyCode);
-            if (envCreds.isPresent()) {
-                CompanyMpesaCredentialsResolver.EnvMpesaCredentials c = envCreds.get();
-                log.warn("No DB payment account for company {} — using MPESA_* env credentials fallback.",
-                        effectiveCompanyCode);
-                return new MpesaCredentials(PaymentAccountType.PAYBILL, c.shortCode(), c.shortCode(),
-                        c.consumerKey(), c.consumerSecret(), c.passkey());
-            }
-
-            if (companyWasSupplied) {
-                log.warn("No DB payment account and no env credentials for company {} — falling back to the default company.",
-                        effectiveCompanyCode);
-            }
+        if (companyCode == null || companyCode.isBlank()) {
+            // R-09/R-04: STK flows always carry company context (pushed at
+            // initiation). Charging a default/legacy merchant without knowing the
+            // tenant would be cross-tenant — fail closed instead.
+            throw new ApiException("No company context for M-Pesa credentials resolution",
+                    HttpStatus.BAD_GATEWAY);
         }
 
-        // 3. Default-company env fallback, then legacy YAML.
-        if (defaultCompanyCode != null && !defaultCompanyCode.isBlank()) {
-            Optional<CompanyMpesaCredentialsResolver.EnvMpesaCredentials> defaultCreds =
-                    companyMpesaCredentialsResolver.forCompany(defaultCompanyCode);
-            if (defaultCreds.isPresent()) {
-                CompanyMpesaCredentialsResolver.EnvMpesaCredentials c = defaultCreds.get();
-                log.warn("Using default-company env credentials for company {}", defaultCompanyCode);
-                return new MpesaCredentials(PaymentAccountType.PAYBILL, c.shortCode(), c.shortCode(),
-                        c.consumerKey(), c.consumerSecret(), c.passkey());
-            }
+        // 1. DB-first: runtime multi-tenant payment_accounts (AES-decrypted).
+        PaymentAccount account = paymentAccountRepository
+                .findByCompany_CodeAndAccountTypeAndIsDefaultTrueAndIsActiveTrue(
+                        companyCode, PaymentAccountType.PAYBILL)
+                .or(() -> paymentAccountRepository
+                        .findByCompany_CodeAndAccountTypeAndIsDefaultTrueAndIsActiveTrue(
+                                companyCode, PaymentAccountType.TILL))
+                .orElse(null);
+        if (account != null) {
+            return credentialsFor(account);
         }
 
-        log.warn("Using legacy YAML M-Pesa fallback because no company context is available.");
-        return fallbackCredentials();
+        // 2. Company-specific environment fallback (MPESA_<COMPANY>_*).
+        Optional<CompanyMpesaCredentialsResolver.EnvMpesaCredentials> envCreds =
+                companyMpesaCredentialsResolver.forCompany(companyCode);
+        if (envCreds.isPresent()) {
+            CompanyMpesaCredentialsResolver.EnvMpesaCredentials c = envCreds.get();
+            log.warn("No DB payment account for company {} — using MPESA_* env credentials fallback.",
+                    companyCode);
+            return new MpesaCredentials(PaymentAccountType.PAYBILL, c.shortCode(), c.shortCode(),
+                    c.consumerKey(), c.consumerSecret(), c.passkey());
+        }
+
+        // 3. Fail closed (R-09): never charge through a default company or legacy
+        //    global credentials — that would post money into the wrong tenant.
+        throw new ApiException("No payment account or env credentials for company " + companyCode,
+                HttpStatus.BAD_GATEWAY);
     }
 
     private MpesaCredentials credentialsFor(PaymentAccount account) {
