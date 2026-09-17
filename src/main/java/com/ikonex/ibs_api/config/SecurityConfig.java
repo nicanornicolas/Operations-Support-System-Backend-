@@ -68,6 +68,7 @@ public class SecurityConfig {
     private final JwtAuthenticationFilter jwtAuthenticationFilter;
     private final JwtAuthenticationEntryPoint jwtAuthenticationEntryPoint;
     private final JwtAccessDeniedHandler jwtAccessDeniedHandler;
+    private final CompanyContextFilter companyContextFilter;
     private final Environment environment;
 
     @Value("${spring.profiles.active:default}")
@@ -235,7 +236,7 @@ public class SecurityConfig {
                     .accessDeniedHandler(jwtAccessDeniedHandler)
             )
             .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
-            .authorizeHttpRequests(auth -> auth
+.authorizeHttpRequests(auth -> auth
                 .requestMatchers(HttpMethod.GET, "/api/v1/provision/bootstrap").permitAll()
                 .requestMatchers(HttpMethod.POST, "/api/v1/provision/bootstrap-tokens").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
                 .requestMatchers(HttpMethod.GET, "/api/v1/hotspot/packages").permitAll()
@@ -255,11 +256,10 @@ public class SecurityConfig {
                     "/api/v1/pppoe/payments/callback",
                     "/api/v1/hotspot/payment/callback",
                     "/api/payments/mpesa/callback",
-                    "/api/v1/payments/mpesa/callback",
-                    "/api/v1/payments/callback"
+                    "/api/v1/payments/mpesa/callback"
                 ).access((authentication, context) -> {
                     HttpServletRequest req = context.getRequest();
-                    String tokenHeader = req.getHeader("X-Callback-Auth-Token");
+                    String tokenHeader = context.getRequest().getHeader("X-Callback-Auth-Token");
                     boolean isTokenValid = callbackAuthToken != null && !callbackAuthToken.isEmpty() && callbackAuthToken.equals(tokenHeader);
                     boolean isIpValid = isTrustedMpesaIp(getClientIp(req));
                     return new AuthorizationDecision(isIpValid || isTokenValid);
@@ -276,18 +276,34 @@ public class SecurityConfig {
                     "/api/v1/auth/sysadminlogin/verify",
 
                     // ==========================================================
-                    // M-PESA & PAYMENT WEBHOOKS (PRECISE PUBLIC ALLOW-LIST)
-                    // Non-callback payment reads/writes are NOT public: they fall
-                    // through to the dedicated rules below (reconciliation, status)
-                    // or to anyRequest().authenticated() (e.g. GET /api/v1/payments).
+                    // PUBLIC ALLOW-LIST (captive portal + Safaricom only)
+                    // Hotspot admin ops are role-gated below. /api/payments/**
+                    // is no longer public — only the IP/token-gated callback
+                    // /api/payments/mpesa/callback is reachable.
                     // ==========================================================
                     "/api/v1/payments/trigger",             // Hotspot STK Push trigger (public by design)
-                    "/api/payments/**",                     // Legacy: only /api/payments/mpesa/callback exists (IP/token-gated above)
-
-                    "/hotspot/**", "/api/hotspot/**",
-                    "/api/pppoe/**",
-                    "/api/v1/system/packages/active"
+                    "/api/pppoe/**",                        // Legacy PPPoE captive-portal paths
+                    "/api/v1/system/packages/active"        // Hotspot/portal package listing
                 ).permitAll()
+
+                // Hotspot public (captive portal — no bearer token)
+                .requestMatchers(HttpMethod.POST, "/api/v1/hotspot/initiate").permitAll()
+                .requestMatchers(HttpMethod.POST, "/api/v1/hotspot/reconnect").permitAll()
+                .requestMatchers(HttpMethod.POST, "/api/v1/hotspot/vouchers/activate").permitAll()
+                .requestMatchers(HttpMethod.GET, "/api/v1/hotspot/devices/**").permitAll()
+                .requestMatchers(HttpMethod.POST, "/api/v1/hotspot/radius/accounting")
+                    .access((authentication, context) -> new AuthorizationDecision(validateRadiusAuth(
+                            context.getRequest().getHeader("X-Radius-Api-Key"),
+                            context.getRequest().getHeader("Authorization"),
+                            getClientIp(context.getRequest())
+                    )))
+
+                // Hotspot admin (role-gated)
+                .requestMatchers(HttpMethod.POST, "/api/v1/hotspot/vouchers/create").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
+                .requestMatchers(HttpMethod.GET, "/api/v1/hotspot/sessions/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "03")
+                .requestMatchers(HttpMethod.POST, "/api/v1/hotspot/sessions/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
+                .requestMatchers("/api/v1/hotspot/provision/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
+
                 .requestMatchers(HttpMethod.POST, "/api/v1/pppoe/radius/auth")
                     .access((authentication, context) -> new AuthorizationDecision(validateRadiusAuth(
                             context.getRequest().getHeader("X-Radius-Api-Key"),
@@ -307,23 +323,39 @@ public class SecurityConfig {
                 .requestMatchers(HttpMethod.PATCH, "/api/v1/pppoe/accounts/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
                 .requestMatchers("/api/v1/pppoe/subscriptions/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "CUSTOMER", "05")
                 .requestMatchers(HttpMethod.POST, "/api/v1/pppoe/payments/stk-push").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "CUSTOMER", "05")
-                .requestMatchers(HttpMethod.POST, "/api/v1/hotspot/provision/radius/*/fixup").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
                 .requestMatchers("/api/v1/customer-devices/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "CUSTOMER")
-                .requestMatchers("/api/v1/finance/coa/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "03")
-                .requestMatchers("/api/v1/finance/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "03")
-                .requestMatchers("/api/v1/expenses/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "03")
-                .requestMatchers("/api/v1/statements/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "03")
-                .requestMatchers("/api/v1/analytics/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "03")
+                .requestMatchers("/api/v1/finance/coa/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
+                .requestMatchers("/api/v1/finance/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
+                .requestMatchers("/api/v1/expenses/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
+                .requestMatchers("/api/v1/statements/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
+                .requestMatchers("/api/v1/analytics/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
                 .requestMatchers("/api/v1/investor/**").hasAnyRole("SYSADMIN", "ADMIN", "04")
+                // Network monitor: role 03 can read (GET) but never write
+                .requestMatchers(HttpMethod.GET, "/api/v1/network/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "03")
+                .requestMatchers(HttpMethod.GET, "/api/v1/network-devices/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "03")
+                .requestMatchers(HttpMethod.GET, "/api/v1/network-routers/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "03")
                 .requestMatchers("/api/v1/network/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
-                .requestMatchers(HttpMethod.GET, "/api/v1/payments/mpesa/reconciliation").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "03")
-                .requestMatchers(HttpMethod.POST, "/api/v1/payments/mpesa/reconciliation/trigger").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "03")
+                .requestMatchers("/api/v1/network-devices/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
+                .requestMatchers("/api/v1/network-routers/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
+                .requestMatchers(HttpMethod.GET, "/api/v1/payments/mpesa/reconciliation").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
+                .requestMatchers(HttpMethod.POST, "/api/v1/payments/mpesa/reconciliation/trigger").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
                 .requestMatchers(HttpMethod.POST, "/api/v1/payments/mpesa/reconciliation/force-post").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
-                .requestMatchers(HttpMethod.POST, "/api/v1/payments/mpesa/pull/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "03")
+                .requestMatchers(HttpMethod.POST, "/api/v1/payments/mpesa/pull/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
                 .requestMatchers(HttpMethod.POST, "/api/v1/payments/mpesa/status").authenticated()
+
+                // R-17: System-setup / user-management privileged gates (mutations only;
+                // nav + read (menus/all-roles/get-role/{roleCode}/users/staff/parameters) stay
+                // authenticated() so the dashboard nav + tickets pages keep working.
+                .requestMatchers(HttpMethod.POST, "/api/v1/system-setup/add-role").hasRole("SYSADMIN")
+                .requestMatchers(HttpMethod.PUT, "/api/v1/system-setup/update-role/**").hasRole("SYSADMIN")
+                .requestMatchers(HttpMethod.POST, "/api/v1/system-setup/{roleCode}/menus").hasRole("SYSADMIN")
+                .requestMatchers(HttpMethod.POST, "/api/v1/system-setup/user/register").hasAnyRole("SYSADMIN", "ADMIN", "01")
+                .requestMatchers(HttpMethod.PUT, "/api/v1/system/users/**").hasAnyRole("SYSADMIN", "ADMIN", "01")
+                .requestMatchers(HttpMethod.GET, "/api/v1/systemsetup/audit-logs").hasAnyRole("SYSADMIN", "ADMIN", "01")
                 .anyRequest().authenticated()
             )
             .addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class)
+            .addFilterBefore(companyContextFilter, UsernamePasswordAuthenticationFilter.class)
             .formLogin(form -> form.disable());
 
         return http.build();

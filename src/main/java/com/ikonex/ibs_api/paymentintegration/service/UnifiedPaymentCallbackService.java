@@ -173,9 +173,15 @@ public class UnifiedPaymentCallbackService {
                         }
                     }
 
+                    // R-03: no default-company fallback — trigger_payments is
+                    // stamped with company_id at initiation (R-04); legacy rows
+                    // without one fail closed instead of posting NULL-company GL.
+                    if (payment.getCompanyId() == null || payment.getCompanyId().isBlank()) {
+                        throw new ApiException("No company context for hotspot payment " + payment.getId(),
+                                HttpStatus.BAD_REQUEST);
+                    }
                     FinancialDimensions dimensions = FinancialDimensions.builder()
-                            .companyId(payment.getCompanyId() != null ?
-                                     payment.getCompanyId() : "CMP-BSM-001")
+                            .companyId(payment.getCompanyId())
                             .stationId(payment.getStationId())
                             .routerId(payment.getRouterId())
                             .customerId(customerIdxno)

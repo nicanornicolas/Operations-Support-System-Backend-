@@ -43,4 +43,39 @@ public interface ExpenseRepository extends JpaRepository<Expense, UUID>, JpaSpec
             GROUP BY COALESCE(category, 'OTHER')
             """, nativeQuery = true)
     List<Object[]> sumByCategoryBetween(@Param("startDate") LocalDate startDate, @Param("endDate") LocalDate endDate);
+
+    /**
+     * R-05: company-scoped aggregation variants. {@code companyId == null} means
+     * union across companies (SYSADMIN default).
+     */
+    @Query(value = """
+            SELECT COALESCE(SUM(amount), 0) AS total
+            FROM expenses
+            WHERE (CAST(:companyId AS varchar) IS NULL OR company_id = :companyId)
+              AND expense_date BETWEEN :startDate AND :endDate
+            """, nativeQuery = true)
+    BigDecimal sumByDateRangeScoped(@Param("companyId") String companyId,
+                                    @Param("startDate") LocalDate startDate,
+                                    @Param("endDate") LocalDate endDate);
+
+    @Query(value = """
+            SELECT COUNT(*) AS total
+            FROM expenses
+            WHERE (CAST(:companyId AS varchar) IS NULL OR company_id = :companyId)
+              AND expense_date BETWEEN :startDate AND :endDate
+            """, nativeQuery = true)
+    long countByDateRangeScoped(@Param("companyId") String companyId,
+                                @Param("startDate") LocalDate startDate,
+                                @Param("endDate") LocalDate endDate);
+
+    @Query(value = """
+            SELECT COALESCE(category, 'OTHER'), COALESCE(SUM(amount), 0)
+            FROM expenses
+            WHERE (CAST(:companyId AS varchar) IS NULL OR company_id = :companyId)
+              AND expense_date BETWEEN :startDate AND :endDate
+            GROUP BY COALESCE(category, 'OTHER')
+            """, nativeQuery = true)
+    List<Object[]> sumByCategoryBetweenScoped(@Param("companyId") String companyId,
+                                              @Param("startDate") LocalDate startDate,
+                                              @Param("endDate") LocalDate endDate);
 }

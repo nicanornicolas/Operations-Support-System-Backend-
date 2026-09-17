@@ -121,12 +121,4 @@ public class TriggerPaymentController {
         );
         return ResponseEntity.ok("OK");
     }
-
-    @Operation(summary = "Legacy M-Pesa payment callback - WITHOUT /v1 prefix (DEPRECATED)")
-    @PostMapping("/callback")
-    public ResponseEntity<String> legacyMpesaCallback(@RequestBody MpesaCallbackDto callbackDto) {
-        log.info("M-Pesa callback received on legacy endpoint (without /v1 prefix)");
-        unifiedPaymentCallbackService.processCallback(callbackDto);
-        return ResponseEntity.ok("OK");
-    }
 }

@@ -101,6 +101,42 @@ public class ScopedQueryService {
     }
 
     /**
+     * R-05: resolves the effective company scope for aggregate reads (reports,
+     * balances, summaries) that cannot use a {@link Specification}.
+     * <ul>
+     *   <li>SYSADMIN → the R-02 {@code TenantContext} code when selected, else
+     *       {@code null} (union, historical default).</li>
+     *   <li>Any other role → their JWT company scope, rejecting any requested
+     *       scope that differs (fail closed when no scope exists).</li>
+     * </ul>
+     *
+     * @throws AccessDeniedException when the caller may not read the requested scope
+     */
+    public String resolveEffectiveCompanyScope(String requestedCompanyScope) {
+        UserPrincipal currentUser = getCurrentUser();
+        if (currentUser == null) {
+            throw new AccessDeniedException("No authenticated principal.");
+        }
+        if (!isSuperAdmin(currentUser)) {
+            if (requestedCompanyScope != null && currentUser.getCompanyScope() != null
+                    && !requestedCompanyScope.equals(currentUser.getCompanyScope())) {
+                log.warn("RLS Violation: User '{}' requested unauthorized companyScope: {}",
+                        currentUser.getUsername(), requestedCompanyScope);
+                throw new AccessDeniedException("Unauthorized company scope requested.");
+            }
+            if (currentUser.getCompanyScope() == null) {
+                throw new AccessDeniedException("User has no company scope.");
+            }
+            return currentUser.getCompanyScope();
+        }
+        String contextCompany = com.ikonex.ibs_api.security.context.TenantContext.getCompanyCode();
+        if (contextCompany != null && !contextCompany.isBlank()) {
+            return contextCompany;
+        }
+        return null;
+    }
+
+    /**
      * Single shared Specification builder used by both public entry points.
      *
      * @param currentUser the resolved principal (may be null)
@@ -117,8 +153,33 @@ public class ScopedQueryService {
                         root.getJavaType().getSimpleName());
                 return cb.disjunction();
             }
-            // Super-admin bypasses all restrictions.
+            // Super-admin bypasses all restrictions — unless a tenant context was
+            // selected via R-02 (X-Company-Context header / ibs_company_context cookie).
             if (isSuperAdmin(currentUser)) {
+                String contextCompany = com.ikonex.ibs_api.security.context.TenantContext.getCompanyCode();
+                if (contextCompany != null && !contextCompany.isBlank()) {
+                    List<Predicate> contextPredicates = new ArrayList<>();
+                    if (uuidMode) {
+                        UUID contextUuid = companyRepository.findByCode(contextCompany)
+                                .map(Company::getId).orElse(null);
+                        if (contextUuid == null) {
+                            log.warn("RLS: SYSADMIN tenant context '{}' unresolvable on entity {} — excluding all rows.",
+                                    contextCompany, root.getJavaType().getSimpleName());
+                            return cb.disjunction();
+                        }
+                        contextPredicates.add(cb.equal(root.get("companyId"), contextUuid));
+                    } else {
+                        try {
+                            contextPredicates.add(cb.equal(root.get("companyId"), contextCompany));
+                        } catch (IllegalArgumentException ex) {
+                            log.warn("RLS: SYSADMIN tenant context ignored — entity {} has no companyId attribute.",
+                                    root.getJavaType().getSimpleName());
+                        }
+                    }
+                    if (!contextPredicates.isEmpty()) {
+                        return cb.and(contextPredicates.toArray(new Predicate[0]));
+                    }
+                }
                 return cb.conjunction();
             }
             // Non-super-admin must have a company scope; deny otherwise.

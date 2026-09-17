@@ -15,12 +15,19 @@ import com.ikonex.ibs_api.authentication.dto.ForgotPasswordRequest;
 import com.ikonex.ibs_api.authentication.dto.ResetPasswordWithOtpRequest;
 import com.ikonex.ibs_api.authentication.dto.SysAdminLoginRequest;
 import com.ikonex.ibs_api.authentication.dto.SysAdminOtpVerifyRequest;
+import com.ikonex.ibs_api.authentication.entity.ApiUser;
+import com.ikonex.ibs_api.authentication.repository.ApiUserRepository;
 import com.ikonex.ibs_api.authentication.service.AuthService;
 import com.ikonex.ibs_api.authentication.service.OtpService;
 import com.ikonex.ibs_api.authentication.service.SysAdminAuthService;
 import com.ikonex.ibs_api.common.audit.AuditModules;
 import com.ikonex.ibs_api.common.response.ApiResponse;
 import com.ikonex.ibs_api.common.response.ResponseFactory;
+import com.ikonex.ibs_api.customer.entity.CustomerUser;
+import com.ikonex.ibs_api.customer.repository.CustomerUserRepository;
+import com.ikonex.ibs_api.domain.company.entity.Company;
+import com.ikonex.ibs_api.domain.company.repository.CompanyRepository;
+import com.ikonex.ibs_api.security.SecurityUtils;
 import com.ikonex.ibs_api.security.jwt.JwtUtil;
 import com.ikonex.ibs_api.security.jwt.UserPrincipal;
 import com.ikonex.ibs_api.security.jwt.service.JwtBlacklistService;
@@ -44,6 +51,9 @@ public class AuthController {
     private final PasswordEncoder passwordEncoder;
     private final JwtUtil jwtUtil;
     private final JwtBlacklistService jwtBlacklistService;
+    private final ApiUserRepository apiUserRepository;
+    private final CustomerUserRepository customerUserRepository;
+    private final CompanyRepository companyRepository;
 
     @Operation(summary = "User Login", security = {})
     @PostMapping("/userlogin")
@@ -146,23 +156,58 @@ public class AuthController {
 
         String username = jwtUtil.extractUsername(token);
         String role = jwtUtil.extractRole(token);
-        String stationId = jwtUtil.extractStationId(token);
-        String companyId = jwtUtil.extractCompanyId(token);
-        java.util.UUID investorScope = jwtUtil.extractInvestorScope(token);
-        java.lang.Long regionScope = jwtUtil.extractRegionScope(token);
 
-        UserPrincipal principal = UserPrincipal.builder()
-                .username(username)
-                .role(role)
-                .stationId(stationId)
-                .companyId(companyId)
-                .companyScope(companyId)
-                .investorScope(investorScope)
-                .regionScope(regionScope)
-                .build();
+        // R-13: re-derive the principal from the DATABASE, never from JWT claims.
+        // A revoked/inactive/deleted user can no longer extend a token via refresh.
+        UserPrincipal principal;
+        if (SecurityUtils.ROLE_SYSADMIN.equals(role)) {
+            ApiUser sysUser = apiUserRepository.findByUsername(username).orElse(null);
+            if (sysUser == null || Boolean.TRUE.equals(sysUser.getLocked())) {
+                return ResponseFactory.error(HttpStatus.UNAUTHORIZED, "Account is no longer active");
+            }
+            principal = UserPrincipal.builder()
+                    .username(sysUser.getUsername())
+                    .role(SecurityUtils.ROLE_SYSADMIN)
+                    .build();
+        } else {
+            CustomerUser user = customerUserRepository.findByUsername(username).orElse(null);
+            if (user == null) {
+                return ResponseFactory.error(HttpStatus.UNAUTHORIZED, "Account no longer exists");
+            }
+            if (!Boolean.TRUE.equals(user.getIsactive())) {
+                return ResponseFactory.error(HttpStatus.UNAUTHORIZED, "Account is inactive");
+            }
+            if (Boolean.TRUE.equals(user.getAccountLocked())) {
+                return ResponseFactory.error(HttpStatus.UNAUTHORIZED, "Account is locked");
+            }
+            String companyScope = resolveCompanyCode(user.getCompanyId());
+            principal = UserPrincipal.builder()
+                    .username(user.getUsername())
+                    .role(user.getRole())
+                    .stationId(user.getStationId())
+                    .companyId(companyScope)
+                    .companyScope(companyScope)
+                    .investorScope(user.getInvestorId())
+                    .regionScope(user.getRegionId())
+                    .build();
+        }
 
         String newToken = jwtUtil.generateToken(principal);
         return ResponseFactory.success("Token refreshed successfully", Map.of("token", newToken));
+    }
+
+    private String resolveCompanyCode(String companyId) {
+        if (companyId == null) {
+            return null;
+        }
+        try {
+            java.util.UUID uuid = java.util.UUID.fromString(companyId);
+            return companyRepository.findById(uuid)
+                    .map(Company::getCode)
+                    .orElse(companyId);
+        } catch (IllegalArgumentException e) {
+            return companyId;
+        }
     }
 
     @PostMapping("/logout")

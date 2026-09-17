@@ -76,15 +76,19 @@ public class CompanyPaymentAccountSeeder implements ApplicationRunner {
     }
 
     private Company upsertCompany(CompanySeed seed, boolean active) {
-        Company company = companyRepository.findByCode(seed.code()).orElseGet(() -> {
+        // R-01: never clobber a company created via the API — existing companies
+        // keep their name/alias/is_active state; the seeder only bootstraps new ones.
+        return companyRepository.findByCode(seed.code()).map(existing -> {
+            log.info("Seeder: company {} already exists — leaving name/alias/active unchanged.", existing.getCode());
+            return existing;
+        }).orElseGet(() -> {
             Company created = new Company();
             created.setCode(seed.code());
-            return created;
+            created.setName(seed.name());
+            created.setAlias(seed.alias());
+            created.setIsActive(active);
+            return companyRepository.save(created);
         });
-        company.setName(seed.name());
-        company.setAlias(seed.alias());
-        company.setIsActive(active);
-        return companyRepository.save(company);
     }
 
     private void upsertPaybillAccount(Company company, CompanyMpesaCredentialsResolver.EnvMpesaCredentials c) {
@@ -97,7 +101,10 @@ public class CompanyPaymentAccountSeeder implements ApplicationRunner {
         account.setProvider("MPESA");
         account.setAccountType(PaymentAccountType.PAYBILL);
         account.setShortCode(c.shortCode());
-        account.setAccountReference(c.shortCode());
+        // R-15: PAYBILL rows must leave account_reference NULL to satisfy the
+        // V35 CHECK constraint chk_paybill_no_till_reference. PartyB resolution
+        // for PAYBILL uses short_code (MpesaService.credentialsFor), so nothing
+        // is lost by omitting the reference.
         account.setEncryptedConsumerKey(encryptionUtil.encrypt(c.consumerKey()));
         account.setEncryptedConsumerSecret(encryptionUtil.encrypt(c.consumerSecret()));
         account.setEncryptedPasskey(encryptionUtil.encrypt(c.passkey()));

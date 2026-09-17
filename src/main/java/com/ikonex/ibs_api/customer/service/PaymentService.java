@@ -2,8 +2,10 @@ package com.ikonex.ibs_api.customer.service;
 
 import com.ikonex.ibs_api.common.exception.ApiException;
 import com.ikonex.ibs_api.customer.dto.PppoePaymentRequest;
+import com.ikonex.ibs_api.customer.entity.Customer;
 import com.ikonex.ibs_api.customer.entity.PppoePayment;
 import com.ikonex.ibs_api.customer.enums.PppoePaymentStatus;
+import com.ikonex.ibs_api.customer.repository.CustomerRepository;
 import com.ikonex.ibs_api.customer.repository.PppoePaymentRepository;
 import com.ikonex.ibs_api.paymentintegration.dto.MpesaCallbackDto;
 import com.ikonex.ibs_api.paymentintegration.service.MpesaService;
@@ -44,6 +46,7 @@ public class PaymentService {
     private final RadiusUserService radiusUserService;
     private final PppoePackageRepository pppoePackageRepository;
     private final AesEncryptionUtil aesEncryptionUtil;
+    private final CustomerRepository customerRepository;
 
     @Transactional
     public void initiateStkPush(PppoePaymentRequest request) {
@@ -173,33 +176,48 @@ public class PaymentService {
         payment = pppoePaymentRepository.saveAndFlush(payment);
 
         // Post to dimensional ledger with PPPoE dimensions
+        String companyId;
+        Long stationId;
+        Long routerId;
         if (payment.getAccount() != null) {
             PppoeAccount account = payment.getAccount();
-            FinancialDimensions dimensions = FinancialDimensions.builder()
-                    .companyId(account.getCompanyId())
-                    .stationId(account.getStationId())
-                    .routerId(account.getNetworkDeviceId())
-                    .customerId(payment.getCustomerIdxno())
-                    .serviceType("PPPOE")
-                    .packageId(payment.getSubscription() != null && payment.getSubscription().getPackageId() != null ?
-                             foldUuidToLong(payment.getSubscription().getPackageId()) : null)
-                    .pppoePackageId(payment.getSubscription() != null ?
-                              payment.getSubscription().getPackageId() : null)
-                    .transactionId(payment.getId())
-                    .build();
-
-            accountingService.postPaymentSettlement(
-                    payment.getId(),
-                    "MPESA_PPPOE",
-                    payment.getAmount(),
-                    dimensions,
-                    "4200"
-            );
-            log.info("[LEDGER] Posted PPPoE payment {} to ledger", payment.getId());
+            companyId = account.getCompanyId();
+            stationId = account.getStationId();
+            routerId = account.getNetworkDeviceId();
         } else {
-            // Fallback to legacy method if no account dimensions available
-            accountingService.postMpesaReceipt(payment);
+            // R-03: account-less legacy payments resolve company from the paying
+            // customer; fail closed (never post a NULL-company ledger row).
+            Customer customer = payment.getCustomerId() != null
+                    ? customerRepository.findByCustomerId(payment.getCustomerId()).orElse(null)
+                    : null;
+            companyId = customer != null ? customer.getCompanyId() : null;
+            stationId = null;
+            routerId = null;
         }
+        if (companyId == null || companyId.isBlank()) {
+            throw new ApiException("No company context for payment " + payment.getId(), HttpStatus.BAD_REQUEST);
+        }
+        FinancialDimensions dimensions = FinancialDimensions.builder()
+                .companyId(companyId)
+                .stationId(stationId)
+                .routerId(routerId)
+                .customerId(payment.getCustomerIdxno())
+                .serviceType("PPPOE")
+                .packageId(payment.getSubscription() != null && payment.getSubscription().getPackageId() != null ?
+                         foldUuidToLong(payment.getSubscription().getPackageId()) : null)
+                .pppoePackageId(payment.getSubscription() != null ?
+                          payment.getSubscription().getPackageId() : null)
+                .transactionId(payment.getId())
+                .build();
+
+        accountingService.postPaymentSettlement(
+                payment.getId(),
+                "MPESA_PPPOE",
+                payment.getAmount(),
+                dimensions,
+                "4200"
+        );
+        log.info("[LEDGER] Posted PPPoE payment {} to ledger", payment.getId());
 
         UUID accountId = payment.getAccount() != null ? payment.getAccount().getId() : null;
         UUID subscriptionId = payment.getSubscription() != null ? payment.getSubscription().getId() : null;

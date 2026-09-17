@@ -58,6 +58,7 @@ public class StatementService {
     private final ServiceCreditRepository serviceCreditRepository;
     private final RefundRepository refundRepository;
     private final WriteOffRepository writeOffRepository;
+    private final com.ikonex.ibs_api.security.service.ScopedQueryService scopedQueryService;
 
     @Transactional
     public StatementResponse generateStatement(UUID customerId, LocalDate startDate, LocalDate endDate) {
@@ -104,7 +105,14 @@ public class StatementService {
 
     @Transactional(readOnly = true)
     public byte[] downloadStatement(UUID statementId) {
-        Statement statement = statementRepository.findById(statementId)
+        // R-05: statement downloads must honor RLS — never look up a statement
+        // outside the caller's company/station scope. The explicit <Statement>
+        // type witness pins the generic aggregation so javac never infers
+        // Specification<Object> from the (null, null) arguments.
+        Specification<Statement> rlsSpec =
+                scopedQueryService.<Statement>buildScopeSpecification(null, null)
+                        .and((root, query, cb) -> cb.equal(root.get("id"), statementId));
+        Statement statement = statementRepository.findOne(rlsSpec)
                 .orElseThrow(() -> new ApiException("Statement not found", HttpStatus.NOT_FOUND));
         return renderPdf(toResponse(statement, buildLineItems(statement.getCustomerId(), statement.getStartDate(), statement.getEndDate())));
     }
