@@ -35,10 +35,13 @@ public class FinanceReportService {
     public ProfitLossReport generateProfitLoss(String companyId, LocalDateTime startDate, LocalDateTime endDate) {
         log.info("Generating P&L report for company: {}, period: {} to {}", companyId, startDate, endDate);
 
-        List<Object[]> revenueData = postingRepository.sumByAccountPrefixAndDateRange("4%", startDate, endDate);
-        List<Object[]> expenseData5 = postingRepository.sumByAccountPrefixAndDateRange("5%", startDate, endDate);
-        List<Object[]> expenseData6 = postingRepository.sumByAccountPrefixAndDateRange("6%", startDate, endDate);
-        List<Object[]> expenseData7 = postingRepository.sumByAccountPrefixAndDateRange("7%", startDate, endDate);
+        // R-05: resolve RLS scope — the request param may not widen the caller's scope.
+        String scope = scopedQueryService.resolveEffectiveCompanyScope(companyId);
+
+        List<Object[]> revenueData = postingRepository.sumByAccountPrefixAndDateRangeScoped(scope, "4%", startDate, endDate);
+        List<Object[]> expenseData5 = postingRepository.sumByAccountPrefixAndDateRangeScoped(scope, "5%", startDate, endDate);
+        List<Object[]> expenseData6 = postingRepository.sumByAccountPrefixAndDateRangeScoped(scope, "6%", startDate, endDate);
+        List<Object[]> expenseData7 = postingRepository.sumByAccountPrefixAndDateRangeScoped(scope, "7%", startDate, endDate);
 
         Map<String, String> accountNames = getAccountNameMap();
 
@@ -57,9 +60,11 @@ public class FinanceReportService {
     public BalanceSheetReport generateBalanceSheet(String companyId, LocalDateTime asOfDate) {
         log.info("Generating Balance Sheet report for company: {}, as of: {}", companyId, asOfDate);
 
-        List<Object[]> assetData = postingRepository.sumByAccountPrefixAsOfDate("1%", asOfDate);
-        List<Object[]> liabilityData = postingRepository.sumByAccountPrefixAsOfDate("2%", asOfDate);
-        List<Object[]> equityData = postingRepository.sumByAccountPrefixAsOfDate("3%", asOfDate);
+        String scope = scopedQueryService.resolveEffectiveCompanyScope(companyId);
+
+        List<Object[]> assetData = postingRepository.sumByAccountPrefixAsOfDateScoped(scope, "1%", asOfDate);
+        List<Object[]> liabilityData = postingRepository.sumByAccountPrefixAsOfDateScoped(scope, "2%", asOfDate);
+        List<Object[]> equityData = postingRepository.sumByAccountPrefixAsOfDateScoped(scope, "3%", asOfDate);
 
         Map<String, String> accountNames = getAccountNameMap();
 
@@ -70,15 +75,15 @@ public class FinanceReportService {
         BigDecimal totalAssets = sumAmounts(assets);
         BigDecimal totalLiabilities = sumAmounts(liabilities);
 
-        BigDecimal cumulativeRevenue = postingRepository.sumByAccountPrefixAndDateRange("4%", LocalDateTime.of(2000, 1, 1, 0, 0, 0), asOfDate)
+        BigDecimal cumulativeRevenue = postingRepository.sumByAccountPrefixAndDateRangeScoped(scope, "4%", LocalDateTime.of(2000, 1, 1, 0, 0, 0), asOfDate)
                 .stream().map(obj -> (BigDecimal) obj[1]).reduce(BigDecimal.ZERO, BigDecimal::add);
-        BigDecimal cumulativeExpenses = postingRepository.sumByAccountPrefixAndDateRange("5%", LocalDateTime.of(2000, 1, 1, 0, 0, 0), asOfDate)
+        BigDecimal cumulativeExpenses = postingRepository.sumByAccountPrefixAndDateRangeScoped(scope, "5%", LocalDateTime.of(2000, 1, 1, 0, 0, 0), asOfDate)
                 .stream().map(obj -> (BigDecimal) obj[1]).reduce(BigDecimal.ZERO, BigDecimal::add);
         cumulativeExpenses = cumulativeExpenses.add(
-                postingRepository.sumByAccountPrefixAndDateRange("6%", LocalDateTime.of(2000, 1, 1, 0, 0, 0), asOfDate)
+                postingRepository.sumByAccountPrefixAndDateRangeScoped(scope, "6%", LocalDateTime.of(2000, 1, 1, 0, 0, 0), asOfDate)
                         .stream().map(obj -> (BigDecimal) obj[1]).reduce(BigDecimal.ZERO, BigDecimal::add));
         cumulativeExpenses = cumulativeExpenses.add(
-                postingRepository.sumByAccountPrefixAndDateRange("7%", LocalDateTime.of(2000, 1, 1, 0, 0, 0), asOfDate)
+                postingRepository.sumByAccountPrefixAndDateRangeScoped(scope, "7%", LocalDateTime.of(2000, 1, 1, 0, 0, 0), asOfDate)
                         .stream().map(obj -> (BigDecimal) obj[1]).reduce(BigDecimal.ZERO, BigDecimal::add));
 
         BigDecimal currentPeriodEarnings = cumulativeRevenue.subtract(cumulativeExpenses);
@@ -94,7 +99,9 @@ public class FinanceReportService {
     public CashFlowReport generateCashFlow(String companyId, LocalDateTime startDate, LocalDateTime endDate) {
         log.info("Generating Cash Flow report for company: {}, period: {} to {}", companyId, startDate, endDate);
 
-        List<Object[]> cashData = postingRepository.sumByAccountPrefixAndDateRange("11%", startDate, endDate);
+        String scope = scopedQueryService.resolveEffectiveCompanyScope(companyId);
+
+        List<Object[]> cashData = postingRepository.sumByAccountPrefixAndDateRangeScoped(scope, "11%", startDate, endDate);
         Map<String, String> accountNames = getAccountNameMap();
 
         List<ReportLineItem> cashInflows = new ArrayList<>();
@@ -115,7 +122,7 @@ public class FinanceReportService {
             }
         }
 
-        BigDecimal openingCashBalance = postingRepository.sumByAccountPrefixAsOfDate("11%", startDate)
+        BigDecimal openingCashBalance = postingRepository.sumByAccountPrefixAsOfDateScoped(scope, "11%", startDate)
                 .stream().map(obj -> (BigDecimal) obj[1]).reduce(BigDecimal.ZERO, BigDecimal::add);
         BigDecimal closingCashBalance = openingCashBalance.add(netCashFlow);
 
@@ -145,15 +152,18 @@ public class FinanceReportService {
     public FundsFlowSummaryResponse getFundsFlowSummary(String companyId, String stationId, LocalDate startDate, LocalDate endDate) {
         log.info("Generating funds flow summary for company: {}, station: {}, period: {} to {}", companyId, stationId, startDate, endDate);
 
+        // R-05: never aggregate across tenants — the effective company scope wins.
+        String scope = scopedQueryService.resolveEffectiveCompanyScope(companyId);
+
         LocalDateTime startDateTime = startDate.atStartOfDay();
         LocalDateTime endDateTime = endDate.atTime(23, 59, 59);
 
-        BigDecimal mpesaInTransit = postingRepository.sumForAccountInWindow("1110", startDateTime, endDateTime);
-        BigDecimal bankSettledFunds = postingRepository.sumForAccountInWindow("2100", startDateTime, endDateTime);
-        BigDecimal pettyCashFunds = postingRepository.sumForAccountInWindow("1130", startDateTime, endDateTime);
+        BigDecimal mpesaInTransit = postingRepository.sumForAccountInWindowScoped(scope, "1110", startDateTime, endDateTime);
+        BigDecimal bankSettledFunds = postingRepository.sumForAccountInWindowScoped(scope, "2100", startDateTime, endDateTime);
+        BigDecimal pettyCashFunds = postingRepository.sumForAccountInWindowScoped(scope, "1130", startDateTime, endDateTime);
 
-        BigDecimal hotspotRevenue = postingRepository.sumForAccountInWindow("4100", startDateTime, endDateTime);
-        BigDecimal pppoeRevenue = postingRepository.sumForAccountInWindow("4200", startDateTime, endDateTime);
+        BigDecimal hotspotRevenue = postingRepository.sumForAccountInWindowScoped(scope, "4100", startDateTime, endDateTime);
+        BigDecimal pppoeRevenue = postingRepository.sumForAccountInWindowScoped(scope, "4200", startDateTime, endDateTime);
         BigDecimal totalGrossCollected = hotspotRevenue.add(pppoeRevenue);
 
         BigDecimal totalUnreconciled = mpesaInTransit;
@@ -161,7 +171,7 @@ public class FinanceReportService {
         String scopeLevel = stationId != null ? "STATION" : (companyId != null ? "COMPANY" : "SYSTEM");
         String scopeId = stationId != null ? stationId : companyId;
 
-        List<StationCollectionItem> stationCollections = getStationCollections(companyId, startDateTime, endDateTime);
+        List<StationCollectionItem> stationCollections = getStationCollections(scope, startDateTime, endDateTime);
 
         return new FundsFlowSummaryResponse(
                 scopeLevel,

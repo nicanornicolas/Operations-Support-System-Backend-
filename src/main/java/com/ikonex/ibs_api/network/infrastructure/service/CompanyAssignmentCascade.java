@@ -7,7 +7,6 @@ import com.ikonex.ibs_api.network.infrastructure.repository.StationRepository;
 import com.ikonex.ibs_api.security.SecurityUtils;
 import com.ikonex.ibs_api.security.jwt.UserPrincipal;
 import lombok.RequiredArgsConstructor;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 
@@ -18,7 +17,7 @@ import org.springframework.stereotype.Component;
  *  - Staff (non-platform) users are strictly locked to their authenticated
  *    {@link UserPrincipal#getCompanyScope()}; an explicit different code is a 403.
  *  - Platform (SYSADMIN/ADMIN) users: explicit request code → station→location
- *    company inheritance → the platform default.
+ *    company inheritance → fail closed (R-03: no blanket default company).
  *
  * Mirrors {@code RouterProvisioningService.effectiveCompany}.
  */
@@ -27,9 +26,6 @@ import org.springframework.stereotype.Component;
 public class CompanyAssignmentCascade {
 
     private final StationRepository stationRepository;
-
-    @Value("${mpesa.default-company-code:CMP-BDK-001}")
-    private String defaultCompanyCode;
 
     public static boolean isPlatformAdmin(UserPrincipal principal) {
         if (principal == null) return false;
@@ -74,6 +70,8 @@ public class CompanyAssignmentCascade {
             }
         }
 
-        return defaultCompanyCode;
+        // Fail closed: never invent a company for a router.
+        throw new ApiException("Unable to resolve company for router: no company requested "
+                + "and no station/location provides one", HttpStatus.BAD_REQUEST);
     }
 }

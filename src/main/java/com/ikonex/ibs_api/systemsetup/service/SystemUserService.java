@@ -56,6 +56,8 @@ public class SystemUserService {
         CustomerUser user = systemUserRepository.findById(idxno)
                 .orElseThrow(() -> new ApiException("User not found", HttpStatus.NOT_FOUND));
 
+        assertCanManage(user);
+
         if (!user.getUsername().equals(request.getUsername()) && systemUserRepository.existsByUsername(request.getUsername())) {
             throw new ApiException("Username already exists", HttpStatus.CONFLICT);
         }
@@ -95,12 +97,33 @@ public class SystemUserService {
         CustomerUser user = systemUserRepository.findById(idxno)
                 .orElseThrow(() -> new ApiException("User not found", HttpStatus.NOT_FOUND));
 
+        assertCanManage(user);
+
         Role role = roleRepository.findByRoleCode(request.getRoleCode())
                 .orElseThrow(() -> new ApiException("Role not found with code: " + request.getRoleCode(), HttpStatus.BAD_REQUEST));
 
         user.setRole(request.getRoleCode());
         CustomerUser savedUser = systemUserRepository.save(user);
         return mapToResponse(savedUser, role);
+    }
+
+    /**
+     * R-17: defense-in-depth — a caller may only manage users strictly below
+     * their own role hierarchy position and never across company boundaries
+     * (SYSADMIN is exempt from the company check).
+     */
+    private void assertCanManage(CustomerUser target) {
+        com.ikonex.ibs_api.security.jwt.UserPrincipal caller = com.ikonex.ibs_api.security.SecurityUtils.getCurrentUser();
+        if (caller == null) {
+            throw new ApiException("Authentication required", HttpStatus.FORBIDDEN);
+        }
+        if (!com.ikonex.ibs_api.security.SecurityUtils.canManageRole(caller.getRole(), target.getRole())) {
+            throw new ApiException("Cannot manage a user with an equal or higher role", HttpStatus.FORBIDDEN);
+        }
+        if (!com.ikonex.ibs_api.security.SecurityUtils.ROLE_SYSADMIN.equalsIgnoreCase(caller.getRole())
+                && !java.util.Objects.equals(target.getCompanyId(), caller.getCompanyId())) {
+            throw new ApiException("Cannot manage a user in another company", HttpStatus.FORBIDDEN);
+        }
     }
 
     private SystemUserResponse mapToResponse(CustomerUser user, Role role) {

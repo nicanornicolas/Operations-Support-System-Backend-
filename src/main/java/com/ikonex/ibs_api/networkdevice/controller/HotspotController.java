@@ -7,7 +7,7 @@ import com.ikonex.ibs_api.networkdevice.dto.*;
 import com.ikonex.ibs_api.networkdevice.entity.HotspotSession;
 import com.ikonex.ibs_api.networkdevice.service.HotspotSessionService;
 import com.ikonex.ibs_api.paymentintegration.dto.MpesaCallbackDto;
-import com.ikonex.ibs_api.paymentintegration.service.TriggerPaymentService;
+import com.ikonex.ibs_api.paymentintegration.service.UnifiedPaymentCallbackService;
 import com.ikonex.ibs_api.systemsetup.service.AuditLogService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -41,7 +41,7 @@ public class HotspotController {
 
     private final HotspotSessionService sessionService; 
     private final AuditLogService auditLogService;
-    private final TriggerPaymentService triggerPaymentService;
+    private final UnifiedPaymentCallbackService unifiedPaymentCallbackService;
 
     @Operation(summary = "Initiate hotspot payment (public)")
     @PostMapping("/initiate")
@@ -259,7 +259,7 @@ public class HotspotController {
     @PostMapping("/payment/callback")
     public ResponseEntity<String> hotspotPaymentCallback(@RequestBody MpesaCallbackDto callbackDto) {
         log.warn("Deprecated endpoint /api/v1/hotspot/payment/callback called. Use /api/v1/payments/mpesa/callback instead.");
-        triggerPaymentService.handleCallback(callbackDto);
+        unifiedPaymentCallbackService.processCallback(callbackDto);
         auditLogService.log(
                 "SAFARICOM",
                 AuditModules.PAYMENT_INTEGRATION,
