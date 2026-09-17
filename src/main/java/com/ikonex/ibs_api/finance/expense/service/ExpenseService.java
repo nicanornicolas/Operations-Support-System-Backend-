@@ -32,6 +32,7 @@ public class ExpenseService {
 
     private final ExpenseRepository expenseRepository;
     private final SystemUserRepository systemUserRepository;
+    private final com.ikonex.ibs_api.security.service.ScopedQueryService scopedQueryService;
 
     @Transactional
     public ExpenseResponse createExpense(ExpenseRequest request) {
@@ -99,11 +100,13 @@ public class ExpenseService {
     @Transactional(readOnly = true)
     public ExpenseSummary getExpensesSummary(LocalDate startDate, LocalDate endDate) {
         validateDateRange(startDate, endDate);
+        // R-05: summary aggregates must honor RLS (company scope), never union.
+        String scope = scopedQueryService.resolveEffectiveCompanyScope(null);
         return ExpenseSummary.builder()
                 .startDate(startDate)
                 .endDate(endDate)
-                .totalExpenses(scale(expenseRepository.sumByDateRange(startDate, endDate)))
-                .expenseCount(expenseRepository.countByDateRange(startDate, endDate))
+                .totalExpenses(scale(expenseRepository.sumByDateRangeScoped(scope, startDate, endDate)))
+                .expenseCount(expenseRepository.countByDateRangeScoped(scope, startDate, endDate))
                 .expensesByCategory(getExpensesByCategory(startDate, endDate))
                 .build();
     }
@@ -111,11 +114,12 @@ public class ExpenseService {
     @Transactional(readOnly = true)
     public Map<ExpenseCategory, BigDecimal> getExpensesByCategory(LocalDate startDate, LocalDate endDate) {
         validateDateRange(startDate, endDate);
+        String scope = scopedQueryService.resolveEffectiveCompanyScope(null);
         Map<ExpenseCategory, BigDecimal> result = new EnumMap<>(ExpenseCategory.class);
         for (ExpenseCategory category : ExpenseCategory.values()) {
             result.put(category, BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP));
         }
-        for (Object[] row : expenseRepository.sumByCategoryBetween(startDate, endDate)) {
+        for (Object[] row : expenseRepository.sumByCategoryBetweenScoped(scope, startDate, endDate)) {
             ExpenseCategory category = parseCategory(row[0]);
             result.put(category, result.get(category).add(scale((BigDecimal) row[1])));
         }

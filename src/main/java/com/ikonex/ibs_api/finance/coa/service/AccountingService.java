@@ -1,7 +1,10 @@
 package com.ikonex.ibs_api.finance.coa.service;
 
 import com.ikonex.ibs_api.common.util.BusinessTime;
+import com.ikonex.ibs_api.common.exception.ApiException;
+import com.ikonex.ibs_api.customer.entity.Customer;
 import com.ikonex.ibs_api.customer.entity.PppoePayment;
+import com.ikonex.ibs_api.customer.repository.CustomerRepository;
 import com.ikonex.ibs_api.finance.coa.dto.FinancialDimensions;
 import com.ikonex.ibs_api.finance.coa.entity.AccountPosting;
 import com.ikonex.ibs_api.finance.coa.repository.AccountBalanceProjection;
@@ -14,6 +17,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.http.HttpStatus;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
@@ -59,6 +63,8 @@ public class AccountingService {
 
     private final AccountPostingRepository postingRepository;
     private final ChartOfAccountRepository accountRepository;
+    private final CustomerRepository customerRepository;
+    private final com.ikonex.ibs_api.security.service.ScopedQueryService scopedQueryService;
 
     @Transactional
     public void postMpesaReceipt(PppoePayment payment) {
@@ -69,13 +75,38 @@ public class AccountingService {
             return;
         }
         BigDecimal amount = requirePositive(payment.getAmount(), "PPPoE payment amount");
+        // R-03: never post a NULL-company ledger row. Resolve company from the
+        // account when present, else from the paying customer; otherwise fail closed.
+        String companyId = null;
+        Long stationId = null;
+        if (payment.getAccount() != null) {
+            companyId = payment.getAccount().getCompanyId();
+            stationId = payment.getAccount().getStationId();
+        }
+        if ((companyId == null || companyId.isBlank()) && payment.getCustomerId() != null) {
+            Customer customer = customerRepository.findByCustomerId(payment.getCustomerId()).orElse(null);
+            if (customer != null) {
+                companyId = customer.getCompanyId();
+            }
+        }
+        if (companyId == null || companyId.isBlank()) {
+            throw new ApiException("No company context for PPPoE payment " + payment.getId(), HttpStatus.BAD_REQUEST);
+        }
         LocalDateTime occurredAt = payment.getUpdatedAt() != null ? payment.getUpdatedAt() : payment.getCreatedAt();
-        postingRepository.saveAll(List.of(
-                posting(receivableAccount, SOURCE_MPESA_RECEIPT, payment.getId(), amount, occurredAt,
-                        "M-Pesa Receipt: " + payment.getMpesaReceipt()),
-                posting(revenueAccount, SOURCE_MPESA_RECEIPT, payment.getId(), amount.negate(), occurredAt,
-                        "Revenue recognition: PPPoE payment id " + payment.getId())
-        ));
+        FinancialDimensions dimensions = FinancialDimensions.builder()
+                .companyId(companyId)
+                .stationId(stationId)
+                .customerId(payment.getCustomerIdxno())
+                .serviceType("PPPOE")
+                .transactionId(payment.getId())
+                .build();
+        AccountPosting debit = posting(receivableAccount, SOURCE_MPESA_RECEIPT, payment.getId(), amount, occurredAt,
+                "M-Pesa Receipt: " + payment.getMpesaReceipt());
+        AccountPosting credit = posting(revenueAccount, SOURCE_MPESA_RECEIPT, payment.getId(), amount.negate(), occurredAt,
+                "Revenue recognition: PPPoE payment id " + payment.getId());
+        populateDimensions(debit, dimensions);
+        populateDimensions(credit, dimensions);
+        postingRepository.saveAll(List.of(debit, credit));
         log.info("Ledger postings committed for PPPoE payment {} receipt {}. Debit {} +{}, Credit {} -{}.",
                 payment.getId(), payment.getMpesaReceipt(), receivableAccount, revenueAccount, amount, amount);
     }
@@ -85,6 +116,10 @@ public class AccountingService {
         if (hotspotPayment.getId() == null) {
             throw new IllegalStateException("TriggerPayment UUID id is required before ledger posting");
         }
+        // R-03: fail closed — no default-fallback company for GL postings.
+        if (hotspotPayment.getCompanyId() == null || hotspotPayment.getCompanyId().isBlank()) {
+            throw new ApiException("No company context for hotspot payment " + hotspotPayment.getId(), HttpStatus.BAD_REQUEST);
+        }
         String receivableAccount = canonical(M_PESA_RECEIVABLE);
         String revenueAccount = canonical(HOTSPOT_REVENUE);
         if (postingRepository.existsBySourceTypeAndSourceIdAndAccountCode(SOURCE_MPESA_RECEIPT, hotspotPayment.getId(), receivableAccount)) {
@@ -93,18 +128,30 @@ public class AccountingService {
         }
         BigDecimal canonicalAmount = requirePositive(amount, "Hotspot payment amount");
         LocalDateTime occurredAt = hotspotPayment.getUpdatedAt() != null ? hotspotPayment.getUpdatedAt() : hotspotPayment.getDatecreated();
-        postingRepository.saveAll(List.of(
-                posting(receivableAccount, SOURCE_MPESA_RECEIPT, hotspotPayment.getId(), canonicalAmount, occurredAt,
-                        "M-Pesa Receipt: " + mpesaReceiptNo),
-                posting(revenueAccount, SOURCE_MPESA_RECEIPT, hotspotPayment.getId(), canonicalAmount.negate(), occurredAt,
-                        "Revenue recognition: hotspot payment id " + hotspotPayment.getId())
-        ));
+        FinancialDimensions dimensions = FinancialDimensions.builder()
+                .companyId(hotspotPayment.getCompanyId())
+                .stationId(hotspotPayment.getStationId())
+                .routerId(hotspotPayment.getRouterId())
+                .serviceType("HOTSPOT")
+                .transactionId(hotspotPayment.getId())
+                .build();
+        AccountPosting debit = posting(receivableAccount, SOURCE_MPESA_RECEIPT, hotspotPayment.getId(), canonicalAmount, occurredAt,
+                "M-Pesa Receipt: " + mpesaReceiptNo);
+        AccountPosting credit = posting(revenueAccount, SOURCE_MPESA_RECEIPT, hotspotPayment.getId(), canonicalAmount.negate(), occurredAt,
+                "Revenue recognition: hotspot payment id " + hotspotPayment.getId());
+        populateDimensions(debit, dimensions);
+        populateDimensions(credit, dimensions);
+        postingRepository.saveAll(List.of(debit, credit));
         log.info("Ledger postings committed for hotspot payment id {} receipt {}. Debit {} +{}, Credit {} -{}.",
                 hotspotPayment.getId(), mpesaReceiptNo, receivableAccount, revenueAccount, canonicalAmount, canonicalAmount);
     }
 
     @Transactional
     public void postExpense(Expense expense) {
+        // R-03: fail closed — never post a NULL-company expense row.
+        if (expense.getCompanyId() == null || expense.getCompanyId().isBlank()) {
+            throw new ApiException("No company context for expense " + expense.getId(), HttpStatus.BAD_REQUEST);
+        }
         String expenseAccount = canonical(mapExpenseAccount(expense.getCategory()));
         String settlementAccount = canonical(M_PESA_SETTLEMENT);
         if (postingRepository.existsBySourceTypeAndSourceIdAndAccountCode(SOURCE_EXPENSE, expense.getId(), expenseAccount)) {
@@ -115,21 +162,43 @@ public class AccountingService {
         LocalDateTime occurredAt = expense.getExpenseDate() != null
                 ? expense.getExpenseDate().atStartOfDay()
                 : BusinessTime.nowEat();
-        postingRepository.saveAll(List.of(
-                posting(expenseAccount, SOURCE_EXPENSE, expense.getId(), amount, occurredAt, expense.getDescription()),
-                posting(settlementAccount, SOURCE_EXPENSE, expense.getId(), amount.negate(), occurredAt,
-                        "Settlement credit for expense " + expense.getId())
-        ));
+        Long stationId = null;
+        if (expense.getStationId() != null && !expense.getStationId().isBlank()) {
+            try {
+                stationId = Long.valueOf(expense.getStationId());
+            } catch (NumberFormatException e) {
+                log.warn("Expense {} has non-numeric station_id '{}'; posting without station dimension",
+                        expense.getId(), expense.getStationId());
+            }
+        }
+        FinancialDimensions dimensions = FinancialDimensions.builder()
+                .companyId(expense.getCompanyId())
+                .stationId(stationId)
+                .build();
+        AccountPosting debit = posting(expenseAccount, SOURCE_EXPENSE, expense.getId(), amount, occurredAt, expense.getDescription());
+        AccountPosting credit = posting(settlementAccount, SOURCE_EXPENSE, expense.getId(), amount.negate(), occurredAt,
+                "Settlement credit for expense " + expense.getId());
+        populateDimensions(debit, dimensions);
+        populateDimensions(credit, dimensions);
+        postingRepository.saveAll(List.of(debit, credit));
         log.info("Ledger postings committed for expense {}. Debit {} +{}, Credit {} -{}.",
                 expense.getId(), expenseAccount, amount, settlementAccount, amount);
     }
 
     public List<AccountBalanceProjection> getAllBalances() {
-        return postingRepository.findAllBalances();
+        // R-05: balances must honor RLS — SYSADMIN tenant-context switch or the
+        // principal's JWT company scope; never a raw cross-tenant view read.
+        String scope = scopedQueryService.resolveEffectiveCompanyScope(null);
+        return scope == null
+                ? postingRepository.findAllBalances()
+                : postingRepository.findBalancesByCompany(scope);
     }
 
     public BigDecimal getTrialBalanceDelta() {
-        return postingRepository.sumAllAmounts();
+        String scope = scopedQueryService.resolveEffectiveCompanyScope(null);
+        return scope == null
+                ? postingRepository.sumAllAmounts()
+                : postingRepository.sumAllAmountsByCompany(scope);
     }
 
     private AccountPosting posting(String accountCode,

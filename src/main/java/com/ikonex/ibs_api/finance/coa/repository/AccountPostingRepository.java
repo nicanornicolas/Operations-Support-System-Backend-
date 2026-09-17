@@ -21,6 +21,13 @@ public interface AccountPostingRepository extends JpaRepository<AccountPosting, 
             """, nativeQuery = true)
     List<AccountBalanceProjection> findAllBalances();
 
+    @Query(value = """
+            SELECT account_code AS accountCode, balance, posting_count AS postingCount
+            FROM v_account_balance
+            WHERE CAST(:companyId AS varchar) IS NULL OR company_id = :companyId
+            """, nativeQuery = true)
+    List<AccountBalanceProjection> findBalancesByCompany(@Param("companyId") String companyId);
+
     List<AccountPosting> findByAccountCodeAndOccurredAtBetweenOrderByOccurredAtDesc(String accountCode,
                                                                                     LocalDateTime from,
                                                                                     LocalDateTime to,
@@ -30,11 +37,27 @@ public interface AccountPostingRepository extends JpaRepository<AccountPosting, 
                                                                       LocalDateTime to,
                                                                       Pageable pageable);
 
-    @Query("SELECT COALESCE(SUM(ap.amount), 0) FROM AccountPosting ap WHERE ap.accountCode = ?1 AND ap.occurredAt BETWEEN ?2 AND ?3")
-    BigDecimal sumForAccountInWindow(String accountCode, LocalDateTime from, LocalDateTime to);
+    @Query(value = """
+            SELECT COALESCE(SUM(amount), 0) AS total
+            FROM account_postings
+            WHERE (CAST(:companyId AS varchar) IS NULL OR company_id = :companyId)
+              AND account_code = :accountCode
+              AND occurred_at BETWEEN :from AND :to
+            """, nativeQuery = true)
+    BigDecimal sumForAccountInWindowScoped(@Param("companyId") String companyId,
+                                           @Param("accountCode") String accountCode,
+                                           @Param("from") LocalDateTime from,
+                                           @Param("to") LocalDateTime to);
 
     @Query("SELECT COALESCE(SUM(ap.amount), 0) FROM AccountPosting ap")
     BigDecimal sumAllAmounts();
+
+    @Query(value = """
+            SELECT COALESCE(SUM(amount), 0) AS total
+            FROM account_postings
+            WHERE (CAST(:companyId AS varchar) IS NULL OR company_id = :companyId)
+            """, nativeQuery = true)
+    BigDecimal sumAllAmountsByCompany(@Param("companyId") String companyId);
 
     @Query("SELECT a.accountCode, SUM(a.amount) FROM AccountPosting a " +
            "WHERE a.accountCode LIKE :accountPrefix AND a.occurredAt BETWEEN :start AND :end " +
@@ -42,14 +65,44 @@ public interface AccountPostingRepository extends JpaRepository<AccountPosting, 
     List<Object[]> sumByAccountPrefixAndDateRange(String accountPrefix, LocalDateTime start, LocalDateTime end);
 
     @Query("SELECT a.accountCode, SUM(a.amount) FROM AccountPosting a " +
-           "WHERE a.accountCode LIKE :accountPrefix AND a.occurredAt <= :asOfDate " +
-           "GROUP BY a.accountCode")
-    List<Object[]> sumByAccountPrefixAsOfDate(String accountPrefix, LocalDateTime asOfDate);
-
-    @Query("SELECT a.accountCode, SUM(a.amount) FROM AccountPosting a " +
            "WHERE a.occurredAt <= :asOfDate " +
            "GROUP BY a.accountCode")
     List<Object[]> sumAllAsOfDate(LocalDateTime asOfDate);
+
+    @Query(value = """
+            SELECT account_code AS accountCode, SUM(amount) AS balance
+            FROM account_postings
+            WHERE (CAST(:companyId AS varchar) IS NULL OR company_id = :companyId)
+              AND account_code LIKE :accountPrefix
+              AND occurred_at BETWEEN :start AND :end
+            GROUP BY account_code
+            """, nativeQuery = true)
+    List<Object[]> sumByAccountPrefixAndDateRangeScoped(@Param("companyId") String companyId,
+                                                        @Param("accountPrefix") String accountPrefix,
+                                                        @Param("start") LocalDateTime start,
+                                                        @Param("end") LocalDateTime end);
+
+    @Query(value = """
+            SELECT account_code AS accountCode, SUM(amount) AS balance
+            FROM account_postings
+            WHERE (CAST(:companyId AS varchar) IS NULL OR company_id = :companyId)
+              AND account_code LIKE :accountPrefix
+              AND occurred_at <= :asOfDate
+            GROUP BY account_code
+            """, nativeQuery = true)
+    List<Object[]> sumByAccountPrefixAsOfDateScoped(@Param("companyId") String companyId,
+                                                    @Param("accountPrefix") String accountPrefix,
+                                                    @Param("asOfDate") LocalDateTime asOfDate);
+
+    @Query(value = """
+            SELECT account_code AS accountCode, SUM(amount) AS balance
+            FROM account_postings
+            WHERE (CAST(:companyId AS varchar) IS NULL OR company_id = :companyId)
+              AND occurred_at <= :asOfDate
+            GROUP BY account_code
+            """, nativeQuery = true)
+    List<Object[]> sumAllAsOfDateScoped(@Param("companyId") String companyId,
+                                        @Param("asOfDate") LocalDateTime asOfDate);
 
     List<AccountPosting> findByInvestorIdAndOccurredAtBetween(UUID investorId, LocalDateTime start, LocalDateTime end);
 
