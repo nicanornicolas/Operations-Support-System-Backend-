@@ -11,6 +11,10 @@ import com.ikonex.ibs_api.networkdiscovery.entity.NetworkRouter;
 public interface NetworkRouterRepository extends JpaRepository<NetworkRouter, Long> {
     Optional<NetworkRouter> findByMacAddress(String macAddress);
 
+    Optional<NetworkRouter> findByCpeMacAddress(String cpeMacAddress);
+
+    List<NetworkRouter> findByParentMikrotikIdAndRouterRole(Long parentMikrotikId, String routerRole);
+
     boolean existsByMacAddress(String macAddress);
     List<NetworkRouter> findByDiscoveryStatus(String discoveryStatus);
     List<NetworkRouter> findByParentRouterId(Long parentRouterId);

@@ -240,6 +240,7 @@ public class SecurityConfig {
                 .requestMatchers(HttpMethod.GET, "/api/v1/provision/bootstrap").permitAll()
                 .requestMatchers(HttpMethod.POST, "/api/v1/provision/bootstrap-tokens").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
                 .requestMatchers(HttpMethod.GET, "/api/v1/hotspot/packages").permitAll()
+                .requestMatchers(HttpMethod.GET, "/api/v1/hotspot/nearby-devices").permitAll()
                 .requestMatchers(HttpMethod.GET, "/api/v1/hotspot/vouchers/statistics").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "03")
                 .requestMatchers(HttpMethod.GET, "/api/v1/hotspot/vouchers/export/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "03")
                 .requestMatchers(HttpMethod.GET, "/api/v1/hotspot/vouchers").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "03")

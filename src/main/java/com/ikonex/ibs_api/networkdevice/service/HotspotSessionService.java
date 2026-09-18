@@ -1321,6 +1321,90 @@ public class HotspotSessionService {
         return Optional.empty();
     }
 
+    // ── Public device discovery (Phase 5 / C-12) ───────────────────────────
+    /**
+     * Lists DHCP leases on the serving MikroTik with masked MACs for the
+     * captive-portal "Pick a nearby device" flow. The caller's lease IP must
+     * fall inside an active MikroTik hotspot/VLAN subnet; otherwise the
+     * request is rejected so a random internet host cannot enumerate router
+     * ARP/DHCP tables.
+     */
+    public List<NearbyDeviceResponse> getNearbyDevices(String clientIp) {
+        NetworkDevice device = resolveDeviceStrictly(clientIp)
+                .orElseThrow(() -> new ApiException(
+                        "Could not resolve your hotspot device. Discovery is restricted to the local wireless network.",
+                        HttpStatus.FORBIDDEN));
+        try {
+            connectToDevice(device);
+            try {
+                List<Map<String, String>> leases = mikrotikClient.executeCommand("/ip/dhcp-server/lease/print");
+                List<NearbyDeviceResponse> result = new ArrayList<>();
+                if (leases != null) {
+                    for (Map<String, String> lease : leases) {
+                        String mac = lease.get("mac-address");
+                        if (mac == null || mac.isBlank() || "00:00:00:00:00:00".equals(mac)) {
+                            continue;
+                        }
+                        result.add(NearbyDeviceResponse.builder()
+                                .hostname(sanitizeHost(lease.get("host-name")))
+                                .macAddress(maskMac(mac))
+                                .interfaceName(lease.get("server"))
+                                .address(lease.get("address"))
+                                .expiresAfter(lease.get("expires-after"))
+                                .build());
+                    }
+                }
+                return result;
+            } finally {
+                mikrotikClient.disconnect();
+            }
+        } catch (ApiException apiex) {
+            throw apiex;
+        } catch (Exception e) {
+            log.warn("[Hotspot] Nearby device discovery failed on {}: {}",
+                    device.getName(), e.getMessage());
+            throw new ApiException("Device discovery unavailable", HttpStatus.SERVICE_UNAVAILABLE);
+        }
+    }
+
+    /** Strip control characters and cap length of a DHCP hostname before exposure. */
+    private String sanitizeHost(String raw) {
+        if (raw == null || raw.isBlank()) return "home-device";
+        String cleaned = raw.replaceAll("[\\p{Cntrl}]", "").trim();
+        return cleaned.isEmpty() ? "home-device" : cleaned.substring(0, Math.min(cleaned.length(), 50));
+    }
+
+    /** Strict resolver — never falls back to "first active MikroTik" (C-12). */
+    private Optional<NetworkDevice> resolveDeviceStrictly(String clientIp) {
+        if (clientIp == null || clientIp.isBlank()) {
+            return Optional.empty();
+        }
+        List<NetworkDevice> candidates =
+                deviceRepository.findActiveMikrotikCandidatesByIpPrefix(subnetPrefix(clientIp));
+        for (NetworkDevice d : candidates) {
+            if (d.getHotspotSubnet() != null && isIpInSubnet(clientIp, d.getHotspotSubnet())) {
+                return Optional.of(d);
+            }
+            if (subnetPrefix(clientIp).equals(subnetPrefix(d.getIpAddress()))) {
+                return Optional.of(d);
+            }
+        }
+        return Optional.empty();
+    }
+
+    /** Mask a MAC for public display: only the OUI prefix stays visible (EE:4A:09:••:••:••). */
+    private String maskMac(String mac) {
+        if (mac == null) {
+            return null;
+        }
+        String normalized = mac.trim().toUpperCase().replace("-", ":");
+        if (!normalized.matches("([0-9A-F]{2}:){5}[0-9A-F]{2}")) {
+            return "••:••:••:••:••:••";
+        }
+        String[] octets = normalized.split(":");
+        return octets[0] + ":" + octets[1] + ":" + octets[2] + ":••:••:••";
+    }
+
     // ── Resolve which MikroTik device serves this client IP ───────────────
     // For single device — always returns that device
     // For multiple devices — matches client IP subnet to device hotspot subnet

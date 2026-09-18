@@ -27,6 +27,9 @@ public class NetPackage {
     @Column(name = "package_category", length = 50)
     private String packageCategory;
 
+    @Column(name = "service_type", length = 20)
+    private String serviceType;
+
     @Column(name = "validity_type", length = 20)
     private String validityType;
 
@@ -96,5 +99,8 @@ public class NetPackage {
         if (enableBurst == null) enableBurst = false;
         if (isApproved == null) isApproved = false;
         if (maxDevices == null) maxDevices = 1;
+        if (serviceType == null || serviceType.isBlank()) {
+            serviceType = "TV".equalsIgnoreCase(packageCategory) ? "TV" : "HOTSPOT";
+        }
     }
 }

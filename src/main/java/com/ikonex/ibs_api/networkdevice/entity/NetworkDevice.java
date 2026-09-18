@@ -107,6 +107,9 @@ public class NetworkDevice {
 
     @Column(name = "coa_secret", length = 255)
     private String coaSecret;
+
+    @Column(name = "arp_discovery_enabled", nullable = false)
+    private Boolean arpDiscoveryEnabled = false;
     
     @JdbcTypeCode(SqlTypes.JSON)
     @Column(columnDefinition = "jsonb")
@@ -200,6 +203,9 @@ public class NetworkDevice {
 
     public String getCoaSecret() { return coaSecret; }
     public void setCoaSecret(String coaSecret) { this.coaSecret = coaSecret; }
+
+    public Boolean getArpDiscoveryEnabled() { return arpDiscoveryEnabled; }
+    public void setArpDiscoveryEnabled(Boolean arpDiscoveryEnabled) { this.arpDiscoveryEnabled = arpDiscoveryEnabled; }
     
     public String getJsonrecord() 
     {

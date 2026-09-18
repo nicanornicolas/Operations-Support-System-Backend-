@@ -158,6 +158,15 @@ public class NetworkRouter {
     @Column(name = "router_role", length = 50)
     private String routerRole;
 
+    @Column(name = "cpe_mac_address", length = 20)
+    private String cpeMacAddress;
+
+    @Column(name = "bound_pppoe_username", length = 100)
+    private String boundPppoeUsername;
+
+    @Column(name = "bound_customer_id")
+    private java.util.UUID boundCustomerId;
+
     @Column(name = "sub_location", length = 50)
     private String subLocation;
 
