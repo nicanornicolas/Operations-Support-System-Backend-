@@ -205,8 +205,35 @@ public class CustomerDeviceService {
     }
 
     private CustomerDevice findDevice(Long deviceIdxno) {
-        return customerDeviceRepository.findById(deviceIdxno)
+        CustomerDevice device = customerDeviceRepository.findById(deviceIdxno)
                 .orElseThrow(() -> new ApiException("Customer device not found", HttpStatus.NOT_FOUND));
+        requireDeviceScope(device);
+        return device;
+    }
+
+    /**
+     * Track 2 (L4) — authorize-on-use for customer-device records by id.
+     * SYSADMIN/ADMIN/01/02 bypass; roles 03–05 must own the device through the
+     * effective company scope (SYSADMIN-selected TenantContext, else JWT claims).
+     */
+    private void requireDeviceScope(CustomerDevice device) {
+        if (com.ikonex.ibs_api.security.SecurityUtils.isSystemOrAdmin()) {
+            return;
+        }
+        com.ikonex.ibs_api.security.jwt.UserPrincipal user =
+                com.ikonex.ibs_api.security.SecurityUtils.getCurrentUser();
+        if (user == null) {
+            throw new ApiException("Not authenticated.", HttpStatus.FORBIDDEN);
+        }
+        String effectiveCompany = com.ikonex.ibs_api.security.context.TenantContext.getCompanyCode();
+        if (effectiveCompany == null || effectiveCompany.isBlank()) {
+            effectiveCompany = user.getCompanyId();
+        }
+        if (effectiveCompany == null || !effectiveCompany.equalsIgnoreCase(device.getCompanyId())) {
+            log.warn("[SECURITY] Cross-tenant customer-device access attempt on device {} by user '{}'.",
+                    device.getIdxno(), user.getUsername());
+            throw new ApiException("Access denied: device is not in your company scope", HttpStatus.FORBIDDEN);
+        }
     }
 
     private void disableDevice(CustomerDevice device) {

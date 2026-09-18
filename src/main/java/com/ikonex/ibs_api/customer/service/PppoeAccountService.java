@@ -112,6 +112,7 @@ public class PppoeAccountService {
     public PppoeAccountResponse getAccountById(UUID id) {
         PppoeAccount account = pppoeAccountRepository.findById(id)
                 .orElseThrow(() -> new ApiException("Account not found", HttpStatus.NOT_FOUND));
+        requireAccountScope(account);
         return toResponse(account);
     }
 
@@ -125,6 +126,7 @@ public class PppoeAccountService {
     public void suspendAccount(UUID id) {
         PppoeAccount account = pppoeAccountRepository.findById(id)
                 .orElseThrow(() -> new ApiException("Account not found", HttpStatus.NOT_FOUND));
+        requireAccountScope(account);
         account.setStatus(PppoeAccountStatus.SUSPENDED);
         pppoeAccountRepository.save(account);
         radiusUserService.disableUser(account.getUsername());
@@ -136,10 +138,36 @@ public class PppoeAccountService {
     public void activateAccount(UUID id) {
         PppoeAccount account = pppoeAccountRepository.findById(id)
                 .orElseThrow(() -> new ApiException("Account not found", HttpStatus.NOT_FOUND));
+        requireAccountScope(account);
         account.setStatus(PppoeAccountStatus.ACTIVE);
         pppoeAccountRepository.save(account);
         radiusUserService.enableUser(account.getUsername());
         log.info("Activated PPPoE account {} on router {}", id, account.getRouterIp() != null ? account.getRouterIp() : "unknown");
+    }
+
+    /**
+     * Track 2 (L4) — authorize-on-use for PPPoE reads/writes by account id.
+     * SYSADMIN/ADMIN/01/02 bypass; roles 03–05 must own the account through the
+     * effective company scope (SYSADMIN-selected TenantContext, else JWT claims).
+     */
+    private void requireAccountScope(PppoeAccount account) {
+        if (com.ikonex.ibs_api.security.SecurityUtils.isSystemOrAdmin()) {
+            return;
+        }
+        com.ikonex.ibs_api.security.jwt.UserPrincipal user =
+                com.ikonex.ibs_api.security.SecurityUtils.getCurrentUser();
+        if (user == null) {
+            throw new ApiException("Not authenticated.", HttpStatus.FORBIDDEN);
+        }
+        String effectiveCompany = com.ikonex.ibs_api.security.context.TenantContext.getCompanyCode();
+        if (effectiveCompany == null || effectiveCompany.isBlank()) {
+            effectiveCompany = user.getCompanyId();
+        }
+        if (effectiveCompany == null || !effectiveCompany.equalsIgnoreCase(account.getCompanyId())) {
+            log.warn("[SECURITY] Cross-tenant PPPoE access attempt on account {} by user '{}'.",
+                    account.getId(), user.getUsername());
+            throw new ApiException("Access denied: account is not in your company scope", HttpStatus.FORBIDDEN);
+        }
     }
 
     private CustomerUser validateCustomerKyc(PppoeAccountRequest request) {
