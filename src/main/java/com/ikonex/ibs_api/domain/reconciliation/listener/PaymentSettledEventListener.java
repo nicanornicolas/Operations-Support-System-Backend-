@@ -14,6 +14,7 @@ import com.ikonex.ibs_api.domain.reconciliation.entity.ServiceOrderStatus;
 import com.ikonex.ibs_api.domain.reconciliation.entity.ServiceType;
 import com.ikonex.ibs_api.domain.reconciliation.event.PaymentSettledEvent;
 import com.ikonex.ibs_api.domain.reconciliation.repository.ServiceOrderRepository;
+import com.ikonex.ibs_api.domain.reconciliation.service.TvProvisioningService;
 import com.ikonex.ibs_api.radius.coa.RadiusCoaService;
 import com.ikonex.ibs_api.systemsetup.entity.NetPackage;
 import com.ikonex.ibs_api.systemsetup.repository.NetPackageRepository;
@@ -51,6 +52,7 @@ public class PaymentSettledEventListener {
     private final EntitlementService entitlementService;
     private final ExpiryCalculator expiryCalculator;
     private final ServiceEntitlementRepository serviceEntitlementRepository;
+    private final TvProvisioningService tvProvisioningService;
 
     @Async
     @TransactionalEventListener(phase = org.springframework.transaction.event.TransactionPhase.AFTER_COMMIT)
@@ -83,6 +85,8 @@ public class PaymentSettledEventListener {
                 processHotspotProvisioning(event, order);
             } else if (event.getServiceType() == ServiceType.PPPOE) {
                 processPppoeProvisioning(event, order);
+            } else if (event.getServiceType() == ServiceType.TV) {
+                processTvProvisioning(event, order);
             } else {
                 log.warn("Unknown service type: {} for order {}", event.getServiceType(), event.getOrderNumber());
             }
@@ -98,6 +102,27 @@ public class PaymentSettledEventListener {
             serviceOrderRepository.save(order);
             log.info("Order {} status updated to FAILED", event.getOrderNumber());
         }
+    }
+
+    private void processTvProvisioning(PaymentSettledEvent event, ServiceOrder order) {
+        if (event.getPackageId() == null) {
+            throw new RuntimeException("TV order missing package id: " + event.getOrderNumber());
+        }
+        // Shared TvProvisioningService: guest-safe MAB triple-write + TV entitlement.
+        // MAC comes from the settlement (event.macAddress = payment_intents.mac_address).
+        com.ikonex.ibs_api.domain.entitlement.entity.ServiceEntitlement entitlement =
+                tvProvisioningService.provisionTvForOrder(
+                        event.getCustomerId(),
+                        event.getCompanyId(),
+                        event.getStationId(),
+                        event.getRouterId(),
+                        event.getPackageId(),
+                        event.getMacAddress(),
+                        event.getIpAddress(),
+                        null,
+                        event.getServiceOrderId());
+        log.info("TV provisioning completed for order {}: entitlement {}",
+                event.getOrderNumber(), entitlement.getEntitlementCode());
     }
 
     private void processHotspotProvisioning(PaymentSettledEvent event, ServiceOrder order) {

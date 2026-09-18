@@ -38,6 +38,56 @@ public class RouterNamingService {
     private static final Pattern LEGACY_ASSET_CODE =
             Pattern.compile("^RTR-[A-Z0-9]{1,4}-[A-Z0-9]{1,4}-(\\d{3})$", Pattern.CASE_INSENSITIVE);
 
+    /**
+     * Mint the next collision-safe CPE asset code under a parent NAS asset:
+     * {@code CPE-<NAS_ASSET>-<LETTERS>} e.g. {@code CPE-RTR-BDK-MSA-A-A}.
+     * Letters roll over base-26 (A..Z, AA, AB, ...) so uniqueness holds past 26.
+     */
+    public String generateCpeAssetCode(String parentAssetName, List<NetworkRouter> existing) {
+        String base = parentAssetName == null || parentAssetName.isBlank()
+                ? "RTR-UNREG"
+                : parentAssetName.trim().toUpperCase(Locale.ROOT);
+        String prefix = "CPE-" + base + "-";
+
+        int maxIndex = -1;
+        if (existing != null) {
+            for (NetworkRouter router : existing) {
+                String name = router.getName();
+                if (name == null) continue;
+                String upper = name.toUpperCase(Locale.ROOT);
+                if (upper.startsWith(prefix)) {
+                    int idx = lettersToIndex(upper.substring(prefix.length()));
+                    if (idx >= 0) maxIndex = Math.max(maxIndex, idx);
+                }
+            }
+        }
+
+        return prefix + indexToLetters(maxIndex + 1);
+    }
+
+    private static String indexToLetters(int index) {
+        if (index < 0) index = 0;
+        StringBuilder sb = new StringBuilder();
+        int value = index;
+        do {
+            value--;
+            sb.append((char) ('A' + (value % 26)));
+            value /= 26;
+        } while (value > 0);
+        return sb.reverse().toString();
+    }
+
+    private static int lettersToIndex(String letters) {
+        if (letters == null || letters.isEmpty()) return -1;
+        int result = 0;
+        for (int i = 0; i < letters.length(); i++) {
+            char c = letters.charAt(i);
+            if (c < 'A' || c > 'Z') return -1;
+            result = result * 26 + (c - 'A' + 1);
+        }
+        return result - 1;
+    }
+
     /** Curated company abbreviation from an arbitrary company code. */
     public String companyAbbreviation(String companyCode) {
         if (companyCode == null || companyCode.isBlank()) return "BDK";

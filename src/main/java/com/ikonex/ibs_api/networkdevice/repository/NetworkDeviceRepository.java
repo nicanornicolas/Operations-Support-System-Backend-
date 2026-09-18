@@ -14,6 +14,8 @@ public interface NetworkDeviceRepository extends JpaRepository<NetworkDevice, Lo
 
     List<NetworkDevice> findByActiveTrue();
 
+    List<NetworkDevice> findByActiveTrueAndArpDiscoveryEnabledTrue();
+
     Optional<NetworkDevice> findByIpAddress(String ipAddress);
 
     Optional<NetworkDevice> findByNameAndCompanyId(String name, String companyId);

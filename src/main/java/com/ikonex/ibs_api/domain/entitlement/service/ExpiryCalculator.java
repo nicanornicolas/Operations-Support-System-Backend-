@@ -21,26 +21,29 @@ public class ExpiryCalculator {
     private final PppoePackageRepository pppoePackageRepository;
 
     public LocalDateTime calculateHotspotExpiry(Long packageId) {
-        LocalDateTime now = BusinessTime.nowEat();
-        if (packageId == null) return now.plusHours(24);
-        
+        return calculateHotspotExpiryFrom(packageId, BusinessTime.nowEat());
+    }
+
+    public LocalDateTime calculateHotspotExpiryFrom(Long packageId, LocalDateTime base) {
+        if (packageId == null) return base.plusHours(24);
+
         return netPackageRepository.findById(packageId)
                 .map(pkg -> {
                     Integer validityValue = pkg.getValidityValue();
                     if (validityValue == null) {
                         log.warn("NetPackage validityValue is null, defaulting to 1 day");
-                        return now.plusDays(1);
+                        return base.plusDays(1);
                     }
                     if ("HOURS".equalsIgnoreCase(pkg.getValidityType())) {
-                        return now.plusHours(validityValue);
+                        return base.plusHours(validityValue);
                     } else if ("DAYS".equalsIgnoreCase(pkg.getValidityType())) {
-                        return now.plusDays(validityValue);
+                        return base.plusDays(validityValue);
                     } else {
                         log.warn("Unknown validityType: {}, defaulting to days", pkg.getValidityType());
-                        return now.plusDays(validityValue);
+                        return base.plusDays(validityValue);
                     }
                 })
-                .orElse(now.plusHours(24));
+                .orElse(base.plusHours(24));
     }
 
     public LocalDateTime calculatePppoeExpiry(java.util.UUID pppoePackageId) {

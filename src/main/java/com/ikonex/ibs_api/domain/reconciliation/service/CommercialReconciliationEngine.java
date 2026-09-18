@@ -191,6 +191,7 @@ public class CommercialReconciliationEngine {
         }
         return switch (serviceType) {
             case PPPOE -> "4200";
+            case TV -> "4130";
             default -> "4100";
         };
     }

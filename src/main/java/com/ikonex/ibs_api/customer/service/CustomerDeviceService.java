@@ -41,6 +41,9 @@ public class CustomerDeviceService {
     private static final String RANDOMIZED_MAC_WARNING =
             "This MAC address is locally administered and may be randomized. Use the device hardware MAC for reliable MAB.";
 
+    /** Operator approved service types for MAB registration. */
+    public static final String SERVICE_TYPE_TV = "TV";
+
     private final CustomerDeviceRepository customerDeviceRepository;
     private final CustomerRepository customerRepository;
     private final CustomerUserRepository customerUserRepository;
@@ -48,6 +51,50 @@ public class CustomerDeviceService {
     private final PppoeSubscriptionRepository pppoeSubscriptionRepository;
     private final PppoePackageRepository pppoePackageRepository;
     private final JdbcTemplate jdbcTemplate;
+
+    /**
+     * MAB registration for captive-portal service types (TV / hotspot).
+     * Upserts the device row by MAC and writes FreeRADIUS attributes using the
+     * delete-then-insert pattern (radreply has no compound unique constraint).
+     * Does NOT require an active PPPoE subscription (ADR-02); the caller is
+     * responsible for resolving a valid {@code customerIdxno} (guest profiles
+     * are auto-provisioned upstream). The classic admin path
+     * {@link #registerDevice(CustomerDeviceRequest)} is unchanged.
+     */
+    @Transactional
+    public CustomerDeviceResponse registerMabDevice(CustomerDeviceRequest request, String serviceType, String bandwidthProfile, Long packageId) {
+        String normalizedMac = normalizeMacAddress(request.getMacAddress());
+
+        CustomerDevice device = customerDeviceRepository.findByMacAddress(normalizedMac)
+                .orElseGet(() -> CustomerDevice.builder()
+                        .customerIdxno(request.getCustomerIdxno())
+                        .macAddress(normalizedMac)
+                        .serviceType(serviceType)
+                        .build());
+
+        device.setCustomerIdxno(request.getCustomerIdxno());
+        device.setDeviceName(request.getDeviceName() != null && !request.getDeviceName().isBlank()
+                ? request.getDeviceName().trim() : "Smart TV");
+        device.setStatus(CustomerDeviceStatus.ACTIVE);
+        if (serviceType != null) {
+            device.setServiceType(serviceType);
+        }
+        if (packageId != null) {
+            device.setPackageId(packageId);
+        }
+        CustomerDevice savedDevice = customerDeviceRepository.save(device);
+
+        String rateLimit = resolveBandwidthProfile(bandwidthProfile);
+        syncRadiusUserForServiceType(normalizedMac, rateLimit, serviceType);
+        return toResponse(savedDevice);
+    }
+
+    private String resolveBandwidthProfile(String bandwidthProfile) {
+        if (bandwidthProfile != null && !bandwidthProfile.isBlank()) {
+            return bandwidthProfile;
+        }
+        return "15M/15M";
+    }
 
     @Transactional
     public CustomerDeviceResponse registerDevice(CustomerDeviceRequest request) {
@@ -169,15 +216,32 @@ public class CustomerDeviceService {
     }
 
     private void syncRadiusUser(String macAddress, String rateLimit) {
+        syncRadiusUserForServiceType(macAddress, rateLimit, null);
+    }
+
+    private void syncRadiusUserForServiceType(String macAddress, String rateLimit, String serviceType) {
         deleteRadiusUser(macAddress);
         jdbcTemplate.update(
                 "INSERT INTO radcheck (username, attribute, op, value) VALUES (?, 'Cleartext-Password', ':=', ?)",
                 macAddress,
                 macAddress);
         jdbcTemplate.update(
+                "INSERT INTO radcheck (username, attribute, op, value) VALUES (?, 'Simultaneous-Use', ':=', '1')",
+                macAddress);
+        jdbcTemplate.update(
                 "INSERT INTO radreply (username, attribute, op, value) VALUES (?, 'Mikrotik-Rate-Limit', ':=', ?)",
                 macAddress,
                 rateLimit);
+        if (SERVICE_TYPE_TV.equalsIgnoreCase(serviceType)) {
+            // ':=' (assign) - same op as HotspotRadiusService's TV attributes so
+            // MAB-provisioned and voucher-provisioned TV users behave identically.
+            jdbcTemplate.update(
+                    "INSERT INTO radreply (username, attribute, op, value) VALUES (?, 'Tunnel-Private-Group-ID', ':=', '30')",
+                    macAddress);
+            jdbcTemplate.update(
+                    "INSERT INTO radreply (username, attribute, op, value) VALUES (?, 'Mikrotik-Group', ':=', '1')",
+                    macAddress);
+        }
     }
 
     private void deleteRadiusUser(String macAddress) {
