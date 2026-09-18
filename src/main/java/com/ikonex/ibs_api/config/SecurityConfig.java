@@ -250,6 +250,8 @@ public class SecurityConfig {
                 .requestMatchers(HttpMethod.POST, "/api/v1/hotspot/initiate").permitAll()
                 .requestMatchers(HttpMethod.POST, "/api/v1/hotspot/reconnect").permitAll()
                 .requestMatchers(HttpMethod.GET, "/api/v1/hotspot/devices/**").permitAll()
+                .requestMatchers(HttpMethod.GET, "/api/v1/hotspot/branding/**").permitAll()
+                .requestMatchers(HttpMethod.GET, "/api/v1/public/branding").permitAll()
                 .requestMatchers(HttpMethod.POST, "/api/v1/hotspot/radius/accounting").permitAll()
                 .requestMatchers(HttpMethod.POST, "/api/v1/hotspot/provision/radius/*").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
                 .requestMatchers(HttpMethod.POST, "/api/v1/hotspot/provision/radius/*/fixup").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
