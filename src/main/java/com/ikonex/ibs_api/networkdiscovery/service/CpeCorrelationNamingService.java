@@ -80,7 +80,6 @@ public class CpeCorrelationNamingService {
         }
     }
 
-    @Transactional
     protected void upsertCpe(Map<String, Object> session, String cpeMac) {
         String pppoeUser = toString(session.get("pppoe_user"));
         String cpeIp = toString(session.get("cpe_ip"));
