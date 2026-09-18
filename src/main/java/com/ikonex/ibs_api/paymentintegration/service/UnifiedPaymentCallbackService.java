@@ -15,6 +15,7 @@ import com.ikonex.ibs_api.paymentintegration.repository.OrphanedMpesaCallbackRep
 import com.ikonex.ibs_api.paymentintegration.entity.OrphanedMpesaCallback;
 import com.ikonex.ibs_api.customer.repository.PppoePaymentRepository;
 import com.ikonex.ibs_api.customer.entity.PppoePayment;
+import com.ikonex.ibs_api.domain.reconciliation.service.TvProvisioningService;
 import com.ikonex.ibs_api.systemsetup.entity.NetPackage;
 import com.ikonex.ibs_api.systemsetup.repository.NetPackageRepository;
 import lombok.RequiredArgsConstructor;
@@ -41,6 +42,7 @@ public class UnifiedPaymentCallbackService {
     private final NetPackageRepository netPackageRepository;
     private final AccountingService accountingService;
     private final CustomerUserRepository customerUserRepository;
+    private final TvProvisioningService tvProvisioningService;
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void processCallback(MpesaCallbackDto callbackDto) {
@@ -122,14 +124,26 @@ public class UnifiedPaymentCallbackService {
             if (mpesaReceipt == null || mpesaReceipt.isBlank()) {
                 mpesaReceipt = payment.getCheckoutRequestId();
             }
+            boolean tvMacMissing = false;
+            Optional<com.ikonex.ibs_api.networkdevice.entity.HotspotSession> activatedSession = Optional.empty();
             try {
                 java.math.BigDecimal amount = extractAmount(stkCallback);
-                Optional<com.ikonex.ibs_api.networkdevice.entity.HotspotSession> session =
+                activatedSession =
                         hotspotSessionService.activateSession(phone, mpesaReceipt, amount, payment.getId());
-                if (session.isPresent()) {
-                    payment.setVoucherCode(session.get().getVoucherCode());
+                if (activatedSession.isPresent()) {
+                    payment.setVoucherCode(activatedSession.get().getVoucherCode());
                 } else {
-                    provisionWithoutPendingSession(payment, phone);
+                    if (isTvPackage(payment.getPackageId())) {
+                        // A TV sale MUST NOT silently degrade into a phone hotspot
+                        // data session. Money is parked (COMPLETED is skipped below)
+                        // so ops can capture the device MAC and provision the TV plane
+                        // (MAB + entitlement) - never fall through to data provisioning.
+                        tvMacMissing = true;
+                        log.error("[TV] Payment {} settled but TV device MAC is missing; payment parked as PAID_TV_MAC_MISSING - manual MAC capture required",
+                                payment.getId());
+                    } else {
+                        provisionWithoutPendingSession(payment, phone);
+                    }
                 }
             } catch (Exception e) {
                 log.error("[CALLBACK] Hotspot RADIUS Provisioning Failed for CheckoutID: {}", payment.getCheckoutRequestId(), e);
@@ -159,7 +173,9 @@ public class UnifiedPaymentCallbackService {
 
             payment.setMpesaReceipt(mpesaReceipt);
             payment.setIssuccessfull(true);
-            payment.setStatus("COMPLETED");
+            // TV payments whose device MAC was never captured stay parkable for ops
+            // instead of being prematurely marked fully provisioned.
+            payment.setStatus(tvMacMissing ? "PAID_TV_MAC_MISSING" : "COMPLETED");
             triggerPaymentRepository.save(payment);
 
             // Post to dimensional ledger
@@ -180,23 +196,31 @@ public class UnifiedPaymentCallbackService {
                         throw new ApiException("No company context for hotspot payment " + payment.getId(),
                                 HttpStatus.BAD_REQUEST);
                     }
+
+                    // TV packages post to Cr 4130 (TV Service Revenue) with a TV
+                    // service_type dimension; everything else stays Hotspot/4100.
+                    boolean isTv = isTvPackage(payment.getPackageId());
+                    String serviceTypeDim = isTv ? "TV" : "HOTSPOT";
+                    String revenueAccount = isTv ? "4130" : "4100";
+
                     FinancialDimensions dimensions = FinancialDimensions.builder()
                             .companyId(payment.getCompanyId())
                             .stationId(payment.getStationId())
                             .routerId(payment.getRouterId())
                             .customerId(customerIdxno)
-                            .serviceType("HOTSPOT")
+                            .serviceType(serviceTypeDim)
                             .transactionId(payment.getId())
                             .build();
 
                     accountingService.postPaymentSettlement(
                             payment.getId(),
-                            "MPESA_HOTSPOT",
+                            isTv ? "MPESA_TV" : "MPESA_HOTSPOT",
                             payment.getAmount(),
                             dimensions,
-                            "4100"
+                            revenueAccount
                     );
-                    log.info("[LEDGER] Posted Hotspot payment {} to ledger", payment.getId());
+                    log.info("[LEDGER] Posted {} payment {} to ledger (account {})",
+                            serviceTypeDim, payment.getId(), revenueAccount);
                 } catch (Exception e) {
                     log.error("[LEDGER] Failed to post Hotspot payment {} to ledger: {}",
                                payment.getId(), e.getMessage(), e);
@@ -212,6 +236,13 @@ public class UnifiedPaymentCallbackService {
                 }
             }
 
+            // TV plane: guest profile + MAB (VLAN30/IGMP) + ServiceEntitlement.
+            // Best-effort — a provisioning failure here must not roll back the paid
+            // receipt; the entitlement sweeper and force-post flows recover it.
+            if (isTvPackage(payment.getPackageId())) {
+                provisionTvPlane(payment, activatedSession, phone);
+            }
+
             log.info("[CALLBACK] Hotspot Payment & RADIUS Provisioning COMPLETED successfully for Phone: {}, Receipt: {}", phone, mpesaReceipt);
 
         } else {
@@ -219,6 +250,46 @@ public class UnifiedPaymentCallbackService {
             payment.setStatus("FAILED: " + resultDesc);
             triggerPaymentRepository.save(payment);
             log.warn("[CALLBACK] Hotspot Payment Failed for CheckoutID: {}. Reason: {}", payment.getCheckoutRequestId(), resultDesc);
+        }
+    }
+
+    private boolean isTvPackage(Integer packageId) {
+        if (packageId == null) return false;
+        try {
+            return netPackageRepository.findById(packageId.longValue())
+                    .map(np -> "TV".equalsIgnoreCase(np.getPackageCategory())
+                            || "TV".equalsIgnoreCase(np.getServiceType()))
+                    .orElse(false);
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /**
+     * TV plane: guest profile + MAB (VLAN30/IGMP) + ServiceEntitlement for the
+     * live captive-portal purchase path (trigger_payments). Best-effort.
+     */
+    private void provisionTvPlane(TriggerPayment payment,
+                                  Optional<com.ikonex.ibs_api.networkdevice.entity.HotspotSession> session,
+                                  String phone) {
+        if (session.isEmpty() || session.get().getMacAddress() == null || session.get().getMacAddress().isBlank()) {
+            log.warn("[TV] Skipping TV plane provisioning: no device MAC for payment {}", payment.getId());
+            return;
+        }
+        try {
+            Long routerId = session.get().getDevice() != null ? session.get().getDevice().getId() : null;
+            tvProvisioningService.provisionTvForPortal(
+                    phone,
+                    session.get().getMacAddress(),
+                    payment.getPackageId().longValue(),
+                    payment.getCompanyId(),
+                    payment.getStationId(),
+                    routerId,
+                    session.get().getIpAddress(),
+                    null);
+            log.info("[TV] TV plane provisioned (MAB + entitlement) for payment {}", payment.getId());
+        } catch (Exception e) {
+            log.error("[TV] TV plane provisioning failed for payment {}: {}", payment.getId(), e.getMessage(), e);
         }
     }
 
