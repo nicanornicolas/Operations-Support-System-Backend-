@@ -1462,10 +1462,21 @@ public class HotspotSessionService {
     }
 
     private String resolveManualCompanyId(ManualVoucherRequest request, NetworkDevice device) {
-        if (request.getCompanyId() != null && !request.getCompanyId().isBlank()) {
-            return request.getCompanyId();
+        String requested = request.getCompanyId() != null && !request.getCompanyId().isBlank()
+                ? request.getCompanyId().trim()
+                : null;
+        String deviceCompany = device != null ? device.getCompanyId() : null;
+        // Track 2 (P2): the terminating device's company is canonical. Never
+        // stamp a session with a request-supplied company that disagrees with it.
+        if (requested != null && deviceCompany != null && !requested.equalsIgnoreCase(deviceCompany)) {
+            log.warn("[Hotspot] Manual voucher company mismatch rejected — requested '{}', device '{}' ({})",
+                    requested, deviceCompany, device != null ? device.getName() : "?");
+            throw new ApiException("Company does not match the selected device", HttpStatus.BAD_REQUEST);
         }
-        return device != null ? device.getCompanyId() : null;
+        if (requested != null) {
+            return requested;
+        }
+        return deviceCompany;
     }
 
     private String getDeviceName(HotspotSession session) {

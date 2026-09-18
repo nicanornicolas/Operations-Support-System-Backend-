@@ -1,0 +1,180 @@
+package com.ikonex.ibs_api.networkdevice.service;
+
+import com.ikonex.ibs_api.networkdevice.client.MikrotikClient;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Service;
+
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+
+/**
+ * Track 1 (Phase 1C) — real RouterOS maintenance commands executed over an
+ * already-connected {@link MikrotikClient}. These run inside the management-
+ * authenticated branch of {@code NetworkRouterService.executeAction}, so
+ * RBAC/audit stay intact. The caller (which owns the ThreadLocal connection)
+ * is responsible for connect and disconnect; this service only issues commands.
+ */
+@Service
+public class MikrotikMaintenanceActionService {
+
+    private static final String NTP_SERVER = "0.ke.pool.ntp.org";
+    private static final String TIME_ZONE = "Africa/Nairobi";
+
+    private final MikrotikClient mikrotikClient;
+
+    @Value("${ztp.controller.tunnel-ip:10.8.0.1}")
+    private String controllerTunnelIp;
+
+    @Value("${radius.client.secret:${RADIUS_CLIENT_SECRET:${RADIUS_SHARED_SECRET:}}}")
+    private String radiusSecret;
+
+    @Value("${wireguard.tunnel.base-ip:${WIREGUARD_TUNNEL_BASE_IP:10.8.0.0/16}}")
+    private String tunnelCidr;
+
+    @Value("${hotspot.branding.base-url:${IBS_BRANDING_BASE:}}")
+    private String brandingBaseUrl;
+
+    public MikrotikMaintenanceActionService(MikrotikClient mikrotikClient) {
+        this.mikrotikClient = mikrotikClient;
+    }
+
+    /**
+     * DIAGNOSE — real telemetry: CPU/uptime, health, WAN latency, RADIUS state.
+     */
+    public Map<String, Object> diagnose() {
+        Map<String, Object> details = new LinkedHashMap<>();
+
+        List<Map<String, String>> resource = mikrotikClient.executeCommand("/system/resource/print");
+        List<Map<String, String>> health = mikrotikClient.executeCommand("/system/health/print");
+        List<Map<String, String>> ping = mikrotikClient.executeCommand(
+                "/ping", "=address=8.8.8.8", "=count=3");
+        List<Map<String, String>> radius = mikrotikClient.executeCommand("/radius/print");
+
+        details.put("cpuLoad", attribute(resource, "cpu-load"));
+        details.put("uptime", attribute(resource, "uptime"));
+        String healthTemperature = attribute(health, "temperature");
+        if (healthTemperature != null) details.put("temperature", healthTemperature);
+        details.put("wanPingLatency", attribute(ping, "avg-rtt"));
+        details.put("packetLoss", attribute(ping, "packet-loss"));
+        details.put("radiusStatus", radiusSummary(radius));
+        details.put("status", statusOf(ping));
+        return details;
+    }
+
+    /**
+     * SYNC_ROUTER_TIME — clock to Africa/Nairobi + unicast NTP to the KE pool.
+     */
+    public void syncRouterTime() {
+        String script = """
+                /system ntp client set enabled=yes mode=unicast
+                :do {/system ntp client servers remove [find]} on-error={}
+                /system ntp client servers add address="%s"
+                /system clock set time-zone-name="%s"
+                """.formatted(NTP_SERVER, TIME_ZONE);
+        runScript(script);
+    }
+
+    /**
+     * SYNC_HOTSPOT_FILES — RouterOS pulls branded files over HTTP (the vanilla
+     * API client cannot upload). Requires the branding base URL to be set.
+     */
+    public void syncHotspotFiles(String companyCode) {
+        String base = brandingBaseUrl == null ? "" : brandingBaseUrl.trim();
+        if (base.isBlank()) {
+            throw new RuntimeException("Hotspot branding base URL is not configured");
+        }
+        String company = (companyCode == null || companyCode.isBlank()) ? "default" : companyCode.trim();
+        String url = base.replaceAll("/+$", "") + "/api/v1/hotspot/branding/" + company + "/login.html";
+        runScript("/tool fetch mode=http url=\"" + url + "\" dst-path=hotspot/login.html");
+    }
+
+    /**
+     * REPROVISION — non-destructive reapply of the IBS baseline: RADIUS client
+     * + CoA, service ACLs to the mesh, firewall input rules, NTP/timezone.
+     * Explicitly NO factory reset and no hotspot-user wipe.
+     */
+    public void reprovision() {
+        String script = """
+                :if ([:len [/radius find where address="%s"]] = 0) do={/radius add service=hotspot,ppp address="%s" secret="%s" authentication-port=1812 accounting-port=1813}
+                /radius incoming set accept=yes port=3799
+                /ip service set telnet disabled=yes
+                /ip service set ftp disabled=yes
+                /ip service set www address="%s" disabled=no
+                /ip service set www-ssl disabled=yes
+                /ip service set api-ssl disabled=yes
+                /ip service set api address="%s" disabled=no
+                /ip service set winbox address="%s" disabled=no
+                :if ([:len [/ip firewall filter find where chain=input action=accept protocol=udp dst-port=13231]] = 0) do={/ip firewall filter add chain=input action=accept protocol=udp dst-port=13231}
+                :if ([:len [/ip firewall filter find where chain=input action=accept protocol=udp dst-port=3799 src-address="%s"]] = 0) do={/ip firewall filter add chain=input action=accept protocol=udp dst-port=3799 src-address="%s"}
+                :if ([:len [/ip firewall filter find where chain=input action=accept protocol=udp dst-port=161 src-address="%s"]] = 0) do={/ip firewall filter add chain=input action=accept protocol=udp dst-port=161 src-address="%s"}
+                :if ([:len [/ip firewall filter find where chain=input action=accept protocol=tcp dst-port=8728 src-address="%s"]] = 0) do={/ip firewall filter add chain=input action=accept protocol=tcp dst-port=8728 src-address="%s"}
+                /system ntp client set enabled=yes mode=unicast
+                :do {/system ntp client servers remove [find]} on-error={}
+                /system ntp client servers add address="%s"
+                /system clock set time-zone-name="%s"
+                """.formatted(
+                controllerTunnelIp, controllerTunnelIp, quote(radiusSecret),
+                tunnelCidr, tunnelCidr, tunnelCidr,
+                controllerTunnelIp, controllerTunnelIp,
+                controllerTunnelIp, controllerTunnelIp,
+                controllerTunnelIp, controllerTunnelIp,
+                NTP_SERVER, TIME_ZONE);
+        runScript(script);
+    }
+
+    private void runScript(String source) {
+        String name = "ibs-maint-" + UUID.randomUUID().toString().substring(0, 8);
+        try {
+            mikrotikClient.executeCommand("/system/script/add", "=name=" + name, "=source=" + source);
+            mikrotikClient.executeCommand("/system/script/run", "=number=" + name);
+        } finally {
+            try {
+                mikrotikClient.executeCommand("/system/script/remove", "=numbers=" + name);
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
+    private static String attribute(List<Map<String, String>> sentences, String key) {
+        if (sentences == null) return null;
+        for (Map<String, String> sentence : sentences) {
+            if ("!re".equals(sentence.get("type")) && sentence.get(key) != null) {
+                String value = sentence.get(key);
+                return value.isBlank() ? null : value;
+            }
+        }
+        return null;
+    }
+
+    private static String radiusSummary(List<Map<String, String>> radius) {
+        if (radius == null || radius.isEmpty()) return "NOT_CONFIGURED";
+        StringBuilder summary = new StringBuilder();
+        for (Map<String, String> sentence : radius) {
+            if (!"!re".equals(sentence.get("type"))) continue;
+            if (!summary.isEmpty()) summary.append(", ");
+            String address = sentence.get("address");
+            String status = sentence.get("status");
+            String service = sentence.get("service");
+            StringBuilder entry = new StringBuilder();
+            if (address != null) entry.append(address);
+            if (service != null) entry.append("(").append(service).append(")");
+            if (status != null) entry.append(status.isEmpty() ? "" : ":" + status);
+            summary.append(entry.isEmpty() ? "configured" : entry);
+        }
+        return summary.isEmpty() ? "NOT_CONFIGURED" : summary.toString();
+    }
+
+    private static String statusOf(List<Map<String, String>> ping) {
+        String loss = attribute(ping, "packet-loss");
+        if (loss == null) return "UNKNOWN";
+        if ("0%".equals(loss)) return "OK";
+        if ("100%".equals(loss)) return "WAN_DOWN";
+        return "DEGRADED";
+    }
+
+    private static String quote(String value) {
+        return value == null ? "" : value.replace("\\", "\\\\").replace("\"", "\\\"");
+    }
+}
