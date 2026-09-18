@@ -80,6 +80,13 @@ public class NetPackageService {
                 .collect(Collectors.toList());
     }
 
+    public List<NetPackageResponse> getActiveByCategory(String category) {
+        return netPackageRepository.findByPackageCategoryAndActiveStatusTrue(category)
+                .stream()
+                .map(this::toResponse)
+                .collect(Collectors.toList());
+    }
+
    
     public NetPackageResponse getById(Long idxno) {
         return toResponse(findOrThrow(idxno));
