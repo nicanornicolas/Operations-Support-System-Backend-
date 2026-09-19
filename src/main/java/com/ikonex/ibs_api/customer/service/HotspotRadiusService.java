@@ -139,7 +139,6 @@ public class HotspotRadiusService {
         List<Object[]> rateLimitInserts = new ArrayList<>();
         List<Object[]> expirationInserts = new ArrayList<>();
         List<Object[]> sessionTimeoutInserts = new ArrayList<>();
-        List<Object[]> userNameRewriteInserts = new ArrayList<>();
         List<Object[]> acctInterimInserts = new ArrayList<>();
         List<Object[]> idleTimeoutInserts = new ArrayList<>();
         List<Object[]> maxOctetsInserts = new ArrayList<>();
@@ -207,10 +206,6 @@ public class HotspotRadiusService {
                     igmpPolicyInserts.add(new Object[]{ username, "1" });
                     log.info("[Hotspot-Radius] Adding TV package attributes (VLAN 30, IGMP) for username: {}", username);
                 }
-
-                if (!username.equals(r.voucherCode())) {
-                    userNameRewriteInserts.add(new Object[]{ username, r.voucherCode() });
-                }
             }
         }
 
@@ -257,12 +252,6 @@ public class HotspotRadiusService {
             jdbcTemplate.batchUpdate(
                     "INSERT INTO radreply (username, attribute, op, value) VALUES (?, 'Session-Timeout', ':=', ?)",
                     sessionTimeoutInserts
-            );
-        }
-        if (!userNameRewriteInserts.isEmpty()) {
-            jdbcTemplate.batchUpdate(
-                    "INSERT INTO radreply (username, attribute, op, value) VALUES (?, 'User-Name', '=', ?)",
-                    userNameRewriteInserts
             );
         }
         if (!acctInterimInserts.isEmpty()) {

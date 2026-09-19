@@ -115,6 +115,14 @@ public class CompanyService {
                 .name(company.getName())
                 .alias(company.getAlias())
                 .isActive(company.getIsActive())
+                .subdomain(company.getSubdomain())
+                .customDomain(company.getCustomDomain())
+                .customDomainVerified(company.getCustomDomainVerified())
+                .primaryColor(company.getPrimaryColor())
+                .secondaryColor(company.getSecondaryColor())
+                .logoUrl(company.getLogoUrl())
+                .supportPhone(company.getSupportPhone())
+                .supportEmail(company.getSupportEmail())
                 .build();
     }
 

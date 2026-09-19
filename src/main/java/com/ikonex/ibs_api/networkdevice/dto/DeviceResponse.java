@@ -26,6 +26,12 @@ public class DeviceResponse {
     private String companyId;
     private String coaSecret;
 
+    private Integer winboxTunnelPort;
+    private Boolean webfigProxyEnabled;
+    private LocalDateTime tunnelExpiresAt;
+    private String winboxTunnelAddress;
+    private String webConsoleUrl;
+
     public DeviceResponse(Long id, String name, String ipAddress, Integer port,
                           String location, Boolean active, LocalDateTime createdAt,
                           String deviceType, String site, String region,
@@ -88,8 +94,22 @@ public class DeviceResponse {
         this.lastCheckedAt = lastCheckedAt;
         this.lastSeenAt = lastSeenAt;
     }
+    public void setTunnel(Integer winboxTunnelPort, Boolean webfigProxyEnabled, LocalDateTime tunnelExpiresAt) {
+        this.winboxTunnelPort = winboxTunnelPort;
+        this.webfigProxyEnabled = webfigProxyEnabled;
+        this.tunnelExpiresAt = tunnelExpiresAt;
+    }
+    public void setTunnelEndpoints(String winboxTunnelAddress, String webConsoleUrl) {
+        this.winboxTunnelAddress = winboxTunnelAddress;
+        this.webConsoleUrl = webConsoleUrl;
+    }
     public String getCpuLoad() { return cpuLoad; }
     public String getUptime() { return uptime; }
     public String getStationId() { return stationId; }
     public String getCompanyId() { return companyId; }
+    public Integer getWinboxTunnelPort() { return winboxTunnelPort; }
+    public Boolean getWebfigProxyEnabled() { return webfigProxyEnabled; }
+    public LocalDateTime getTunnelExpiresAt() { return tunnelExpiresAt; }
+    public String getWinboxTunnelAddress() { return winboxTunnelAddress; }
+    public String getWebConsoleUrl() { return webConsoleUrl; }
 }

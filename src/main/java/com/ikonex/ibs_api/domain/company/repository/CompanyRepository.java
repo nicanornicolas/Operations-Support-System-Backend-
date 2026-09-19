@@ -12,6 +12,8 @@ import java.util.UUID;
 public interface CompanyRepository extends JpaRepository<Company, UUID> {
     Optional<Company> findByCode(String code);
     Optional<Company> findByAliasIgnoreCase(String alias);
+    Optional<Company> findBySubdomainIgnoreCase(String subdomain);
+    Optional<Company> findByCustomDomainIgnoreCase(String customDomain);
     boolean existsByCode(String code);
     List<Company> findByIsActiveTrue();
 }

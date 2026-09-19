@@ -5,6 +5,7 @@ import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
 import lombok.NoArgsConstructor;
+import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.UUID;
 
@@ -33,6 +34,9 @@ public class PppoePackage {
 
     @Column(name = "mikrotik_rate_limit", length = 100)
     private String mikrotikRateLimit;
+
+    @Column(name = "price", precision = 19, scale = 2)
+    private BigDecimal price;
 
     @Column(name = "max_devices", nullable = false)
     private Integer maxDevices = 1;

@@ -25,5 +25,7 @@ public class RouterActionResponse {
 
     private String error;
 
+    private java.util.Map<String, Object> details;
+
     private LocalDateTime timestamp;
 }

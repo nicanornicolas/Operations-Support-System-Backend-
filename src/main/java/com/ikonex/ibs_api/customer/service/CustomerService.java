@@ -17,11 +17,16 @@ import com.ikonex.ibs_api.customer.entity.CustomerUser;
 import com.ikonex.ibs_api.customer.entity.Subscriber;
 import com.ikonex.ibs_api.customer.repository.CustomerUserRepository;
 import com.ikonex.ibs_api.customer.repository.SubscriberRepository;
+import com.ikonex.ibs_api.security.SecurityUtils;
+import com.ikonex.ibs_api.security.context.TenantContext;
+import com.ikonex.ibs_api.security.jwt.UserPrincipal;
 
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 
 @Service
 @RequiredArgsConstructor
+@Slf4j
 public class CustomerService {
     private static final java.time.ZoneId EAT_ZONE = java.time.ZoneId.of("Africa/Nairobi");
 
@@ -126,12 +131,16 @@ public class CustomerService {
     public Page<CustomerResponse> getAll(int page, int size) {
         Pageable pageable = PageRequest.of(page, size);
         Page<CustomerUser> usersPage;
-        if (!com.ikonex.ibs_api.security.SecurityUtils.isSystemOrAdmin()) {
-            com.ikonex.ibs_api.security.jwt.UserPrincipal user = com.ikonex.ibs_api.security.SecurityUtils.getCurrentUser();
+        if (!SecurityUtils.isSystemOrAdmin()) {
+            UserPrincipal user = SecurityUtils.getCurrentUser();
             if (user != null && user.getStationId() != null && user.getCompanyId() != null) {
                 usersPage = customerUserRepository.findByStationIdAndCompanyId(user.getStationId(), user.getCompanyId(), pageable);
             } else {
-                usersPage = customerUserRepository.findAll(pageable);
+                // Fail-closed (Track 2 L1): a non-sysadmin without complete
+                // scope claims must never see every company's customers.
+                log.warn("[SECURITY] Customer list denied for user '{}' — incomplete station/company claims.",
+                        user != null ? user.getUsername() : "anonymous");
+                usersPage = Page.empty(pageable);
             }
         } else {
             usersPage = customerUserRepository.findAll(pageable);
@@ -157,8 +166,44 @@ public class CustomerService {
     
 
     private CustomerUser findUserOrThrow(Long id) {
-        return customerUserRepository.findById(id)
+        CustomerUser user = customerUserRepository.findById(id)
                 .orElseThrow(() -> new ApiException("Customer not found", HttpStatus.NOT_FOUND));
+        assertCustomerScopeAccess(user);
+        return user;
+    }
+
+    /**
+     * Track 2 (L2) — authorize-on-use against the effective company scope.
+     *
+     * SYSADMIN/ADMIN/01/02 bypass (historical global convention). Roles 03–05
+     * must own the customer: effective company is the SYSADMIN-selected
+     * {@link TenantContext} code when present, otherwise the JWT company scope;
+     * if a station claim exists it must match too.
+     */
+    private void assertCustomerScopeAccess(CustomerUser customer) {
+        if (SecurityUtils.isSystemOrAdmin()) {
+            return;
+        }
+        UserPrincipal principal = SecurityUtils.getCurrentUser();
+        if (principal == null) {
+            throw new ApiException("Not authenticated.", HttpStatus.FORBIDDEN);
+        }
+        String effectiveCompany = TenantContext.getCompanyCode();
+        if (effectiveCompany == null || effectiveCompany.isBlank()) {
+            effectiveCompany = principal.getCompanyId();
+        }
+        if (effectiveCompany == null || !effectiveCompany.equalsIgnoreCase(customer.getCompanyId())) {
+            log.warn("[SECURITY] Cross-tenant access attempt on customer {} by user '{}'.",
+                    customer.getIdxno(), principal.getUsername());
+            throw new ApiException("Access denied: customer is not in your company scope", HttpStatus.FORBIDDEN);
+        }
+        if (principal.getStationId() != null
+                && customer.getStationId() != null
+                && !principal.getStationId().equalsIgnoreCase(customer.getStationId())) {
+            log.warn("[SECURITY] Cross-station access attempt on customer {} by user '{}'.",
+                    customer.getIdxno(), principal.getUsername());
+            throw new ApiException("Access denied: customer does not belong to your station", HttpStatus.FORBIDDEN);
+        }
     }
 
     private String generateUserId() {

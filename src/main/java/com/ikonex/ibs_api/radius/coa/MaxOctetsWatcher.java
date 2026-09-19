@@ -75,14 +75,15 @@ public class MaxOctetsWatcher {
         return jdbcTemplate.query("""
                 SELECT ra.username,
                        ra.nasipaddress,
-                       COALESCE(ra.acctinputoctets, 0) + COALESCE(ra.acctoutputoctets, 0) AS total_octets,
+                       %s AS total_octets,
                        CAST(rc.value AS BIGINT) AS max_octets,
                        ra.acctsessionid
                 FROM radacct ra
                 JOIN radcheck rc ON rc.username = ra.username AND rc.attribute = 'Max-Octets'
                 WHERE ra.acctstoptime IS NULL
-                  AND (COALESCE(ra.acctinputoctets, 0) + COALESCE(ra.acctoutputoctets, 0)) >= CAST(rc.value AS BIGINT)
-                """,
+                  AND %s >= CAST(rc.value AS BIGINT)
+                """.formatted(com.ikonex.ibs_api.radius.RadacctByteMath.GRAND_TOTAL_PG,
+                com.ikonex.ibs_api.radius.RadacctByteMath.GRAND_TOTAL_PG),
                 (rs, rowNum) -> new OverQuotaSession(
                         rs.getString("username"),
                         rs.getString("nasipaddress"),

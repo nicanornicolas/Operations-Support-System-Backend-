@@ -2,12 +2,14 @@ package com.ikonex.ibs_api.networkdiscovery.service;
 
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Map;
 
 import org.springframework.stereotype.Service;
 
 import com.ikonex.ibs_api.networkdevice.client.MikrotikClient;
 import com.ikonex.ibs_api.networkdevice.entity.NetworkDevice;
 import com.ikonex.ibs_api.networkdevice.repository.NetworkDeviceRepository;
+import com.ikonex.ibs_api.networkdevice.service.MikrotikMaintenanceActionService;
 import com.ikonex.ibs_api.networkdevice.util.AesEncryptionUtil;
 import com.ikonex.ibs_api.networkdiscovery.dto.FinalizeRouterRequest;
 import com.ikonex.ibs_api.networkdiscovery.dto.MikrotikTopologyDto;
@@ -19,6 +21,8 @@ import com.ikonex.ibs_api.networkdiscovery.entity.NetworkRouter;
 import com.ikonex.ibs_api.networkdiscovery.enums.RouterActionType;
 import com.ikonex.ibs_api.networkdiscovery.repository.NetworkCredentialRepository;
 import com.ikonex.ibs_api.networkdiscovery.repository.NetworkRouterRepository;
+import com.ikonex.ibs_api.security.SecurityUtils;
+import com.ikonex.ibs_api.security.stepup.StepUpTokenVerifier;
 
 import lombok.RequiredArgsConstructor;
 
@@ -31,6 +35,8 @@ public class NetworkRouterService {
     private final NetworkCredentialRepository networkCredentialRepository;
     private final AesEncryptionUtil aesEncryptionUtil;
     private final MikrotikClient mikrotikClient;
+    private final MikrotikMaintenanceActionService maintenanceActionService;
+    private final StepUpTokenVerifier stepUpTokenVerifier;
 
     public List<NetworkRouter> getPendingRouters() {
         return networkRouterRepository .findByDiscoveryStatus("DISCOVERED");
@@ -274,7 +280,8 @@ public class NetworkRouterService {
     
     public RouterActionResponse executeAction(
             Long id,
-            RouterActionRequest request
+            RouterActionRequest request,
+            String stepUpToken
     ) {
 
         NetworkRouter router =
@@ -287,6 +294,19 @@ public class NetworkRouterService {
 
         RouterActionType action =
                 request.getAction();
+
+        /*
+         * HIGH-BLAST-RADIUS ACTIONS REQUIRE STEP-UP RE-AUTHENTICATION
+         * (Track 6). Interceptor-level gating can't branch on the body, so the
+         * step-up token is verified here for exactly the destructive actions.
+         */
+        if (action == RouterActionType.REPROVISION
+                || action == RouterActionType.REBOOT
+                || action == RouterActionType.RESET) {
+            stepUpTokenVerifier.verify(
+                    stepUpToken,
+                    SecurityUtils.getCurrentUsername());
+        }
 
         /*
          * ACTIONS THAT DO NOT REQUIRE
@@ -386,17 +406,53 @@ public class NetworkRouterService {
 
             /*
              * CONNECT DIRECTLY TO TARGET ROUTER
+             * Production routers behind CG-NAT are unreachable on their public
+             * ipAddress — the WireGuard overlay (vpn_ip) is the primary path,
+             * falling back to ipAddress for legacy rows without a tunnel IP.
              */
             mikrotikClient.connect(
-                    router.getIpAddress(),
+                    connectHost(router),
                     credential.getApiPort(),
                     credential.getUsername(),
                     password
             );
 
             String message;
+            Map<String, Object> details = null;
 
             switch (action) {
+
+                case DIAGNOSE:
+
+                    details = maintenanceActionService.diagnose();
+
+                    message = "Router diagnostics complete";
+
+                    break;
+
+                case SYNC_ROUTER_TIME:
+
+                    maintenanceActionService.syncRouterTime();
+
+                    message = "Router timezone and NTP synchronized";
+
+                    break;
+
+                case SYNC_HOTSPOT_FILES:
+
+                    maintenanceActionService.syncHotspotFiles(router.getCompanyId());
+
+                    message = "Hotspot branding files synchronized";
+
+                    break;
+
+                case REPROVISION:
+
+                    maintenanceActionService.reprovision();
+
+                    message = "Router re-provisioned to IBS baseline";
+
+                    break;
 
                 case REBOOT:
 
@@ -539,6 +595,7 @@ public class NetworkRouterService {
                     .nodeStatus(router.getNodeStatus())
                     .executionStatus("SUCCESS")
                     .message(message)
+                    .details(details)
                     .timestamp(LocalDateTime.now())
                     .build();
 
@@ -556,5 +613,16 @@ public class NetworkRouterService {
                     .timestamp(LocalDateTime.now())
                     .build();
         }
+    }
+
+    private String connectHost(NetworkRouter router) {
+        String vpnIp = router.getVpnIp();
+        if (vpnIp != null) {
+            String trimmed = vpnIp.trim();
+            int slash = trimmed.indexOf('/');
+            String host = slash > 0 ? trimmed.substring(0, slash) : trimmed;
+            if (!host.isBlank()) return host;
+        }
+        return router.getIpAddress();
     }
 }

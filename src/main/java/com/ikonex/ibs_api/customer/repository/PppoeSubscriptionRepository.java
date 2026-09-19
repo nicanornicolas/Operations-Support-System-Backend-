@@ -6,6 +6,7 @@ import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.stereotype.Repository;
 
 import java.time.LocalDate;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -17,8 +18,11 @@ public interface PppoeSubscriptionRepository extends JpaRepository<PppoeSubscrip
     List<PppoeSubscription> findByExpiryDateLessThanEqualAndStatus(LocalDate date, PppoeSubscriptionStatus status);
     List<PppoeSubscription> findByExpiryDateBetweenAndStatus(LocalDate start, LocalDate end, PppoeSubscriptionStatus status);
     List<PppoeSubscription> findByExpiryDateAndStatus(LocalDate date, PppoeSubscriptionStatus status);
-    List<PppoeSubscription> findByExpiryDateAndStatusIn(LocalDate date, java.util.Collection<PppoeSubscriptionStatus> statuses);
+    List<PppoeSubscription> findByExpiryDateAndStatusIn(LocalDate date, Collection<PppoeSubscriptionStatus> statuses);
     List<PppoeSubscription> findByCustomerId(UUID customerId);
+    List<PppoeSubscription> findByCustomerIdxno(Long customerIdxno);
     List<PppoeSubscription> findByAccount_Id(UUID accountId);
+    List<PppoeSubscription> findByAccountIdInAndStatusAndExpiryDateGreaterThan(
+            Collection<UUID> accountIds, PppoeSubscriptionStatus status, LocalDate expiryAfter);
     Optional<PppoeSubscription> findFirstByCustomerIdAndStatusOrderByCreatedAtDesc(UUID customerId, PppoeSubscriptionStatus status);
 }

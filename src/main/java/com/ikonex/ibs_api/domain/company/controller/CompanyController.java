@@ -7,6 +7,7 @@ import com.ikonex.ibs_api.domain.company.dto.CompanyResponse;
 import com.ikonex.ibs_api.domain.company.dto.PaymentAccountRequest;
 import com.ikonex.ibs_api.domain.company.dto.PaymentAccountResponse;
 import com.ikonex.ibs_api.domain.company.service.CompanyService;
+import com.ikonex.ibs_api.security.stepup.RequireStepUp;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -56,6 +57,7 @@ public class CompanyController {
                security = @SecurityRequirement(name = "bearerAuth"))
     @PostMapping("/{code}/payment-accounts")
     @PreAuthorize("hasRole('SYSADMIN')")
+    @RequireStepUp
     public ResponseEntity<ApiResponse<PaymentAccountResponse>> createPaymentAccount(
             @PathVariable String code,
             @Valid @RequestBody PaymentAccountRequest request) {

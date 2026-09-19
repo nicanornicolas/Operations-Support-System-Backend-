@@ -48,6 +48,7 @@ public class NetworkDeviceService {
     private final HotspotSessionRepository hotspotSessionRepository;
     private final PppoeAccountRepository pppoeAccountRepository;
     private final ProvisioningSessionRepository provisioningSessionRepository;
+    private final TunnelSettings tunnelSettings;
 
     public NetworkDeviceService(NetworkDeviceRepository deviceRepository,
                                 AesEncryptionUtil aesEncryptionUtil,
@@ -58,7 +59,8 @@ public class NetworkDeviceService {
                                 DeviceHealthService deviceHealthService,
                                 HotspotSessionRepository hotspotSessionRepository,
                                 PppoeAccountRepository pppoeAccountRepository,
-                                ProvisioningSessionRepository provisioningSessionRepository) {
+                                ProvisioningSessionRepository provisioningSessionRepository,
+                                TunnelSettings tunnelSettings) {
         this.deviceRepository = deviceRepository;
         this.aesEncryptionUtil = aesEncryptionUtil;
         this.mikrotikClient = mikrotikClient;
@@ -69,6 +71,7 @@ public class NetworkDeviceService {
         this.hotspotSessionRepository = hotspotSessionRepository;
         this.pppoeAccountRepository = pppoeAccountRepository;
         this.provisioningSessionRepository = provisioningSessionRepository;
+        this.tunnelSettings = tunnelSettings;
     }
 
    
@@ -353,7 +356,11 @@ public class NetworkDeviceService {
             if (user != null && user.getStationId() != null && user.getCompanyId() != null) {
                 devices = deviceRepository.findByStationIdAndCompanyId(user.getStationId(), user.getCompanyId());
             } else {
-                devices = deviceRepository.findAll();
+                // Fail-closed (Track 2 L3): non-sysadmin without complete claims
+                // must never see every company's device inventory.
+                log.warn("[SECURITY] Device list denied for user '{}' — incomplete station/company claims.",
+                        user != null ? user.getUsername() : "anonymous");
+                devices = List.of();
             }
         } else {
             devices = deviceRepository.findAll();
@@ -370,7 +377,11 @@ public class NetworkDeviceService {
             if (user != null && user.getStationId() != null && user.getCompanyId() != null) {
                 devices = deviceRepository.findByActiveTrueAndStationIdAndCompanyId(user.getStationId(), user.getCompanyId());
             } else {
-                devices = deviceRepository.findByActiveTrue();
+                // Fail-closed (Track 2 L3): non-sysadmin without complete claims
+                // must never see the active device inventory either.
+                log.warn("[SECURITY] Active device list denied for user '{}' — incomplete station/company claims.",
+                        user != null ? user.getUsername() : "anonymous");
+                devices = List.of();
             }
         } else {
             devices = deviceRepository.findByActiveTrue();
@@ -485,7 +496,42 @@ public class NetworkDeviceService {
   
     public NetworkDevice findById(Long id)
     {
-        return deviceRepository.findById(id) .orElseThrow(() -> new RuntimeException("Device not found: " + id));
+        NetworkDevice device = deviceRepository.findById(id) .orElseThrow(() -> new RuntimeException("Device not found: " + id));
+        assertDeviceScopeAccess(device);
+        return device;
+    }
+
+    /**
+     * Track 2 (L4) — authorize-on-use for device reads/writes by id.
+     * SYSADMIN/ADMIN/01/02 bypass; roles 03–05 must own the device via the
+     * effective company scope (SYSADMIN-selected TenantContext, else JWT claims)
+     * and the station claim when present.
+     */
+    private void assertDeviceScopeAccess(NetworkDevice device) {
+        if (com.ikonex.ibs_api.security.SecurityUtils.isSystemOrAdmin()) {
+            return;
+        }
+        com.ikonex.ibs_api.security.jwt.UserPrincipal user =
+                com.ikonex.ibs_api.security.SecurityUtils.getCurrentUser();
+        if (user == null) {
+            throw new ApiException("Not authenticated.", HttpStatus.FORBIDDEN);
+        }
+        String effectiveCompany = com.ikonex.ibs_api.security.context.TenantContext.getCompanyCode();
+        if (effectiveCompany == null || effectiveCompany.isBlank()) {
+            effectiveCompany = user.getCompanyId();
+        }
+        if (effectiveCompany == null || !effectiveCompany.equalsIgnoreCase(device.getCompanyId())) {
+            log.warn("[SECURITY] Cross-tenant device access attempt on device {} by user '{}'.",
+                    device.getId(), user.getUsername());
+            throw new ApiException("Access denied: device is not in your company scope", HttpStatus.FORBIDDEN);
+        }
+        if (user.getStationId() != null
+                && device.getStationId() != null
+                && !user.getStationId().equalsIgnoreCase(String.valueOf(device.getStationId()))) {
+            log.warn("[SECURITY] Cross-station device access attempt on device {} by user '{}'.",
+                    device.getId(), user.getUsername());
+            throw new ApiException("Access denied: device does not belong to your station", HttpStatus.FORBIDDEN);
+        }
     }
 
     private DeviceType parseDeviceType(String value, String operation) {
@@ -610,6 +656,18 @@ public class NetworkDeviceService {
         );
         response.setHealth(device.getApiAuthenticated(), device.getHealthDetail(),
                 device.getLastCheckedAt(), device.getLastSeenAt());
+        response.setTunnel(device.getWinboxTunnelPort(), device.getWebfigProxyEnabled(),
+                device.getTunnelExpiresAt());
+        boolean tunnelEnabled = tunnelSettings.isEnabled();
+        String winboxTunnelAddress = tunnelEnabled && device.getWinboxTunnelPort() != null
+                ? tunnelSettings.getPublicIp() + ":" + device.getWinboxTunnelPort()
+                : null;
+        String webConsoleUrl = tunnelEnabled
+                && Boolean.TRUE.equals(device.getWebfigProxyEnabled())
+                && device.getId() != null
+                ? "https://webfig-" + device.getId() + "." + tunnelSettings.getWebfigHostSuffix() + "/"
+                : null;
+        response.setTunnelEndpoints(winboxTunnelAddress, webConsoleUrl);
         return response;
     }
     

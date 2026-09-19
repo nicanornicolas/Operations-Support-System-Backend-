@@ -273,6 +273,49 @@ public class AccountingService {
                 transactionId, receivableAccount, canonicalAmount, targetRevenueAccount, canonicalAmount);
     }
 
+    /**
+     * Additive manual-payment posting (cash / bank / paid voucher batches).
+     *
+     * Unlike {@link #postPaymentSettlement(UUID, String, BigDecimal, FinancialDimensions, String)}
+     * which hardcodes the M-Pesa clearing account 1110 as the debit leg, this
+     * method takes BOTH account codes from the caller so a cash (1130 Till) or
+     * bank (1120 Bank) receipt never pollutes the M-Pesa clearing balance.
+     *
+     * Idempotency is keyed on the debit leg's {@code (source_type, source_id,
+     * account_code)} triple — disjoint from every {@code MPESA_*} source key, so
+     * a retried manual entry can never double-post. Debit/credit amounts are
+     * balanced by construction (credit = negative debit).
+     */
+    @Transactional
+    public void postManualPayment(UUID sourceId, String sourceType, BigDecimal amount,
+                                  FinancialDimensions dimensions,
+                                  String debitAccountCode, String revenueAccountCode) {
+        if (sourceId == null || sourceType == null || sourceType.isBlank()) {
+            throw new ApiException("Manual payment source id and type are required", HttpStatus.BAD_REQUEST);
+        }
+        String debit = canonical(debitAccountCode);
+        String credit = canonical(revenueAccountCode);
+        if (debit == null || credit == null) {
+            throw new ApiException("Manual payment debit and credit accounts are required", HttpStatus.BAD_REQUEST);
+        }
+        if (postingRepository.existsBySourceTypeAndSourceIdAndAccountCode(sourceType, sourceId, debit)) {
+            log.info("Ledger already posted for manual source {} {}", sourceType, sourceId);
+            return;
+        }
+        BigDecimal canonicalAmount = requirePositive(amount, "Manual payment amount");
+        LocalDateTime occurredAt = BusinessTime.nowEat();
+
+        AccountPosting d = posting(debit, sourceType, sourceId, canonicalAmount, occurredAt,
+                "Manual receipt: " + sourceType + " " + sourceId);
+        AccountPosting c = posting(credit, sourceType, sourceId, canonicalAmount.negate(), occurredAt,
+                "Revenue recognition: " + credit + " transaction " + sourceId);
+        populateDimensions(d, dimensions);
+        populateDimensions(c, dimensions);
+        postingRepository.saveAll(List.of(d, c));
+        log.info("Ledger postings committed for manual source {} {}. Debit {} +{}, Credit {} -{}.",
+                sourceType, sourceId, debit, canonicalAmount, credit, canonicalAmount);
+    }
+
     private String resolveRevenueAccount(String revenueAccountCode, FinancialDimensions dimensions) {
         if (revenueAccountCode != null && !revenueAccountCode.isBlank()) {
             return revenueAccountCode;

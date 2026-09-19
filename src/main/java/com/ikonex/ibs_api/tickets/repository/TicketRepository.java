@@ -44,6 +44,19 @@ public interface TicketRepository extends JpaRepository<Ticket, Long>, JpaSpecif
     @EntityGraph(attributePaths = {"customer", "assignedAgent", "creatorUser", "creatorCustomer"})
     List<Ticket> findByStationIdAndCompanyId(String stationId, String companyId);
 
+    @Query("""
+            SELECT t FROM Ticket t
+            WHERE t.companyId = :companyId
+              AND ( t.pppoeUsername = :pppoeUsername
+                 OR (t.customer IS NOT NULL AND t.customer.idxno = :customerIdxno)
+                 OR (t.creatorUser IS NOT NULL AND t.creatorUser.idxno = :creatorUserIdxno) )
+            ORDER BY t.createdAt DESC
+            """)
+    List<Ticket> findCustomerTickets(@Param("companyId") String companyId,
+                                     @Param("pppoeUsername") String pppoeUsername,
+                                     @Param("customerIdxno") Long customerIdxno,
+                                     @Param("creatorUserIdxno") Long creatorUserIdxno);
+
     long countByStatus(TicketStatus status);
     long countByIsEscalatedTrue();
 

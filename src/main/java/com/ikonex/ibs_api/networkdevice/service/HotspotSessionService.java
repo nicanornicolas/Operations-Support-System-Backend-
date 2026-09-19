@@ -325,11 +325,29 @@ public class HotspotSessionService {
 
     @Transactional
     public List<HotspotSession> createManualVouchers(ManualVoucherRequest request) {
+        return mintVouchers(request, null);
+    }
+
+    /**
+     * Mint vouchers from caller-supplied codes (finance voucher-batch path).
+     * The codes flow through the exact same session + RADIUS sync loop as the
+     * legacy 1-arg generator — minted codes are real {@code hotspot_session}
+     * rows, so activation, statistics, export and print work unchanged.
+     * Count mismatch is rejected before any row is written.
+     */
+    public List<HotspotSession> createManualVouchers(ManualVoucherRequest request, List<String> codes) {
+        return mintVouchers(request, codes);
+    }
+
+    private List<HotspotSession> mintVouchers(ManualVoucherRequest request, List<String> codes) {
         if (request.getPackageId() == null) {
             throw new ApiException("Package ID is required", HttpStatus.BAD_REQUEST);
         }
         if (request.getCount() == null || request.getCount() < 1) {
             throw new ApiException("Voucher count must be at least 1", HttpStatus.BAD_REQUEST);
+        }
+        if (codes != null && codes.size() != request.getCount()) {
+            throw new ApiException("Voucher code count does not match requested quantity", HttpStatus.BAD_REQUEST);
         }
 
         NetPackage pkg = netPackageRepository.findById(request.getPackageId())
@@ -352,7 +370,7 @@ public class HotspotSessionService {
 
         List<HotspotSession> created = new ArrayList<>(request.getCount());
         for (int i = 0; i < request.getCount(); i++) {
-            String voucherCode = generateUniqueVoucherCode();
+            String voucherCode = codes != null ? codes.get(i) : generateUniqueVoucherCode();
             HotspotSession session = new HotspotSession();
             session.setDevice(device);
             session.setMacAddress(voucherCode);
@@ -478,6 +496,47 @@ public class HotspotSessionService {
             voucherCode = generateVoucherCode();
         } while (sessionRepository.findFirstByVoucherCodeOrderByCreatedAtDesc(voucherCode).isPresent());
         return voucherCode;
+    }
+
+    /** Ambiguity-free alphabet (no 0/O, 1/I/L) for configurable-length finance codes. */
+    public static final String VOUCHER_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
+
+    /**
+     * Pre-generates {@code quantity} unique, collision-checked voucher codes using
+     * {@link #VOUCHER_ALPHABET}. The optional prefix narrows the code length; the
+     * remainder is random alphabet characters. Used by the finance voucher-batch
+     * service; codes remain plain {@code hotspot_session.voucher_code} rows.
+     */
+    public List<String> generateVoucherCodes(int quantity, String prefix, int codeLength) {
+        if (quantity < 1 || quantity > 500) {
+            throw new ApiException("Voucher quantity must be between 1 and 500", HttpStatus.BAD_REQUEST);
+        }
+        String effectivePrefix = prefix != null ? prefix.trim().toUpperCase() : "";
+        if (!effectivePrefix.isEmpty() && (effectivePrefix.length() > 8 || !effectivePrefix.matches("[A-Z0-9]+"))) {
+            throw new ApiException("Voucher code prefix must be <= 8 alphanumeric characters", HttpStatus.BAD_REQUEST);
+        }
+        int length = codeLength;
+        if (length < 4 || length > 12) {
+            length = 8;
+        }
+        if (effectivePrefix.length() > length) {
+            throw new ApiException("Voucher code prefix exceeds code length", HttpStatus.BAD_REQUEST);
+        }
+        int randomLen = length - effectivePrefix.length();
+        java.security.SecureRandom random = new java.security.SecureRandom();
+        List<String> codes = new ArrayList<>(quantity);
+        while (codes.size() < quantity) {
+            StringBuilder sb = new StringBuilder(effectivePrefix);
+            for (int i = 0; i < randomLen; i++) {
+                sb.append(VOUCHER_ALPHABET.charAt(random.nextInt(VOUCHER_ALPHABET.length())));
+            }
+            String code = sb.toString();
+            if (sessionRepository.findFirstByVoucherCodeOrderByCreatedAtDesc(code).isEmpty()
+                    && !codes.contains(code)) {
+                codes.add(code);
+            }
+        }
+        return codes;
     }
 
     private String generateVoucherBatchId() {
@@ -1462,10 +1521,21 @@ public class HotspotSessionService {
     }
 
     private String resolveManualCompanyId(ManualVoucherRequest request, NetworkDevice device) {
-        if (request.getCompanyId() != null && !request.getCompanyId().isBlank()) {
-            return request.getCompanyId();
+        String requested = request.getCompanyId() != null && !request.getCompanyId().isBlank()
+                ? request.getCompanyId().trim()
+                : null;
+        String deviceCompany = device != null ? device.getCompanyId() : null;
+        // Track 2 (P2): the terminating device's company is canonical. Never
+        // stamp a session with a request-supplied company that disagrees with it.
+        if (requested != null && deviceCompany != null && !requested.equalsIgnoreCase(deviceCompany)) {
+            log.warn("[Hotspot] Manual voucher company mismatch rejected — requested '{}', device '{}' ({})",
+                    requested, deviceCompany, device != null ? device.getName() : "?");
+            throw new ApiException("Company does not match the selected device", HttpStatus.BAD_REQUEST);
         }
-        return device != null ? device.getCompanyId() : null;
+        if (requested != null) {
+            return requested;
+        }
+        return deviceCompany;
     }
 
     private String getDeviceName(HotspotSession session) {

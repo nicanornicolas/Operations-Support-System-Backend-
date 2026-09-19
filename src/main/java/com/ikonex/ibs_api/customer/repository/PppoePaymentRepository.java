@@ -26,6 +26,8 @@ public interface PppoePaymentRepository extends JpaRepository<PppoePayment, UUID
 
     List<PppoePayment> findByCustomerIdAndCreatedAtBetween(UUID customerId, LocalDateTime start, LocalDateTime end);
 
+    List<PppoePayment> findByCustomerIdxnoAndIsActiveTrueOrderByCreatedAtDesc(Long customerIdxno);
+
     @Query("""
             SELECT COALESCE(SUM(p.amount), 0)
             FROM PppoePayment p

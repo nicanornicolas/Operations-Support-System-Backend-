@@ -62,7 +62,7 @@ public class ScriptTemplateEngine {
 /system ntp client servers add address=0.ke.pool.ntp.org
 /ip service set telnet disabled=yes
 /ip service set ftp disabled=yes
-/ip service set www disabled=yes
+/ip service set www port=80 address=\"%s\" disabled=no
 /ip service set www-ssl disabled=yes
 /ip service set api-ssl disabled=yes
 :do { /user remove [find name=\"%s\"] } on-error={}
@@ -142,9 +142,10 @@ public class ScriptTemplateEngine {
 /ip firewall filter add chain=input action=accept protocol=tcp dst-port=8728 src-address=\"%s\"
 /ip firewall filter add chain=input action=drop in-interface=ether1
 :log info \"IBS ZTP provisioning complete\"
-""", name, user, user, password, tunnelCidr, tunnelCidr, tunnelCidr, privateKey, vpnIp, serverPublicKey,
-                endpointHost, endpointPort, tunnelCidr, community, community, controllerTunnelIp, name, community,
-                q(portalHost), controllerTunnelIp, radius, controllerTunnelIp, controllerTunnelIp, controllerTunnelIp);
+""", name, tunnelCidr, user, user, password, tunnelCidr, tunnelCidr, tunnelCidr, privateKey, vpnIp,
+                serverPublicKey, endpointHost, endpointPort, tunnelCidr, community, community, controllerTunnelIp,
+                name, community, q(portalHost), controllerTunnelIp, radius, controllerTunnelIp,
+                controllerTunnelIp, controllerTunnelIp);
     }
 
     public void validateProvisioningConfiguration() { validateInfrastructure(); }
