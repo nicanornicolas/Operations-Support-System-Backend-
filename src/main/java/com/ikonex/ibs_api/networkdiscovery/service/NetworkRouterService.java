@@ -21,6 +21,8 @@ import com.ikonex.ibs_api.networkdiscovery.entity.NetworkRouter;
 import com.ikonex.ibs_api.networkdiscovery.enums.RouterActionType;
 import com.ikonex.ibs_api.networkdiscovery.repository.NetworkCredentialRepository;
 import com.ikonex.ibs_api.networkdiscovery.repository.NetworkRouterRepository;
+import com.ikonex.ibs_api.security.SecurityUtils;
+import com.ikonex.ibs_api.security.stepup.StepUpTokenVerifier;
 
 import lombok.RequiredArgsConstructor;
 
@@ -34,6 +36,7 @@ public class NetworkRouterService {
     private final AesEncryptionUtil aesEncryptionUtil;
     private final MikrotikClient mikrotikClient;
     private final MikrotikMaintenanceActionService maintenanceActionService;
+    private final StepUpTokenVerifier stepUpTokenVerifier;
 
     public List<NetworkRouter> getPendingRouters() {
         return networkRouterRepository .findByDiscoveryStatus("DISCOVERED");
@@ -277,7 +280,8 @@ public class NetworkRouterService {
     
     public RouterActionResponse executeAction(
             Long id,
-            RouterActionRequest request
+            RouterActionRequest request,
+            String stepUpToken
     ) {
 
         NetworkRouter router =
@@ -290,6 +294,19 @@ public class NetworkRouterService {
 
         RouterActionType action =
                 request.getAction();
+
+        /*
+         * HIGH-BLAST-RADIUS ACTIONS REQUIRE STEP-UP RE-AUTHENTICATION
+         * (Track 6). Interceptor-level gating can't branch on the body, so the
+         * step-up token is verified here for exactly the destructive actions.
+         */
+        if (action == RouterActionType.REPROVISION
+                || action == RouterActionType.REBOOT
+                || action == RouterActionType.RESET) {
+            stepUpTokenVerifier.verify(
+                    stepUpToken,
+                    SecurityUtils.getCurrentUsername());
+        }
 
         /*
          * ACTIONS THAT DO NOT REQUIRE

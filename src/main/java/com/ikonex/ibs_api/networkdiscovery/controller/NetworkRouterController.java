@@ -8,6 +8,7 @@ import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -152,13 +153,15 @@ public class NetworkRouterController {
     public ResponseEntity<ApiResponse<RouterActionResponse>>
     executeRouterAction(
             @PathVariable Long id,
+            @RequestHeader(value = "X-Step-Up-Token", required = false) String stepUpToken,
             @RequestBody RouterActionRequest request
     ) {
 
         RouterActionResponse response =
                 networkRouterService.executeAction(
                         id,
-                        request
+                        request,
+                        stepUpToken
                 );
 
         auditLogService.log(
