@@ -311,7 +311,7 @@ public class TicketService {
         return String.format("TKT-%s-%04d", datePart, sequence);
     }
 
-    private TicketResponse mapToResponse(Ticket ticket) {
+    public TicketResponse mapToResponse(Ticket ticket) {
         String customerName = ticket.getCustomer() != null ? ticket.getCustomer().getFullName() : "N/A";
         String agentName = ticket.getAssignedAgent() != null ? ticket.getAssignedAgent().getFullName() : "Unassigned";
         
