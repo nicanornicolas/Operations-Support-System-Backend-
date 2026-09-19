@@ -15,6 +15,10 @@ import io.jsonwebtoken.security.Keys;
 @Component
 public class JwtUtil {
 
+    public static final String STEP_UP_CLAIM_TYPE = "typ";
+    public static final String STEP_UP_TYPE_VALUE = "step-up";
+    public static final long STEP_UP_TTL_MS = 600_000L;
+
     @Value("${jwt.secret}")
     private String secret;
 
@@ -23,6 +27,27 @@ public class JwtUtil {
 
     private Key getSigningKey() {
         return Keys.hmacShaKeyFor(secret.getBytes());
+    }
+
+    /**
+     * Short-lived re-authentication token. Same signing key as the session JWT;
+     * distinct 10-minute lifetime and a {@code typ=step-up} claim. jjwt validates
+     * the signature only — callers must compare the type, subject and expiration
+     * themselves (see StepUpTokenVerifier).
+     */
+    public String generateStepUpToken(String username) {
+        return Jwts.builder()
+                .setSubject(username)
+                .claim(STEP_UP_CLAIM_TYPE, STEP_UP_TYPE_VALUE)
+                .setIssuedAt(new Date())
+                .setExpiration(new Date(System.currentTimeMillis() + STEP_UP_TTL_MS))
+                .signWith(getSigningKey(), SignatureAlgorithm.HS256)
+                .compact();
+    }
+
+    public String extractClaim(String token, String name) {
+        Object value = getClaims(token).get(name);
+        return value == null ? null : String.valueOf(value);
     }
 
     public String generateToken(String username, String roleCode) {
