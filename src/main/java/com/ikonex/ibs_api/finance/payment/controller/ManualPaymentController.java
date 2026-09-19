@@ -7,6 +7,7 @@ import com.ikonex.ibs_api.finance.payment.dto.ManualPaymentRequest;
 import com.ikonex.ibs_api.finance.payment.dto.ManualPaymentResponse;
 import com.ikonex.ibs_api.finance.payment.service.ManualPaymentService;
 import com.ikonex.ibs_api.security.SecurityUtils;
+import com.ikonex.ibs_api.security.stepup.RequireStepUp;
 import com.ikonex.ibs_api.systemsetup.service.AuditLogService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
@@ -32,6 +33,7 @@ public class ManualPaymentController {
     private final AuditLogService auditLogService;
 
     @PostMapping("/manual")
+    @RequireStepUp
     @Operation(summary = "Record a manual cash/bank payment for a PPPoE customer")
     public ResponseEntity<ApiResponse<ManualPaymentResponse>> recordManualPayment(
             @RequestHeader(value = "Authorization", required = false) String token,
