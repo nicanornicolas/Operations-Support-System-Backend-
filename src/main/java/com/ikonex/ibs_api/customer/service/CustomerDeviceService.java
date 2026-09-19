@@ -229,7 +229,16 @@ public class CustomerDeviceService {
         if (effectiveCompany == null || effectiveCompany.isBlank()) {
             effectiveCompany = user.getCompanyId();
         }
-        if (effectiveCompany == null || !effectiveCompany.equalsIgnoreCase(device.getCompanyId())) {
+        if (effectiveCompany == null || effectiveCompany.isBlank()) {
+            log.warn("[SECURITY] Device scope check without a company scope for user '{}'.", user.getUsername());
+            throw new ApiException("Access denied: no company scope", HttpStatus.FORBIDDEN);
+        }
+        // customer_devices has no denormalized company_id; the device inherits the
+        // company of the owning legacy customer (customers.idxno) — fail-closed when absent.
+        String deviceCompany = customerRepository.findById(device.getCustomerIdxno())
+                .map(Customer::getCompanyId)
+                .orElse(null);
+        if (!effectiveCompany.equalsIgnoreCase(deviceCompany)) {
             log.warn("[SECURITY] Cross-tenant customer-device access attempt on device {} by user '{}'.",
                     device.getIdxno(), user.getUsername());
             throw new ApiException("Access denied: device is not in your company scope", HttpStatus.FORBIDDEN);

@@ -36,13 +36,15 @@ public class RadAcctIngestService {
             try {
                 rows = jdbcTemplate.query("""
                         SELECT username, acctsessionid, callingstationid, framedipaddress,
-                               acctinputoctets, acctoutputoctets, acctstarttime, acctstoptime,
+                               %s AS acctinputoctets, %s AS acctoutputoctets,
+                               acctstarttime, acctstoptime,
                                acctupdatetime, acctsessiontime, acctterminatecause
                         FROM radacct
                         WHERE acctupdatetime > ?
                         ORDER BY acctupdatetime ASC
                         LIMIT 500
-                        """,
+                        """.formatted(com.ikonex.ibs_api.radius.RadacctByteMath.INPUT_TOTAL_PG,
+                        com.ikonex.ibs_api.radius.RadacctByteMath.OUTPUT_TOTAL_PG),
                         (rs, rowNum) -> new RadAcctRow(
                                 rs.getString("username"),
                                 rs.getString("acctsessionid"),
