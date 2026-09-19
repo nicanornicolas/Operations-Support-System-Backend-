@@ -46,7 +46,11 @@ public class ExpenseService {
                 .category(request.getCategory())
                 .expenseDate(request.getExpenseDate())
                 .receiptUrl(request.getReceiptUrl())
+                .vendorName(request.getVendorName())
+                .referenceNumber(request.getReferenceNumber())
                 .createdBy(createdBy)
+                .expenseNumber(generateExpenseNumber())
+                .recordedByUsername(principal != null ? principal.getUsername() : null)
                 .stationId(principal != null ? principal.getStationId() : null)
                 .companyId(principal != null ? principal.getCompanyId() : null)
                 .build();
@@ -88,6 +92,8 @@ public class ExpenseService {
         expense.setCategory(request.getCategory());
         expense.setExpenseDate(request.getExpenseDate());
         expense.setReceiptUrl(request.getReceiptUrl());
+        expense.setVendorName(request.getVendorName());
+        expense.setReferenceNumber(request.getReferenceNumber());
         return toResponse(expenseRepository.save(expense));
     }
 
@@ -166,7 +172,21 @@ public class ExpenseService {
                 .updatedAt(expense.getUpdatedAt())
                 .stationId(expense.getStationId())
                 .companyId(expense.getCompanyId())
+                .expenseNumber(expense.getExpenseNumber())
+                .vendorName(expense.getVendorName())
+                .referenceNumber(expense.getReferenceNumber())
+                .recordedByUsername(expense.getRecordedByUsername())
                 .build();
+    }
+
+    private java.time.LocalDateTime nowEat() {
+        return com.ikonex.ibs_api.common.util.BusinessTime.nowEat();
+    }
+
+    private String generateExpenseNumber() {
+        String year = String.valueOf(nowEat().getYear());
+        int rnd = java.util.concurrent.ThreadLocalRandom.current().nextInt(900000) + 100000;
+        return "EXP-" + year + "-" + rnd;
     }
 
     private BigDecimal scale(BigDecimal value) {

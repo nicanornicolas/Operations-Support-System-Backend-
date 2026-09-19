@@ -90,6 +90,18 @@ public class Expense {
     @Column(name = "company_id", length = 50)
     private String companyId;
 
+    @Column(name = "expense_number", length = 50)
+    private String expenseNumber;
+
+    @Column(name = "vendor_name", length = 100)
+    private String vendorName;
+
+    @Column(name = "reference_number", length = 100)
+    private String referenceNumber;
+
+    @Column(name = "recorded_by_username", length = 100)
+    private String recordedByUsername;
+
     @PrePersist
     protected void onCreate() {
         if (expenseType == null || expenseType.isBlank()) {
