@@ -277,6 +277,7 @@ public class SecurityConfig {
                     "/api/v1/auth/forgot-password",
                     "/api/v1/auth/reset-password",
                     "/api/v1/auth/sysadminlogin/verify",
+                    "/api/v1/auth/step-up/verify",
 
                     // ==========================================================
                     // PUBLIC ALLOW-LIST (captive portal + Safaricom only)
@@ -345,6 +346,14 @@ public class SecurityConfig {
                 .requestMatchers(HttpMethod.POST, "/api/v1/payments/mpesa/reconciliation/force-post").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
                 .requestMatchers(HttpMethod.POST, "/api/v1/payments/mpesa/pull/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
                 .requestMatchers(HttpMethod.POST, "/api/v1/payments/mpesa/status").authenticated()
+
+                // Track 6 — Omni-search (operator roles incl. NOC staff 03)
+                .requestMatchers(HttpMethod.GET, "/api/v1/search").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "03")
+                // Track 6 — Settings catalog + app_settings mutations (finance-law)
+                .requestMatchers("/api/v1/settings/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
+                // Track 6 — Outage compensation (preview GET + step-up-gated POST)
+                .requestMatchers(HttpMethod.GET, "/api/v1/customers/compensation/preview").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
+                .requestMatchers(HttpMethod.POST, "/api/v1/customers/bulk/compensate").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
 
                 // R-17: System-setup / user-management privileged gates (mutations only;
                 // nav + read (menus/all-roles/get-role/{roleCode}/users/staff/parameters) stay
