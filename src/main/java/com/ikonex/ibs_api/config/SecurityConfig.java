@@ -355,6 +355,21 @@ public class SecurityConfig {
                 .requestMatchers(HttpMethod.POST, "/api/v1/system-setup/user/register").hasAnyRole("SYSADMIN", "ADMIN", "01")
                 .requestMatchers(HttpMethod.PUT, "/api/v1/system/users/**").hasAnyRole("SYSADMIN", "ADMIN", "01")
                 .requestMatchers(HttpMethod.GET, "/api/v1/systemsetup/audit-logs").hasAnyRole("SYSADMIN", "ADMIN", "01")
+                // Track 3 — Customer 360 cockpit. Per-endpoint role gating on top of the
+                // per-call company scope guard (CustomerService.getById): investor (04) and
+                // customer (05) tokens must never reach payments, SMS, notes, tickets or live
+                // router telemetry of other same-company customers.
+                .requestMatchers(
+                        HttpMethod.GET,
+                        "/api/v1/customers/*/live-speed",
+                        "/api/v1/customers/*/analytics/**",
+                        "/api/v1/customers/*/payments",
+                        "/api/v1/customers/*/pppoe-accounts",
+                        "/api/v1/customers/*/tickets",
+                        "/api/v1/customers/*/sms",
+                        "/api/v1/customers/*/notes")
+                        .hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "03")
+                .requestMatchers(HttpMethod.POST, "/api/v1/customers/*/notes").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "03")
                 .anyRequest().authenticated()
             )
             .addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class)
