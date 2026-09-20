@@ -267,6 +267,7 @@ public class SecurityConfig {
                     boolean isIpValid = isTrustedMpesaIp(getClientIp(req));
                     return new AuthorizationDecision(isIpValid || isTokenValid);
                 })
+                .requestMatchers(HttpMethod.POST, "/api/v1/auth/sysadmins").hasRole("SYSADMIN")
                 .requestMatchers(
                     "/swagger-ui/**", "/v3/api-docs/**", "/swagger-ui.html",
                     "/actuator/**",                             // Allow health checks
@@ -278,6 +279,7 @@ public class SecurityConfig {
                     "/api/v1/auth/reset-password",
                     "/api/v1/auth/sysadminlogin/verify",
                     "/api/v1/auth/step-up/verify",
+                    "/api/v1/auth/account-type",
 
                     // ==========================================================
                     // PUBLIC ALLOW-LIST (captive portal + Safaricom only)
