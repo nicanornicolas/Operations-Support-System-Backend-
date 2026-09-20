@@ -34,10 +34,10 @@ public class SystemUserService {
         List<CustomerUser> users;
         if (!com.ikonex.ibs_api.security.SecurityUtils.isSystemOrAdmin()) {
             com.ikonex.ibs_api.security.jwt.UserPrincipal user = com.ikonex.ibs_api.security.SecurityUtils.getCurrentUser();
-            if (user != null && user.getStationId() != null && user.getCompanyId() != null) {
+            if (user != null && user.getStationId() != null && user.getCompanyId() != null && !user.getCompanyId().isBlank()) {
                 users = systemUserRepository.findAllExcludingRoleCodeAndStationIdAndCompanyId(excludeRoleCode, user.getStationId(), user.getCompanyId());
             } else {
-                users = systemUserRepository.findAllExcludingRoleCode(excludeRoleCode);
+                users = java.util.Collections.emptyList();
             }
         } else {
             users = systemUserRepository.findAllExcludingRoleCode(excludeRoleCode);
