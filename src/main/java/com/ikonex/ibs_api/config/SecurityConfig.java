@@ -355,6 +355,14 @@ public class SecurityConfig {
                 .requestMatchers(HttpMethod.GET, "/api/v1/customers/compensation/preview").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
                 .requestMatchers(HttpMethod.POST, "/api/v1/customers/bulk/compensate").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
 
+                // Track 7 — Live Operations Cockpit (all operator roles incl. 03)
+                .requestMatchers("/api/v1/dashboard/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "03")
+
+                // Track 7 — Company management extensions
+                .requestMatchers(HttpMethod.GET, "/api/v1/companies/*/payment-accounts").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
+                .requestMatchers(HttpMethod.POST, "/api/v1/companies/*/payment-accounts/test").hasAnyRole("SYSADMIN", "ADMIN", "01")
+                .requestMatchers(HttpMethod.PUT, "/api/v1/companies/*/branding").hasAnyRole("SYSADMIN", "ADMIN", "01")
+
                 // R-17: System-setup / user-management privileged gates (mutations only;
                 // nav + read (menus/all-roles/get-role/{roleCode}/users/staff/parameters) stay
                 // authenticated() so the dashboard nav + tickets pages keep working.

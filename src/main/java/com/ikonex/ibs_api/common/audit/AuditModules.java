@@ -45,6 +45,7 @@ public final class AuditModules {
         public static final String TICKET_COMMENT = "Add comments";
         public static final String TICKET_VIEW = "view tickets" ;
         public static final String TICKET_CREATE = "add ticket";
+        public static final String BOOTSTRAP = "Bootstrap";
     }
 
 

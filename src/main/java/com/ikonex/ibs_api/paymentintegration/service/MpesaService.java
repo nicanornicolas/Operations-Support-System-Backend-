@@ -79,6 +79,21 @@ public class MpesaService {
         return getAccessToken();
     }
 
+    public record AccessTokenProbe(boolean ok, String message, long latencyMs) {}
+
+    public AccessTokenProbe probeAccessToken(String companyCode) {
+        long start = System.currentTimeMillis();
+        try {
+            MpesaCredentials credentials = resolvePaymentCredentials(companyCode);
+            String token = getAccessToken(credentials);
+            long latency = System.currentTimeMillis() - start;
+            return new AccessTokenProbe(true, "Access token retrieved successfully", latency);
+        } catch (Exception e) {
+            long latency = System.currentTimeMillis() - start;
+            return new AccessTokenProbe(false, e.getMessage(), latency);
+        }
+    }
+
     public StkPushResponseDto initiateStkPush(String phoneNumber, String amount, String accountRef, String transactionDesc) {
         return initiateStkPush(phoneNumber, amount, accountRef, transactionDesc, null);
     }
