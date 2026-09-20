@@ -18,6 +18,8 @@ public interface PaymentAccountRepository extends JpaRepository<PaymentAccount, 
 
     List<PaymentAccount> findByCompany_IdAndIsActiveTrue(UUID companyId);
 
+    List<PaymentAccount> findByCompany_IdOrderByAccountType(UUID companyId);
+
     Optional<PaymentAccount> findByCompany_CodeAndAccountTypeAndIsDefaultTrueAndIsActiveTrue(
             String companyCode, PaymentAccountType accountType);
 }
