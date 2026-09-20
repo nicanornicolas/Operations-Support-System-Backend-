@@ -10,6 +10,7 @@ import org.springframework.mail.javamail.JavaMailSenderImpl;
 import org.springframework.mail.javamail.MimeMessageHelper;
 import org.springframework.stereotype.Service;
 
+import java.util.Optional;
 import java.util.Properties;
 
 @Slf4j
@@ -20,26 +21,36 @@ public class EmailSenderService {
     private final NotificationProviderRepository providerRepository;
     private final EncryptionUtil encryptionUtil;
 
-    /**-----very important to note: 21-03-2026: mogada
+    /**
      * Send a plain-text or HTML email using the active EMAIL provider.
-     *
-     * @param toEmail   recipient address
-     * @param subject   email subject
-     * @param body      email body (HTML supported)
-     * @param isHtml    true → body rendered as HTML
+     * If no provider is configured, decryption fails, or SMTP dispatch fails,
+     * the email content is printed to the console and the method returns
+     * normally instead of throwing — preventing login/auth flows from
+     * breaking when outbound mail is unavailable.
      */
     public void send(String toEmail, String subject, String body, boolean isHtml) {
-        NotificationProvider provider = providerRepository
-                .findByChannelAndIsActiveTrue("EMAIL")          
-                .stream()
-                .findFirst()
-                .orElseThrow(() -> new RuntimeException("No active EMAIL provider configured in notification_providers"));
-     
-        String smtpPassword = encryptionUtil.decrypt(provider.getApiSecret());
-
-        JavaMailSenderImpl mailSender = buildMailSender(provider, smtpPassword);
-
         try {
+            Optional<NotificationProvider> providerOpt = providerRepository.findByChannelAndIsActiveTrue("EMAIL");
+
+            if (providerOpt.isEmpty()) {
+                log.warn("[EMAIL-BYPASS] No active EMAIL provider configured. Printing to console:");
+                printEmailToConsole(toEmail, subject, body);
+                return;
+            }
+
+            NotificationProvider provider = providerOpt.get();
+            String smtpPassword;
+
+            try {
+                smtpPassword = encryptionUtil.decrypt(provider.getApiSecret());
+            } catch (Exception e) {
+                log.warn("[EMAIL-BYPASS] Could not decrypt SMTP password. Falling back to console output.");
+                printEmailToConsole(toEmail, subject, body);
+                return;
+            }
+
+            JavaMailSenderImpl mailSender = buildMailSender(provider, smtpPassword);
+
             MimeMessage message = mailSender.createMimeMessage();
             MimeMessageHelper helper = new MimeMessageHelper(message, true, "UTF-8");
 
@@ -49,11 +60,11 @@ public class EmailSenderService {
             helper.setText(body, isHtml);
 
             mailSender.send(message);
-            log.info("Email sent to {} via provider '{}'", toEmail, provider.getProviderName());
+            log.info("[EMAIL] Successfully dispatched email to {}", toEmail);
 
         } catch (Exception e) {
-            log.error("Failed to send email to {}: {}", toEmail, e.getMessage(), e);
-            throw new RuntimeException("Email delivery failed: " + e.getMessage(), e);
+            log.warn("[EMAIL-BYPASS] Outbound SMTP dispatch failed ({}). Fallback to console output.", e.getMessage());
+            printEmailToConsole(toEmail, subject, body);
         }
     }
 
@@ -67,19 +78,31 @@ public class EmailSenderService {
             sender.setPort(Integer.parseInt(parts[1].trim()));
         } else {
             sender.setHost(apiUrl);
-            sender.setPort(587);           
+            sender.setPort(587);
         }
 
-        sender.setUsername(provider.getApiKey());   
-        sender.setPassword(password);               
+        sender.setUsername(provider.getApiKey());
+        sender.setPassword(password);
 
         Properties props = sender.getJavaMailProperties();
         props.put("mail.transport.protocol", "smtp");
         props.put("mail.smtp.auth", "true");
         props.put("mail.smtp.starttls.enable", "true");
-        props.put("mail.smtp.connectiontimeout", "5000");
-        props.put("mail.smtp.timeout", "5000");
+        props.put("mail.smtp.connectiontimeout", "3000");
+        props.put("mail.smtp.timeout", "3000");
 
         return sender;
+    }
+
+    private void printEmailToConsole(String to, String subject, String body) {
+        log.info("""
+
+                ==================== [OUTBOUND EMAIL CONSOLE CAPTURE] ====================
+                TO      : {}
+                SUBJECT : {}
+                BODY    :
+                {}
+                ==========================================================================
+                """, to, subject, body);
     }
 }
