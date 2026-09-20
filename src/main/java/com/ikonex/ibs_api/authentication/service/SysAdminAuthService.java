@@ -2,7 +2,10 @@ package com.ikonex.ibs_api.authentication.service;
 
 import java.security.SecureRandom;
 import java.time.LocalDateTime;
+import java.util.regex.Pattern;
 
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.core.env.Environment;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -12,13 +15,16 @@ import com.ikonex.ibs_api.common.exception.ApiException;
 import com.ikonex.ibs_api.authentication.dto.AuthResponse;
 import com.ikonex.ibs_api.authentication.dto.SysAdminLoginRequest;
 import com.ikonex.ibs_api.authentication.dto.SysAdminOtpVerifyRequest;
+import com.ikonex.ibs_api.authentication.dto.BootstrapSysAdminRequest;
 import com.ikonex.ibs_api.authentication.entity.ApiUser;
 import com.ikonex.ibs_api.authentication.entity.OtpToken;
 import com.ikonex.ibs_api.authentication.repository.ApiUserRepository;
 import com.ikonex.ibs_api.authentication.repository.OtpTokenRepository;
+import com.ikonex.ibs_api.common.audit.AuditModules;
 import com.ikonex.ibs_api.notification.service.EmailSenderService;
 import com.ikonex.ibs_api.security.jwt.JwtUtil;
 import com.ikonex.ibs_api.security.jwt.UserPrincipal;
+import com.ikonex.ibs_api.systemsetup.service.AuditLogService;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -30,12 +36,24 @@ public class SysAdminAuthService
 {
 private static final int OTP_LENGTH = 6;
 private static final int OTP_EXPIRY_MINS = 10;
+private static final Pattern PASSWORD_POLICY = Pattern.compile("^(?=.*[0-9])(?=.*[a-z])(?=.*[A-Z]).{12,}$");
 
 private final ApiUserRepository apiUserRepository;
 private final OtpTokenRepository otpTokenRepository;
 private final EmailSenderService emailSenderService;
 private final JwtUtil jwtUtil;
 private final PasswordEncoder passwordEncoder;
+private final AuditLogService auditLogService;
+private final Environment environment;
+
+@Value("${app.bootstrap-token:}")
+private String bootstrapToken;
+
+@Value("${app.bootstrap-username:sysadmin}")
+private String bootstrapUsername;
+
+@Value("${app.bootstrap-email:}")
+private String bootstrapEmail;
 
 @Transactional
 public void login(SysAdminLoginRequest request)
@@ -151,6 +169,81 @@ public AuthResponse verify(
         String jwtToken = jwtUtil.generateToken(userPrincipal);
 
         return AuthResponse.builder()
+                .token(jwtToken)
+                .build();
+    }
+
+    @Transactional
+    public synchronized AuthResponse bootstrap(String providedToken, BootstrapSysAdminRequest request) {
+        long userCount = apiUserRepository.count();
+        if (userCount > 0) {
+            throw new ApiException("Bootstrap already completed", HttpStatus.CONFLICT);
+        }
+
+        if (bootstrapToken == null || bootstrapToken.isBlank()) {
+            throw new ApiException("Bootstrap token is not configured on the server", HttpStatus.INTERNAL_SERVER_ERROR);
+        }
+        if (providedToken == null || !providedToken.equals(bootstrapToken)) {
+            throw new ApiException("Invalid bootstrap token", HttpStatus.FORBIDDEN);
+        }
+
+        String password = request.getPassword();
+        if (password == null || password.isBlank() || !PASSWORD_POLICY.matcher(password).matches()) {
+            throw new ApiException("Password must be at least 12 characters with at least one number, one lowercase, and one uppercase letter",
+                    HttpStatus.BAD_REQUEST);
+        }
+
+        String email = request.getEmail();
+        if (email == null || email.isBlank()) {
+            if (bootstrapEmail == null || bootstrapEmail.isBlank()) {
+                throw new ApiException("Bootstrap email is required", HttpStatus.BAD_REQUEST);
+            }
+            email = bootstrapEmail;
+        }
+
+        String username = bootstrapUsername;
+        if (username == null || username.isBlank()) {
+            username = "sysadmin";
+        }
+
+        if (apiUserRepository.findByUsername(username).isPresent()) {
+            throw new ApiException("Bootstrap user already exists", HttpStatus.CONFLICT);
+        }
+
+        ApiUser user = new ApiUser();
+        user.setUsername(username);
+        user.setEmail(email);
+        user.setLoginpassword(passwordEncoder.encode(password));
+        user.setLocked(false);
+        user.setLoginattempts(0);
+
+        apiUserRepository.save(user);
+
+        auditLogService.log(
+                username,
+                AuditModules.AUTHENTICATION,
+                AuditModules.Sub.BOOTSTRAP,
+                AuditModules.Action.POST,
+                "SYSADMIN bootstrap completed for user: " + username,
+                "/api/v1/auth/bootstrap-sysadmin",
+                true
+        );
+
+        UserPrincipal userPrincipal = UserPrincipal.builder()
+                .username(user.getUsername())
+                .role("SYSADMIN")
+                .stationId(null)
+                .companyId(null)
+                .companyScope(null)
+                .investorScope(null)
+                .regionScope(null)
+                .build();
+
+        String jwtToken = jwtUtil.generateToken(userPrincipal);
+
+        return AuthResponse.builder()
+                .username(username)
+                .role("SYSADMIN")
                 .token(jwtToken)
                 .build();
     }

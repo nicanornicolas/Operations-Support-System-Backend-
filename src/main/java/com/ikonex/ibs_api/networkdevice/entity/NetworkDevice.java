@@ -283,4 +283,36 @@ public class NetworkDevice {
 
     public Double getLanTxMbps() { return lanTxMbps; }
     public void setLanTxMbps(Double lanTxMbps) { this.lanTxMbps = lanTxMbps; }
+
+    // ── Track 1: remote-access tunnel lease (Phase 1A/1B) ──
+    // Colocated on network_device only; allocation keys on network_device.id.
+    @Column(name = "winbox_tunnel_port", unique = true)
+    private Integer winboxTunnelPort;
+
+    @Column(name = "webfig_proxy_enabled")
+    private Boolean webfigProxyEnabled = false;
+
+    @Column(name = "tunnel_authorized_ip", length = 45)
+    private String tunnelAuthorizedIp;
+
+    @Column(name = "tunnel_allocated_at")
+    private LocalDateTime tunnelAllocatedAt;
+
+    @Column(name = "tunnel_expires_at")
+    private LocalDateTime tunnelExpiresAt;
+
+    public Integer getWinboxTunnelPort() { return winboxTunnelPort; }
+    public void setWinboxTunnelPort(Integer winboxTunnelPort) { this.winboxTunnelPort = winboxTunnelPort; }
+
+    public Boolean getWebfigProxyEnabled() { return webfigProxyEnabled; }
+    public void setWebfigProxyEnabled(Boolean webfigProxyEnabled) { this.webfigProxyEnabled = webfigProxyEnabled; }
+
+    public String getTunnelAuthorizedIp() { return tunnelAuthorizedIp; }
+    public void setTunnelAuthorizedIp(String tunnelAuthorizedIp) { this.tunnelAuthorizedIp = tunnelAuthorizedIp; }
+
+    public LocalDateTime getTunnelAllocatedAt() { return tunnelAllocatedAt; }
+    public void setTunnelAllocatedAt(LocalDateTime tunnelAllocatedAt) { this.tunnelAllocatedAt = tunnelAllocatedAt; }
+
+    public LocalDateTime getTunnelExpiresAt() { return tunnelExpiresAt; }
+    public void setTunnelExpiresAt(LocalDateTime tunnelExpiresAt) { this.tunnelExpiresAt = tunnelExpiresAt; }
 }

@@ -41,6 +41,32 @@ public class Company {
     @Column(name = "is_active", nullable = false)
     private Boolean isActive = true;
 
+    // ── Track 2: tenant engine (Company ≡ Tenant) ──
+    @Column(name = "subdomain", length = 50)
+    private String subdomain;
+
+    @Column(name = "custom_domain", length = 120)
+    private String customDomain;
+
+    @Builder.Default
+    @Column(name = "custom_domain_verified", nullable = false)
+    private Boolean customDomainVerified = false;
+
+    @Column(name = "primary_color", length = 10)
+    private String primaryColor;
+
+    @Column(name = "secondary_color", length = 10)
+    private String secondaryColor;
+
+    @Column(name = "logo_url", columnDefinition = "TEXT")
+    private String logoUrl;
+
+    @Column(name = "support_phone", length = 30)
+    private String supportPhone;
+
+    @Column(name = "support_email", length = 100)
+    private String supportEmail;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private LocalDateTime createdAt;
 
@@ -57,6 +83,9 @@ public class Company {
         this.createdAt = nowEat;
         this.updatedAt = nowEat;
         if (this.isActive == null) this.isActive = true;
+        if (this.customDomainVerified == null) this.customDomainVerified = false;
+        if (this.primaryColor == null) this.primaryColor = "#f59e0b";
+        if (this.secondaryColor == null) this.secondaryColor = "#18181b";
     }
 
     @PreUpdate

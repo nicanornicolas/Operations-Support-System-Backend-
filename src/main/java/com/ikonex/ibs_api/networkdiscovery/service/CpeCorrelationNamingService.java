@@ -40,7 +40,8 @@ public class CpeCorrelationNamingService {
             "       r.framedipaddress   AS cpe_ip, " +
             "       p.customer_id       AS bound_customer_id, " +
             "       p.network_device_id AS nas_id, " +
-            "       nd.name             AS nas_name " +
+            "       nd.name             AS nas_name, " +
+            "       nd.company_id       AS nas_company_id " +
             "FROM radacct r " +
             "JOIN pppoe_accounts p ON r.username = p.username " +
             "LEFT JOIN network_device nd ON p.network_device_id = nd.id " +
@@ -85,6 +86,9 @@ public class CpeCorrelationNamingService {
         String cpeIp = toString(session.get("cpe_ip"));
         Long nasId = toLong(session.get("nas_id"));
         String nasName = toString(session.get("nas_name"));
+        // Terminating NAS company is the canonical tenant boundary for this
+        // physical link — the CPE row inherits it (Track 2 P1).
+        String nasCompanyId = toString(session.get("nas_company_id"));
 
         if (nasId == null || nasName == null || nasName.isBlank()) {
             log.warn("[CPE] Skipping {}: no serving NAS for PPPoE user {}", cpeMac, pppoeUser);
@@ -98,6 +102,9 @@ public class CpeCorrelationNamingService {
         if (existing != null) {
             if (existing.getCpeMacAddress() == null) {
                 existing.setCpeMacAddress(cpeMac);
+            }
+            if (nasCompanyId != null && existing.getCompanyId() == null) {
+                existing.setCompanyId(nasCompanyId);
             }
             existing.setManagementIp(cpeIp);
             existing.setNodeStatus("ONLINE");
@@ -117,6 +124,7 @@ public class CpeCorrelationNamingService {
                 .connectionType("PPPOE_PASSTHROUGH")
                 .routerRole("CPE")
                 .routerType("UNKNOWN")
+                .companyId(nasCompanyId)
                 .boundPppoeUsername(pppoeUser)
                 .boundCustomerId(parseUuid(session.get("bound_customer_id")))
                 .model("TENDA")

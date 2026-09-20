@@ -205,8 +205,44 @@ public class CustomerDeviceService {
     }
 
     private CustomerDevice findDevice(Long deviceIdxno) {
-        return customerDeviceRepository.findById(deviceIdxno)
+        CustomerDevice device = customerDeviceRepository.findById(deviceIdxno)
                 .orElseThrow(() -> new ApiException("Customer device not found", HttpStatus.NOT_FOUND));
+        requireDeviceScope(device);
+        return device;
+    }
+
+    /**
+     * Track 2 (L4) — authorize-on-use for customer-device records by id.
+     * SYSADMIN/ADMIN/01/02 bypass; roles 03–05 must own the device through the
+     * effective company scope (SYSADMIN-selected TenantContext, else JWT claims).
+     */
+    private void requireDeviceScope(CustomerDevice device) {
+        if (com.ikonex.ibs_api.security.SecurityUtils.isSystemOrAdmin()) {
+            return;
+        }
+        com.ikonex.ibs_api.security.jwt.UserPrincipal user =
+                com.ikonex.ibs_api.security.SecurityUtils.getCurrentUser();
+        if (user == null) {
+            throw new ApiException("Not authenticated.", HttpStatus.FORBIDDEN);
+        }
+        String effectiveCompany = com.ikonex.ibs_api.security.context.TenantContext.getCompanyCode();
+        if (effectiveCompany == null || effectiveCompany.isBlank()) {
+            effectiveCompany = user.getCompanyId();
+        }
+        if (effectiveCompany == null || effectiveCompany.isBlank()) {
+            log.warn("[SECURITY] Device scope check without a company scope for user '{}'.", user.getUsername());
+            throw new ApiException("Access denied: no company scope", HttpStatus.FORBIDDEN);
+        }
+        // customer_devices has no denormalized company_id; the device inherits the
+        // company of the owning legacy customer (customers.idxno) — fail-closed when absent.
+        String deviceCompany = customerRepository.findById(device.getCustomerIdxno())
+                .map(Customer::getCompanyId)
+                .orElse(null);
+        if (!effectiveCompany.equalsIgnoreCase(deviceCompany)) {
+            log.warn("[SECURITY] Cross-tenant customer-device access attempt on device {} by user '{}'.",
+                    device.getIdxno(), user.getUsername());
+            throw new ApiException("Access denied: device is not in your company scope", HttpStatus.FORBIDDEN);
+        }
     }
 
     private void disableDevice(CustomerDevice device) {

@@ -15,6 +15,9 @@ import com.ikonex.ibs_api.authentication.dto.ForgotPasswordRequest;
 import com.ikonex.ibs_api.authentication.dto.ResetPasswordWithOtpRequest;
 import com.ikonex.ibs_api.authentication.dto.SysAdminLoginRequest;
 import com.ikonex.ibs_api.authentication.dto.SysAdminOtpVerifyRequest;
+import com.ikonex.ibs_api.authentication.dto.StepUpVerifyRequest;
+import com.ikonex.ibs_api.authentication.dto.StepUpVerifyResponse;
+import com.ikonex.ibs_api.authentication.dto.BootstrapSysAdminRequest;
 import com.ikonex.ibs_api.authentication.entity.ApiUser;
 import com.ikonex.ibs_api.authentication.repository.ApiUserRepository;
 import com.ikonex.ibs_api.authentication.service.AuthService;
@@ -31,8 +34,10 @@ import com.ikonex.ibs_api.security.SecurityUtils;
 import com.ikonex.ibs_api.security.jwt.JwtUtil;
 import com.ikonex.ibs_api.security.jwt.UserPrincipal;
 import com.ikonex.ibs_api.security.jwt.service.JwtBlacklistService;
+import com.ikonex.ibs_api.security.stepup.StepUpAuthService;
 import com.ikonex.ibs_api.systemsetup.service.AuditLogService;
 import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import jakarta.servlet.http.HttpServletRequest;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -54,6 +59,7 @@ public class AuthController {
     private final ApiUserRepository apiUserRepository;
     private final CustomerUserRepository customerUserRepository;
     private final CompanyRepository companyRepository;
+    private final StepUpAuthService stepUpAuthService;
 
     @Operation(summary = "User Login", security = {})
     @PostMapping("/userlogin")
@@ -222,5 +228,44 @@ public class AuthController {
             jwtBlacklistService.blacklistToken(token, username, expiration);
         }
         return ResponseFactory.success("Logged out successfully", "Token revoked");
+    }
+
+    @Operation(summary = "Step-up re-authentication — verifies the password and issues a 10-minute step-up token",
+               security = @SecurityRequirement(name = "bearerAuth"))
+    @PostMapping("/step-up/verify")
+    public ResponseEntity<ApiResponse<StepUpVerifyResponse>> stepUpVerify(
+            @RequestBody StepUpVerifyRequest request) {
+        UserPrincipal principal = SecurityUtils.getCurrentUser();
+        if (principal == null) {
+            return ResponseFactory.error(HttpStatus.UNAUTHORIZED, "Not authenticated");
+        }
+        StepUpVerifyResponse response = stepUpAuthService.verifyAndIssue(request.password(), principal);
+        return ResponseFactory.success("Step-up verified", response);
+    }
+
+    @Operation(summary = "SysAdmin login — validates password and sends OTP to registered email",
+               security = @SecurityRequirement(name = "bearerAuth"))
+    @PostMapping("/sysadminlogin")
+    public ResponseEntity<ApiResponse<Void>> sysAdminLogin(@RequestBody SysAdminLoginRequest request) {
+        sysAdminAuthService.login(request);
+        return ResponseFactory.success("OTP sent to registered email", null);
+    }
+
+    @Operation(summary = "SysAdmin OTP verification — validates OTP and issues JWT",
+               security = @SecurityRequirement(name = "bearerAuth"))
+    @PostMapping("/sysadminlogin/verify")
+    public ResponseEntity<ApiResponse<AuthResponse>> sysAdminVerify(@RequestBody SysAdminOtpVerifyRequest request) {
+        AuthResponse response = sysAdminAuthService.verify(request);
+        return ResponseFactory.success("SysAdmin login successful", response);
+    }
+
+    @Operation(summary = "Bootstrap the first SYSADMIN account — only works when apiuser table is empty",
+               security = @SecurityRequirement(name = "bearerAuth"))
+    @PostMapping("/bootstrap-sysadmin")
+    public ResponseEntity<ApiResponse<AuthResponse>> bootstrapSysAdmin(
+            @RequestHeader(value = "X-Bootstrap-Token", required = false) String bootstrapToken,
+            @RequestBody BootstrapSysAdminRequest request) {
+        AuthResponse response = sysAdminAuthService.bootstrap(bootstrapToken, request);
+        return ResponseFactory.success("SYSADMIN bootstrap completed", response);
     }
 }

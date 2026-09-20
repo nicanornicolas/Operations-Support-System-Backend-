@@ -46,8 +46,21 @@ public class AuthService {
         if (!SecurityUtils.isSystemOrAdmin()) {
             throw new ApiException("Only system or admin users can register users", HttpStatus.FORBIDDEN);
         }
+
+        String role = request.getRole();
+        if (role != null) {
+            request.setRole(role.toUpperCase());
+        }
+
         if (!SecurityUtils.canManageRole(caller.getRole(), request.getRole())) {
             throw new ApiException("Cannot register a user with an equal or higher role", HttpStatus.FORBIDDEN);
+        }
+
+        if (!SecurityUtils.ROLE_SYSADMIN.equalsIgnoreCase(caller.getRole())) {
+            String upperRole = request.getRole();
+            if (SecurityUtils.ROLE_SYSADMIN.equalsIgnoreCase(upperRole) || "01".equals(upperRole)) {
+                throw new ApiException("Cannot register a user with an equal or higher role", HttpStatus.FORBIDDEN);
+            }
         }
         // R-17: never allow creating a user outside the caller's tenant. Force the
         // caller's own company/station onto the new user for non-sysadmin callers.

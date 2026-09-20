@@ -250,6 +250,8 @@ public class SecurityConfig {
                 .requestMatchers(HttpMethod.POST, "/api/v1/hotspot/initiate").permitAll()
                 .requestMatchers(HttpMethod.POST, "/api/v1/hotspot/reconnect").permitAll()
                 .requestMatchers(HttpMethod.GET, "/api/v1/hotspot/devices/**").permitAll()
+                .requestMatchers(HttpMethod.GET, "/api/v1/hotspot/branding/**").permitAll()
+                .requestMatchers(HttpMethod.GET, "/api/v1/public/branding").permitAll()
                 .requestMatchers(HttpMethod.POST, "/api/v1/hotspot/radius/accounting").permitAll()
                 .requestMatchers(HttpMethod.POST, "/api/v1/hotspot/provision/radius/*").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
                 .requestMatchers(HttpMethod.POST, "/api/v1/hotspot/provision/radius/*/fixup").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
@@ -275,6 +277,7 @@ public class SecurityConfig {
                     "/api/v1/auth/forgot-password",
                     "/api/v1/auth/reset-password",
                     "/api/v1/auth/sysadminlogin/verify",
+                    "/api/v1/auth/step-up/verify",
 
                     // ==========================================================
                     // PUBLIC ALLOW-LIST (captive portal + Safaricom only)
@@ -344,6 +347,22 @@ public class SecurityConfig {
                 .requestMatchers(HttpMethod.POST, "/api/v1/payments/mpesa/pull/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
                 .requestMatchers(HttpMethod.POST, "/api/v1/payments/mpesa/status").authenticated()
 
+                // Track 6 — Omni-search (operator roles incl. NOC staff 03)
+                .requestMatchers(HttpMethod.GET, "/api/v1/search").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "03")
+                // Track 6 — Settings catalog + app_settings mutations (finance-law)
+                .requestMatchers("/api/v1/settings/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
+                // Track 6 — Outage compensation (preview GET + step-up-gated POST)
+                .requestMatchers(HttpMethod.GET, "/api/v1/customers/compensation/preview").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
+                .requestMatchers(HttpMethod.POST, "/api/v1/customers/bulk/compensate").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
+
+                // Track 7 — Live Operations Cockpit (all operator roles incl. 03)
+                .requestMatchers("/api/v1/dashboard/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "03")
+
+                // Track 7 — Company management extensions
+                .requestMatchers(HttpMethod.GET, "/api/v1/companies/*/payment-accounts").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
+                .requestMatchers(HttpMethod.POST, "/api/v1/companies/*/payment-accounts/test").hasAnyRole("SYSADMIN", "ADMIN", "01")
+                .requestMatchers(HttpMethod.PUT, "/api/v1/companies/*/branding").hasAnyRole("SYSADMIN", "ADMIN", "01")
+
                 // R-17: System-setup / user-management privileged gates (mutations only;
                 // nav + read (menus/all-roles/get-role/{roleCode}/users/staff/parameters) stay
                 // authenticated() so the dashboard nav + tickets pages keep working.
@@ -353,6 +372,21 @@ public class SecurityConfig {
                 .requestMatchers(HttpMethod.POST, "/api/v1/system-setup/user/register").hasAnyRole("SYSADMIN", "ADMIN", "01")
                 .requestMatchers(HttpMethod.PUT, "/api/v1/system/users/**").hasAnyRole("SYSADMIN", "ADMIN", "01")
                 .requestMatchers(HttpMethod.GET, "/api/v1/systemsetup/audit-logs").hasAnyRole("SYSADMIN", "ADMIN", "01")
+                // Track 3 — Customer 360 cockpit. Per-endpoint role gating on top of the
+                // per-call company scope guard (CustomerService.getById): investor (04) and
+                // customer (05) tokens must never reach payments, SMS, notes, tickets or live
+                // router telemetry of other same-company customers.
+                .requestMatchers(
+                        HttpMethod.GET,
+                        "/api/v1/customers/*/live-speed",
+                        "/api/v1/customers/*/analytics/**",
+                        "/api/v1/customers/*/payments",
+                        "/api/v1/customers/*/pppoe-accounts",
+                        "/api/v1/customers/*/tickets",
+                        "/api/v1/customers/*/sms",
+                        "/api/v1/customers/*/notes")
+                        .hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "03")
+                .requestMatchers(HttpMethod.POST, "/api/v1/customers/*/notes").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "03")
                 .anyRequest().authenticated()
             )
             .addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class)

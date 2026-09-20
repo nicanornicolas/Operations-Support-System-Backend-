@@ -4,6 +4,7 @@ import com.ikonex.ibs_api.common.response.ApiResponse;
 import com.ikonex.ibs_api.notification.dto.NotificationProviderRequest;
 import com.ikonex.ibs_api.notification.dto.NotificationProviderResponse;
 import com.ikonex.ibs_api.notification.service.NotificationProviderService;
+import com.ikonex.ibs_api.security.stepup.RequireStepUp;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import jakarta.validation.Valid;
@@ -23,6 +24,7 @@ public class NotificationProviderController {
 
     @Operation(summary = "Create Notification Provider", security = @SecurityRequirement(name = "bearerAuth"))
     @PostMapping
+    @RequireStepUp
     public ResponseEntity<ApiResponse<NotificationProviderResponse>> create(
             @Valid @RequestBody NotificationProviderRequest request) {
         return ResponseEntity.ok(ApiResponse.<NotificationProviderResponse>builder()
@@ -65,6 +67,7 @@ public class NotificationProviderController {
 
     @Operation(summary = "Update Notification Provider", security = @SecurityRequirement(name = "bearerAuth"))
     @PutMapping("/{id}")
+    @RequireStepUp
     public ResponseEntity<ApiResponse<NotificationProviderResponse>> update(
             @PathVariable Long id,
             @Valid @RequestBody NotificationProviderRequest request) {
@@ -77,6 +80,7 @@ public class NotificationProviderController {
 
     @Operation(summary = "Delete Notification Provider", security = @SecurityRequirement(name = "bearerAuth"))
     @DeleteMapping("/{id}")
+    @RequireStepUp
     public ResponseEntity<ApiResponse<String>> delete(@PathVariable Long id) {
         service.delete(id);
         return ResponseEntity.ok(ApiResponse.<String>builder()

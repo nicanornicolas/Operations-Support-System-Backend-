@@ -5,6 +5,7 @@ import com.ikonex.ibs_api.common.response.ApiResponse;
 import com.ikonex.ibs_api.common.response.ResponseFactory;
 import com.ikonex.ibs_api.networkdevice.dto.*;
 import com.ikonex.ibs_api.networkdevice.service.NetworkDeviceService;
+import com.ikonex.ibs_api.security.stepup.RequireStepUp;
 import com.ikonex.ibs_api.systemsetup.service.AuditLogService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
@@ -142,6 +143,7 @@ public class NetworkDeviceController {
 
     @Operation(summary = "Delete a network device", security = @SecurityRequirement(name = "bearerAuth"))
     @DeleteMapping("/{id}")
+    @RequireStepUp
     public ResponseEntity<ApiResponse<Map<String, Object>>> deleteDevice(@PathVariable Long id) {
         Map<String, Object> response = deviceService.deleteDevice(id);
         auditLogService.log("anonymous", AuditModules.SYSTEM_SETUP, "Delete Device", AuditModules.Action.DELETE,

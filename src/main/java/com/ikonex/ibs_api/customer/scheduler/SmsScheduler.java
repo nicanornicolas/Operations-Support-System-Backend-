@@ -2,10 +2,12 @@ package com.ikonex.ibs_api.customer.scheduler;
 
 import com.ikonex.ibs_api.customer.entity.CustomerUser;
 import com.ikonex.ibs_api.customer.entity.PppoeSubscription;
+import com.ikonex.ibs_api.customer.entity.SmsMessage;
 import com.ikonex.ibs_api.customer.enums.PppoeSubscriptionStatus;
 import com.ikonex.ibs_api.customer.repository.CustomerRepository;
 import com.ikonex.ibs_api.customer.repository.CustomerUserRepository;
 import com.ikonex.ibs_api.customer.repository.PppoeSubscriptionRepository;
+import com.ikonex.ibs_api.customer.repository.SmsMessageRepository;
 import com.ikonex.ibs_api.customer.service.SmsService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -23,6 +25,7 @@ public class SmsScheduler {
     private final CustomerRepository customerRepository;
     private final CustomerUserRepository customerUserRepository;
     private final SmsService smsService;
+    private final SmsMessageRepository smsMessageRepository;
 
     @Scheduled(cron = "0 0 9 * * *")
     public void sendExpiryAlerts() {
@@ -45,7 +48,7 @@ public class SmsScheduler {
                         "Service Suspension: your PPPoE subscription expires today. Zima notice: service will be suspended unless renewed."));
     }
 
-    private void send(PppoeSubscription subscription, String type, String message) {
+    void send(PppoeSubscription subscription, String type, String message) {
         java.util.Optional<CustomerUser> customerUserOpt = java.util.Optional.empty();
         if (subscription.getCustomerIdxno() != null) {
             customerUserOpt = customerUserRepository.findById(subscription.getCustomerIdxno());
@@ -54,14 +57,45 @@ public class SmsScheduler {
             customerUserOpt = customerUserRepository.findByUserid(subscription.getCustomerId().toString());
         }
 
-        customerUserOpt
-                .map(CustomerUser::getUsername)
-                .flatMap(customerRepository::findByUsername)
+        if (customerUserOpt.isEmpty()) {
+            log.warn("Skipping PPPoE {} SMS for subscription {} because no CustomerUser could be resolved",
+                    type, subscription.getId());
+            return;
+        }
+
+        CustomerUser customerUser = customerUserOpt.get();
+
+        String phone = customerRepository.findByUsername(customerUser.getUsername())
                 .map(com.ikonex.ibs_api.customer.entity.Customer::getPhoneNumber)
-                .filter(phone -> phone != null && !phone.isBlank())
-                .ifPresentOrElse(
-                        phone -> smsService.sendPppoeNotification(phone, type, message),
-                        () -> log.warn("Skipping PPPoE {} SMS for subscription {} because Customer phone is missing",
-                                type, subscription.getId()));
+                .filter(p -> p != null && !p.isBlank())
+                .orElse(customerUser.getPhoneNumber());
+        if (phone == null || phone.isBlank()) {
+            log.warn("Skipping PPPoE {} SMS for subscription {} because Customer phone is missing",
+                    type, subscription.getId());
+            return;
+        }
+
+        smsService.sendPppoeNotification(phone, type, message);
+
+        // Company scope mirrors the cockpit read precedence (customer JWT/tenant
+        // fallback when the scheduler runs without a user session): users company
+        // first, then the backfilled legacy customers.company_id, so the persisted
+        // row is always visible from /customers/{id}/sms.
+        String companyId = customerUser.getCompanyId();
+        if (companyId == null || companyId.isBlank()) {
+            companyId = customerRepository.findByUsername(customerUser.getUsername())
+                    .map(com.ikonex.ibs_api.customer.entity.Customer::getCompanyId)
+                    .orElse(null);
+        }
+
+        smsMessageRepository.save(SmsMessage.builder()
+                .customerIdxno(customerUser.getIdxno())
+                .phoneNumber(phone)
+                .direction("OUTBOUND")
+                .templateCode(type)
+                .content(message)
+                .status("SENT")
+                .companyId(companyId)
+                .build());
     }
 }
