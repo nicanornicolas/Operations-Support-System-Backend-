@@ -174,40 +174,19 @@ public AuthResponse verify(
     }
 
     @Transactional
-    public synchronized AuthResponse bootstrap(String providedToken, BootstrapSysAdminRequest request) {
-        long userCount = apiUserRepository.count();
-        if (userCount > 0) {
-            throw new ApiException("Bootstrap already completed", HttpStatus.CONFLICT);
-        }
-
-        if (bootstrapToken == null || bootstrapToken.isBlank()) {
-            throw new ApiException("Bootstrap token is not configured on the server", HttpStatus.INTERNAL_SERVER_ERROR);
-        }
-        if (providedToken == null || !providedToken.equals(bootstrapToken)) {
-            throw new ApiException("Invalid bootstrap token", HttpStatus.FORBIDDEN);
-        }
-
-        String password = request.getPassword();
+    public synchronized AuthResponse createSysAdmin(
+            String username,
+            String email,
+            String password,
+            String auditAction,
+            String auditEndpoint) {
         if (password == null || password.isBlank() || !PASSWORD_POLICY.matcher(password).matches()) {
             throw new ApiException("Password must be at least 12 characters with at least one number, one lowercase, and one uppercase letter",
                     HttpStatus.BAD_REQUEST);
         }
 
-        String email = request.getEmail();
-        if (email == null || email.isBlank()) {
-            if (bootstrapEmail == null || bootstrapEmail.isBlank()) {
-                throw new ApiException("Bootstrap email is required", HttpStatus.BAD_REQUEST);
-            }
-            email = bootstrapEmail;
-        }
-
-        String username = bootstrapUsername;
-        if (username == null || username.isBlank()) {
-            username = "sysadmin";
-        }
-
         if (apiUserRepository.findByUsername(username).isPresent()) {
-            throw new ApiException("Bootstrap user already exists", HttpStatus.CONFLICT);
+            throw new ApiException("Username already exists", HttpStatus.CONFLICT);
         }
 
         ApiUser user = new ApiUser();
@@ -222,10 +201,10 @@ public AuthResponse verify(
         auditLogService.log(
                 username,
                 AuditModules.AUTHENTICATION,
-                AuditModules.Sub.BOOTSTRAP,
+                AuditModules.Sub.SYSADMIN_CREATE,
                 AuditModules.Action.POST,
-                "SYSADMIN bootstrap completed for user: " + username,
-                "/api/v1/auth/bootstrap-sysadmin",
+                auditAction,
+                auditEndpoint,
                 true
         );
 
@@ -246,6 +225,42 @@ public AuthResponse verify(
                 .role("SYSADMIN")
                 .token(jwtToken)
                 .build();
+    }
+
+    @Transactional
+    public synchronized AuthResponse bootstrap(String providedToken, BootstrapSysAdminRequest request) {
+        long userCount = apiUserRepository.count();
+        if (userCount > 0) {
+            throw new ApiException("Bootstrap already completed", HttpStatus.CONFLICT);
+        }
+
+        if (bootstrapToken == null || bootstrapToken.isBlank()) {
+            throw new ApiException("Bootstrap token is not configured on the server", HttpStatus.INTERNAL_SERVER_ERROR);
+        }
+        if (providedToken == null || !providedToken.equals(bootstrapToken)) {
+            throw new ApiException("Invalid bootstrap token", HttpStatus.FORBIDDEN);
+        }
+
+        String email = request.getEmail();
+        if (email == null || email.isBlank()) {
+            if (bootstrapEmail == null || bootstrapEmail.isBlank()) {
+                throw new ApiException("Bootstrap email is required", HttpStatus.BAD_REQUEST);
+            }
+            email = bootstrapEmail;
+        }
+
+        String username = bootstrapUsername;
+        if (username == null || username.isBlank()) {
+            username = "sysadmin";
+        }
+
+        return createSysAdmin(
+                username,
+                email,
+                request.getPassword(),
+                "SYSADMIN bootstrap completed for user: " + username,
+                "/api/v1/auth/bootstrap-sysadmin"
+        );
     }
 
 private String generateOtp()

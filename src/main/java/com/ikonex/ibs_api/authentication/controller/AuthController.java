@@ -11,6 +11,8 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import com.ikonex.ibs_api.authentication.dto.AuthResponse;
 import com.ikonex.ibs_api.authentication.dto.LoginRequest;
+import com.ikonex.ibs_api.authentication.dto.AccountTypeRequest;
+import com.ikonex.ibs_api.authentication.dto.AccountTypeResponse;
 import com.ikonex.ibs_api.authentication.dto.ForgotPasswordRequest;
 import com.ikonex.ibs_api.authentication.dto.ResetPasswordWithOtpRequest;
 import com.ikonex.ibs_api.authentication.dto.SysAdminLoginRequest;
@@ -18,6 +20,7 @@ import com.ikonex.ibs_api.authentication.dto.SysAdminOtpVerifyRequest;
 import com.ikonex.ibs_api.authentication.dto.StepUpVerifyRequest;
 import com.ikonex.ibs_api.authentication.dto.StepUpVerifyResponse;
 import com.ikonex.ibs_api.authentication.dto.BootstrapSysAdminRequest;
+import com.ikonex.ibs_api.authentication.dto.CreateSysAdminRequest;
 import com.ikonex.ibs_api.authentication.entity.ApiUser;
 import com.ikonex.ibs_api.authentication.repository.ApiUserRepository;
 import com.ikonex.ibs_api.authentication.service.AuthService;
@@ -41,7 +44,7 @@ import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import jakarta.servlet.http.HttpServletRequest;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.crypto.password.PasswordEncoder;
-import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.RequestParam;
 
 @RestController
@@ -97,6 +100,13 @@ public class AuthController {
             );
             return ResponseFactory.error(HttpStatus.UNAUTHORIZED, e.getMessage());
         }
+    }
+
+    @Operation(summary = "Determine account type for automatic login routing", security = {})
+    @PostMapping("/account-type")
+    public ResponseEntity<ApiResponse<AccountTypeResponse>> accountType(@RequestBody AccountTypeRequest request) {
+        AccountTypeResponse response = authService.determineAccountType(request);
+        return ResponseFactory.success("Account type resolved", response);
     }
 
     @PostMapping("/forgot-password")
@@ -267,5 +277,21 @@ public class AuthController {
             @RequestBody BootstrapSysAdminRequest request) {
         AuthResponse response = sysAdminAuthService.bootstrap(bootstrapToken, request);
         return ResponseFactory.success("SYSADMIN bootstrap completed", response);
+    }
+
+    @Operation(summary = "Create a new SYSADMIN account — requires existing SYSADMIN authentication",
+               security = @SecurityRequirement(name = "bearerAuth"))
+    @PreAuthorize("hasRole('SYSADMIN')")
+    @PostMapping("/sysadmins")
+    public ResponseEntity<ApiResponse<AuthResponse>> createSysAdmin(@RequestBody CreateSysAdminRequest request) {
+        String caller = SecurityUtils.getCurrentUsername();
+        AuthResponse response = sysAdminAuthService.createSysAdmin(
+                request.getUsername(),
+                request.getEmail(),
+                request.getPassword(),
+                "SYSADMIN account created by " + caller + " for user: " + request.getUsername(),
+                "/api/v1/auth/sysadmins"
+        );
+        return ResponseFactory.success("SYSADMIN account created", response);
     }
 }

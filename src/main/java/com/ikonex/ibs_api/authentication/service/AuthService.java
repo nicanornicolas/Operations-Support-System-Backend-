@@ -5,6 +5,8 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 
 import com.ikonex.ibs_api.authentication.dto.AdminResetPasswordRequest;
+import com.ikonex.ibs_api.authentication.dto.AccountTypeRequest;
+import com.ikonex.ibs_api.authentication.dto.AccountTypeResponse;
 import com.ikonex.ibs_api.authentication.dto.AuthResponse;
 import com.ikonex.ibs_api.authentication.dto.LoginRequest;
 import com.ikonex.ibs_api.authentication.dto.RegisterRequest;
@@ -14,9 +16,11 @@ import com.ikonex.ibs_api.customer.entity.Customer;
 import com.ikonex.ibs_api.customer.entity.CustomerUser;
 import com.ikonex.ibs_api.customer.repository.CustomerRepository;
 import com.ikonex.ibs_api.customer.repository.CustomerUserRepository;
+import com.ikonex.ibs_api.authentication.repository.ApiUserRepository;
 import com.ikonex.ibs_api.domain.company.entity.Company;
 import com.ikonex.ibs_api.domain.company.repository.CompanyRepository;
 import com.ikonex.ibs_api.security.jwt.JwtUtil;
+import com.ikonex.ibs_api.authentication.entity.ApiUser;
 import com.ikonex.ibs_api.security.jwt.UserPrincipal;
 import com.ikonex.ibs_api.security.SecurityUtils;
 import com.ikonex.ibs_api.systemsetup.repository.RoleRepository;
@@ -30,6 +34,7 @@ import java.util.UUID;
 public class AuthService {
 
     private final CustomerUserRepository userRepository;
+    private final ApiUserRepository apiUserRepository;
     private final RoleRepository roleRepository;
     private final PasswordEncoder passwordEncoder;
     private final JwtUtil jwtUtil; 
@@ -293,5 +298,36 @@ public class AuthService {
 
         customer.setPassword(passwordEncoder.encode(request.getNewPassword()));
         customerRepository.save(customer);
+    }
+
+    public AccountTypeResponse determineAccountType(AccountTypeRequest request) {
+        if (request.getUsername() == null || request.getPassword() == null
+                || request.getUsername().isBlank() || request.getPassword().isBlank()) {
+            return new AccountTypeResponse("INVALID");
+        }
+
+        String username = request.getUsername();
+        String password = request.getPassword();
+
+        java.util.Optional<ApiUser> apiUserOpt = apiUserRepository.findByUsername(username);
+        java.util.Optional<CustomerUser> customerUserOpt = userRepository.findByUsername(username);
+
+        if (apiUserOpt.isPresent()) {
+            ApiUser apiUser = apiUserOpt.get();
+            if (passwordEncoder.matches(password, apiUser.getLoginpassword())) {
+                return new AccountTypeResponse("SYSADMIN");
+            }
+            return new AccountTypeResponse("INVALID");
+        }
+
+        if (customerUserOpt.isPresent()) {
+            CustomerUser customerUser = customerUserOpt.get();
+            if (passwordEncoder.matches(password, customerUser.getPassword())) {
+                return new AccountTypeResponse("CUSTOMER");
+            }
+            return new AccountTypeResponse("INVALID");
+        }
+
+        return new AccountTypeResponse("INVALID");
     }
 }

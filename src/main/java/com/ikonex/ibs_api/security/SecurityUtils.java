@@ -80,7 +80,7 @@ public class SecurityUtils {
         String caller = callerRole.toUpperCase();
         String target = targetRole.toUpperCase();
         if (ROLE_SYSADMIN.equals(caller)) {
-            return !ROLE_SYSADMIN.equals(target);
+            return true;
         }
         int callerIdx = ROLE_ORDER.indexOf(caller);
         int targetIdx = ROLE_ORDER.indexOf(target);
