@@ -55,69 +55,66 @@ private String bootstrapUsername;
 @Value("${app.bootstrap-email:}")
 private String bootstrapEmail;
 
-@Transactional
-public void login(SysAdminLoginRequest request)
-{
-    ApiUser user = apiUserRepository
-            .findByUsername(request.getUsername())
-            .orElseThrow(() ->
-                    new ApiException("Invalid username or password", HttpStatus.UNAUTHORIZED));
-
-    if(Boolean.TRUE.equals(user.getLocked()))
+    @Transactional
+    public AuthResponse login(SysAdminLoginRequest request)
     {
-        throw new RuntimeException(
-                "Account locked. Contact administrator.");
-    }
+        ApiUser user = apiUserRepository
+                .findByUsername(request.getUsername())
+                .orElseThrow(() ->
+                        new ApiException("Invalid username or password", HttpStatus.UNAUTHORIZED));
 
-    if(!passwordEncoder.matches(
-            request.getPassword(),
-            user.getLoginpassword()))
-    {
-        user.setLoginattempts(
-                user.getLoginattempts() == null
-                        ? 1
-                        : user.getLoginattempts() + 1);
-
-        if(user.getLoginattempts() >= 5)
+        if(Boolean.TRUE.equals(user.getLocked()))
         {
-            user.setLocked(true);
+            throw new RuntimeException(
+                    "Account locked. Contact administrator.");
         }
 
+        if(!passwordEncoder.matches(
+                request.getPassword(),
+                user.getLoginpassword()))
+        {
+            user.setLoginattempts(
+                    user.getLoginattempts() == null
+                            ? 1
+                            : user.getLoginattempts() + 1);
+
+            if(user.getLoginattempts() >= 5)
+            {
+                user.setLocked(true);
+            }
+
+            apiUserRepository.save(user);
+
+            throw new ApiException(
+                    "Invalid username or password", HttpStatus.UNAUTHORIZED);
+        }
+
+        user.setLoginattempts(0);
         apiUserRepository.save(user);
 
-        throw new ApiException(
-                "Invalid username or password", HttpStatus.UNAUTHORIZED);
+        user.setAccesstime(LocalDateTime.now());
+        apiUserRepository.save(user);
+
+        UserPrincipal userPrincipal = UserPrincipal.builder()
+                .username(user.getUsername())
+                .role("SYSADMIN")
+                .stationId(null)
+                .companyId(null)
+                .companyScope(null)
+                .investorScope(null)
+                .regionScope(null)
+                .build();
+
+        String jwtToken = jwtUtil.generateToken(userPrincipal);
+
+        log.info("System Admin direct login for {}", user.getUsername());
+
+        return AuthResponse.builder()
+                .username(user.getUsername())
+                .role("SYSADMIN")
+                .token(jwtToken)
+                .build();
     }
-
-    user.setLoginattempts(0);
-    apiUserRepository.save(user);
-
-    otpTokenRepository.invalidateAllByEmail(
-            user.getEmail());
-
-    String otp = generateOtp();
-
-    OtpToken token = OtpToken.builder()
-            .email(user.getEmail())
-            .otp(otp)
-            .expiresAt(
-                    LocalDateTime.now()
-                            .plusMinutes(OTP_EXPIRY_MINS))
-            .used(false)
-            .build();
-
-    otpTokenRepository.save(token);
-
-    emailSenderService.send(
-            user.getEmail(),
-            "System Administrator Login OTP",
-            buildOtpEmailBody(otp),
-            true);
-
-    log.info(
-            "System Admin OTP sent to {}",
-            user.getEmail());
-}
 
 @Transactional
 public AuthResponse verify(

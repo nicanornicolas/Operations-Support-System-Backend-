@@ -20,4 +20,12 @@ public class IpMappingResponse {
     private String routerName;
     private String status;
     private LocalDateTime lastSeen;
+
+    private String subscriberPhone;
+    private String mpesaReceipt;
+    private String voucher;
+    private LocalDateTime expiresAt;
+    private String nasIp;
+    private Long bytesIn;
+    private Long bytesOut;
 }
