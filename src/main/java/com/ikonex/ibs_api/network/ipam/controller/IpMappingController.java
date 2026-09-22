@@ -6,6 +6,7 @@ import com.ikonex.ibs_api.network.ipam.dto.IpMappingResponse;
 import com.ikonex.ibs_api.network.ipam.dto.IpPoolResponse;
 import com.ikonex.ibs_api.network.ipam.service.NetworkIpPoolService;
 import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
@@ -120,9 +121,8 @@ public class IpMappingController {
 
     @GetMapping("/ip-pools")
     @Operation(summary = "List configured IP pools and live utilization stats")
-    @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "200",
-            description = "IP pools retrieved successfully")
-    public ResponseEntity<com.ikonex.ibs_api.common.response.ApiResponse<List<IpPoolResponse>>> getIpPools() {
+    @ApiResponse(responseCode = "200", description = "IP pools retrieved successfully")
+    public ResponseEntity<ApiResponse<List<IpPoolResponse>>> getIpPools() {
         return ResponseFactory.success("IP pools retrieved successfully", ipPoolService.listAllPoolsAsDto());
     }
 }
