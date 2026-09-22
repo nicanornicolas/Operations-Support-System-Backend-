@@ -21,6 +21,9 @@ public class NetPackage {
     @Column(name = "package_name", nullable = false, length = 150)
     private String packageName;
 
+    @Column(name = "company_id", length = 50)
+    private String companyId;
+
     @Column(nullable = false, precision = 10, scale = 2)
     private BigDecimal price;
 
