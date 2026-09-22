@@ -178,19 +178,28 @@ public class HotspotSessionService {
         session.setConcurrentUserLimit(resolveConcurrentUserLimit(pkg));
         session.setAmountPaid(pkg.getPrice());
 
-        String sessionStationId = null;
+        // Deterministic company resolution (strict priority, no fallback to authenticated user for public portal)
+        // Priority 1: Explicit request parameter (from frontend URL ?company= or request body)
+        // Priority 2: Router company (from device subnet match)
+        // Priority 3: Package company (from NetPackage.companyId)
+        // Priority 4: Fail explicitly — no fallback to SecurityUtils.getCurrentUser()
         String sessionCompanyId = null;
-        if (device != null) {
-            sessionStationId = device.getStationId();
+        String sessionStationId = null;
+
+        if (request.getCompanyCode() != null && !request.getCompanyCode().isBlank()) {
+            sessionCompanyId = request.getCompanyCode();
+            log.debug("[Hotspot] Company resolved from explicit request parameter: {}", sessionCompanyId);
+        } else if (device != null && device.getCompanyId() != null && !device.getCompanyId().isBlank()) {
             sessionCompanyId = device.getCompanyId();
+            sessionStationId = device.getStationId();
+            log.debug("[Hotspot] Company resolved from router device: {}", sessionCompanyId);
+        } else if (pkg.getCompanyId() != null && !pkg.getCompanyId().isBlank()) {
+            sessionCompanyId = pkg.getCompanyId();
+            log.debug("[Hotspot] Company resolved from package: {}", sessionCompanyId);
+        } else {
+            throw new IllegalStateException("Unable to identify network provider. Please reconnect to the Wi-Fi.");
         }
-        if (sessionStationId == null || sessionCompanyId == null) {
-            com.ikonex.ibs_api.security.jwt.UserPrincipal currentUser = com.ikonex.ibs_api.security.SecurityUtils.getCurrentUser();
-            if (currentUser != null) {
-                if (sessionStationId == null) sessionStationId = currentUser.getStationId();
-                if (sessionCompanyId == null) sessionCompanyId = currentUser.getCompanyId();
-            }
-        }
+
         session.setStationId(sessionStationId);
         session.setCompanyId(sessionCompanyId);
         session.setSessionStatus("PENDING");
