@@ -253,12 +253,12 @@ public class AuthController {
         return ResponseFactory.success("Step-up verified", response);
     }
 
-    @Operation(summary = "SysAdmin login — validates password and sends OTP to registered email",
+    @Operation(summary = "SysAdmin login — validates password and returns JWT directly (OTP bypassed temporarily)",
                security = @SecurityRequirement(name = "bearerAuth"))
     @PostMapping("/sysadminlogin")
-    public ResponseEntity<ApiResponse<Void>> sysAdminLogin(@RequestBody SysAdminLoginRequest request) {
-        sysAdminAuthService.login(request);
-        return ResponseFactory.success("OTP sent to registered email", null);
+    public ResponseEntity<ApiResponse<AuthResponse>> sysAdminLogin(@RequestBody SysAdminLoginRequest request) {
+        AuthResponse response = sysAdminAuthService.login(request);
+        return ResponseFactory.success("SysAdmin login successful", response);
     }
 
     @Operation(summary = "SysAdmin OTP verification — validates OTP and issues JWT",
