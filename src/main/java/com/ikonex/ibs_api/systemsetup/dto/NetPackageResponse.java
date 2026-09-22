@@ -11,6 +11,7 @@ public class NetPackageResponse {
 
     private Long idxno;
     private String packageName;
+    private String companyId;
     private BigDecimal price;
     private String packageCategory;
     private String validityType;

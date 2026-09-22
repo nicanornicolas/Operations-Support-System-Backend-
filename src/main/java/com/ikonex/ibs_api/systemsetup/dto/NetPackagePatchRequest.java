@@ -9,6 +9,8 @@ public class NetPackagePatchRequest {
 
     private String packageName;
 
+    private String companyId;
+
     private BigDecimal price;
 
     private String packageCategory;
