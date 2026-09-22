@@ -144,6 +144,7 @@ public class NetPackageService {
         if (request.getAcctInterimIntervalSeconds() != null) pkg.setAcctInterimIntervalSeconds(request.getAcctInterimIntervalSeconds());
         if (request.getDataCapMb() != null)                 pkg.setDataCapMb(request.getDataCapMb());
         if (request.getLoginTimeWindow() != null)           pkg.setLoginTimeWindow(request.getLoginTimeWindow());
+        if (request.getCompanyId() != null)                 pkg.setCompanyId(request.getCompanyId());
 
         return toResponse(netPackageRepository.save(pkg));
     }
