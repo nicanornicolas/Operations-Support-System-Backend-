@@ -335,6 +335,11 @@ public class SecurityConfig {
                 .requestMatchers("/api/v1/expenses/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
                 .requestMatchers("/api/v1/statements/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
                 .requestMatchers("/api/v1/analytics/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
+                .requestMatchers(HttpMethod.GET, "/api/v1/sessions/live").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "03")
+                .requestMatchers(HttpMethod.GET, "/api/v1/subscribers/hub").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "03")
+                .requestMatchers(HttpMethod.GET, "/api/v1/provisioning/nas-routers").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "03")
+                .requestMatchers("/api/v1/equipment/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
+                .requestMatchers("/api/v1/tv/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "03", "CUSTOMER", "05")
                 .requestMatchers("/api/v1/investor/**").hasAnyRole("SYSADMIN", "ADMIN", "04")
                 // Network monitor: role 03 can read (GET) but never write
                 .requestMatchers(HttpMethod.GET, "/api/v1/network/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "03")
