@@ -6,9 +6,11 @@ import com.ikonex.ibs_api.domain.company.repository.CompanyRepository;
 import com.ikonex.ibs_api.domain.company.repository.PaymentAccountRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
 import org.springframework.core.annotation.Order;
+import org.springframework.dao.InvalidDataAccessResourceUsageException;
 import org.springframework.stereotype.Component;
 
 import java.util.List;
@@ -23,9 +25,21 @@ public class PaymentAccountStartupValidator implements ApplicationRunner {
     private final CompanyRepository companyRepository;
     private final PaymentAccountRepository paymentAccountRepository;
 
+    @Value("${spring.flyway.enabled:true}")
+    private boolean flywayEnabled;
+
     @Override
     public void run(ApplicationArguments args) {
-        List<Company> activeCompanies = companyRepository.findByIsActiveTrue();
+        List<Company> activeCompanies;
+        try {
+            activeCompanies = companyRepository.findByIsActiveTrue();
+        } catch (InvalidDataAccessResourceUsageException e) {
+            if (!flywayEnabled) {
+                log.info("Payment-account startup validation skipped because company tables are unavailable while Flyway is disabled.");
+                return;
+            }
+            throw e;
+        }
         for (Company company : activeCompanies) {
             boolean paybill = paymentAccountRepository
                     .findByCompany_CodeAndAccountTypeAndIsDefaultTrueAndIsActiveTrue(

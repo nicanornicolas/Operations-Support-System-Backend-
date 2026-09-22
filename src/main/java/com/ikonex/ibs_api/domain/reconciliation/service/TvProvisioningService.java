@@ -67,6 +67,11 @@ public class TvProvisioningService {
                 customerIdxno, companyUuid, stationId, routerId, packageId, normalizedMac, ipAddress, UUID.randomUUID());
     }
 
+    @Transactional
+    public Long ensurePortalCustomer(String phone, String companyCode, String stationId) {
+        return ensureCustomer(phone, companyCode, stationId);
+    }
+
     /**
      * Path 2 - service_orders / PaymentSettledEvent reconciliation path.
      * The customer and company dimensions are the order's; a service_order row exists.

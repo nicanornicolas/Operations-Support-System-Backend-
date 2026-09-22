@@ -62,7 +62,8 @@ public class UnifiedPaymentCallbackService {
 
         // Try Hotspot payment first (check TriggerPayment table)
         Optional<TriggerPayment> hotspotPayment =
-                triggerPaymentRepository.findByCheckoutRequestId(checkoutRequestId);
+                triggerPaymentRepository.findByCheckoutRequestId(checkoutRequestId)
+                        .or(() -> triggerPaymentRepository.findByTransactionReference(checkoutRequestId));
         if (hotspotPayment.isPresent()) {
             log.info("[CALLBACK] Routing to HOTSPOT payment handler");
             handleHotspotCallback(hotspotPayment.get(), callbackDto);

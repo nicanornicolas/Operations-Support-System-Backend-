@@ -4,6 +4,7 @@ import com.ikonex.ibs_api.common.response.ApiResponse;
 import com.ikonex.ibs_api.common.response.ResponseFactory;
 import com.ikonex.ibs_api.network.ipam.dto.IpMappingResponse;
 import com.ikonex.ibs_api.network.ipam.dto.IpPoolResponse;
+import com.ikonex.ibs_api.network.ipam.service.NetworkIpPoolService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -19,7 +20,6 @@ import org.springframework.web.bind.annotation.*;
 
 import java.sql.Timestamp;
 import java.time.LocalDateTime;
-import java.util.ArrayList;
 import java.util.List;
 
 @RestController
@@ -32,6 +32,7 @@ import java.util.List;
 public class IpMappingController {
 
     private final JdbcTemplate jdbcTemplate;
+    private final NetworkIpPoolService ipPoolService;
 
     @GetMapping("/ip-mappings")
     @Operation(summary = "List active IP-to-subscriber bindings enriched with billing and router context")
@@ -118,39 +119,10 @@ public class IpMappingController {
     }
 
     @GetMapping("/ip-pools")
-    @Operation(summary = "List configured IP pools and utilization stats")
-    public ResponseEntity<ApiResponse<List<IpPoolResponse>>> getIpPools() {
-        List<IpPoolResponse> pools = new ArrayList<>();
-        pools.add(IpPoolResponse.builder()
-                .poolName("hs-pool-mombasa")
-                .subnet("10.50.50.0/24")
-                .gateway("10.50.50.1")
-                .totalIps(254)
-                .usedIps(42)
-                .availableIps(212)
-                .utilizationPercentage(16.5)
-                .serviceType("HOTSPOT")
-                .build());
-        pools.add(IpPoolResponse.builder()
-                .poolName("pppoe-pool-residential")
-                .subnet("10.10.0.0/20")
-                .gateway("10.10.0.1")
-                .totalIps(4094)
-                .usedIps(382)
-                .availableIps(3712)
-                .utilizationPercentage(9.3)
-                .serviceType("PPPOE")
-                .build());
-        pools.add(IpPoolResponse.builder()
-                .poolName("wireguard-tunnel-pool")
-                .subnet("10.99.0.0/24")
-                .gateway("10.99.0.1")
-                .totalIps(254)
-                .usedIps(24)
-                .availableIps(230)
-                .utilizationPercentage(1.0)
-                .serviceType("WIREGUARD_VPN")
-                .build());
-        return ResponseFactory.success("IP pools retrieved successfully", pools);
+    @Operation(summary = "List configured IP pools and live utilization stats")
+    @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "200",
+            description = "IP pools retrieved successfully")
+    public ResponseEntity<com.ikonex.ibs_api.common.response.ApiResponse<List<IpPoolResponse>>> getIpPools() {
+        return ResponseFactory.success("IP pools retrieved successfully", ipPoolService.listAllPoolsAsDto());
     }
 }
