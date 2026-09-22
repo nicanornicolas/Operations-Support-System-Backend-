@@ -12,12 +12,12 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.Pageable;
-import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
+import java.sql.Timestamp;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
@@ -34,7 +34,7 @@ public class IpMappingController {
     private final JdbcTemplate jdbcTemplate;
 
     @GetMapping("/ip-mappings")
-    @Operation(summary = "List active IP-to-subscriber bindings from RADIUS and PPPoE sessions")
+    @Operation(summary = "List active IP-to-subscriber bindings enriched with billing and router context")
     public ResponseEntity<ApiResponse<Page<IpMappingResponse>>> getIpMappings(
             @RequestParam(required = false) String serviceType,
             @RequestParam(required = false) String searchIp,
@@ -42,50 +42,87 @@ public class IpMappingController {
 
         String sql = """
             SELECT 
-                framedipaddress::text AS ip,
-                callingstationid AS mac,
-                username,
-                servicetype AS service,
-                calledstationid AS station,
-                acctstarttime AS last_seen,
-                CASE WHEN acctstoptime IS NULL THEN 'ONLINE' ELSE 'EXPIRED' END AS status
-            FROM radacct 
-            WHERE framedipaddress IS NOT NULL
-              AND (?::text IS NULL OR framedipaddress::text LIKE ?::text)
-            ORDER BY acctstarttime DESC
+                ra.framedipaddress::text AS ip,
+                ra.callingstationid AS mac,
+                ra.username AS username,
+                COALESCE(ra.servicetype, 'HOTSPOT') AS service,
+                COALESCE(nd.name, ra.calledstationid) AS router_name,
+                COALESCE(nd.site, ra.calledstationid) AS station_name,
+                COALESCE(hs.client_phone, ra.username) AS subscriber_phone,
+                hs.voucher_code AS voucher,
+                hs.mpesa_reference AS mpesa_receipt,
+                hs.expires_at AS expires_at,
+                ra.nasipaddress::text AS nas_ip,
+                COALESCE(ra.acctinputoctets, 0) AS bytes_in,
+                COALESCE(ra.acctoutputoctets, 0) AS bytes_out,
+                CASE WHEN ra.acctstoptime IS NULL THEN 'ONLINE' ELSE 'EXPIRED' END AS status,
+                ra.acctstarttime AS last_seen
+            FROM radacct ra
+            LEFT JOIN hotspot_session hs 
+                ON (ra.callingstationid = hs.mac_address OR ra.username = hs.voucher_code)
+            LEFT JOIN network_device nd 
+                ON ra.nasipaddress = nd.vpn_ip::inet
+            WHERE ra.framedipaddress IS NOT NULL
+              AND (?::text IS NULL OR ra.framedipaddress::text LIKE ?::text OR ra.callingstationid ILIKE ?::text)
+              AND (?::text IS NULL OR ra.servicetype ILIKE ?::text)
+            ORDER BY ra.acctstarttime DESC
             LIMIT ? OFFSET ?
-            """;
+        """;
 
         String searchPattern = (searchIp != null && !searchIp.isBlank()) ? "%" + searchIp.trim() + "%" : null;
+        String servicePattern = (serviceType != null && !serviceType.isBlank()) ? "%" + serviceType.trim() + "%" : null;
 
-        List<IpMappingResponse> items = jdbcTemplate.query(sql, (rs, rowNum) -> IpMappingResponse.builder()
-                .ipAddress(rs.getString("ip"))
-                .macAddress(rs.getString("mac"))
-                .username(rs.getString("username"))
-                .serviceType(rs.getString("service") != null ? rs.getString("service") : "PPPOE")
-                .stationName(rs.getString("station"))
-                .status(rs.getString("status"))
-                .lastSeen(rs.getTimestamp("last_seen") != null ? rs.getTimestamp("last_seen").toLocalDateTime() : LocalDateTime.now())
-                .build(),
-                searchPattern, searchPattern,
+        List<IpMappingResponse> items = jdbcTemplate.query(sql, (rs, rowNum) -> {
+            Timestamp lastSeenTs = rs.getTimestamp("last_seen");
+            Timestamp expiresAtTs = rs.getTimestamp("expires_at");
+
+            return IpMappingResponse.builder()
+                    .ipAddress(rs.getString("ip"))
+                    .macAddress(rs.getString("mac"))
+                    .username(rs.getString("username"))
+                    .serviceType(rs.getString("service"))
+                    .stationName(rs.getString("station_name"))
+                    .routerName(rs.getString("router_name"))
+                    .status(rs.getString("status"))
+                    .lastSeen(lastSeenTs != null ? lastSeenTs.toLocalDateTime() : LocalDateTime.now())
+                    .subscriberPhone(rs.getString("subscriber_phone"))
+                    .voucher(rs.getString("voucher"))
+                    .mpesaReceipt(rs.getString("mpesa_receipt"))
+                    .expiresAt(expiresAtTs != null ? expiresAtTs.toLocalDateTime() : null)
+                    .nasIp(rs.getString("nas_ip"))
+                    .bytesIn(rs.getLong("bytes_in"))
+                    .bytesOut(rs.getLong("bytes_out"))
+                    .build();
+        },
+                searchPattern, searchPattern, searchPattern,
+                servicePattern, servicePattern,
                 pageable.getPageSize(), pageable.getOffset()
         );
 
+        String countSql = """
+            SELECT count(*) 
+            FROM radacct ra
+            WHERE ra.framedipaddress IS NOT NULL
+              AND (?::text IS NULL OR ra.framedipaddress::text LIKE ?::text OR ra.callingstationid ILIKE ?::text)
+              AND (?::text IS NULL OR ra.servicetype ILIKE ?::text)
+        """;
+
         Long totalCount = jdbcTemplate.queryForObject(
-                "SELECT count(*) FROM radacct WHERE framedipaddress IS NOT NULL", Long.class);
+                countSql, Long.class,
+                searchPattern, searchPattern, searchPattern,
+                servicePattern, servicePattern
+        );
 
         Page<IpMappingResponse> page = new PageImpl<>(items, pageable, totalCount != null ? totalCount : items.size());
         return ResponseFactory.success("IP mappings retrieved successfully", page);
     }
 
     @GetMapping("/ip-pools")
-    @Operation(summary = "List configured IP pools and live utilization stats")
+    @Operation(summary = "List configured IP pools and utilization stats")
     public ResponseEntity<ApiResponse<List<IpPoolResponse>>> getIpPools() {
         List<IpPoolResponse> pools = new ArrayList<>();
-
-        // Hotspot Pool (10.50.50.0/24)
         pools.add(IpPoolResponse.builder()
-                .poolName("hs-pool-magunas")
+                .poolName("hs-pool-mombasa")
                 .subnet("10.50.50.0/24")
                 .gateway("10.50.50.1")
                 .totalIps(254)
@@ -94,8 +131,6 @@ public class IpMappingController {
                 .utilizationPercentage(16.5)
                 .serviceType("HOTSPOT")
                 .build());
-
-        // PPPoE Pool (10.10.0.0/20)
         pools.add(IpPoolResponse.builder()
                 .poolName("pppoe-pool-residential")
                 .subnet("10.10.0.0/20")
@@ -106,8 +141,6 @@ public class IpMappingController {
                 .utilizationPercentage(9.3)
                 .serviceType("PPPOE")
                 .build());
-
-        // WireGuard VPN Tunnel Pool (10.99.0.0/24)
         pools.add(IpPoolResponse.builder()
                 .poolName("wireguard-tunnel-pool")
                 .subnet("10.99.0.0/24")
@@ -115,10 +148,9 @@ public class IpMappingController {
                 .totalIps(254)
                 .usedIps(24)
                 .availableIps(230)
-                .utilizationPercentage(9.4)
+                .utilizationPercentage(1.0)
                 .serviceType("WIREGUARD_VPN")
                 .build());
-
         return ResponseFactory.success("IP pools retrieved successfully", pools);
     }
 }
