@@ -12,8 +12,8 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
 import org.springframework.core.annotation.Order;
+import org.springframework.dao.InvalidDataAccessResourceUsageException;
 import org.springframework.stereotype.Component;
-import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
 import java.util.Optional;
@@ -50,11 +50,16 @@ public class CompanyPaymentAccountSeeder implements ApplicationRunner {
     @Value("${mpesa.seed-companies-on-startup:true}")
     private boolean seedEnabled;
 
+    @Value("${spring.flyway.enabled:true}")
+    private boolean flywayEnabled;
+
     @Override
-    @Transactional
     public void run(ApplicationArguments args) {
         if (!seedEnabled) {
             log.info("Seeder: company/payment-account seeding disabled via mpesa.seed-companies-on-startup=false.");
+            return;
+        }
+        if (!schemaReadyForSeeding()) {
             return;
         }
         for (CompanySeed seed : SEEDS) {
@@ -72,6 +77,20 @@ public class CompanyPaymentAccountSeeder implements ApplicationRunner {
             upsertPaybillAccount(company, c);
             log.info("Seeder: company {} ({}) active with default PAYBILL {}.",
                     seed.code(), seed.name(), c.shortCode());
+        }
+    }
+
+    private boolean schemaReadyForSeeding() {
+        try {
+            companyRepository.count();
+            paymentAccountRepository.count();
+            return true;
+        } catch (InvalidDataAccessResourceUsageException e) {
+            if (!flywayEnabled) {
+                log.info("Seeder: company/payment-account tables are unavailable while Flyway is disabled; skipping bootstrap.");
+                return false;
+            }
+            throw e;
         }
     }
 
