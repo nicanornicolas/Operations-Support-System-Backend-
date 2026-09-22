@@ -11,6 +11,11 @@ import com.ikonex.ibs_api.customer.enums.PppoePaymentStatus;
 import com.ikonex.ibs_api.customer.repository.CustomerRepository;
 import com.ikonex.ibs_api.customer.repository.CustomerUserRepository;
 import com.ikonex.ibs_api.customer.repository.PppoePaymentRepository;
+import com.ikonex.ibs_api.domain.company.entity.Company;
+import com.ikonex.ibs_api.domain.company.entity.PaymentAccount;
+import com.ikonex.ibs_api.domain.company.entity.PaymentAccountType;
+import com.ikonex.ibs_api.domain.company.repository.CompanyRepository;
+import com.ikonex.ibs_api.domain.company.repository.PaymentAccountRepository;
 import com.ikonex.ibs_api.domain.reconciliation.entity.PaymentGatewayEvent;
 import com.ikonex.ibs_api.domain.reconciliation.entity.PaymentIntent;
 import com.ikonex.ibs_api.domain.reconciliation.repository.PaymentGatewayEventRepository;
@@ -79,6 +84,8 @@ public class DarajaReconciliationService {
     private final NetPackageRepository netPackageRepository;
     private final AccountingService accountingService;
     private final AccountPostingRepository postingRepository;
+    private final CompanyRepository companyRepository;
+    private final PaymentAccountRepository paymentAccountRepository;
 
     // Per-window customer-name caches — cleared at the start of each sweep so we
     // NEVER issue one Customer lookup per reconciliation row (N+1 avoidance).
@@ -89,6 +96,27 @@ public class DarajaReconciliationService {
     @CircuitBreaker(name = "darajaPull", fallbackMethod = "pullTransactionsFallback")
     @Retry(name = "darajaCall")
     public List<DarajaTransaction> pullTransactionsForWindow(LocalDateTime from, LocalDateTime to) {
+        List<DarajaTransaction> allTransactions = new ArrayList<>();
+
+        List<Company> activeCompanies = companyRepository.findByIsActiveTrue();
+        for (Company company : activeCompanies) {
+            Optional<PaymentAccount> paybillAccount = paymentAccountRepository
+                    .findByCompany_CodeAndAccountTypeAndIsDefaultTrueAndIsActiveTrue(
+                            company.getCode(), PaymentAccountType.PAYBILL);
+
+            if (paybillAccount.isPresent()) {
+                String shortCode = paybillAccount.get().getShortCode();
+                List<DarajaTransaction> companyTransactions = pullTransactionsForCompany(shortCode, from, to);
+                allTransactions.addAll(companyTransactions);
+            } else {
+                log.warn("[Daraja Pull] No default PAYBILL account for company {}; skipping reconciliation for this company", company.getCode());
+            }
+        }
+
+        return allTransactions;
+    }
+
+    private List<DarajaTransaction> pullTransactionsForCompany(String shortCode, LocalDateTime from, LocalDateTime to) {
         try {
             String rawPayload = webClientBuilder.build()
                     .post()
@@ -96,12 +124,9 @@ public class DarajaReconciliationService {
                     .header(HttpHeaders.AUTHORIZATION, "Bearer " + mpesaService.getAuthToken())
                     .contentType(MediaType.APPLICATION_JSON)
                     .bodyValue(Map.of(
-                            "ShortCode", mpesaConfig.getShortcode(),
+                            "ShortCode", shortCode,
                             "StartDate", from.format(DARAJA_DATE_TIME),
                             "EndDate", to.format(DARAJA_DATE_TIME),
-                            // Safaricom's Pull Transactions validator rejects missing/absent
-                            // pagination as "OffSetValue is not a number"; it must be sent as
-                            // a numeric string under the exact key OffSetValue (NOT "OffSet").
                             "OffSetValue", "0"
                     ))
                     .retrieve()
@@ -113,15 +138,12 @@ public class DarajaReconciliationService {
                     .build());
             return parseTransactions(rawPayload);
         } catch (WebClientResponseException.BadRequest ex) {
-            // Safaricom rejects the pull (e.g. test shortcode not enabled for Transaction Pull).
-            // Log the exact body and degrade gracefully so the reconciliation sweep returns a
-            // clean 200 OK summary instead of an unhandled 500.
             String safaricomError = ex.getResponseBodyAsString();
-            log.warn("[Daraja Pull] Safaricom 400 Bad Request: {}. Shortcode {} may not be enabled for Pull.",
-                    safaricomError, mpesaConfig.getShortcode());
+            log.warn("[Daraja Pull] Safaricom 400 Bad Request for shortcode {}: {}. Shortcode may not be enabled for Pull.",
+                    shortCode, safaricomError);
             return List.of();
         } catch (Exception ex) {
-            log.error("[Daraja Pull] Sweep call failed: {}", ex.getMessage(), ex);
+            log.error("[Daraja Pull] Sweep call failed for shortcode {}: {}", shortCode, ex.getMessage(), ex);
             return List.of();
         }
     }
