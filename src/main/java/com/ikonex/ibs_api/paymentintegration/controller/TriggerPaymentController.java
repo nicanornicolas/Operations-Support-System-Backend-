@@ -23,6 +23,7 @@ import org.springframework.web.bind.annotation.*;
 
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.UUID;
 
 @Slf4j
 @RestController
@@ -36,7 +37,7 @@ public class TriggerPaymentController {
     private final AuditLogService auditLogService;
 
   
-    @Operation(summary = "Trigger M-Pesa STK Push payment for a package (no auth required)")
+    @Operation(summary = "Trigger a generic, non-device M-Pesa STK Push payment")
     @PostMapping("/trigger")
     public ResponseEntity<ApiResponse<TriggerPaymentResponse>> triggerPayment(
             @Valid @RequestBody TriggerPaymentRequest request) {
@@ -101,6 +102,25 @@ public class TriggerPaymentController {
                         .timestamp(LocalDateTime.now())
                         .build()
         );
+    }
+
+    @Operation(summary = "Retry RADIUS provisioning for a paid hotspot payment")
+    @PostMapping("/hotspot/{paymentId}/retry-provision")
+    @PreAuthorize("hasAnyRole('SYSADMIN','ADMIN','01','02')")
+    public ResponseEntity<ApiResponse<Void>> retryHotspotProvisioning(@PathVariable UUID paymentId) {
+        unifiedPaymentCallbackService.retryHotspotProvisioning(paymentId);
+        auditLogService.log(
+                "OPERATOR",
+                AuditModules.PAYMENT_INTEGRATION,
+                AuditModules.Sub.PAYMENT_CALLBACK,
+                AuditModules.Action.POST,
+                "Retried hotspot RADIUS provisioning for paid payment " + paymentId,
+                "/api/v1/payments/hotspot/" + paymentId + "/retry-provision",
+                true
+        );
+        return ResponseEntity.ok(ApiResponse.<Void>builder()
+                .status(200).success(true).message("Hotspot provisioning retried successfully")
+                .timestamp(LocalDateTime.now()).build());
     }
 
   

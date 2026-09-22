@@ -411,9 +411,17 @@ public class HotspotRadiusService {
 
     @Transactional
     public void provisionHotspotSubscriber(String phone, String macAddress, String voucher, int durationSeconds, String rateLimit) {
-        LocalDateTime expiry = LocalDateTime.now().plusSeconds(durationSeconds);
-        createHotspotUserWithPhoneAndMac(voucher, phone, macAddress, rateLimit, expiry, 1);
+        String normalizedPhone = normalizePhoneForRadius(phone);
+        if (normalizedPhone == null || normalizedPhone.isBlank()) {
+            throw new IllegalArgumentException("Phone is required for hotspot provisioning");
+        }
+        String safeVoucher = voucher == null || voucher.isBlank() ? normalizedPhone : voucher.trim();
+        if (durationSeconds <= 0 || rateLimit == null || rateLimit.isBlank()) {
+            throw new IllegalArgumentException("Purchased package duration and rate limit are required");
+        }
+        LocalDateTime expiry = LocalDateTime.now(EAT_ZONE).plusSeconds(durationSeconds);
+        createHotspotUserWithPhoneAndMac(safeVoucher, normalizedPhone, macAddress, rateLimit.trim(), expiry, 1);
         log.info("[Hotspot-Radius] Provisioned subscriber — phone: {}, voucher: {}, duration: {}s, rate: {}",
-                phone, voucher, durationSeconds, rateLimit);
+                normalizedPhone, safeVoucher, durationSeconds, rateLimit);
     }
 }

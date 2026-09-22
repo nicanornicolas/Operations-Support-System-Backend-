@@ -13,6 +13,7 @@ import org.springframework.stereotype.Repository;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
+import java.util.UUID;
 
 @Repository
 public interface HotspotSessionRepository extends JpaRepository<HotspotSession, Long>, JpaSpecificationExecutor<HotspotSession> {
@@ -24,6 +25,8 @@ public interface HotspotSessionRepository extends JpaRepository<HotspotSession, 
     @Query("SELECT s FROM HotspotSession s WHERE s.payerPhone = :phone " +
            "AND s.sessionStatus = 'PENDING' ORDER BY s.createdAt DESC")
     List<HotspotSession> findPendingByPayerPhone(String phone);
+
+    Optional<HotspotSession> findByPaymentId(UUID paymentId);
 
     Optional<HotspotSession> findByMpesaReference(String mpesaReference);
 
