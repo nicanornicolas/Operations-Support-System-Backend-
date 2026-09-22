@@ -52,6 +52,7 @@ public class NetPackageService {
                 .acctInterimIntervalSeconds(request.getAcctInterimIntervalSeconds())
                 .dataCapMb(request.getDataCapMb())
                 .loginTimeWindow(request.getLoginTimeWindow())
+                .companyId(request.getCompanyId() != null ? request.getCompanyId() : "CMP-BDK-001")
                 .build();
 
         return toResponse(netPackageRepository.save(pkg));
@@ -129,6 +130,7 @@ public class NetPackageService {
         if (request.getAcctInterimIntervalSeconds() != null) pkg.setAcctInterimIntervalSeconds(request.getAcctInterimIntervalSeconds());
         if (request.getDataCapMb() != null)                 pkg.setDataCapMb(request.getDataCapMb());
         if (request.getLoginTimeWindow() != null)           pkg.setLoginTimeWindow(request.getLoginTimeWindow());
+        if (request.getCompanyId() != null)                 pkg.setCompanyId(request.getCompanyId());
 
         return toResponse(netPackageRepository.save(pkg));
     }
@@ -178,6 +180,7 @@ public class NetPackageService {
                 .acctInterimIntervalSeconds(pkg.getAcctInterimIntervalSeconds())
                 .dataCapMb(pkg.getDataCapMb())
                 .loginTimeWindow(pkg.getLoginTimeWindow())
+                .companyId(pkg.getCompanyId())
                 .build();
     }
 }
