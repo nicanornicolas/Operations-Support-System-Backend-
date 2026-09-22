@@ -19,6 +19,8 @@ public interface TriggerPaymentRepository extends JpaRepository<TriggerPayment, 
 
     Optional<TriggerPayment> findByCheckoutRequestId(String checkoutRequestId);
 
+    Optional<TriggerPayment> findByTransactionReference(String transactionReference);
+
     Optional<TriggerPayment> findByMpesaReceipt(String mpesaReceipt);
 
     List<TriggerPayment> findByIssuccessfullTrueAndDatecreatedBetween(LocalDateTime start, LocalDateTime end);
