@@ -51,4 +51,6 @@ public class NetPackageRequest {
     private Long dataCapMb;
 
     private String loginTimeWindow;
+
+    private String companyId;
 }

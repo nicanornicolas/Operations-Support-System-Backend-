@@ -33,4 +33,6 @@ public class NetPackageResponse {
     private Integer acctInterimIntervalSeconds;
     private Long dataCapMb;
     private String loginTimeWindow;
+
+    private String companyId;
 }
