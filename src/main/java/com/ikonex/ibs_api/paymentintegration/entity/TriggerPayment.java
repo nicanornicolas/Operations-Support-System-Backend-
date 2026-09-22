@@ -49,6 +49,15 @@ public class TriggerPayment {
     @Column(name = "checkout_request_id", length = 100)
     private String checkoutRequestId;
 
+    @Column(name = "transaction_reference", length = 100)
+    private String transactionReference;
+
+    @Column(name = "mac_address", length = 30)
+    private String macAddress;
+
+    @Column(name = "idempotency_key", length = 120)
+    private String idempotencyKey;
+
     // Financial fields the hotspot callback extracts from Daraja metadata but never
     // persisted before V2026080300. amount + mpesa_receipt are the ledger's canonical values.
     @Column(name = "amount", precision = 19, scale = 2)

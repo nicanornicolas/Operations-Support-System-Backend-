@@ -44,6 +44,10 @@ public class PppoePayment {
     @Column(name = "checkout_request_id", unique = true, length = 100)
     private String checkoutRequestId;
 
+    @Builder.Default
+    @Column(name = "payment_channel", nullable = false, length = 30)
+    private String paymentChannel = "Other";
+
     @Column(nullable = false, precision = 19, scale = 2)
     private BigDecimal amount;
 
@@ -64,10 +68,18 @@ public class PppoePayment {
     protected void onCreate() {
         createdAt = LocalDateTime.now();
         updatedAt = LocalDateTime.now();
+        normalizePaymentChannel();
     }
 
     @PreUpdate
     protected void onUpdate() {
         updatedAt = LocalDateTime.now();
+        normalizePaymentChannel();
+    }
+
+    private void normalizePaymentChannel() {
+        if (paymentChannel == null || paymentChannel.isBlank()) {
+            paymentChannel = (mpesaReceipt != null || checkoutRequestId != null) ? "M-Pesa" : "Other";
+        }
     }
 }
