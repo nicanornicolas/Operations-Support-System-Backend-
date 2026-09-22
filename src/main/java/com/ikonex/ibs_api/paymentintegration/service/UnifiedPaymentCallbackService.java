@@ -125,12 +125,27 @@ public class UnifiedPaymentCallbackService {
             if (mpesaReceipt == null || mpesaReceipt.isBlank()) {
                 mpesaReceipt = payment.getCheckoutRequestId();
             }
+            // Persist the confirmed financial fact before touching the network
+            // plane. A later RADIUS failure must retain both the receipt and
+            // the reconciled amount for recovery.
+            java.math.BigDecimal confirmedAmount = extractAmount(stkCallback);
+            if (confirmedAmount != null && confirmedAmount.signum() > 0) {
+                payment.setAmount(confirmedAmount);
+            } else if (payment.getAmount() == null && payment.getPackageId() != null) {
+                netPackageRepository.findById(payment.getPackageId().longValue())
+                        .map(NetPackage::getPrice)
+                        .filter(price -> price.signum() > 0)
+                        .ifPresent(payment::setAmount);
+            }
+            payment.setMpesaReceipt(mpesaReceipt);
+            payment.setIssuccessfull(true);
+            triggerPaymentRepository.save(payment);
+            postLedgerSettlement(payment, phone);
             boolean tvMacMissing = false;
             Optional<com.ikonex.ibs_api.networkdevice.entity.HotspotSession> activatedSession = Optional.empty();
             try {
                 java.math.BigDecimal amount = extractAmount(stkCallback);
-                activatedSession =
-                        hotspotSessionService.activateSession(phone, mpesaReceipt, amount, payment.getId());
+                activatedSession = hotspotSessionService.activateSessionByPaymentId(payment.getId(), mpesaReceipt, amount);
                 if (activatedSession.isPresent()) {
                     payment.setVoucherCode(activatedSession.get().getVoucherCode());
                 } else {
@@ -148,7 +163,9 @@ public class UnifiedPaymentCallbackService {
                 }
             } catch (Exception e) {
                 log.error("[CALLBACK] Hotspot RADIUS Provisioning Failed for CheckoutID: {}", payment.getCheckoutRequestId(), e);
-                payment.setIssuccessfull(false);
+                // Safaricom has confirmed the receipt. Provisioning is a
+                // separate, recoverable concern and must not erase a payment.
+                payment.setIssuccessfull(true);
                 payment.setStatus("PAID_PROVISIONING_FAILED");
                 payment.setMpesaReceipt(mpesaReceipt);
                 triggerPaymentRepository.save(payment);
@@ -179,64 +196,6 @@ public class UnifiedPaymentCallbackService {
             payment.setStatus(tvMacMissing ? "PAID_TV_MAC_MISSING" : "COMPLETED");
             triggerPaymentRepository.save(payment);
 
-            // Post to dimensional ledger
-            if (payment.getAmount() != null) {
-                try {
-                    Long customerIdxno = null;
-                    if (phone != null && !phone.isBlank()) {
-                        var customerOpt = customerUserRepository.findByPhoneNumber(phone);
-                        if (customerOpt.isPresent()) {
-                            customerIdxno = customerOpt.get().getIdxno();
-                        }
-                    }
-
-                    // R-03: no default-company fallback — trigger_payments is
-                    // stamped with company_id at initiation (R-04); legacy rows
-                    // without one fail closed instead of posting NULL-company GL.
-                    if (payment.getCompanyId() == null || payment.getCompanyId().isBlank()) {
-                        throw new ApiException("No company context for hotspot payment " + payment.getId(),
-                                HttpStatus.BAD_REQUEST);
-                    }
-
-                    // TV packages post to Cr 4130 (TV Service Revenue) with a TV
-                    // service_type dimension; everything else stays Hotspot/4100.
-                    boolean isTv = isTvPackage(payment.getPackageId());
-                    String serviceTypeDim = isTv ? "TV" : "HOTSPOT";
-                    String revenueAccount = isTv ? "4130" : "4100";
-
-                    FinancialDimensions dimensions = FinancialDimensions.builder()
-                            .companyId(payment.getCompanyId())
-                            .stationId(payment.getStationId())
-                            .routerId(payment.getRouterId())
-                            .customerId(customerIdxno)
-                            .serviceType(serviceTypeDim)
-                            .transactionId(payment.getId())
-                            .build();
-
-                    accountingService.postPaymentSettlement(
-                            payment.getId(),
-                            isTv ? "MPESA_TV" : "MPESA_HOTSPOT",
-                            payment.getAmount(),
-                            dimensions,
-                            revenueAccount
-                    );
-                    log.info("[LEDGER] Posted {} payment {} to ledger (account {})",
-                            serviceTypeDim, payment.getId(), revenueAccount);
-                } catch (Exception e) {
-                    log.error("[LEDGER] Failed to post Hotspot payment {} to ledger: {}",
-                               payment.getId(), e.getMessage(), e);
-                    // Keep the receipt visible and force-postable: the STK push DID
-                    // settle, only the GL write failed.
-                    payment.setStatus("PAID_GL_PENDING");
-                    try {
-                        triggerPaymentRepository.save(payment);
-                    } catch (Exception saveEx) {
-                        log.error("[LEDGER] Failed to mark payment {} PAID_GL_PENDING",
-                                payment.getId(), saveEx);
-                    }
-                }
-            }
-
             // TV plane: guest profile + MAB (VLAN30/IGMP) + ServiceEntitlement.
             // Best-effort — a provisioning failure here must not roll back the paid
             // receipt; the entitlement sweeper and force-post flows recover it.
@@ -263,6 +222,28 @@ public class UnifiedPaymentCallbackService {
                     .orElse(false);
         } catch (Exception e) {
             return false;
+        }
+    }
+
+    private void postLedgerSettlement(TriggerPayment payment, String phone) {
+        if (payment.getAmount() == null) return;
+        try {
+            Long customerIdxno = phone == null || phone.isBlank() ? null
+                    : customerUserRepository.findByPhoneNumber(phone).map(customer -> customer.getIdxno()).orElse(null);
+            if (payment.getCompanyId() == null || payment.getCompanyId().isBlank()) {
+                throw new ApiException("No company context for hotspot payment " + payment.getId(), HttpStatus.BAD_REQUEST);
+            }
+            boolean isTv = isTvPackage(payment.getPackageId());
+            accountingService.postPaymentSettlement(payment.getId(), isTv ? "MPESA_TV" : "MPESA_HOTSPOT",
+                    payment.getAmount(), FinancialDimensions.builder()
+                            .companyId(payment.getCompanyId()).stationId(payment.getStationId())
+                            .routerId(payment.getRouterId()).customerId(customerIdxno)
+                            .serviceType(isTv ? "TV" : "HOTSPOT").transactionId(payment.getId()).build(),
+                    isTv ? "4130" : "4100");
+        } catch (Exception e) {
+            // Do not overwrite PAID_PROVISIONING_FAILED later in this callback;
+            // the receipt is preserved and finance can force-post it.
+            log.error("[LEDGER] Failed to post payment {}: {}", payment.getId(), e.getMessage(), e);
         }
     }
 
@@ -320,5 +301,26 @@ public class UnifiedPaymentCallbackService {
         String voucher = payment.getVoucherCode() == null ? phone : payment.getVoucherCode();
         hotspotRadiusService.provisionHotspotSubscriber(phone, null, voucher, durationSeconds, rateLimit);
         payment.setVoucherCode(voucher);
+    }
+
+    /** Idempotent, operator-invoked recovery for a confirmed payment whose
+     * RADIUS write or immediate login failed. */
+    @Transactional
+    public void retryHotspotProvisioning(java.util.UUID paymentId) {
+        TriggerPayment payment = triggerPaymentRepository.findById(paymentId)
+                .orElseThrow(() -> new ApiException("Payment not found: " + paymentId, HttpStatus.NOT_FOUND));
+        if (!Boolean.TRUE.equals(payment.getIssuccessfull())
+                || !"PAID_PROVISIONING_FAILED".equals(payment.getStatus())) {
+            throw new ApiException("Only paid provisioning failures can be retried", HttpStatus.CONFLICT);
+        }
+        var principal = com.ikonex.ibs_api.security.SecurityUtils.getCurrentUser();
+        if (principal != null && principal.getCompanyId() != null && !principal.getCompanyId().isBlank()
+                && payment.getCompanyId() != null && !principal.getCompanyId().equals(payment.getCompanyId())) {
+            throw new ApiException("Payment does not belong to the current company", HttpStatus.FORBIDDEN);
+        }
+        var session = hotspotSessionService.retryProvisioning(paymentId);
+        payment.setVoucherCode(session.getVoucherCode());
+        payment.setStatus("COMPLETED");
+        triggerPaymentRepository.save(payment);
     }
 }
