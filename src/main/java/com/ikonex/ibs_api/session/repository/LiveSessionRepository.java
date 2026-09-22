@@ -7,4 +7,5 @@ import java.util.List;
 public interface LiveSessionRepository {
     List<LiveSessionRow> findLiveSessions(Pageable pageable, String companyId, String stationId);
     long countLiveSessions(String companyId, String stationId);
+    LiveSessionKpiRow getLiveSessionKpis(String companyId, String stationId);
 }
