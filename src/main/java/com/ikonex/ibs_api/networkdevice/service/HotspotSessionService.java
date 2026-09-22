@@ -295,7 +295,9 @@ public class HotspotSessionService {
         }
 
         HotspotSession session = pending.get(0);
-        return activateSession(session, mpesaReference, amount, paymentId);
+        return Optional.ofNullable(
+                activateSession(session, mpesaReference, amount, paymentId)
+        );
     }
 
     /** Activate the exact session created with a payment. Never correlate a
