@@ -151,11 +151,6 @@ public class DarajaReconciliationService {
     public List<DarajaTransaction> pullTransactionsFallback(LocalDateTime from, LocalDateTime to, Throwable throwable) {
         throw new ReconciliationException("Daraja PullTransactions circuit breaker fallback", throwable);
     }
-    }
-
-    public List<DarajaTransaction> pullTransactionsFallback(LocalDateTime from, LocalDateTime to, Throwable throwable) {
-        throw new ReconciliationException("Daraja PullTransactions circuit breaker fallback", throwable);
-    }
 
     @Transactional
     public ReconciliationSummary reconcileWindow(LocalDate day) {
