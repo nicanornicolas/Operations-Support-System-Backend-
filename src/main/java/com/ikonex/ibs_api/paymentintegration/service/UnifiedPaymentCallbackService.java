@@ -10,6 +10,7 @@ import com.ikonex.ibs_api.finance.coa.service.AccountingService;
 import com.ikonex.ibs_api.networkdevice.service.HotspotSessionService;
 import com.ikonex.ibs_api.paymentintegration.dto.MpesaCallbackDto;
 import com.ikonex.ibs_api.paymentintegration.entity.TriggerPayment;
+import com.ikonex.ibs_api.paymentintegration.event.HotspotPaymentSettledEvent;
 import com.ikonex.ibs_api.paymentintegration.repository.TriggerPaymentRepository;
 import com.ikonex.ibs_api.paymentintegration.repository.OrphanedMpesaCallbackRepository;
 import com.ikonex.ibs_api.paymentintegration.entity.OrphanedMpesaCallback;
@@ -20,6 +21,7 @@ import com.ikonex.ibs_api.systemsetup.entity.NetPackage;
 import com.ikonex.ibs_api.systemsetup.repository.NetPackageRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -43,6 +45,7 @@ public class UnifiedPaymentCallbackService {
     private final AccountingService accountingService;
     private final CustomerUserRepository customerUserRepository;
     private final TvProvisioningService tvProvisioningService;
+    private final ApplicationEventPublisher eventPublisher;
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void processCallback(MpesaCallbackDto callbackDto) {
@@ -99,7 +102,7 @@ public class UnifiedPaymentCallbackService {
         int resultCode = stkCallback.getResultCode();
         String resultDesc = stkCallback.getResultDesc();
 
-        if (Boolean.TRUE.equals(payment.getIssuccessfull()) || "COMPLETED".equals(payment.getStatus())) {
+        if ("COMPLETED".equals(payment.getStatus()) || "PAID_TV_MAC_MISSING".equals(payment.getStatus())) {
             log.warn("[CALLBACK] Duplicate Hotspot callback ignored for CheckoutID: {}", payment.getCheckoutRequestId());
             return;
         }
@@ -127,34 +130,14 @@ public class UnifiedPaymentCallbackService {
             }
             boolean tvMacMissing = false;
             Optional<com.ikonex.ibs_api.networkdevice.entity.HotspotSession> activatedSession = Optional.empty();
-            try {
-                java.math.BigDecimal amount = extractAmount(stkCallback);
-                activatedSession =
-                        hotspotSessionService.activateSession(phone, mpesaReceipt, amount, payment.getId());
-                if (activatedSession.isPresent()) {
-                    payment.setVoucherCode(activatedSession.get().getVoucherCode());
+            if (payment.getSessionId() == null) {
+                if (isTvPackage(payment.getPackageId())) {
+                    tvMacMissing = true;
+                    log.error("[TV] Payment {} settled but TV device MAC is missing; payment parked as PAID_TV_MAC_MISSING - manual MAC capture required",
+                            payment.getId());
                 } else {
-                    if (isTvPackage(payment.getPackageId())) {
-                        // A TV sale MUST NOT silently degrade into a phone hotspot
-                        // data session. Money is parked (COMPLETED is skipped below)
-                        // so ops can capture the device MAC and provision the TV plane
-                        // (MAB + entitlement) - never fall through to data provisioning.
-                        tvMacMissing = true;
-                        log.error("[TV] Payment {} settled but TV device MAC is missing; payment parked as PAID_TV_MAC_MISSING - manual MAC capture required",
-                                payment.getId());
-                    } else {
-                        provisionWithoutPendingSession(payment, phone);
-                    }
+                    provisionWithoutPendingSession(payment, phone);
                 }
-            } catch (Exception e) {
-                log.error("[CALLBACK] Hotspot RADIUS Provisioning Failed for CheckoutID: {}", payment.getCheckoutRequestId(), e);
-                payment.setIssuccessfull(false);
-                payment.setStatus("PAID_PROVISIONING_FAILED");
-                payment.setMpesaReceipt(mpesaReceipt);
-                triggerPaymentRepository.save(payment);
-                // Do not throw here: throwing marks the surrounding transaction rollback-only and
-                // loses the paid-but-unprovisioned status needed for safe operational recovery.
-                return;
             }
 
             java.math.BigDecimal callbackAmount = extractAmount(stkCallback);
@@ -174,9 +157,7 @@ public class UnifiedPaymentCallbackService {
 
             payment.setMpesaReceipt(mpesaReceipt);
             payment.setIssuccessfull(true);
-            // TV payments whose device MAC was never captured stay parkable for ops
-            // instead of being prematurely marked fully provisioned.
-            payment.setStatus(tvMacMissing ? "PAID_TV_MAC_MISSING" : "COMPLETED");
+            payment.setStatus(tvMacMissing ? "PAID_TV_MAC_MISSING" : "PAID_GL_POSTED");
             triggerPaymentRepository.save(payment);
 
             // Post to dimensional ledger
@@ -244,7 +225,11 @@ public class UnifiedPaymentCallbackService {
                 provisionTvPlane(payment, activatedSession, phone);
             }
 
-            log.info("[CALLBACK] Hotspot Payment & RADIUS Provisioning COMPLETED successfully for Phone: {}, Receipt: {}", phone, mpesaReceipt);
+            if (!tvMacMissing && payment.getSessionId() != null && "PAID_GL_POSTED".equals(payment.getStatus())) {
+                eventPublisher.publishEvent(new HotspotPaymentSettledEvent(payment.getId()));
+            }
+
+            log.info("[CALLBACK] Hotspot payment settlement recorded for Phone: {}, Receipt: {}", phone, mpesaReceipt);
 
         } else {
             payment.setIssuccessfull(false);
