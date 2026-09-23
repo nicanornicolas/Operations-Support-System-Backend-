@@ -68,4 +68,15 @@ public interface PppoePaymentRepository extends JpaRepository<PppoePayment, UUID
     List<Object[]> findTopCustomersByCompletedPayments(@Param("start") LocalDateTime start,
                                                        @Param("end") LocalDateTime end,
                                                        Pageable pageable);
+
+    @Query("""
+            SELECT pp FROM PppoePayment pp 
+            WHERE (:crid IS NOT NULL AND pp.checkoutRequestId = :crid)
+               OR (:receipt IS NOT NULL AND pp.mpesaReceipt = :receipt)
+            ORDER BY pp.createdAt DESC
+            """)
+    Optional<PppoePayment> findByTransactionIdentifiers(
+            @Param("crid") String checkoutRequestId,
+            @Param("receipt") String mpesaReceipt
+    );
 }
