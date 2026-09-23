@@ -5,6 +5,7 @@ import com.ikonex.ibs_api.common.response.ApiResponse;
 import com.ikonex.ibs_api.common.response.ResponseFactory;
 import com.ikonex.ibs_api.networkdevice.dto.*;
 import com.ikonex.ibs_api.networkdevice.entity.HotspotSession;
+import com.ikonex.ibs_api.networkdevice.service.HotspotPaymentOrchestrator;
 import com.ikonex.ibs_api.networkdevice.service.HotspotSessionService;
 import com.ikonex.ibs_api.paymentintegration.dto.MpesaCallbackDto;
 import com.ikonex.ibs_api.paymentintegration.service.UnifiedPaymentCallbackService;
@@ -40,6 +41,7 @@ import java.util.List;
 public class HotspotController {
 
     private final HotspotSessionService sessionService; 
+    private final HotspotPaymentOrchestrator hotspotPaymentOrchestrator;
     private final AuditLogService auditLogService;
     private final UnifiedPaymentCallbackService unifiedPaymentCallbackService;
 
@@ -47,7 +49,7 @@ public class HotspotController {
     @PostMapping("/initiate")
     public ResponseEntity<ApiResponse<HotspotSessionResponse>> initiatePayment(@RequestBody HotspotPaymentRequest request) 
     {
-        HotspotSession session = sessionService.initiateSession(request);
+        HotspotSession session = hotspotPaymentOrchestrator.initiateAndPay(request);
 
         auditLogService.log(request.getPhone(),
                 AuditModules.PAYMENT_INTEGRATION, "Hotspot Payment Initiated",AuditModules.Action.POST,
