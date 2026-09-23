@@ -322,7 +322,7 @@ public class ScopedQueryService {
                 || upper.equals("ROLE_SUPER_ADMIN") || upper.equals("ROLE_SYSADMIN");
     }
 
-    private UserPrincipal getCurrentUser() {
+    public UserPrincipal getCurrentUser() {
         Authentication auth = SecurityContextHolder.getContext().getAuthentication();
         if (auth != null && auth.getPrincipal() instanceof UserPrincipal principal) {
             return principal;
