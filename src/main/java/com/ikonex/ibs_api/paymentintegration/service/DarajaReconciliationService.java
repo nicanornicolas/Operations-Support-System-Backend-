@@ -106,7 +106,7 @@ public class DarajaReconciliationService {
 
             if (paybillAccount.isPresent()) {
                 String shortCode = paybillAccount.get().getShortCode();
-                List<DarajaTransaction> companyTransactions = pullTransactionsForCompany(shortCode, from, to);
+                List<DarajaTransaction> companyTransactions = pullTransactionsForCompany(company.getCode(), shortCode, from, to);
                 allTransactions.addAll(companyTransactions);
             } else {
                 log.warn("[Daraja Pull] No default PAYBILL account for company {}; skipping reconciliation for this company", company.getCode());
@@ -116,12 +116,12 @@ public class DarajaReconciliationService {
         return allTransactions;
     }
 
-    private List<DarajaTransaction> pullTransactionsForCompany(String shortCode, LocalDateTime from, LocalDateTime to) {
+    private List<DarajaTransaction> pullTransactionsForCompany(String companyCode, String shortCode, LocalDateTime from, LocalDateTime to) {
         try {
             String rawPayload = webClientBuilder.build()
                     .post()
                     .uri(mpesaConfig.getPullTransactionsUrl())
-                    .header(HttpHeaders.AUTHORIZATION, "Bearer " + mpesaService.getAuthToken())
+                    .header(HttpHeaders.AUTHORIZATION, "Bearer " + mpesaService.getAccessTokenForCompany(companyCode))
                     .contentType(MediaType.APPLICATION_JSON)
                     .bodyValue(Map.of(
                             "ShortCode", shortCode,
@@ -312,7 +312,7 @@ public class DarajaReconciliationService {
             String rawPayload = webClientBuilder.build()
                     .post()
                     .uri(mpesaConfig.getQueryTransactionStatusUrl())
-                    .header(HttpHeaders.AUTHORIZATION, "Bearer " + mpesaService.getAuthToken())
+                    .header(HttpHeaders.AUTHORIZATION, "Bearer " + mpesaService.getAccessTokenForTransaction(checkoutRequestId, receiptNo))
                     .contentType(MediaType.APPLICATION_JSON)
                     .bodyValue(Map.of(
                             "CheckoutRequestID", checkoutRequestId == null ? "" : checkoutRequestId,
