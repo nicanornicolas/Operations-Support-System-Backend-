@@ -9,4 +9,6 @@ public class PppoePaymentRequest {
     private UUID customerId;
     private String phoneNumber;
     private BigDecimal amount;
+    private UUID accountId;
+    private UUID subscriptionId;
 }

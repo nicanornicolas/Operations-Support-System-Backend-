@@ -3,6 +3,7 @@ package com.ikonex.ibs_api.networkdevice.service;
 import com.ikonex.ibs_api.common.exception.ApiException;
 import com.ikonex.ibs_api.networkdevice.client.MikrotikClient;
 import com.ikonex.ibs_api.networkdevice.dto.AddDeviceRequest;
+import com.ikonex.ibs_api.networkdevice.dto.UpdateDeviceRequest;
 import com.ikonex.ibs_api.networkdevice.dto.DeviceResponse;
 import com.ikonex.ibs_api.networkdevice.dto.DeviceStatusResponse;
 import com.ikonex.ibs_api.networkdevice.dto.DeviceActivityItem;
@@ -10,9 +11,14 @@ import com.ikonex.ibs_api.networkdevice.dto.DeviceHealthSummary;
 import com.ikonex.ibs_api.networkdevice.dto.WgPeerResponse;
 import com.ikonex.ibs_api.networkdevice.entity.NetworkDevice;
 import com.ikonex.ibs_api.networkdevice.enums.DeviceType;
+import com.ikonex.ibs_api.customer.repository.PppoeAccountRepository;
+import com.ikonex.ibs_api.networkdevice.repository.HotspotSessionRepository;
 import com.ikonex.ibs_api.networkdevice.repository.NetworkDeviceRepository;
+import com.ikonex.ibs_api.networkdevice.repository.ProvisioningSessionRepository;
 import com.ikonex.ibs_api.networkdevice.util.AesEncryptionUtil;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import lombok.extern.slf4j.Slf4j;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -29,6 +35,7 @@ import java.util.Optional;
 import java.util.stream.Collectors;
 
 @Service
+@Slf4j
 public class NetworkDeviceService {
 
     private final NetworkDeviceRepository deviceRepository;
@@ -36,15 +43,35 @@ public class NetworkDeviceService {
     private final MikrotikClient mikrotikClient;
     private final WireGuardService wireGuardService;
     private final ObjectMapper objectMapper;
-    
-    public NetworkDeviceService(NetworkDeviceRepository deviceRepository,AesEncryptionUtil aesEncryptionUtil,MikrotikClient mikrotikClient,
-                                 WireGuardService wireGuardService, ObjectMapper objectMapper) 
-    {
+    private final SnmpTelemetryService snmpTelemetryService;
+    private final DeviceHealthService deviceHealthService;
+    private final HotspotSessionRepository hotspotSessionRepository;
+    private final PppoeAccountRepository pppoeAccountRepository;
+    private final ProvisioningSessionRepository provisioningSessionRepository;
+    private final TunnelSettings tunnelSettings;
+
+    public NetworkDeviceService(NetworkDeviceRepository deviceRepository,
+                                AesEncryptionUtil aesEncryptionUtil,
+                                MikrotikClient mikrotikClient,
+                                WireGuardService wireGuardService,
+                                ObjectMapper objectMapper,
+                                SnmpTelemetryService snmpTelemetryService,
+                                DeviceHealthService deviceHealthService,
+                                HotspotSessionRepository hotspotSessionRepository,
+                                PppoeAccountRepository pppoeAccountRepository,
+                                ProvisioningSessionRepository provisioningSessionRepository,
+                                TunnelSettings tunnelSettings) {
         this.deviceRepository = deviceRepository;
         this.aesEncryptionUtil = aesEncryptionUtil;
         this.mikrotikClient = mikrotikClient;
         this.wireGuardService = wireGuardService;
         this.objectMapper = objectMapper;
+        this.snmpTelemetryService = snmpTelemetryService;
+        this.deviceHealthService = deviceHealthService;
+        this.hotspotSessionRepository = hotspotSessionRepository;
+        this.pppoeAccountRepository = pppoeAccountRepository;
+        this.provisioningSessionRepository = provisioningSessionRepository;
+        this.tunnelSettings = tunnelSettings;
     }
 
    
@@ -67,7 +94,7 @@ public class NetworkDeviceService {
 
     public DeviceResponse addDevice(AddDeviceRequest request)
     {  
-        DeviceType deviceType = parseDeviceType(request.getDeviceType());
+        DeviceType deviceType = parseDeviceType(request.getDeviceType(), "addDevice");
         Optional<NetworkDevice> existingPlaceholder = deviceRepository.findByIpAddressAndWireguardStatus(request.getIpAddress(), "PENDING");
 
         NetworkDevice device = existingPlaceholder.orElseGet(() -> {
@@ -93,7 +120,7 @@ public class NetworkDeviceService {
                     mikrotikClient.disconnect();
                     reachable = true;
                 } catch (Exception ignored) {}
-          
+           
                 if (reachable && device.getVpnIp() == null) {
                     try {
                         WgPeerResponse peer = wireGuardService.createPeer(request.getName());
@@ -136,6 +163,7 @@ public class NetworkDeviceService {
         device.setCreatedAt(LocalDateTime.now());
         device.setStationId(stationId);
         device.setCompanyId(companyId);
+        device.setCoaSecret(request.getCoaSecret());
 
       
         if (request.getWireguardPublicKey() != null
@@ -151,6 +179,103 @@ public class NetworkDeviceService {
 
         NetworkDevice saved = deviceRepository.save(device);
         return toResponse(saved);
+    }
+
+    @Transactional
+    public DeviceResponse updateDevice(Long id, UpdateDeviceRequest request) {
+        NetworkDevice device = deviceRepository.findById(id)
+                .orElseThrow(() -> new ApiException("Device not found with id: " + id, HttpStatus.NOT_FOUND));
+        
+        if (request.getName() != null) {
+            device.setName(request.getName());
+        }
+        if (request.getIpAddress() != null) {
+            device.setIpAddress(request.getIpAddress());
+        }
+        if (request.getPort() != null) {
+            device.setPort(request.getPort());
+        }
+        if (request.getDeviceType() != null) {
+            DeviceType deviceType = parseDeviceType(request.getDeviceType(), "updateDevice");
+            device.setDeviceType(deviceType.name());
+        }
+        if (request.getUsername() != null) {
+            device.setUsername(request.getUsername());
+        }
+        if (request.getPassword() != null && !request.getPassword().trim().isEmpty()) {
+            device.setPassword(aesEncryptionUtil.encrypt(request.getPassword()));
+        }
+        if (request.getSnmpCommunity() != null) {
+            device.setSnmpCommunity(request.getSnmpCommunity());
+        }
+        if (request.getSnmpVersion() != null) {
+            device.setSnmpVersion(request.getSnmpVersion());
+        }
+        if (request.getSite() != null) {
+            device.setSite(request.getSite());
+        }
+        if (request.getRegion() != null) {
+            device.setRegion(request.getRegion());
+        }
+        if (request.getLocation() != null) {
+            device.setLocation(request.getLocation());
+        }
+        if (request.getMaxSessions() != null) {
+            device.setMaxSessions(request.getMaxSessions());
+        }
+        if (request.getDescription() != null) {
+            device.setDescription(request.getDescription());
+        }
+        if (request.getCoaSecret() != null) {
+            device.setCoaSecret(request.getCoaSecret());
+        }
+        
+        NetworkDevice updatedDevice = deviceRepository.save(device);
+        return toResponse(updatedDevice);
+    }
+
+    @Transactional
+    public Map<String, Object> deleteDevice(Long id) {
+        NetworkDevice device = deviceRepository.findById(id)
+                .orElseThrow(() -> new ApiException("Device not found with id: " + id, HttpStatus.NOT_FOUND));
+
+        long hotspotSessionCount = hotspotSessionRepository.countByDeviceId(id);
+        if (hotspotSessionCount > 0) {
+            throw new ApiException("Cannot delete device (id=" + id + "): " + hotspotSessionCount
+                    + " hotspot session(s) reference this device. Historical audit data must be preserved. Use deactivate instead.",
+                    HttpStatus.CONFLICT);
+        }
+
+        long pppoeAccountCount = pppoeAccountRepository.countByNetworkDeviceId(id);
+        if (pppoeAccountCount > 0) {
+            throw new ApiException("Cannot delete device (id=" + id + "): " + pppoeAccountCount
+                    + " PPPoE account(s) are homed on this router. Reassign or delete the accounts first.",
+                    HttpStatus.CONFLICT);
+        }
+
+        provisioningSessionRepository.deleteByDeviceId(id);
+
+        String publicKey = device.getWireguardPublicKey();
+        if (publicKey != null && !publicKey.isBlank()) {
+            wireGuardService.removePeer(publicKey);
+        }
+
+        deviceRepository.delete(device);
+        return Map.of(
+                "id", device.getId(),
+                "name", device.getName(),
+                "ipAddress", device.getIpAddress()
+        );
+    }
+
+    @Transactional
+    public DeviceResponse deactivateDevice(Long id) {
+        NetworkDevice device = deviceRepository.findById(id)
+                .orElseThrow(() -> new ApiException("Device not found with id: " + id, HttpStatus.NOT_FOUND));
+
+        device.setActive(false);
+        NetworkDevice updatedDevice = deviceRepository.save(device);
+        return toResponse(updatedDevice);
     }
 
     public List<DeviceResponse> bulkImportJson(List<AddDeviceRequest> requests) {
@@ -231,7 +356,11 @@ public class NetworkDeviceService {
             if (user != null && user.getStationId() != null && user.getCompanyId() != null) {
                 devices = deviceRepository.findByStationIdAndCompanyId(user.getStationId(), user.getCompanyId());
             } else {
-                devices = deviceRepository.findAll();
+                // Fail-closed (Track 2 L3): non-sysadmin without complete claims
+                // must never see every company's device inventory.
+                log.warn("[SECURITY] Device list denied for user '{}' — incomplete station/company claims.",
+                        user != null ? user.getUsername() : "anonymous");
+                devices = List.of();
             }
         } else {
             devices = deviceRepository.findAll();
@@ -248,7 +377,11 @@ public class NetworkDeviceService {
             if (user != null && user.getStationId() != null && user.getCompanyId() != null) {
                 devices = deviceRepository.findByActiveTrueAndStationIdAndCompanyId(user.getStationId(), user.getCompanyId());
             } else {
-                devices = deviceRepository.findByActiveTrue();
+                // Fail-closed (Track 2 L3): non-sysadmin without complete claims
+                // must never see the active device inventory either.
+                log.warn("[SECURITY] Active device list denied for user '{}' — incomplete station/company claims.",
+                        user != null ? user.getUsername() : "anonymous");
+                devices = List.of();
             }
         } else {
             devices = deviceRepository.findByActiveTrue();
@@ -283,6 +416,14 @@ public class NetworkDeviceService {
             status.setFreeMemory(root.path("freeMemory").asText());
             status.setTotalMemory(root.path("totalMemory").asText());
             status.setOnline(root.path("online").asBoolean());
+            status.setApiAuthenticated(Boolean.TRUE.equals(device.getApiAuthenticated()));
+            status.setHealthDetail(device.getHealthDetail());
+            status.setLastCheckedAt(device.getLastCheckedAt());
+            status.setLastSeenAt(device.getLastSeenAt());
+            status.setWanRxMbps(root.path("wanRxMbps").asDouble(0.0));
+            status.setWanTxMbps(root.path("wanTxMbps").asDouble(0.0));
+            status.setLanRxMbps(root.path("lanRxMbps").asDouble(0.0));
+            status.setLanTxMbps(root.path("lanTxMbps").asDouble(0.0));
 
             return status;
         }
@@ -304,7 +445,11 @@ public class NetworkDeviceService {
         status.setCpuLoad("");
         status.setFreeMemory("");
         status.setTotalMemory("");
-        status.setOnline(false);
+        status.setOnline(Boolean.TRUE.equals(device.getOnline()));
+        status.setApiAuthenticated(Boolean.TRUE.equals(device.getApiAuthenticated()));
+        status.setHealthDetail(device.getHealthDetail());
+        status.setLastCheckedAt(device.getLastCheckedAt());
+        status.setLastSeenAt(device.getLastSeenAt());
         return status;
     }
  
@@ -351,17 +496,64 @@ public class NetworkDeviceService {
   
     public NetworkDevice findById(Long id)
     {
-        return deviceRepository.findById(id) .orElseThrow(() -> new RuntimeException("Device not found: " + id));
+        NetworkDevice device = deviceRepository.findById(id) .orElseThrow(() -> new RuntimeException("Device not found: " + id));
+        assertDeviceScopeAccess(device);
+        return device;
     }
 
-    private DeviceType parseDeviceType(String value) {
-        if (value == null || value.isBlank()) {
-            throw new RuntimeException("deviceType is required. Allowed values: MIKROTIK, CISCO, UBIQUITI, OTHER");
+    /**
+     * Track 2 (L4) — authorize-on-use for device reads/writes by id.
+     * SYSADMIN/ADMIN/01/02 bypass; roles 03–05 must own the device via the
+     * effective company scope (SYSADMIN-selected TenantContext, else JWT claims)
+     * and the station claim when present.
+     */
+    private void assertDeviceScopeAccess(NetworkDevice device) {
+        if (com.ikonex.ibs_api.security.SecurityUtils.isSystemOrAdmin()) {
+            return;
         }
+        com.ikonex.ibs_api.security.jwt.UserPrincipal user =
+                com.ikonex.ibs_api.security.SecurityUtils.getCurrentUser();
+        if (user == null) {
+            throw new ApiException("Not authenticated.", HttpStatus.FORBIDDEN);
+        }
+        String effectiveCompany = com.ikonex.ibs_api.security.context.TenantContext.getCompanyCode();
+        if (effectiveCompany == null || effectiveCompany.isBlank()) {
+            effectiveCompany = user.getCompanyId();
+        }
+        if (effectiveCompany == null || !effectiveCompany.equalsIgnoreCase(device.getCompanyId())) {
+            log.warn("[SECURITY] Cross-tenant device access attempt on device {} by user '{}'.",
+                    device.getId(), user.getUsername());
+            throw new ApiException("Access denied: device is not in your company scope", HttpStatus.FORBIDDEN);
+        }
+        if (user.getStationId() != null
+                && device.getStationId() != null
+                && !user.getStationId().equalsIgnoreCase(String.valueOf(device.getStationId()))) {
+            log.warn("[SECURITY] Cross-station device access attempt on device {} by user '{}'.",
+                    device.getId(), user.getUsername());
+            throw new ApiException("Access denied: device does not belong to your station", HttpStatus.FORBIDDEN);
+        }
+    }
+
+    private DeviceType parseDeviceType(String value, String operation) {
+        if (value == null || value.isBlank()) {
+            return DeviceType.MIKROTIK; // Safe default for ISP edge nodes
+        }
+        String normalized = value.trim().toUpperCase();
+
+        // Map common frontend synonyms
+        if (normalized.equals("ROUTER") || normalized.equals("MIKROTIK") || normalized.equals("ROUTEROS")) {
+            return DeviceType.MIKROTIK;
+        } else if (normalized.equals("SWITCH") || normalized.equals("CISCO")) {
+            return DeviceType.CISCO;
+        } else if (normalized.equals("AP") || normalized.equals("ACCESS_POINT") || normalized.equals("UBIQUITI")) {
+            return DeviceType.UBIQUITI;
+        }
+
         try {
-            return DeviceType.valueOf(value.trim().toUpperCase());
+            return DeviceType.valueOf(normalized);
         } catch (IllegalArgumentException ex) {
-            throw new RuntimeException("Invalid deviceType. Allowed values: MIKROTIK, CISCO, UBIQUITI, OTHER");
+            log.error("Unknown deviceType '{}' during {}; defaulting to MIKROTIK - verify the value is intended", value, operation);
+            return DeviceType.MIKROTIK;
         }
     }
 
@@ -444,7 +636,7 @@ public class NetworkDeviceService {
     }
 
     private DeviceResponse toResponse(NetworkDevice device) {
-        return new DeviceResponse(
+        DeviceResponse response = new DeviceResponse(
                 device.getId(),
                 device.getName(),
                 device.getIpAddress(),
@@ -459,8 +651,24 @@ public class NetworkDeviceService {
                 device.getCpuLoad(),
                 device.getUptime(),
                 device.getStationId(),
-                device.getCompanyId()
+                device.getCompanyId(),
+                device.getCoaSecret()
         );
+        response.setHealth(device.getApiAuthenticated(), device.getHealthDetail(),
+                device.getLastCheckedAt(), device.getLastSeenAt());
+        response.setTunnel(device.getWinboxTunnelPort(), device.getWebfigProxyEnabled(),
+                device.getTunnelExpiresAt());
+        boolean tunnelEnabled = tunnelSettings.isEnabled();
+        String winboxTunnelAddress = tunnelEnabled && device.getWinboxTunnelPort() != null
+                ? tunnelSettings.getPublicIp() + ":" + device.getWinboxTunnelPort()
+                : null;
+        String webConsoleUrl = tunnelEnabled
+                && Boolean.TRUE.equals(device.getWebfigProxyEnabled())
+                && device.getId() != null
+                ? "https://webfig-" + device.getId() + "." + tunnelSettings.getWebfigHostSuffix() + "/"
+                : null;
+        response.setTunnelEndpoints(winboxTunnelAddress, webConsoleUrl);
+        return response;
     }
     
     
@@ -507,6 +715,8 @@ public class NetworkDeviceService {
             );
             cache.setOnline(true);
             device.setOnline(true);
+
+            pollSnmpThroughput(device, cache);
         }
         catch(Exception ex)
         {
@@ -526,6 +736,47 @@ public class NetworkDeviceService {
         catch(Exception ex)
         {
             ex.printStackTrace();
+        }
+    }
+
+    /**
+     * Polls WAN and LAN interface throughput over SNMP (64-bit HC counters) and
+     * writes the Mbps values onto both the cache snapshot and the device row.
+     * Never throws: SNMP failures leave the values at 0.0 and never break the
+     * surrounding RouterOS cache refresh.
+     */
+    private void pollSnmpThroughput(NetworkDevice device, DeviceCacheData cache)
+    {
+        try
+        {
+            String community = device.getSnmpCommunity();
+            if (community == null || community.isBlank())
+            {
+                return; // SNMP not configured for this device
+            }
+
+            String pollIp = device.getVpnIp() != null ? device.getVpnIp() : device.getIpAddress();
+            int wanIfIndex = device.getWanIfIndex() != null ? device.getWanIfIndex() : 1;
+            int lanIfIndex = device.getLanIfIndex() != null ? device.getLanIfIndex() : 2;
+
+            SnmpTelemetryService.ThroughputResult wan =
+                    snmpTelemetryService.pollInterfaceMbps(device.getId(), pollIp, wanIfIndex, community);
+            SnmpTelemetryService.ThroughputResult lan =
+                    snmpTelemetryService.pollInterfaceMbps(device.getId(), pollIp, lanIfIndex, community);
+
+            cache.setWanRxMbps(wan.rxMbps());
+            cache.setWanTxMbps(wan.txMbps());
+            cache.setLanRxMbps(lan.rxMbps());
+            cache.setLanTxMbps(lan.txMbps());
+
+            device.setWanRxMbps(wan.rxMbps());
+            device.setWanTxMbps(wan.txMbps());
+            device.setLanRxMbps(lan.rxMbps());
+            device.setLanTxMbps(lan.txMbps());
+        }
+        catch (Exception ex)
+        {
+            log.warn("SNMP throughput poll failed for device {}: {}", device.getId(), ex.getMessage());
         }
     }
     

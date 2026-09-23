@@ -148,4 +148,57 @@ public class NetworkRouter {
 
     @Column(name = "credential_id")
     private Long credentialId;
+
+    @Column(name = "station_idxno")
+    private Long stationIdxno;
+
+    @Column(name = "company_id", length = 50)
+    private String companyId;
+
+    @Column(name = "router_role", length = 50)
+    private String routerRole;
+
+    @Column(name = "cpe_mac_address", length = 20)
+    private String cpeMacAddress;
+
+    @Column(name = "bound_pppoe_username", length = 100)
+    private String boundPppoeUsername;
+
+    @Column(name = "bound_customer_id")
+    private java.util.UUID boundCustomerId;
+
+    @Column(name = "sub_location", length = 50)
+    private String subLocation;
+
+    @Column(name = "suffix_letter", length = 1)
+    private String suffixLetter;
+
+    @Column(name = "router_username", length = 100)
+    private String routerUsername;
+
+    @Column(name = "router_password", columnDefinition = "TEXT")
+    private String routerPassword;
+
+    @Column(name = "vpn_ip", length = 50)
+    private String vpnIp;
+
+    @Column(name = "wireguard_public_key", length = 100)
+    private String wireguardPublicKey;
+
+    @Column(name = "pppoe_enabled")
+    private Boolean pppoeEnabled;
+
+    @Column(name = "hotspot_enabled")
+    private Boolean hotspotEnabled;
+
+    /**
+     * Architectural Guard: guarantees vpn_ip is never null when ip_address is provided.
+     */
+    @PrePersist
+    @PreUpdate
+    public void ensureVpnIpPopulated() {
+        if ((this.vpnIp == null || this.vpnIp.trim().isEmpty()) && this.ipAddress != null) {
+            this.vpnIp = this.ipAddress.trim();
+        }
+    }
 }

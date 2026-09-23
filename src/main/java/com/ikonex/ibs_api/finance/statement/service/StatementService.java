@@ -5,10 +5,20 @@ import com.ikonex.ibs_api.customer.entity.PppoePayment;
 import com.ikonex.ibs_api.customer.enums.PppoePaymentStatus;
 import com.ikonex.ibs_api.customer.repository.PppoePaymentRepository;
 import com.ikonex.ibs_api.customer.repository.PppoeAccountRepository;
+import com.ikonex.ibs_api.domain.session.entity.ServiceCredit;
+import com.ikonex.ibs_api.domain.session.repository.ServiceCreditRepository;
+import com.ikonex.ibs_api.finance.refund.entity.Refund;
+import com.ikonex.ibs_api.finance.refund.enums.RefundStatus;
+import com.ikonex.ibs_api.finance.refund.repository.RefundRepository;
 import com.ikonex.ibs_api.finance.statement.dto.StatementLineItem;
 import com.ikonex.ibs_api.finance.statement.dto.StatementResponse;
 import com.ikonex.ibs_api.finance.statement.entity.Statement;
 import com.ikonex.ibs_api.finance.statement.repository.StatementRepository;
+import com.ikonex.ibs_api.finance.writeoff.entity.WriteOff;
+import com.ikonex.ibs_api.finance.writeoff.enums.WriteOffStatus;
+import com.ikonex.ibs_api.finance.writeoff.repository.WriteOffRepository;
+import com.ikonex.ibs_api.paymentintegration.entity.TriggerPayment;
+import com.ikonex.ibs_api.paymentintegration.repository.TriggerPaymentRepository;
 import com.ikonex.ibs_api.security.SecurityUtils;
 import com.ikonex.ibs_api.security.jwt.UserPrincipal;
 import lombok.RequiredArgsConstructor;
@@ -19,6 +29,7 @@ import org.apache.pdfbox.pdmodel.common.PDRectangle;
 import org.apache.pdfbox.pdmodel.font.PDType1Font;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.domain.Specification;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -32,6 +43,7 @@ import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.time.YearMonth;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.UUID;
 
@@ -42,6 +54,11 @@ public class StatementService {
     private final StatementRepository statementRepository;
     private final PppoePaymentRepository pppoePaymentRepository;
     private final PppoeAccountRepository pppoeAccountRepository;
+    private final TriggerPaymentRepository triggerPaymentRepository;
+    private final ServiceCreditRepository serviceCreditRepository;
+    private final RefundRepository refundRepository;
+    private final WriteOffRepository writeOffRepository;
+    private final com.ikonex.ibs_api.security.service.ScopedQueryService scopedQueryService;
 
     @Transactional
     public StatementResponse generateStatement(UUID customerId, LocalDate startDate, LocalDate endDate) {
@@ -88,41 +105,95 @@ public class StatementService {
 
     @Transactional(readOnly = true)
     public byte[] downloadStatement(UUID statementId) {
-        Statement statement = statementRepository.findById(statementId)
+        // R-05: statement downloads must honor RLS — never look up a statement
+        // outside the caller's company/station scope. The explicit <Statement>
+        // type witness pins the generic aggregation so javac never infers
+        // Specification<Object> from the (null, null) arguments.
+        Specification<Statement> rlsSpec =
+                scopedQueryService.<Statement>buildScopeSpecification(null, null)
+                        .and((root, query, cb) -> cb.equal(root.get("id"), statementId));
+        Statement statement = statementRepository.findOne(rlsSpec)
                 .orElseThrow(() -> new ApiException("Statement not found", HttpStatus.NOT_FOUND));
         return renderPdf(toResponse(statement, buildLineItems(statement.getCustomerId(), statement.getStartDate(), statement.getEndDate())));
     }
 
     @Transactional(readOnly = true)
-    public Page<StatementResponse> getStatementsByCustomer(UUID customerId, Pageable pageable) {
+    public Page<StatementResponse> getStatementsByCustomer(UUID customerId, Specification<Statement> rlsSpec, Pageable pageable) {
         validateCustomerExists(customerId);
-        UserPrincipal currentUser = SecurityUtils.getCurrentUser();
-        Page<Statement> page;
-        if (!SecurityUtils.isSystemOrAdmin() && currentUser != null
-                && currentUser.getStationId() != null && currentUser.getCompanyId() != null) {
-            page = statementRepository.findByCustomerIdAndStationIdAndCompanyId(
-                    customerId, currentUser.getStationId(), currentUser.getCompanyId(), pageable);
-        } else {
-            page = statementRepository.findByCustomerId(customerId, pageable);
-        }
-        return page.map(statement -> toResponse(statement, null));
+        Specification<Statement> customerSpec = (root, query, cb) -> cb.equal(root.get("customerId"), customerId);
+        Specification<Statement> combined = Specification.where(rlsSpec).and(customerSpec);
+        return statementRepository.findAll(combined, pageable).map(statement -> toResponse(statement, null));
     }
 
     private List<StatementLineItem> buildLineItems(UUID customerId, LocalDate startDate, LocalDate endDate) {
         LocalDateTime start = startDate.atStartOfDay();
         LocalDateTime end = endDate.atTime(LocalTime.MAX);
-        List<PppoePayment> payments = pppoePaymentRepository.findByCustomerIdAndCreatedAtBetween(customerId, start, end);
         List<StatementLineItem> items = new ArrayList<>();
-        for (PppoePayment payment : payments) {
-            BigDecimal amount = scale(payment.getAmount());
-            items.add(StatementLineItem.builder()
-                    .date(payment.getCreatedAt().toLocalDate())
-                    .description("PPPoE payment " + (payment.getMpesaReceipt() != null ? payment.getMpesaReceipt() : payment.getId()))
-                    .type(payment.getStatus().name())
-                    .charge(BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP))
-                    .payment(payment.getStatus() == PppoePaymentStatus.COMPLETED ? amount : BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP))
+        
+        // 1. PPPoE payments
+        List<PppoePayment> pppoePayments = pppoePaymentRepository.findByCustomerIdAndCreatedAtBetween(customerId, start, end);
+        for (PppoePayment p : pppoePayments) {
+            if (p.getStatus() == PppoePaymentStatus.COMPLETED) {
+                items.add(StatementLineItem.builder()
+                    .date(p.getCreatedAt().toLocalDate())
+                    .description("PPPoE Payment - " + p.getMpesaReceipt())
+                    .charge(BigDecimal.ZERO)
+                    .payment(p.getAmount())
                     .build());
+            }
         }
+        
+        // 2. Hotspot/Trigger payments (requires V41 migration)
+        List<TriggerPayment> triggerPayments = triggerPaymentRepository.findByCustomerIdAndDatecreatedBetween(customerId, start, end);
+        for (TriggerPayment t : triggerPayments) {
+            if (Boolean.TRUE.equals(t.getIssuccessfull())) {
+                items.add(StatementLineItem.builder()
+                    .date(t.getDatecreated().toLocalDate())
+                    .description("Hotspot Payment - " + t.getMpesaReceipt())
+                    .charge(BigDecimal.ZERO)
+                    .payment(t.getAmount())
+                    .build());
+            }
+        }
+        
+        // 3. Service credits
+        List<ServiceCredit> credits = serviceCreditRepository.findByCustomerId(customerId);
+        for (ServiceCredit c : credits) {
+            if (c.getCreatedAt().isAfter(start) && c.getCreatedAt().isBefore(end)) {
+                items.add(StatementLineItem.builder()
+                    .date(c.getCreatedAt().toLocalDate())
+                    .description("Service Credit - " + c.getCreditReason())
+                    .charge(c.getCreditAmount().negate())
+                    .payment(BigDecimal.ZERO)
+                    .build());
+            }
+        }
+        
+        // 4. Refunds
+        List<Refund> refunds = refundRepository.findByCustomerIdAndStatusAndCreatedAtBetween(
+            customerId, RefundStatus.PROCESSED, start, end);
+        for (Refund r : refunds) {
+            items.add(StatementLineItem.builder()
+                .date(r.getProcessedAt().toLocalDate())
+                .description("Refund - " + r.getReason())
+                .charge(r.getAmount().negate())
+                .payment(BigDecimal.ZERO)
+                .build());
+        }
+
+        // 5. Write-offs
+        List<WriteOff> writeOffs = writeOffRepository.findByCustomerIdAndStatusAndCreatedAtBetween(
+            customerId, WriteOffStatus.PROCESSED, start, end);
+        for (WriteOff w : writeOffs) {
+            items.add(StatementLineItem.builder()
+                .date(w.getProcessedAt().toLocalDate())
+                .description("Write-off - " + w.getReason())
+                .charge(w.getAmount().negate())
+                .payment(BigDecimal.ZERO)
+                .build());
+        }
+        
+        items.sort(Comparator.comparing(StatementLineItem::getDate));
         return items;
     }
 

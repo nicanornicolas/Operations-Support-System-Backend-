@@ -15,12 +15,15 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
+import org.springframework.security.access.prepost.PreAuthorize;
+
 import java.time.LocalDateTime;
 import java.util.List;
 
 @RestController
 @RequestMapping("/api/v1/system/users")
 @RequiredArgsConstructor
+@PreAuthorize("hasAnyRole('SYSADMIN','ADMIN','01','02')")
 @Tag(name = "System Users", description = "Manage system users")
 public class SystemUserController {
 

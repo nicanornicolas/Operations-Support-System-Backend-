@@ -21,11 +21,17 @@ public class NetPackage {
     @Column(name = "package_name", nullable = false, length = 150)
     private String packageName;
 
+    @Column(name = "company_id", length = 50)
+    private String companyId;
+
     @Column(nullable = false, precision = 10, scale = 2)
     private BigDecimal price;
 
     @Column(name = "package_category", length = 50)
     private String packageCategory;
+
+    @Column(name = "service_type", length = 20)
+    private String serviceType;
 
     @Column(name = "validity_type", length = 20)
     private String validityType;
@@ -76,6 +82,19 @@ public class NetPackage {
     @Builder.Default
     private Integer maxDevices = 1;
 
+    // RADIUS quota/policy columns (V2026080302). Pushed into radcheck/radreply at provisioning.
+    @Column(name = "idle_timeout_seconds")
+    private Integer idleTimeoutSeconds;
+
+    @Column(name = "acct_interim_interval_seconds")
+    private Integer acctInterimIntervalSeconds;
+
+    @Column(name = "data_cap_mb")
+    private Long dataCapMb;
+
+    @Column(name = "login_time_window", length = 100)
+    private String loginTimeWindow;
+
     @PrePersist
     public void prePersist() {
         if (dateCreated == null) dateCreated = LocalDateTime.now();
@@ -83,5 +102,8 @@ public class NetPackage {
         if (enableBurst == null) enableBurst = false;
         if (isApproved == null) isApproved = false;
         if (maxDevices == null) maxDevices = 1;
+        if (serviceType == null || serviceType.isBlank()) {
+            serviceType = "TV".equalsIgnoreCase(packageCategory) ? "TV" : "HOTSPOT";
+        }
     }
 }

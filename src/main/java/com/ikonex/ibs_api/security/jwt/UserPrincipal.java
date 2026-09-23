@@ -5,6 +5,8 @@ import lombok.Builder;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 
+import java.util.UUID;
+
 @Data
 @Builder
 @NoArgsConstructor
@@ -14,4 +16,7 @@ public class UserPrincipal {
     private String role;
     private String stationId;
     private String companyId;
+    private String companyScope;
+    private UUID investorScope;
+    private Long regionScope;
 }

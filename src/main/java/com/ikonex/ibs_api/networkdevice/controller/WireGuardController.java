@@ -15,7 +15,6 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
-
 @RestController
 @RequestMapping("/api/v1/network-devices/wireguard")
 @RequiredArgsConstructor
@@ -25,60 +24,36 @@ public class WireGuardController {
     private final WireGuardService wireGuardService;
     private final AuditLogService auditLogService;
 
-    @Operation(
-        summary = "Register a MikroTik WireGuard peer",
-        description = "Accepts the MikroTik's WireGuard public key, assigns a tunnel IP, " +
-                      "updates the server WireGuard config, and returns ready-made MikroTik " +
-                      "terminal commands to complete the tunnel setup.",
-        security = @SecurityRequirement(name = "bearerAuth")
-    )
+    @Operation(summary = "Register a MikroTik WireGuard peer",
+            description = "Accepts the MikroTik's WireGuard public key, assigns a tunnel IP, updates the server WireGuard config.",
+            security = @SecurityRequirement(name = "bearerAuth"))
     @PostMapping("/register")
     public ResponseEntity<ApiResponse<WireGuardCommandResponse>> registerPeer(
             @RequestBody WireGuardRegisterRequest request) {
-   
+
         if (wireGuardService.peerExists(request.getPublicKey())) {
             return ResponseFactory.error(HttpStatus.CONFLICT, "This WireGuard public key is already registered.");
         }
 
         WireGuardCommandResponse response = wireGuardService.registerPeer(request);
 
-        auditLogService.log(
-                "anonymous",
-                AuditModules.SYSTEM_SETUP,
-                "WireGuard Peer Registration",
-                AuditModules.Action.POST,
-                "Registered WireGuard peer: " + request.getDeviceName() +
-                " → tunnelIp: " + response.getTunnelIp(),
-                "/api/v1/network-devices/wireguard/register",
-                true
-        );
+        auditLogService.log("anonymous", AuditModules.SYSTEM_SETUP, "WireGuard Peer Registration",
+                AuditModules.Action.POST, "Registered WireGuard peer: " + request.getDeviceName() + " \u2192 tunnelIp: " + response.getTunnelIp(),
+                "/api/v1/network-devices/wireguard/register", true);
 
         return ResponseFactory.created("WireGuard peer registered successfully", response);
     }
 
-  
-    @Operation(
-        summary = "Remove a WireGuard peer",
-        description = "Removes the peer from the server WireGuard config. " +
-                      "Call this when deleting a MikroTik device.",
-        security = @SecurityRequirement(name = "bearerAuth")
-    )
-    
+    @Operation(summary = "Remove a WireGuard peer",
+            description = "Removes the peer from the server WireGuard config.",
+            security = @SecurityRequirement(name = "bearerAuth"))
     @DeleteMapping("/{publicKey}")
-    public ResponseEntity<ApiResponse<Void>> removePeer(
-            @PathVariable String publicKey) {
-
+    public ResponseEntity<ApiResponse<Void>> removePeer(@PathVariable String publicKey) {
         wireGuardService.removePeer(publicKey);
 
-        auditLogService.log(
-                "anonymous",
-                AuditModules.SYSTEM_SETUP,
-                "WireGuard Peer Removal",
-                AuditModules.Action.DELETE,
-                "Removed WireGuard peer: " + publicKey,
-                "/api/v1/network-devices/wireguard/" + publicKey,
-                true
-        );
+        auditLogService.log("anonymous", AuditModules.SYSTEM_SETUP, "WireGuard Peer Removal",
+                AuditModules.Action.DELETE, "Removed WireGuard peer: " + publicKey,
+                "/api/v1/network-devices/wireguard/" + publicKey, true);
 
         return ResponseFactory.success("WireGuard peer removed successfully", null);
     }

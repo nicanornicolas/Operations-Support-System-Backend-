@@ -6,7 +6,7 @@ public class HotspotPaymentRequest {
     private String phone;         
     private String paymentMode;   
     private String macAddress;    
-                                  
+                                   
     private String clientMac;    
     private String clientIp;    
 

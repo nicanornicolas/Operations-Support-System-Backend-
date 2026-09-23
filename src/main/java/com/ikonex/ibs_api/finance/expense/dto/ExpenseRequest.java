@@ -27,4 +27,8 @@ public class ExpenseRequest {
     private LocalDate expenseDate;
 
     private String receiptUrl;
+
+    private String vendorName;
+
+    private String referenceNumber;
 }

@@ -22,6 +22,22 @@ public class PppoePackageService {
 
     @Transactional
     public PppoePackageResponse createPackage(PppoePackageRequest request) {
+        if (request.getName() == null || request.getName().trim().isEmpty()) {
+            throw new ApiException("Package name is required", HttpStatus.BAD_REQUEST);
+        }
+        if (request.getUploadSpeed() == null) {
+            throw new ApiException("Upload speed is required", HttpStatus.BAD_REQUEST);
+        }
+        if (request.getDownloadSpeed() == null) {
+            throw new ApiException("Download speed is required", HttpStatus.BAD_REQUEST);
+        }
+        if (request.getDurationDays() == null || request.getDurationDays() <= 0) {
+            throw new ApiException("Duration days is required and must be greater than zero", HttpStatus.BAD_REQUEST);
+        }
+        if (request.getMaxDevices() != null && request.getMaxDevices() < 1) {
+            throw new ApiException("maxDevices must be at least 1", HttpStatus.BAD_REQUEST);
+        }
+
         if (pppoePackageRepository.findByName(request.getName()).isPresent()) {
             throw new ApiException("Package with name already exists", HttpStatus.CONFLICT);
         }
@@ -32,31 +48,22 @@ public class PppoePackageService {
                 .downloadSpeed(request.getDownloadSpeed())
                 .durationDays(request.getDurationDays())
                 .mikrotikRateLimit(request.getMikrotikRateLimit())
+                .maxDevices(request.getMaxDevices() != null ? request.getMaxDevices() : 1)
+                .idleTimeoutSeconds(request.getIdleTimeoutSeconds())
+                .acctInterimIntervalSeconds(request.getAcctInterimIntervalSeconds())
+                .dataCapMb(request.getDataCapMb())
+                .loginTimeWindow(request.getLoginTimeWindow())
                 .isActive(true)
                 .build();
 
         PppoePackage saved = pppoePackageRepository.save(pkg);
 
-        return PppoePackageResponse.builder()
-                .id(saved.getId())
-                .name(saved.getName())
-                .uploadSpeed(saved.getUploadSpeed())
-                .downloadSpeed(saved.getDownloadSpeed())
-                .durationDays(saved.getDurationDays())
-                .mikrotikRateLimit(saved.getMikrotikRateLimit())
-                .build();
+        return toResponse(saved);
     }
 
     public List<PppoePackageResponse> getAllPackages() {
         return pppoePackageRepository.findAll().stream()
-                .map(pkg -> PppoePackageResponse.builder()
-                        .id(pkg.getId())
-                        .name(pkg.getName())
-                        .uploadSpeed(pkg.getUploadSpeed())
-                        .downloadSpeed(pkg.getDownloadSpeed())
-                        .durationDays(pkg.getDurationDays())
-                        .mikrotikRateLimit(pkg.getMikrotikRateLimit())
-                        .build())
+                .map(this::toResponse)
                 .collect(Collectors.toList());
     }
 
@@ -64,6 +71,10 @@ public class PppoePackageService {
         PppoePackage pkg = pppoePackageRepository.findById(id)
                 .orElseThrow(() -> new ApiException("Package not found", HttpStatus.NOT_FOUND));
 
+        return toResponse(pkg);
+    }
+
+    private PppoePackageResponse toResponse(PppoePackage pkg) {
         return PppoePackageResponse.builder()
                 .id(pkg.getId())
                 .name(pkg.getName())
@@ -71,6 +82,11 @@ public class PppoePackageService {
                 .downloadSpeed(pkg.getDownloadSpeed())
                 .durationDays(pkg.getDurationDays())
                 .mikrotikRateLimit(pkg.getMikrotikRateLimit())
+                .maxDevices(pkg.getMaxDevices())
+                .idleTimeoutSeconds(pkg.getIdleTimeoutSeconds())
+                .acctInterimIntervalSeconds(pkg.getAcctInterimIntervalSeconds())
+                .dataCapMb(pkg.getDataCapMb())
+                .loginTimeWindow(pkg.getLoginTimeWindow())
                 .build();
     }
 }

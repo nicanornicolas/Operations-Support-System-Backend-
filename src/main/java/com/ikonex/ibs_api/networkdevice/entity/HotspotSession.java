@@ -3,6 +3,7 @@ package com.ikonex.ibs_api.networkdevice.entity;
 import jakarta.persistence.*;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.util.UUID;
 
 @Entity
 @Table(name = "hotspot_session")
@@ -70,7 +71,7 @@ public class HotspotSession {
     private Integer concurrentUserLimit;
 
     @Column(name = "payment_id")
-    private Integer paymentId;
+    private UUID paymentId;
 
     @Column(name = "data_uploaded_bytes")
     private Long dataUploadedBytes = 0L;
@@ -81,6 +82,15 @@ public class HotspotSession {
     @Column(name = "created_at")
     private LocalDateTime createdAt = LocalDateTime.now();
 
+    @Column(name = "redeemed_at")
+    private LocalDateTime redeemedAt;
+
+    @Column(name = "voucher_batch_id", length = 50)
+    private String voucherBatchId;
+
+    @Column(name = "voucher_type", nullable = false, length = 10)
+    private String voucherType = "PAID";
+
     public Long getId() { return id; }
     
     public Long getSessionTimeout() { return sessionTimeout; }
@@ -89,8 +99,8 @@ public class HotspotSession {
     public Integer getConcurrentUserLimit() { return concurrentUserLimit; }
     public void setConcurrentUserLimit(Integer concurrentUserLimit) { this.concurrentUserLimit = concurrentUserLimit; }
     
-    public Integer getPaymentId() { return paymentId; }
-    public void setPaymentId(Integer paymentId) { this.paymentId = paymentId; }
+    public UUID getPaymentId() { return paymentId; }
+    public void setPaymentId(UUID paymentId) { this.paymentId = paymentId; }
 
     public Long getDataUploadedBytes() { return dataUploadedBytes; }
     public void setDataUploadedBytes(Long dataUploadedBytes) { this.dataUploadedBytes = dataUploadedBytes; }
@@ -149,6 +159,15 @@ public class HotspotSession {
     
     public LocalDateTime getCreatedAt() { return createdAt; }
     public void setCreatedAt(LocalDateTime createdAt) { this.createdAt = createdAt; }
+
+    public LocalDateTime getRedeemedAt() { return redeemedAt; }
+    public void setRedeemedAt(LocalDateTime redeemedAt) { this.redeemedAt = redeemedAt; }
+
+    public String getVoucherBatchId() { return voucherBatchId; }
+    public void setVoucherBatchId(String voucherBatchId) { this.voucherBatchId = voucherBatchId; }
+
+    public String getVoucherType() { return voucherType; }
+    public void setVoucherType(String voucherType) { this.voucherType = voucherType; }
 
     @Column(name = "station_id", length = 50)
     private String stationId;

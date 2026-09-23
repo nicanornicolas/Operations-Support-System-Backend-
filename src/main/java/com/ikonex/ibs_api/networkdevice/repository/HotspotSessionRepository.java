@@ -29,6 +29,28 @@ public interface HotspotSessionRepository extends JpaRepository<HotspotSession, 
 
     Optional<HotspotSession> findFirstByVoucherCodeOrderByCreatedAtDesc(String voucherCode);
 
+    Optional<HotspotSession> findFirstByVoucherCodeIgnoreCaseOrderByCreatedAtDesc(String voucherCode);
+
+    @Query("""
+            SELECT s FROM HotspotSession s
+            WHERE (:identifier IS NOT NULL AND (
+                UPPER(s.voucherCode) = UPPER(:identifier)
+                OR s.clientPhone = :identifier
+                OR s.payerPhone = :identifier
+            ))
+            OR (:cleanMac IS NOT NULL AND UPPER(s.macAddress) = UPPER(:cleanMac))
+            ORDER BY
+                CASE s.sessionStatus
+                    WHEN 'ACTIVE' THEN 1
+                    WHEN 'PENDING' THEN 2
+                    ELSE 3
+                END,
+                s.createdAt DESC
+            """)
+    List<HotspotSession> findSessionsByAccountingIdentifier(
+            @Param("identifier") String identifier,
+            @Param("cleanMac") String cleanMac);
+
     List<HotspotSession> findByDeviceIdOrderByCreatedAtDesc(Long deviceId);
 
     List<HotspotSession> findByMacAddressOrderByCreatedAtDesc(String macAddress);
@@ -56,6 +78,7 @@ public interface HotspotSessionRepository extends JpaRepository<HotspotSession, 
     List<HotspotSession> findByStationIdAndCompanyId(String stationId, String companyId);
 
     long countBySessionStatus(String sessionStatus);
+    long countByDeviceId(Long deviceId);
     long countByDeviceIdAndSessionStatus(Long deviceId, String sessionStatus);
     long countByClientPhoneAndSessionStatus(String clientPhone, String sessionStatus);
 
@@ -66,4 +89,14 @@ public interface HotspotSessionRepository extends JpaRepository<HotspotSession, 
             AND (:clientPhone IS NULL OR s.clientPhone = :clientPhone)
             """)
     Object[] sumUsage(@Param("deviceId") Long deviceId, @Param("clientPhone") String clientPhone);
+
+    @Query("""
+            SELECT COUNT(DISTINCT s.voucherBatchId)
+            FROM HotspotSession s
+            WHERE s.voucherCode IS NOT NULL AND s.voucherCode <> ''
+            AND s.voucherBatchId IS NOT NULL AND s.voucherBatchId <> ''
+            AND (:stationId IS NULL OR s.stationId = :stationId)
+            AND (:companyId IS NULL OR s.companyId = :companyId)
+            """)
+    long countDistinctVoucherBatchIds(@Param("stationId") String stationId, @Param("companyId") String companyId);
 }

@@ -23,6 +23,9 @@ public class PppoeAccount {
     @Column(name = "customer_id", nullable = false)
     private UUID customerId;
 
+    @Column(name = "customer_idxno")
+    private Long customerIdxno;
+
     @Column(nullable = false, unique = true, length = 100)
     private String username;
 
@@ -66,11 +69,21 @@ public class PppoeAccount {
         updatedAt = LocalDateTime.now();
     }
 
-    @Column(name = "station_id", length = 50)
-    private String stationId;
+    @Column(name = "station_id")
+    private Long stationId;
 
     @Column(name = "company_id", length = 50)
     private String companyId;
+
+    @Column(name = "disconnect_attempted_at")
+    private LocalDateTime disconnectAttemptedAt;
+
+    @Column(name = "disconnect_confirmed_at")
+    private LocalDateTime disconnectConfirmedAt;
+
+    @Column(name = "disconnect_attempt_count")
+    @Builder.Default
+    private Integer disconnectAttemptCount = 0;
 
     @PreUpdate
     protected void onUpdate() {

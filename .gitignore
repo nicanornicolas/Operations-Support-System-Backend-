@@ -1,4 +1,4 @@
-HELP.md
+### Maven ###
 target/
 .mvn/wrapper/maven-wrapper.jar
 !**/src/main/**/target/
@@ -32,27 +32,113 @@ build/
 ### VS Code ###
 .vscode/
 
-### markdown files ###
-.codex
-.trae
+### AI Tools ###
 .agents
+.codex
+.cursor
 .kilo
-
-### migration ###
-db/migration/
-db/migration/20230824150000_Initial_migration.sql
-*.sql
+.trae
 
 ### Documentation ###
-/docs/
-docs/**/*.md
 docs/
-*md
+**/*.md
+**/*.MD
+!README.md
+api-docs.json
+
+### Verification Scripts ###
+verify.sh
 
 ### Tests ###
-**/src/test/
+src/test/
+**/test/
+**/tests/
 
-### Source and Tests ###
-src/
-src/main/resources/
-tests/
+# Test source files (all naming conventions)
+**/*Test.java
+**/*Tests.java
+**/*IntegrationTest.java
+**/*SimulationTest.java
+**/*EvalTest.java
+**/*Spec.java
+**/*IT.java
+**/*ITCase.java
+!src/test/
+!src/test/java/
+!src/test/java/com/
+!src/test/java/com/ikonex/
+!src/test/java/com/ikonex/ibs_api/
+!src/test/java/com/ikonex/ibs_api/paymentintegration/
+!src/test/java/com/ikonex/ibs_api/paymentintegration/service/
+!src/test/java/com/ikonex/ibs_api/paymentintegration/service/MpesaServiceTest.java
+!src/test/java/com/ikonex/ibs_api/paymentintegration/config/
+!src/test/java/com/ikonex/ibs_api/paymentintegration/config/PaymentAccountStartupValidatorTest.java
+
+# Test resources and configs
+src/test/resources/
+**/test/resources/
+src/test/resources/application-test.yml
+**/test/**/*.yml
+**/test/**/*.yaml
+**/test/**/*.properties
+**/test/**/*.json
+**/test/**/*.csv
+!src/test/resources/
+!src/test/resources/mockito-extensions/
+!src/test/resources/mockito-extensions/org.mockito.plugins.MockMaker
+
+# Test output and reports
+target/surefire-reports/
+target/failsafe-reports/
+**/TEST-*.xml
+**/TEST-*.txt
+**/*.test-result.json
+
+# Code coverage reports (JaCoCo, Cobertura, etc.)
+target/site/jacoco/
+**/jacoco*.exec
+**/jacoco*.csv
+**/jacoco*.xml
+**/coverage/
+**/.coverage/
+
+# Eval suites (periodic LLM quality evals)
+**/evals/
+**/eval/
+**/*Eval.java
+**/eval-results/
+
+### Migration ###
+src/main/resources/db/migration/
+**/db/migration/
+*.sql
+!src/main/resources/db/
+!src/main/resources/db/migration/
+!src/main/resources/db/audit/
+!src/main/resources/db/audit/pre_deploy_audit.sql
+
+### JWT / Secrets ###
+*jwt*
+*secret*
+*jwks*
+*.pem
+*.key
+*.p12
+*.jks
+
+# Allow legitimate JWT-related code (not secrets)
+!src/main/java/com/ikonex/ibs_api/security/jwt/
+!src/main/java/com/ikonex/ibs_api/security/jwt/**/*.java
+!src/main/resources/db/migration/V46__create_jwt_blacklist_table.sql
+
+### Environment / Config files ###
+src/main/resources/application-dev.yml
+src/main/resources/application-prod.yml
+src/main/resources/application-uat.yml
+src/test/resources/application-test.yml
+
+### Server / Environment files ###
+.env
+.env.*
+*.log
+*.tmp

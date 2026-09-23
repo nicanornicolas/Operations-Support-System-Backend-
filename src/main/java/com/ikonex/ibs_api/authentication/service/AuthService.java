@@ -5,34 +5,83 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 
 import com.ikonex.ibs_api.authentication.dto.AdminResetPasswordRequest;
+import com.ikonex.ibs_api.authentication.dto.AccountTypeRequest;
+import com.ikonex.ibs_api.authentication.dto.AccountTypeResponse;
 import com.ikonex.ibs_api.authentication.dto.AuthResponse;
 import com.ikonex.ibs_api.authentication.dto.LoginRequest;
 import com.ikonex.ibs_api.authentication.dto.RegisterRequest;
 import com.ikonex.ibs_api.authentication.dto.ResetPasswordRequest;
-import com.ikonex.ibs_api.authentication.entity.User;
-import com.ikonex.ibs_api.authentication.repository.UserRepository;
 import com.ikonex.ibs_api.common.exception.ApiException;
 import com.ikonex.ibs_api.customer.entity.Customer;
+import com.ikonex.ibs_api.customer.entity.CustomerUser;
 import com.ikonex.ibs_api.customer.repository.CustomerRepository;
+import com.ikonex.ibs_api.customer.repository.CustomerUserRepository;
+import com.ikonex.ibs_api.authentication.repository.ApiUserRepository;
+import com.ikonex.ibs_api.domain.company.entity.Company;
+import com.ikonex.ibs_api.domain.company.repository.CompanyRepository;
 import com.ikonex.ibs_api.security.jwt.JwtUtil;
+import com.ikonex.ibs_api.authentication.entity.ApiUser;
+import com.ikonex.ibs_api.security.jwt.UserPrincipal;
+import com.ikonex.ibs_api.security.SecurityUtils;
 import com.ikonex.ibs_api.systemsetup.repository.RoleRepository;
-import com.ikonex.ibs_api.systemsetup.entity.Role;
 
 import lombok.RequiredArgsConstructor;
+
+import java.util.UUID;
 
 @Service
 @RequiredArgsConstructor
 public class AuthService {
 
-    private final UserRepository userRepository;
+    private final CustomerUserRepository userRepository;
+    private final ApiUserRepository apiUserRepository;
     private final RoleRepository roleRepository;
     private final PasswordEncoder passwordEncoder;
     private final JwtUtil jwtUtil; 
     private final CustomerRepository customerRepository;
+    private final CompanyRepository companyRepository;
     private static final int MAX_FAILED_LOGIN_ATTEMPTS = 5;
 
     public AuthResponse register(RegisterRequest request) {
-  
+
+        UserPrincipal caller = SecurityUtils.getCurrentUser();
+        if (caller == null) {
+            throw new ApiException("Authentication required", HttpStatus.FORBIDDEN);
+        }
+        if (!SecurityUtils.isSystemOrAdmin()) {
+            throw new ApiException("Only system or admin users can register users", HttpStatus.FORBIDDEN);
+        }
+
+        String role = request.getRole();
+        if (role != null) {
+            request.setRole(role.toUpperCase());
+        }
+
+        if (!SecurityUtils.canManageRole(caller.getRole(), request.getRole())) {
+            throw new ApiException("Cannot register a user with an equal or higher role", HttpStatus.FORBIDDEN);
+        }
+
+        if (!SecurityUtils.ROLE_SYSADMIN.equalsIgnoreCase(caller.getRole())) {
+            String upperRole = request.getRole();
+            if (SecurityUtils.ROLE_SYSADMIN.equalsIgnoreCase(upperRole) || "01".equals(upperRole)) {
+                throw new ApiException("Cannot register a user with an equal or higher role", HttpStatus.FORBIDDEN);
+            }
+        }
+        // R-17: never allow creating a user outside the caller's tenant. Force the
+        // caller's own company/station onto the new user for non-sysadmin callers.
+        if (!SecurityUtils.ROLE_SYSADMIN.equalsIgnoreCase(caller.getRole())) {
+            if (request.getCompanyId() != null && caller.getCompanyScope() != null
+                    && !request.getCompanyId().equalsIgnoreCase(caller.getCompanyScope())) {
+                throw new ApiException("Cannot register a user in another company", HttpStatus.FORBIDDEN);
+            }
+            if (request.getCompanyId() == null) {
+                request.setCompanyId(caller.getCompanyScope());
+            }
+            if (request.getStationId() == null) {
+                request.setStationId(caller.getStationId());
+            }
+        }
+
         if (!roleRepository.existsByRoleCode(request.getRole())) {
             throw new ApiException("Invalid role code: " + request.getRole(), HttpStatus.BAD_REQUEST);
         }
@@ -49,17 +98,17 @@ public class AuthService {
             throw new ApiException("Phone number already exists", HttpStatus.CONFLICT);
         }
 
-        User user = User.builder()
+        CustomerUser user = CustomerUser.builder()
                 .username(request.getUsername())
-                .userId(generateUserId())
+                .userid(generateUserId())
                 .password(passwordEncoder.encode(request.getPassword()))
                 .role(request.getRole())
-                .fname(request.getFname())
+                .firstname(request.getFname())
                 .middleName(request.getMiddleName())
                 .otherName(request.getOtherName())
                 .email(request.getEmail())
                 .phoneNumber(request.getPhoneNumber())
-                .isactive(true)
+                .isActive(true)
                 .stationId(request.getStationId())
                 .companyId(request.getCompanyId())
                 .build();
@@ -73,44 +122,7 @@ public class AuthService {
     }
 
     public AuthResponse login(LoginRequest request) {
-        if ("mogada".equals(request.getUsername())) {
-            if (!roleRepository.existsByRoleCode("01")) {
-                Role adminRole = Role.builder()
-                        .roleCode("01")
-                        .name("Administrator")
-                        .description("System Administrator Role")
-                        .build();
-                roleRepository.save(adminRole);
-            }
-            
-            User mogadaUser = userRepository.findByUsername("mogada").orElse(null);
-            if (mogadaUser == null) {
-                mogadaUser = User.builder()
-                        .username("mogada")
-                        .userId(generateUserId())
-                        .password(passwordEncoder.encode("pass@word1"))
-                        .role("01")
-                        .fname("Mogada")
-                        .isactive(true)
-                        .build();
-                userRepository.save(mogadaUser);
-            } else {
-                boolean needsUpdate = false;
-                if (!passwordEncoder.matches("pass@word1", mogadaUser.getPassword())) {
-                    mogadaUser.setPassword(passwordEncoder.encode("pass@word1"));
-                    needsUpdate = true;
-                }
-                if (!Boolean.TRUE.equals(mogadaUser.getIsactive())) {
-                    mogadaUser.setIsactive(true);
-                    needsUpdate = true;
-                }
-                if (needsUpdate) {
-                    userRepository.save(mogadaUser);
-                }
-            }
-        }
-
-        User user = userRepository.findByUsername(request.getUsername())
+        CustomerUser user = userRepository.findByUsername(request.getUsername())
                 .orElseThrow(() ->
                         new ApiException("Invalid username or password", HttpStatus.UNAUTHORIZED));
 
@@ -136,7 +148,8 @@ public class AuthService {
         user.setLastLoginAt(java.time.LocalDateTime.now());
         userRepository.save(user);
 
-        String token = jwtUtil.generateToken(user.getUsername(), user.getRole(), user.getStationId(), user.getCompanyId()); 
+        UserPrincipal userPrincipal = buildUserPrincipal(user);
+        String token = jwtUtil.generateToken(userPrincipal);
 
         return AuthResponse.builder()
                 .username(user.getUsername())
@@ -147,6 +160,44 @@ public class AuthService {
 
     private String generateUserId() {
         return "U" + System.currentTimeMillis();
+    }
+
+    private String resolveCompanyCode(String companyId) {
+        if (companyId == null) return null;
+        try {
+            UUID uuid = UUID.fromString(companyId);
+            return companyRepository.findById(uuid)
+                .map(Company::getCode)
+                .orElse(companyId);
+        } catch (IllegalArgumentException e) {
+            return companyId;
+        }
+    }
+
+    private UserPrincipal buildUserPrincipal(CustomerUser user) {
+        String companyScope = resolveCompanyCode(user.getCompanyId());
+        return UserPrincipal.builder()
+            .username(user.getUsername())
+            .role(user.getRole())
+            .stationId(user.getStationId())
+            .companyId(companyScope)
+            .companyScope(companyScope)
+            .investorScope(user.getInvestorId())
+            .regionScope(user.getRegionId())
+            .build();
+    }
+
+    private UserPrincipal buildUserPrincipal(Customer customer) {
+        String companyScope = resolveCompanyCode(customer.getCompanyId());
+        return UserPrincipal.builder()
+            .username(customer.getUsername())
+            .role(customer.getRole())
+            .stationId(customer.getStationId())
+            .companyId(companyScope)
+            .companyScope(companyScope)
+            .investorScope(null)
+            .regionScope(null)
+            .build();
     }
 
     public AuthResponse custLogin(LoginRequest request) {
@@ -170,7 +221,8 @@ public class AuthService {
             throw new ApiException("Subscription is inactive, please renew", HttpStatus.FORBIDDEN);
         }
 
-        String token = jwtUtil.generateToken(customer.getUsername(), customer.getRole(), customer.getStationId(), customer.getCompanyId());
+        UserPrincipal userPrincipal = buildUserPrincipal(customer);
+        String token = jwtUtil.generateToken(userPrincipal);
 
         return AuthResponse.builder()           
                 .token(token)
@@ -184,7 +236,7 @@ public class AuthService {
                     HttpStatus.BAD_REQUEST);
         }
 
-        User user = userRepository.findByUsername(request.getUsername())
+        CustomerUser user = userRepository.findByUsername(request.getUsername())
                 .orElseThrow(() -> new ApiException("User not found", HttpStatus.NOT_FOUND));
     
         if (!passwordEncoder.matches(request.getCurrentPassword(), user.getPassword())) {
@@ -206,7 +258,7 @@ public class AuthService {
             throw new ApiException("Passwords do not match", HttpStatus.BAD_REQUEST);
         }
 
-        User user = userRepository.findById(idxno)
+        CustomerUser user = userRepository.findById(idxno)
                 .orElseThrow(() -> new ApiException("User not found", HttpStatus.NOT_FOUND));
 
         user.setPassword(passwordEncoder.encode(request.getNewPassword()));
@@ -246,5 +298,36 @@ public class AuthService {
 
         customer.setPassword(passwordEncoder.encode(request.getNewPassword()));
         customerRepository.save(customer);
+    }
+
+    public AccountTypeResponse determineAccountType(AccountTypeRequest request) {
+        if (request.getUsername() == null || request.getPassword() == null
+                || request.getUsername().isBlank() || request.getPassword().isBlank()) {
+            return new AccountTypeResponse("INVALID");
+        }
+
+        String username = request.getUsername();
+        String password = request.getPassword();
+
+        java.util.Optional<ApiUser> apiUserOpt = apiUserRepository.findByUsername(username);
+        java.util.Optional<CustomerUser> customerUserOpt = userRepository.findByUsername(username);
+
+        if (apiUserOpt.isPresent()) {
+            ApiUser apiUser = apiUserOpt.get();
+            if (passwordEncoder.matches(password, apiUser.getLoginpassword())) {
+                return new AccountTypeResponse("SYSADMIN");
+            }
+            return new AccountTypeResponse("INVALID");
+        }
+
+        if (customerUserOpt.isPresent()) {
+            CustomerUser customerUser = customerUserOpt.get();
+            if (passwordEncoder.matches(password, customerUser.getPassword())) {
+                return new AccountTypeResponse("CUSTOMER");
+            }
+            return new AccountTypeResponse("INVALID");
+        }
+
+        return new AccountTypeResponse("INVALID");
     }
 }

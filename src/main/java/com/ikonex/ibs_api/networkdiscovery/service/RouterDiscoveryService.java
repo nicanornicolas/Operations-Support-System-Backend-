@@ -6,7 +6,7 @@ import com.ikonex.ibs_api.networkdevice.repository.NetworkDeviceRepository;
 import com.ikonex.ibs_api.networkdiscovery.entity.NetworkRouter;
 import com.ikonex.ibs_api.networkdiscovery.notification.RouterNotificationService;
 import com.ikonex.ibs_api.networkdiscovery.repository.NetworkRouterRepository;
-import com.ikonex.ibs_api.networkdevice.util.AesEncryptionUtil;
+import com.ikonex.ibs_api.networkdevice.util.RouterCredentialService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -23,12 +23,21 @@ public class RouterDiscoveryService {
     private final NetworkDeviceRepository networkDeviceRepository;
     private final NetworkRouterRepository networkRouterRepository;
     private final RouterNotificationService routerNotificationService;
-    private final AesEncryptionUtil aesEncryptionUtil;
+    private final RouterCredentialService routerCredentialService;
     private final MikrotikClient mikrotikClient;
 
     public void discoverRouters() {
 
-        List<NetworkDevice> mikrotiks = networkDeviceRepository.findByActiveTrue();
+        // C-07: ARP sweeps are quarantined by default. Only NASes explicitly
+        // opted in (network_device.arp_discovery_enabled = true) are scanned,
+        // protecting edge-router memory from ARP table churn on busy POPs.
+        List<NetworkDevice> mikrotiks = networkDeviceRepository.findByActiveTrueAndArpDiscoveryEnabledTrue();
+
+        if (mikrotiks.isEmpty()) {
+            log.info("Router discovery cycle skipped: no MikroTik has ARP discovery enabled "
+                    + "(network_device.arp_discovery_enabled = true).");
+            return;
+        }
 
         log.info("Starting router discovery for {} MikroTik(s)", mikrotiks.size());
 
@@ -38,7 +47,14 @@ public class RouterDiscoveryService {
 
                 log.info("Scanning MikroTik: {} ({})", mikrotik.getName(), mikrotik.getIpAddress());
 
-                String password = aesEncryptionUtil.decrypt(mikrotik.getPassword());
+                String password = routerCredentialService.decryptWithFallback(
+                        mikrotik.getPassword(),
+                        newGcmCiphertext -> {
+                            // Opportunistic migration: persist upgraded AES-256-GCM ciphertext
+                            mikrotik.setPassword(newGcmCiphertext);
+                            networkDeviceRepository.save(mikrotik);
+                        }
+                );
 
                 mikrotikClient.connect(mikrotik.getIpAddress(),mikrotik.getPort(),mikrotik.getUsername(),password);
 
@@ -202,6 +218,15 @@ public class RouterDiscoveryService {
             }
 
             /*
+             * CPE CLASSIFICATION (ADR-03/C-07): non-managed ARP rows are
+             * downstream CPEs (e.g. Tenda routers), never inventory routers.
+             * They are tagged router_role='CPE' and a later correlation pass
+             * (CpeCorrelationNamingService) renames them from radacct evidence.
+             */
+            boolean isManaged = "MIKROTIK".equalsIgnoreCase(routerType);
+            String routerRole = isManaged ? null : "CPE";
+
+            /*
              * CHECK IF ROUTER EXISTS
              */
             var existingRouter =
@@ -240,6 +265,10 @@ public class RouterDiscoveryService {
                         routerType
                 );
 
+                if (router.getRouterRole() == null && !isManaged) {
+                    router.setRouterRole("CPE");
+                }
+
                 router.setLastDiscoveredAt(
                         LocalDateTime.now()
                 );
@@ -277,6 +306,7 @@ public class RouterDiscoveryService {
                                 .interfaceUplink(interfaceName)
                                 .parentMikrotikId(mikrotikId)
                                 .routerType(routerType)
+                                .routerRole(routerRole)
                                 .discoveryStatus("DISCOVERED")
                                 .authenticationStatus(authStatus)
                                 .nodeStatus(nodeStatus)

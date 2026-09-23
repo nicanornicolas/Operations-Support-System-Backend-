@@ -1,14 +1,15 @@
 package com.ikonex.ibs_api.tickets.service;
 
 import com.ikonex.ibs_api.common.exception.ApiException;
+import com.ikonex.ibs_api.common.util.BusinessTime;
 import com.ikonex.ibs_api.customer.entity.Customer;
+import com.ikonex.ibs_api.customer.entity.CustomerUser;
 import com.ikonex.ibs_api.customer.entity.PppoeAccount;
 import com.ikonex.ibs_api.customer.repository.CustomerUserRepository;
 import com.ikonex.ibs_api.customer.repository.PppoeAccountRepository;
 import com.ikonex.ibs_api.customer.repository.CustomerRepository;
 import com.ikonex.ibs_api.networkdiscovery.repository.NetworkRouterRepository;
 import com.ikonex.ibs_api.notification.service.EmailSenderService;
-import com.ikonex.ibs_api.systemsetup.entity.SystemUser;
 import com.ikonex.ibs_api.systemsetup.repository.SystemUserRepository;
 import com.ikonex.ibs_api.tickets.dto.*;
 import com.ikonex.ibs_api.tickets.entity.Ticket;
@@ -52,7 +53,7 @@ public class TicketService {
                 .description(request.getDescription())
                 .status(TicketStatus.OPEN)
                 .priority(request.getPriority())
-                .slaDeadline(LocalDateTime.now().plusHours(request.getPriority().getSlaHours()))
+                .slaDeadline(BusinessTime.nowEat().plusHours(request.getPriority().getSlaHours()))
                 .isEscalated(false)
                 .build();
 
@@ -62,7 +63,7 @@ public class TicketService {
         ticket.setCompanyId(companyId);
 
         if (request.getCreatorUserId() != null) {
-            SystemUser creator = userRepository.findById(request.getCreatorUserId())
+            CustomerUser creator = userRepository.findById(request.getCreatorUserId())
                     .orElseThrow(() -> new ApiException("Creator user not found", HttpStatus.NOT_FOUND));
             ticket.setCreatorUser(creator);
         }
@@ -102,7 +103,7 @@ public class TicketService {
             throw new ApiException("Only OPEN tickets can be assigned", HttpStatus.BAD_REQUEST);
         }
 
-        SystemUser agent = userRepository.findById(agentId)
+        CustomerUser agent = userRepository.findById(agentId)
                 .orElseThrow(() -> new ApiException("Agent not found", HttpStatus.NOT_FOUND));
 
         ticket.setAssignedAgent(agent);
@@ -168,7 +169,7 @@ public class TicketService {
                 .build();
 
         if (request.getAuthorUserId() != null) {
-            SystemUser author = userRepository.findById(request.getAuthorUserId())
+            CustomerUser author = userRepository.findById(request.getAuthorUserId())
                     .orElseThrow(() -> new ApiException("Author user not found", HttpStatus.NOT_FOUND));
             comment.setAuthorUser(author);
         }
@@ -275,7 +276,7 @@ public class TicketService {
                 .inProgress(ticketRepository.countByStatus(TicketStatus.IN_PROGRESS))
                 .resolved(ticketRepository.countByStatus(TicketStatus.RESOLVED))
                 .escalated(ticketRepository.countByIsEscalatedTrue())
-                .breachedSla(ticketRepository.countBreachedSla(LocalDateTime.now()))
+                .breachedSla(ticketRepository.countBreachedSla(BusinessTime.nowEat()))
                 .build();
     }
 
@@ -296,10 +297,12 @@ public class TicketService {
         log.info("Processing batch of tickets for escalation...");
         for (Ticket ticket : tickets) {
             ticket.setIsEscalated(true);
-            ticket.setUpdatedAt(LocalDateTime.now());
+            ticket.setUpdatedAt(BusinessTime.nowEat());
             log.warn("Ticket {} has breached SLA and is now escalated.", ticket.getTicketNumber());
         }
         ticketRepository.saveAll(tickets);
+        // Required so the scheduler's next page-0 query sees isEscalated=true and cannot reread the same batch.
+        ticketRepository.flush();
     }
 
     private String generateTicketNumber() {
@@ -308,7 +311,7 @@ public class TicketService {
         return String.format("TKT-%s-%04d", datePart, sequence);
     }
 
-    private TicketResponse mapToResponse(Ticket ticket) {
+    public TicketResponse mapToResponse(Ticket ticket) {
         String customerName = ticket.getCustomer() != null ? ticket.getCustomer().getFullName() : "N/A";
         String agentName = ticket.getAssignedAgent() != null ? ticket.getAssignedAgent().getFullName() : "Unassigned";
         

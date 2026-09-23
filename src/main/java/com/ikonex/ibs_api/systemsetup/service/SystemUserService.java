@@ -1,8 +1,8 @@
 package com.ikonex.ibs_api.systemsetup.service;
 
 import com.ikonex.ibs_api.systemsetup.dto.SystemUserResponse;
+import com.ikonex.ibs_api.customer.entity.CustomerUser;
 import com.ikonex.ibs_api.systemsetup.entity.Role;
-import com.ikonex.ibs_api.systemsetup.entity.SystemUser;
 import com.ikonex.ibs_api.systemsetup.repository.RoleRepository;
 import com.ikonex.ibs_api.systemsetup.repository.UsersRepository;
 
@@ -31,13 +31,13 @@ public class SystemUserService {
                 .stream()
                 .collect(Collectors.toMap(Role::getRoleCode, r -> r));
 
-        List<SystemUser> users;
+        List<CustomerUser> users;
         if (!com.ikonex.ibs_api.security.SecurityUtils.isSystemOrAdmin()) {
             com.ikonex.ibs_api.security.jwt.UserPrincipal user = com.ikonex.ibs_api.security.SecurityUtils.getCurrentUser();
-            if (user != null && user.getStationId() != null && user.getCompanyId() != null) {
+            if (user != null && user.getStationId() != null && user.getCompanyId() != null && !user.getCompanyId().isBlank()) {
                 users = systemUserRepository.findAllExcludingRoleCodeAndStationIdAndCompanyId(excludeRoleCode, user.getStationId(), user.getCompanyId());
             } else {
-                users = systemUserRepository.findAllExcludingRoleCode(excludeRoleCode);
+                users = java.util.Collections.emptyList();
             }
         } else {
             users = systemUserRepository.findAllExcludingRoleCode(excludeRoleCode);
@@ -53,8 +53,10 @@ public class SystemUserService {
 
     @Transactional
     public SystemUserResponse updateSystemUser(Long idxno, UpdateSystemUserRequest request) {
-        SystemUser user = systemUserRepository.findById(idxno)
+        CustomerUser user = systemUserRepository.findById(idxno)
                 .orElseThrow(() -> new ApiException("User not found", HttpStatus.NOT_FOUND));
+
+        assertCanManage(user);
 
         if (!user.getUsername().equals(request.getUsername()) && systemUserRepository.existsByUsername(request.getUsername())) {
             throw new ApiException("Username already exists", HttpStatus.CONFLICT);
@@ -85,25 +87,46 @@ public class SystemUserService {
             user.setCompanyId(request.getCompanyId());
         }
 
-        SystemUser savedUser = systemUserRepository.save(user);
+        CustomerUser savedUser = systemUserRepository.save(user);
         Role role = roleRepository.findByRoleCode(savedUser.getRole()).orElse(null);
         return mapToResponse(savedUser, role);
     }
 
     @Transactional
     public SystemUserResponse assignRole(Long idxno, AssignRoleRequest request) {
-        SystemUser user = systemUserRepository.findById(idxno)
+        CustomerUser user = systemUserRepository.findById(idxno)
                 .orElseThrow(() -> new ApiException("User not found", HttpStatus.NOT_FOUND));
+
+        assertCanManage(user);
 
         Role role = roleRepository.findByRoleCode(request.getRoleCode())
                 .orElseThrow(() -> new ApiException("Role not found with code: " + request.getRoleCode(), HttpStatus.BAD_REQUEST));
 
         user.setRole(request.getRoleCode());
-        SystemUser savedUser = systemUserRepository.save(user);
+        CustomerUser savedUser = systemUserRepository.save(user);
         return mapToResponse(savedUser, role);
     }
 
-    private SystemUserResponse mapToResponse(SystemUser user, Role role) {
+    /**
+     * R-17: defense-in-depth — a caller may only manage users strictly below
+     * their own role hierarchy position and never across company boundaries
+     * (SYSADMIN is exempt from the company check).
+     */
+    private void assertCanManage(CustomerUser target) {
+        com.ikonex.ibs_api.security.jwt.UserPrincipal caller = com.ikonex.ibs_api.security.SecurityUtils.getCurrentUser();
+        if (caller == null) {
+            throw new ApiException("Authentication required", HttpStatus.FORBIDDEN);
+        }
+        if (!com.ikonex.ibs_api.security.SecurityUtils.canManageRole(caller.getRole(), target.getRole())) {
+            throw new ApiException("Cannot manage a user with an equal or higher role", HttpStatus.FORBIDDEN);
+        }
+        if (!com.ikonex.ibs_api.security.SecurityUtils.ROLE_SYSADMIN.equalsIgnoreCase(caller.getRole())
+                && !java.util.Objects.equals(target.getCompanyId(), caller.getCompanyId())) {
+            throw new ApiException("Cannot manage a user in another company", HttpStatus.FORBIDDEN);
+        }
+    }
+
+    private SystemUserResponse mapToResponse(CustomerUser user, Role role) {
         return SystemUserResponse.builder()
                 .idxno(user.getIdxno())
                 .username(user.getUsername())
@@ -125,60 +148,3 @@ public class SystemUserService {
                 .build();
     }
 }
-
-/*
-package com.ikonex.ibs_api.systemsetup.service;
-
-import com.ikonex.ibs_api.systemsetup.dto.SystemUserResponse;
-import com.ikonex.ibs_api.systemsetup.entity.Role;
-import com.ikonex.ibs_api.systemsetup.repository.RoleRepository;
-import com.ikonex.ibs_api.systemsetup.repository.UsersRepository;
-
-import lombok.RequiredArgsConstructor;
-import org.springframework.stereotype.Service;
-
-import java.util.List;
-import java.util.Map;
-import java.util.stream.Collectors;
-
-@Service
-@RequiredArgsConstructor
-public class SystemUserService {
-
-    private final UsersRepository systemUserRepository;
-    private final RoleRepository roleRepository;
-
-  
-    public List<SystemUserResponse> getUsersExcludingRole(String excludeRoleCode) {
-
-       
-        Map<String, Role> rolesMap = roleRepository.findAll()
-                .stream()
-                .collect(Collectors.toMap(Role::getRoleCode, r -> r));
-
-        return systemUserRepository.findAllExcludingRoleCode(excludeRoleCode)
-                .stream()
-                .map(user -> {
-                    Role role = rolesMap.get(user.getRole());
-                    return SystemUserResponse.builder()
-                            .idxno(user.getIdxno())
-                            .username(user.getUsername())
-                            .userId(user.getUserId())
-                            .role(user.getRole())
-                            .roleName(role != null ? role.getName() : null)
-                            .roleDescription(role != null ? role.getDescription() : null)
-                            .fname(user.getFname())
-                            .middleName(user.getMiddleName())
-                            .otherName(user.getOtherName())
-                            .fullName(user.getFullName())
-                            .email(user.getEmail())
-                            .phoneNumber(user.getPhoneNumber())
-                            .isactive(user.getIsactive())
-                            .canLogin(user.getCanLogin())
-                            .createdAt(user.getCreatedAt())
-                            .build();
-                })
-                .collect(Collectors.toList());
-    }
-}
-*/

@@ -24,15 +24,25 @@ public class AuditLogService {
    
     public List<AuditLogDTO> getAllAuditLogs() {
         List<AuditLog> logs;
-        if (!com.ikonex.ibs_api.security.SecurityUtils.isSystemOrAdmin()) {
-            com.ikonex.ibs_api.security.jwt.UserPrincipal user = com.ikonex.ibs_api.security.SecurityUtils.getCurrentUser();
-            if (user != null && user.getStationId() != null && user.getCompanyId() != null) {
-                logs = auditLogRepository.findByStationIdAndCompanyId(user.getStationId(), user.getCompanyId());
-            } else {
-                logs = auditLogRepository.findAll();
-            }
+        com.ikonex.ibs_api.security.jwt.UserPrincipal user = com.ikonex.ibs_api.security.SecurityUtils.getCurrentUser();
+        if (user == null) {
+            return List.of();
+        }
+        if (com.ikonex.ibs_api.security.SecurityUtils.isSystemOrAdmin()) {
+            // R-11: SYSADMIN + R-02 tenant context → that company's logs only;
+            // otherwise the historical union view.
+            String context = com.ikonex.ibs_api.security.context.TenantContext.getCompanyCode();
+            logs = (context != null && !context.isBlank())
+                    ? auditLogRepository.findByCompanyId(context)
+                    : auditLogRepository.findAll();
+        } else if (user.getStationId() != null && user.getCompanyId() != null) {
+            logs = auditLogRepository.findByStationIdAndCompanyId(user.getStationId(), user.getCompanyId());
+        } else if (user.getCompanyId() != null) {
+            // R-11: fail closed — a principal without a station never falls back
+            // to the global log table.
+            logs = auditLogRepository.findByCompanyId(user.getCompanyId());
         } else {
-            logs = auditLogRepository.findAll();
+            logs = List.of();
         }
         return logs.stream()
                 .map(this::toDTO)

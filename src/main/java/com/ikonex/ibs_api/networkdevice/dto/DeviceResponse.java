@@ -16,10 +16,21 @@ public class DeviceResponse {
     private String site;
     private String region;
     private Boolean online;
+    private Boolean apiAuthenticated;
+    private String healthDetail;
+    private LocalDateTime lastCheckedAt;
+    private LocalDateTime lastSeenAt;
     private String cpuLoad;
     private String uptime;
     private String stationId;
     private String companyId;
+    private String coaSecret;
+
+    private Integer winboxTunnelPort;
+    private Boolean webfigProxyEnabled;
+    private LocalDateTime tunnelExpiresAt;
+    private String winboxTunnelAddress;
+    private String webConsoleUrl;
 
     public DeviceResponse(Long id, String name, String ipAddress, Integer port,
                           String location, Boolean active, LocalDateTime createdAt,
@@ -33,6 +44,14 @@ public class DeviceResponse {
                           String deviceType, String site, String region,
                           Boolean online, String cpuLoad, String uptime,
                           String stationId, String companyId) {
+        this(id, name, ipAddress, port, location, active, createdAt, deviceType, site, region, online, cpuLoad, uptime, stationId, companyId, null);
+    }
+
+    public DeviceResponse(Long id, String name, String ipAddress, Integer port,
+                          String location, Boolean active, LocalDateTime createdAt,
+                          String deviceType, String site, String region,
+                          Boolean online, String cpuLoad, String uptime,
+                          String stationId, String companyId, String coaSecret) {
 
         this.id = id;
         this.name = name;
@@ -49,6 +68,7 @@ public class DeviceResponse {
         this.uptime = uptime;
         this.stationId = stationId;
         this.companyId = companyId;
+        this.coaSecret = coaSecret;
     }
 
    
@@ -64,8 +84,32 @@ public class DeviceResponse {
     public String getSite() { return site; }
     public String getRegion() { return region; }
     public Boolean getOnline() { return online; }
+    public Boolean getApiAuthenticated() { return apiAuthenticated; }
+    public String getHealthDetail() { return healthDetail; }
+    public LocalDateTime getLastCheckedAt() { return lastCheckedAt; }
+    public LocalDateTime getLastSeenAt() { return lastSeenAt; }
+    public void setHealth(Boolean apiAuthenticated, String healthDetail, LocalDateTime lastCheckedAt, LocalDateTime lastSeenAt) {
+        this.apiAuthenticated = apiAuthenticated;
+        this.healthDetail = healthDetail;
+        this.lastCheckedAt = lastCheckedAt;
+        this.lastSeenAt = lastSeenAt;
+    }
+    public void setTunnel(Integer winboxTunnelPort, Boolean webfigProxyEnabled, LocalDateTime tunnelExpiresAt) {
+        this.winboxTunnelPort = winboxTunnelPort;
+        this.webfigProxyEnabled = webfigProxyEnabled;
+        this.tunnelExpiresAt = tunnelExpiresAt;
+    }
+    public void setTunnelEndpoints(String winboxTunnelAddress, String webConsoleUrl) {
+        this.winboxTunnelAddress = winboxTunnelAddress;
+        this.webConsoleUrl = webConsoleUrl;
+    }
     public String getCpuLoad() { return cpuLoad; }
     public String getUptime() { return uptime; }
     public String getStationId() { return stationId; }
     public String getCompanyId() { return companyId; }
+    public Integer getWinboxTunnelPort() { return winboxTunnelPort; }
+    public Boolean getWebfigProxyEnabled() { return webfigProxyEnabled; }
+    public LocalDateTime getTunnelExpiresAt() { return tunnelExpiresAt; }
+    public String getWinboxTunnelAddress() { return winboxTunnelAddress; }
+    public String getWebConsoleUrl() { return webConsoleUrl; }
 }

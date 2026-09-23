@@ -5,6 +5,7 @@ import com.ikonex.ibs_api.common.response.ApiResponse;
 import com.ikonex.ibs_api.common.response.ResponseFactory;
 import com.ikonex.ibs_api.networkdevice.dto.*;
 import com.ikonex.ibs_api.networkdevice.service.NetworkDeviceService;
+import com.ikonex.ibs_api.security.stepup.RequireStepUp;
 import com.ikonex.ibs_api.systemsetup.service.AuditLogService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
@@ -127,4 +128,37 @@ public class NetworkDeviceController {
     	            interfaces
     	    );
     	}
+
+    @Operation(summary = "Update a network device", security = @SecurityRequirement(name = "bearerAuth"))
+    @PutMapping("/{id}")
+    public ResponseEntity<ApiResponse<DeviceResponse>> updateDevice(
+            @PathVariable Long id, 
+            @RequestBody UpdateDeviceRequest request) {
+        
+        DeviceResponse response = deviceService.updateDevice(id, request);
+        auditLogService.log("anonymous", AuditModules.SYSTEM_SETUP, "Update Device", AuditModules.Action.PUT,
+                "Updated device ID: " + id, "/api/v1/network-devices/" + id, true);
+        return ResponseFactory.<DeviceResponse>success("Device updated successfully", response);
+    }
+
+    @Operation(summary = "Delete a network device", security = @SecurityRequirement(name = "bearerAuth"))
+    @DeleteMapping("/{id}")
+    @RequireStepUp
+    public ResponseEntity<ApiResponse<Map<String, Object>>> deleteDevice(@PathVariable Long id) {
+        Map<String, Object> response = deviceService.deleteDevice(id);
+        auditLogService.log("anonymous", AuditModules.SYSTEM_SETUP, "Delete Device", AuditModules.Action.DELETE,
+                "Deleted device: " + response.get("name") + " (" + response.get("ipAddress") + "), id=" + response.get("id"),
+                "/api/v1/network-devices/" + id, true);
+        return ResponseFactory.success("Device deleted successfully", response);
+    }
+
+    @Operation(summary = "Deactivate a network device (soft delete)", security = @SecurityRequirement(name = "bearerAuth"))
+    @PutMapping("/{id}/deactivate")
+    public ResponseEntity<ApiResponse<DeviceResponse>> deactivateDevice(@PathVariable Long id) {
+        DeviceResponse response = deviceService.deactivateDevice(id);
+        auditLogService.log("anonymous", AuditModules.SYSTEM_SETUP, "Deactivate Device", AuditModules.Action.PUT,
+                "Deactivated MikroTik device: " + response.getName() + " (" + response.getIpAddress() + ")",
+                "/api/v1/network-devices/" + id + "/deactivate", true);
+        return ResponseFactory.success("Device deactivated successfully", response);
+    }
 }

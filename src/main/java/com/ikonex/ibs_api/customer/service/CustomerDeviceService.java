@@ -1,6 +1,7 @@
 package com.ikonex.ibs_api.customer.service;
 
 import com.ikonex.ibs_api.common.exception.ApiException;
+import com.ikonex.ibs_api.common.util.MacUtils;
 import com.ikonex.ibs_api.customer.dto.CustomerDeviceRequest;
 import com.ikonex.ibs_api.customer.dto.CustomerDeviceResponse;
 import com.ikonex.ibs_api.customer.entity.Customer;
@@ -25,6 +26,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.regex.Pattern;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -32,11 +34,15 @@ import org.springframework.transaction.annotation.Transactional;
 
 @Service
 @RequiredArgsConstructor
+@Slf4j
 public class CustomerDeviceService {
 
     private static final Pattern MAC_PATTERN = Pattern.compile("^([0-9A-F]{2}:){5}[0-9A-F]{2}$");
     private static final String RANDOMIZED_MAC_WARNING =
             "This MAC address is locally administered and may be randomized. Use the device hardware MAC for reliable MAB.";
+
+    /** Operator approved service types for MAB registration. */
+    public static final String SERVICE_TYPE_TV = "TV";
 
     private final CustomerDeviceRepository customerDeviceRepository;
     private final CustomerRepository customerRepository;
@@ -45,6 +51,50 @@ public class CustomerDeviceService {
     private final PppoeSubscriptionRepository pppoeSubscriptionRepository;
     private final PppoePackageRepository pppoePackageRepository;
     private final JdbcTemplate jdbcTemplate;
+
+    /**
+     * MAB registration for captive-portal service types (TV / hotspot).
+     * Upserts the device row by MAC and writes FreeRADIUS attributes using the
+     * delete-then-insert pattern (radreply has no compound unique constraint).
+     * Does NOT require an active PPPoE subscription (ADR-02); the caller is
+     * responsible for resolving a valid {@code customerIdxno} (guest profiles
+     * are auto-provisioned upstream). The classic admin path
+     * {@link #registerDevice(CustomerDeviceRequest)} is unchanged.
+     */
+    @Transactional
+    public CustomerDeviceResponse registerMabDevice(CustomerDeviceRequest request, String serviceType, String bandwidthProfile, Long packageId) {
+        String normalizedMac = normalizeMacAddress(request.getMacAddress());
+
+        CustomerDevice device = customerDeviceRepository.findByMacAddress(normalizedMac)
+                .orElseGet(() -> CustomerDevice.builder()
+                        .customerIdxno(request.getCustomerIdxno())
+                        .macAddress(normalizedMac)
+                        .serviceType(serviceType)
+                        .build());
+
+        device.setCustomerIdxno(request.getCustomerIdxno());
+        device.setDeviceName(request.getDeviceName() != null && !request.getDeviceName().isBlank()
+                ? request.getDeviceName().trim() : "Smart TV");
+        device.setStatus(CustomerDeviceStatus.ACTIVE);
+        if (serviceType != null) {
+            device.setServiceType(serviceType);
+        }
+        if (packageId != null) {
+            device.setPackageId(packageId);
+        }
+        CustomerDevice savedDevice = customerDeviceRepository.save(device);
+
+        String rateLimit = resolveBandwidthProfile(bandwidthProfile);
+        syncRadiusUserForServiceType(normalizedMac, rateLimit, serviceType);
+        return toResponse(savedDevice);
+    }
+
+    private String resolveBandwidthProfile(String bandwidthProfile) {
+        if (bandwidthProfile != null && !bandwidthProfile.isBlank()) {
+            return bandwidthProfile;
+        }
+        return "15M/15M";
+    }
 
     @Transactional
     public CustomerDeviceResponse registerDevice(CustomerDeviceRequest request) {
@@ -155,8 +205,44 @@ public class CustomerDeviceService {
     }
 
     private CustomerDevice findDevice(Long deviceIdxno) {
-        return customerDeviceRepository.findById(deviceIdxno)
+        CustomerDevice device = customerDeviceRepository.findById(deviceIdxno)
                 .orElseThrow(() -> new ApiException("Customer device not found", HttpStatus.NOT_FOUND));
+        requireDeviceScope(device);
+        return device;
+    }
+
+    /**
+     * Track 2 (L4) — authorize-on-use for customer-device records by id.
+     * SYSADMIN/ADMIN/01/02 bypass; roles 03–05 must own the device through the
+     * effective company scope (SYSADMIN-selected TenantContext, else JWT claims).
+     */
+    private void requireDeviceScope(CustomerDevice device) {
+        if (com.ikonex.ibs_api.security.SecurityUtils.isSystemOrAdmin()) {
+            return;
+        }
+        com.ikonex.ibs_api.security.jwt.UserPrincipal user =
+                com.ikonex.ibs_api.security.SecurityUtils.getCurrentUser();
+        if (user == null) {
+            throw new ApiException("Not authenticated.", HttpStatus.FORBIDDEN);
+        }
+        String effectiveCompany = com.ikonex.ibs_api.security.context.TenantContext.getCompanyCode();
+        if (effectiveCompany == null || effectiveCompany.isBlank()) {
+            effectiveCompany = user.getCompanyId();
+        }
+        if (effectiveCompany == null || effectiveCompany.isBlank()) {
+            log.warn("[SECURITY] Device scope check without a company scope for user '{}'.", user.getUsername());
+            throw new ApiException("Access denied: no company scope", HttpStatus.FORBIDDEN);
+        }
+        // customer_devices has no denormalized company_id; the device inherits the
+        // company of the owning legacy customer (customers.idxno) — fail-closed when absent.
+        String deviceCompany = customerRepository.findById(device.getCustomerIdxno())
+                .map(Customer::getCompanyId)
+                .orElse(null);
+        if (!effectiveCompany.equalsIgnoreCase(deviceCompany)) {
+            log.warn("[SECURITY] Cross-tenant customer-device access attempt on device {} by user '{}'.",
+                    device.getIdxno(), user.getUsername());
+            throw new ApiException("Access denied: device is not in your company scope", HttpStatus.FORBIDDEN);
+        }
     }
 
     private void disableDevice(CustomerDevice device) {
@@ -166,15 +252,32 @@ public class CustomerDeviceService {
     }
 
     private void syncRadiusUser(String macAddress, String rateLimit) {
+        syncRadiusUserForServiceType(macAddress, rateLimit, null);
+    }
+
+    private void syncRadiusUserForServiceType(String macAddress, String rateLimit, String serviceType) {
         deleteRadiusUser(macAddress);
         jdbcTemplate.update(
                 "INSERT INTO radcheck (username, attribute, op, value) VALUES (?, 'Cleartext-Password', ':=', ?)",
                 macAddress,
                 macAddress);
         jdbcTemplate.update(
+                "INSERT INTO radcheck (username, attribute, op, value) VALUES (?, 'Simultaneous-Use', ':=', '1')",
+                macAddress);
+        jdbcTemplate.update(
                 "INSERT INTO radreply (username, attribute, op, value) VALUES (?, 'Mikrotik-Rate-Limit', ':=', ?)",
                 macAddress,
                 rateLimit);
+        if (SERVICE_TYPE_TV.equalsIgnoreCase(serviceType)) {
+            // ':=' (assign) - same op as HotspotRadiusService's TV attributes so
+            // MAB-provisioned and voucher-provisioned TV users behave identically.
+            jdbcTemplate.update(
+                    "INSERT INTO radreply (username, attribute, op, value) VALUES (?, 'Tunnel-Private-Group-ID', ':=', '30')",
+                    macAddress);
+            jdbcTemplate.update(
+                    "INSERT INTO radreply (username, attribute, op, value) VALUES (?, 'Mikrotik-Group', ':=', '1')",
+                    macAddress);
+        }
     }
 
     private void deleteRadiusUser(String macAddress) {
@@ -192,9 +295,17 @@ public class CustomerDeviceService {
     }
 
     private String normalizeMacAddress(String macAddress) {
-        String normalizedMac = macAddress == null ? "" : macAddress.trim().toUpperCase();
+        String normalizedMac;
+        try {
+            normalizedMac = MacUtils.normalize(macAddress);
+        } catch (IllegalArgumentException ex) {
+            throw new ApiException("MAC address must use XX:XX:XX:XX:XX:XX format", HttpStatus.BAD_REQUEST);
+        }
         if (!MAC_PATTERN.matcher(normalizedMac).matches()) {
             throw new ApiException("MAC address must use XX:XX:XX:XX:XX:XX format", HttpStatus.BAD_REQUEST);
+        }
+        if (!normalizedMac.equals(macAddress == null ? null : macAddress.trim())) {
+            log.info("[CustomerDevice] Normalized MAC input from '{}' to '{}'", macAddress, normalizedMac);
         }
         return normalizedMac;
     }

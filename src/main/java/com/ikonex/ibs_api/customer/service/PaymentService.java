@@ -2,18 +2,35 @@ package com.ikonex.ibs_api.customer.service;
 
 import com.ikonex.ibs_api.common.exception.ApiException;
 import com.ikonex.ibs_api.customer.dto.PppoePaymentRequest;
+import com.ikonex.ibs_api.customer.entity.Customer;
 import com.ikonex.ibs_api.customer.entity.PppoePayment;
 import com.ikonex.ibs_api.customer.enums.PppoePaymentStatus;
+import com.ikonex.ibs_api.customer.repository.CustomerRepository;
 import com.ikonex.ibs_api.customer.repository.PppoePaymentRepository;
 import com.ikonex.ibs_api.paymentintegration.dto.MpesaCallbackDto;
 import com.ikonex.ibs_api.paymentintegration.service.MpesaService;
+import com.ikonex.ibs_api.finance.coa.dto.FinancialDimensions;
+import com.ikonex.ibs_api.finance.coa.service.AccountingService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import com.ikonex.ibs_api.customer.repository.CustomerUserRepository;
+import com.ikonex.ibs_api.customer.entity.CustomerUser;
+import com.ikonex.ibs_api.customer.repository.PppoeAccountRepository;
+import com.ikonex.ibs_api.customer.entity.PppoeAccount;
+import com.ikonex.ibs_api.customer.repository.PppoeSubscriptionRepository;
+import com.ikonex.ibs_api.customer.entity.PppoeSubscription;
+import com.ikonex.ibs_api.customer.enums.PppoeSubscriptionStatus;
+import com.ikonex.ibs_api.customer.service.RadiusUserService;
+import com.ikonex.ibs_api.customer.repository.PppoePackageRepository;
+import com.ikonex.ibs_api.customer.entity.PppoePackage;
+import com.ikonex.ibs_api.networkdevice.util.AesEncryptionUtil;
 
+import java.util.List;
 import java.util.UUID;
+import java.util.Base64;
 
 @Slf4j
 @Service
@@ -22,6 +39,14 @@ public class PaymentService {
     private final PppoePaymentRepository pppoePaymentRepository;
     private final MpesaService mpesaService;
     private final SubscriptionService subscriptionService;
+    private final CustomerUserRepository customerUserRepository;
+    private final PppoeAccountRepository pppoeAccountRepository;
+    private final PppoeSubscriptionRepository pppoeSubscriptionRepository;
+    private final AccountingService accountingService;
+    private final RadiusUserService radiusUserService;
+    private final PppoePackageRepository pppoePackageRepository;
+    private final AesEncryptionUtil aesEncryptionUtil;
+    private final CustomerRepository customerRepository;
 
     @Transactional
     public void initiateStkPush(PppoePaymentRequest request) {
@@ -33,8 +58,50 @@ public class PaymentService {
         }
         subscriptionService.validatePppoeCustomer(request.getCustomerId());
 
+        CustomerUser customer = customerUserRepository.findByUserid(request.getCustomerId().toString())
+                .orElseThrow(() -> new ApiException("Customer not found", HttpStatus.NOT_FOUND));
+        Long customerIdxno = customer.getIdxno();
+
+        PppoeAccount account = null;
+        if (request.getAccountId() != null) {
+            account = pppoeAccountRepository.findById(request.getAccountId())
+                    .orElseThrow(() -> new ApiException("PPPoE account not found", HttpStatus.NOT_FOUND));
+            if (!account.getCustomerId().equals(request.getCustomerId())) {
+                throw new ApiException("PPPoE account does not belong to customer", HttpStatus.BAD_REQUEST);
+            }
+        } else {
+            List<PppoeAccount> accounts = pppoeAccountRepository.findByCustomerId(request.getCustomerId());
+            if (!accounts.isEmpty()) {
+                account = accounts.get(0);
+            }
+        }
+
+        PppoeSubscription subscription = null;
+        if (request.getSubscriptionId() != null) {
+            subscription = pppoeSubscriptionRepository.findById(request.getSubscriptionId())
+                    .orElseThrow(() -> new ApiException("PPPoE subscription not found", HttpStatus.NOT_FOUND));
+            if (!subscription.getCustomerId().equals(request.getCustomerId())) {
+                throw new ApiException("PPPoE subscription does not belong to customer", HttpStatus.BAD_REQUEST);
+            }
+            if (account != null && subscription.getAccount() != null && !subscription.getAccount().getId().equals(account.getId())) {
+                throw new ApiException("PPPoE subscription does not belong to account", HttpStatus.BAD_REQUEST);
+            }
+        } else {
+            List<PppoeSubscription> activeSubs = account != null
+                    ? pppoeSubscriptionRepository.findByAccount_IdAndStatus(account.getId(), PppoeSubscriptionStatus.ACTIVE)
+                    : pppoeSubscriptionRepository.findByCustomerIdAndStatus(request.getCustomerId(), PppoeSubscriptionStatus.ACTIVE);
+            if (!activeSubs.isEmpty()) {
+                subscription = activeSubs.stream()
+                        .max((s1, s2) -> s1.getCreatedAt().compareTo(s2.getCreatedAt()))
+                        .orElse(null);
+            }
+        }
+
         PppoePayment payment = PppoePayment.builder()
                 .customerId(request.getCustomerId())
+                .customerIdxno(customerIdxno)
+                .account(account)
+                .subscription(subscription)
                 .phoneNumber(request.getPhoneNumber())
                 .amount(request.getAmount())
                 .status(PppoePaymentStatus.PENDING)
@@ -46,18 +113,25 @@ public class PaymentService {
 
         try {
             // Use existing MpesaService for real STK Push
+            String accountRef = "IBS_PPPOE_" + (request.getAccountId() != null ? request.getAccountId() : "DEFAULT");
+            String transactionDesc = "PPPoE Internet Package";
             var stkResponse = mpesaService.initiateStkPush(
                     request.getPhoneNumber(),
                     request.getAmount().toBigInteger().toString(),
-                    "PPPoE Package"
+                    accountRef,
+                    transactionDesc,
+                    customer.getCompanyId()
             );
             if (stkResponse == null || stkResponse.getCheckoutRequestID() == null || stkResponse.getCheckoutRequestID().isBlank()) {
                 throw new ApiException("M-Pesa did not return a CheckoutRequestID", HttpStatus.BAD_GATEWAY);
             }
             savedPayment.setCheckoutRequestId(stkResponse.getCheckoutRequestID());
+            pppoePaymentRepository.save(savedPayment);
             log.info("STK Push sent successfully for payment {}: CheckoutRequestID: {}", savedPayment.getId(), stkResponse.getCheckoutRequestID());
         } catch (Exception e) {
             log.error("Failed to initiate STK Push for payment {}: {}", savedPayment.getId(), e.getMessage(), e);
+            savedPayment.setStatus(PppoePaymentStatus.FAILED);
+            pppoePaymentRepository.save(savedPayment);
         }
     }
 
@@ -99,9 +173,140 @@ public class PaymentService {
         subscriptionService.validatePppoeCustomer(payment.getCustomerId());
         payment.setStatus(PppoePaymentStatus.COMPLETED);
         payment.setMpesaReceipt(trimmedReceipt);
-        pppoePaymentRepository.save(payment);
+        payment = pppoePaymentRepository.saveAndFlush(payment);
 
+        // Post to dimensional ledger with PPPoE dimensions
+        String companyId;
+        Long stationId;
+        Long routerId;
+        if (payment.getAccount() != null) {
+            PppoeAccount account = payment.getAccount();
+            companyId = account.getCompanyId();
+            stationId = account.getStationId();
+            routerId = account.getNetworkDeviceId();
+        } else {
+            // R-03: account-less legacy payments resolve company from the paying
+            // customer; fail closed (never post a NULL-company ledger row).
+            Customer customer = payment.getCustomerId() != null
+                    ? customerRepository.findByCustomerId(payment.getCustomerId()).orElse(null)
+                    : null;
+            companyId = customer != null ? customer.getCompanyId() : null;
+            stationId = null;
+            routerId = null;
+        }
+        if (companyId == null || companyId.isBlank()) {
+            throw new ApiException("No company context for payment " + payment.getId(), HttpStatus.BAD_REQUEST);
+        }
+        FinancialDimensions dimensions = FinancialDimensions.builder()
+                .companyId(companyId)
+                .stationId(stationId)
+                .routerId(routerId)
+                .customerId(payment.getCustomerIdxno())
+                .serviceType("PPPOE")
+                .packageId(payment.getSubscription() != null && payment.getSubscription().getPackageId() != null ?
+                         foldUuidToLong(payment.getSubscription().getPackageId()) : null)
+                .pppoePackageId(payment.getSubscription() != null ?
+                          payment.getSubscription().getPackageId() : null)
+                .transactionId(payment.getId())
+                .build();
+
+        accountingService.postPaymentSettlement(
+                payment.getId(),
+                "MPESA_PPPOE",
+                payment.getAmount(),
+                dimensions,
+                "4200"
+        );
+        log.info("[LEDGER] Posted PPPoE payment {} to ledger", payment.getId());
+
+        UUID accountId = payment.getAccount() != null ? payment.getAccount().getId() : null;
+        UUID subscriptionId = payment.getSubscription() != null ? payment.getSubscription().getId() : null;
+        subscriptionService.renewOrReactivateSubscriptionForPayment(payment.getCustomerId(), accountId, subscriptionId);
         subscriptionService.renewOrReactivateSubscription(payment.getCustomerId());
+
+        // Create FreeRADIUS user for PPPoE authentication
+        createPppoeRadiusUser(payment);
+    }
+
+    private void createPppoeRadiusUser(PppoePayment payment) {
+        PppoeAccount account = payment.getAccount();
+        if (account == null) {
+            log.warn("No PPPoE account found for payment {}. Skipping RADIUS user creation.", payment.getId());
+            return;
+        }
+
+        try {
+            // Get active subscription (optimized query - Issue 7 fix)
+            PppoeSubscription subscription = pppoeSubscriptionRepository
+                    .findFirstByCustomerIdAndStatusOrderByCreatedAtDesc(payment.getCustomerId(), PppoeSubscriptionStatus.ACTIVE)
+                    .orElse(null);
+
+            // Get rate limit from package
+            String rateLimit = null;
+            if (subscription != null && subscription.getPackageId() != null) {
+                PppoePackage pppoePackage = pppoePackageRepository.findById(subscription.getPackageId()).orElse(null);
+                if (pppoePackage != null) {
+                    rateLimit = pppoePackage.getMikrotikRateLimit();
+                }
+            }
+
+            // Calculate expiry from subscription (convert LocalDate to LocalDateTime)
+            java.time.LocalDateTime expiry = null;
+            if (subscription != null && subscription.getExpiryDate() != null) {
+                expiry = subscription.getExpiryDate().atTime(23, 59, 59);
+            }
+
+            // Decrypt password if encrypted (check if it looks like encrypted text)
+            String password = account.getPasswordHash();
+            if (password != null && isEncrypted(password)) {
+                try {
+                    password = aesEncryptionUtil.decrypt(password);
+                } catch (Exception e) {
+                    log.error("Failed to decrypt password for account {}: {}", account.getUsername(), e.getMessage());
+                    // Continue with encrypted password - RADIUS may fail but we tried
+                }
+            }
+
+            // Create RADIUS user
+            radiusUserService.createUser(
+                    account.getUsername(),
+                    password,
+                    rateLimit,
+                    expiry
+            );
+
+            log.info("[RADIUS] Created RADIUS user for PPPoE account: {} with expiry: {}",
+                    account.getUsername(), expiry);
+        } catch (Exception e) {
+            log.error("[RADIUS] Failed to create RADIUS user for PPPoE account {}: {}",
+                    account.getUsername(), e.getMessage(), e);
+            // Mark payment with RADIUS provisioning failure (optional - depends on business requirements)
+            // For now, we log the error and continue - payment is still completed
+        }
+    }
+
+    private boolean isEncrypted(String text) {
+        // Simple heuristic: encrypted text is typically Base64 and longer than 20 chars
+        if (text == null || text.length() < 20) {
+            return false;
+        }
+        try {
+            Base64.getDecoder().decode(text);
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /**
+     * Fold a UUID into a deterministic Long so it fits into FinancialDimensions.packageId (Long).
+     * XORs the most-significant and least-significant bits, preserving uniqueness in practice.
+     */
+    private Long foldUuidToLong(UUID uuid) {
+        if (uuid == null) {
+            return null;
+        }
+        return uuid.getMostSignificantBits() ^ uuid.getLeastSignificantBits();
     }
 
     private MpesaCallbackDto.StkCallback extractStkCallback(MpesaCallbackDto callbackDto) {

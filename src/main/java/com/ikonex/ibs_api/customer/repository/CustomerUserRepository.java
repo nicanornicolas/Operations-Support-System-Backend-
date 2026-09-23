@@ -5,6 +5,9 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 
+import java.util.Collection;
+import java.util.List;
+
 public interface CustomerUserRepository extends JpaRepository<CustomerUser, Long> {
     boolean existsByUsername(String username);
     boolean existsByEmail(String email);
@@ -17,4 +20,9 @@ public interface CustomerUserRepository extends JpaRepository<CustomerUser, Long
     java.util.List<CustomerUser> findByStationIdAndCompanyId(String stationId, String companyId);
     java.util.Optional<CustomerUser> findByUserid(String userid);
     java.util.Optional<CustomerUser> findByUsername(String username);
+    java.util.Optional<CustomerUser> findByPhoneNumber(String phoneNumber);
+    java.util.Optional<CustomerUser> findByEmail(String email);
+    List<CustomerUser> findByUsernameIn(Collection<String> usernames);
+    List<CustomerUser> findByEmailIn(Collection<String> emails);
+    List<CustomerUser> findByPhoneNumberIn(Collection<String> phoneNumbers);
 }

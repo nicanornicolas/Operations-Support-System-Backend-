@@ -10,6 +10,9 @@ import java.util.Collections;
 import java.util.Optional;
 
 import com.ikonex.ibs_api.common.exception.ApiException;
+import com.ikonex.ibs_api.customer.entity.CustomerUser;
+import com.ikonex.ibs_api.security.SecurityUtils;
+import com.ikonex.ibs_api.security.jwt.UserPrincipal;
 import com.ikonex.ibs_api.systemsetup.dto.CreateRoleRequest;
 import com.ikonex.ibs_api.systemsetup.dto.UpdateRoleRequest;
 import com.ikonex.ibs_api.systemsetup.dto.UserResponse;
@@ -95,7 +98,23 @@ public class RoleService {
             return Collections.emptyList();
         }
 
-        return userRepository.findByRole(role.get().getRoleCode()).stream()
+        List<CustomerUser> users;
+        UserPrincipal caller = SecurityUtils.getCurrentUser();
+        if (caller == null) {
+            return Collections.emptyList();
+        }
+        if (SecurityUtils.ROLE_SYSADMIN.equalsIgnoreCase(caller.getRole())) {
+            users = userRepository.findByRole(role.get().getRoleCode());
+        } else if (caller.getStationId() != null && caller.getCompanyId() != null) {
+            // R-17: scope role-user reads to the caller's station+company —
+            // previously this returned every user with the role across all companies.
+            users = userRepository.findByRoleAndStationIdAndCompanyId(
+                    role.get().getRoleCode(), caller.getStationId(), caller.getCompanyId());
+        } else {
+            users = userRepository.findByRole(role.get().getRoleCode());
+        }
+
+        return users.stream()
                 .map(user -> {
                     UserResponse dto = new UserResponse();
                     dto.setIdxno(user.getIdxno());

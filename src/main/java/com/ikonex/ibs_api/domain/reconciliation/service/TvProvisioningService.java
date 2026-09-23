@@ -1,0 +1,246 @@
+package com.ikonex.ibs_api.domain.reconciliation.service;
+
+import com.ikonex.ibs_api.common.constants.AppConstants;
+import com.ikonex.ibs_api.common.exception.ApiException;
+import com.ikonex.ibs_api.common.util.MacUtils;
+import com.ikonex.ibs_api.customer.dto.CustomerDeviceRequest;
+import com.ikonex.ibs_api.customer.entity.Customer;
+import com.ikonex.ibs_api.customer.entity.CustomerUser;
+import com.ikonex.ibs_api.customer.repository.CustomerRepository;
+import com.ikonex.ibs_api.customer.repository.CustomerUserRepository;
+import com.ikonex.ibs_api.customer.service.CustomerDeviceService;
+import com.ikonex.ibs_api.domain.company.entity.Company;
+import com.ikonex.ibs_api.domain.company.repository.CompanyRepository;
+import com.ikonex.ibs_api.domain.entitlement.entity.ServiceEntitlement;
+import com.ikonex.ibs_api.domain.entitlement.service.EntitlementService;
+import com.ikonex.ibs_api.systemsetup.entity.NetPackage;
+import com.ikonex.ibs_api.systemsetup.repository.NetPackageRepository;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.util.Optional;
+import java.util.UUID;
+
+/**
+ * Shared TV provisioning implementation (ADR-01, C-24).
+ *
+ * Called from BOTH purchase paths:
+ *   1. Live captive portal: {@code UnifiedPaymentCallbackService.handleHotspotCallback}
+ *      (trigger_payments) - guests are auto-provisioned phone-keyed profiles (C-06/C-22/C-27).
+ *   2. Reconciliation: {@code PaymentSettledEventListener.processTvProvisioning}
+ *      (service_orders) - the customer already exists.
+ *
+ * Both end in the same outcome: customer_devices MAB row (VLAN30/IGMP radreply),
+ * a ServiceEntitlement (device_class='TV') and (for path 1 only) double-entry
+ * guarded by the caller's ledger post.
+ */
+@Slf4j
+@Service
+@RequiredArgsConstructor
+public class TvProvisioningService {
+
+    private final CustomerRepository customerRepository;
+    private final CustomerUserRepository customerUserRepository;
+    private final CompanyRepository companyRepository;
+    private final NetPackageRepository netPackageRepository;
+    private final CustomerDeviceService customerDeviceService;
+    private final EntitlementService entitlementService;
+
+    /**
+     * Path 1 - live captive-portal TV purchase (no service_order exists).
+     */
+    @Transactional
+    public ServiceEntitlement provisionTvForPortal(String phone, String macAddress, Long packageId,
+                                                   String companyCode, Long stationId, Long routerId,
+                                                   String ipAddress, String deviceName) {
+        String normalizedMac = normalizeMac(macAddress);
+        NetPackage pkg = findPackage(packageId);
+        UUID companyUuid = resolveCompanyUuid(companyCode);
+        Long customerIdxno = ensureCustomer(phone, companyCode,
+                stationId != null ? String.valueOf(stationId) : null);
+
+        provisionMab(customerIdxno, normalizedMac, deviceName, pkg);
+        return entitlementService.createOrExtendTvEntitlement(
+                customerIdxno, companyUuid, stationId, routerId, packageId, normalizedMac, ipAddress, UUID.randomUUID());
+    }
+
+    @Transactional
+    public Long ensurePortalCustomer(String phone, String companyCode, String stationId) {
+        return ensureCustomer(phone, companyCode, stationId);
+    }
+
+    /**
+     * Path 2 - service_orders / PaymentSettledEvent reconciliation path.
+     * The customer and company dimensions are the order's; a service_order row exists.
+     */
+    @Transactional
+    public ServiceEntitlement provisionTvForOrder(Long customerIdxno, UUID companyId, Long stationId,
+                                                  Long routerId, Long packageId, String macAddress,
+                                                  String ipAddress, String deviceName, UUID serviceOrderId) {
+        String normalizedMac = normalizeMac(macAddress);
+        NetPackage pkg = findPackage(packageId);
+
+        provisionMab(customerIdxno, normalizedMac, deviceName, pkg);
+        return entitlementService.createOrExtendTvEntitlement(
+                customerIdxno, companyId, stationId, routerId, packageId, normalizedMac, ipAddress, serviceOrderId);
+    }
+
+    private void provisionMab(Long customerIdxno, String normalizedMac, String deviceName, NetPackage pkg) {
+        CustomerDeviceRequest request = new CustomerDeviceRequest();
+        request.setCustomerIdxno(customerIdxno);
+        request.setMacAddress(normalizedMac);
+        request.setDeviceName(deviceName != null && !deviceName.isBlank() ? deviceName : "Smart TV");
+        customerDeviceService.registerMabDevice(
+                request,
+                CustomerDeviceService.SERVICE_TYPE_TV,
+                resolveRateLimit(pkg),
+                pkg.getIdxno());
+    }
+
+    /**
+     * Mirrors {@code HotspotSessionService.resolveBandwidthProfile} so the TV MAB
+     * row and the hotspot session write IDENTICAL Mikrotik-Rate-Limit semantics
+     * (upload/download order, K/M suffix from bandwidthType, "default" fallback).
+     */
+    private String resolveRateLimit(NetPackage pkg) {
+        if (pkg.getRateLimit() != null && !pkg.getRateLimit().isBlank()) {
+            return pkg.getRateLimit();
+        }
+        if (pkg.getSpeedUpload() != null && pkg.getSpeedDownload() != null) {
+            String unit = pkg.getBandwidthType() != null
+                    ? pkg.getBandwidthType().toLowerCase() : "mbps";
+            String suffix = unit.contains("k") ? "K" : "M";
+            return pkg.getSpeedUpload() + suffix + "/" + pkg.getSpeedDownload() + suffix;
+        }
+        return "default";
+    }
+
+    private NetPackage findPackage(Long packageId) {
+        return netPackageRepository.findById(packageId)
+                .orElseThrow(() -> new ApiException("TV package not found: " + packageId, HttpStatus.NOT_FOUND));
+    }
+
+    private String normalizeMac(String macAddress) {
+        if (macAddress == null || macAddress.isBlank()) {
+            throw new ApiException("MAC address is required for TV provisioning", HttpStatus.BAD_REQUEST);
+        }
+        try {
+            return MacUtils.normalize(macAddress);
+        } catch (IllegalArgumentException ex) {
+            throw new ApiException("MAC address must use XX:XX:XX:XX:XX:XX format", HttpStatus.BAD_REQUEST);
+        }
+    }
+
+    private UUID resolveCompanyUuid(String companyCode) {
+        if (companyCode == null || companyCode.isBlank()) {
+            throw new ApiException("Company context missing for TV provisioning", HttpStatus.BAD_REQUEST);
+        }
+        Optional<Company> companyOpt = companyRepository.findByCode(companyCode);
+        if (companyOpt.isPresent()) {
+            return companyOpt.get().getId();
+        }
+        return companyRepository.findByAliasIgnoreCase(companyCode)
+                .map(Company::getId)
+                .orElseThrow(() -> new ApiException("Unknown company code: " + companyCode, HttpStatus.BAD_REQUEST));
+    }
+
+    /**
+     * Phone-keyed guest provisioning (C-06/C-22). Reuses an existing customer for
+     * the phone when present; otherwise auto-creates Customer + CustomerUser with a
+     * non-loginable {@code tv_<phone>} identity. Both rows share the username so the
+     * legacy PPPoE/MAB mappings (resolvePppoeCustomerIds) keep working.
+     */
+    private Long ensureCustomer(String phone, String companyCode, String stationId) {
+        String normalizedPhone = phone == null ? null : phone.trim();
+        String username = (normalizedPhone == null || normalizedPhone.isBlank())
+                ? "tv_" + UUID.randomUUID().toString().substring(0, 8)
+                : "tv_" + normalizedPhone.replaceAll("\\D", "");
+
+        Optional<CustomerUser> userOpt = (normalizedPhone == null || normalizedPhone.isBlank())
+                ? Optional.empty() : customerUserRepository.findByPhoneNumber(normalizedPhone);
+
+        if (userOpt.isPresent()) {
+            CustomerUser existing = userOpt.get();
+            Optional<Customer> customerOpt = customerRepository.findByUsername(existing.getUsername());
+            if (customerOpt.isPresent()) {
+                return customerOpt.get().getIdxno();
+            }
+            Customer linked = Customer.builder()
+                    .customerId(UUID.randomUUID())
+                    .username(existing.getUsername())
+                    .password(existing.getPassword() != null ? existing.getPassword() : "")
+                    .firstname(existing.getFirstname() != null ? existing.getFirstname() : "Guest")
+                    .lname("Subscriber")
+                    .phoneNumber(existing.getPhoneNumber())
+                    .isActive(true)
+                    .isSubActive(true)
+                    .canLogin(false)
+                    .ip("0.0.0.0")
+                    .packageName("TV")
+                    .custtype("GUEST")
+                    .role("CUSTOMER")
+                    .companyId(companyCode)
+                    .stationId(stationId)
+                    .build();
+            Customer saved = customerRepository.save(linked);
+            log.info("[TV-GUEST] Linked guest Customer {} to existing user {}",
+                    saved.getIdxno(), existing.getUsername());
+            return saved.getIdxno();
+        }
+
+        // Concurrent same-phone purchases race the unique keys below; retry once
+        // on constraint violation by reconciling to whatever row won the race so
+        // a paid TV purchase is never lost to a swallowed duplicate-key error.
+        try {
+            CustomerUser user = CustomerUser.builder()
+                    .username(username)
+                    .userid("U-" + UUID.randomUUID().toString().substring(0, 6).toUpperCase())
+                    .password("")
+                    .firstname("Guest")
+                    .otherName("Subscriber")
+                    .phoneNumber(normalizedPhone)
+                    .role(AppConstants.CUSTOMER_ROLE_CODE)
+                    .isActive(true)
+                    .canLogin(false)
+                    .stationId(stationId)
+                    .companyId(companyCode)
+                    .build();
+            CustomerUser savedUser = customerUserRepository.save(user);
+
+            Customer customer = Customer.builder()
+                    .customerId(UUID.randomUUID())
+                    .username(savedUser.getUsername())
+                    .password("")
+                    .firstname("Guest")
+                    .lname("Subscriber")
+                    .phoneNumber(savedUser.getPhoneNumber())
+                    .isActive(true)
+                    .isSubActive(true)
+                    .canLogin(false)
+                    .ip("0.0.0.0")
+                    .packageName("TV")
+                    .custtype("GUEST")
+                    .role("CUSTOMER")
+                    .companyId(companyCode)
+                    .stationId(stationId)
+                    .build();
+            Customer saved = customerRepository.save(customer);
+            log.info("[TV-GUEST] Auto-provisioned guest customer {} (user: {}) for phone {}",
+                    saved.getIdxno(), savedUser.getUsername(), normalizedPhone);
+            return saved.getIdxno();
+        } catch (org.springframework.dao.DataIntegrityViolationException ex) {
+            log.warn("[TV-GUEST] Concurrent guest creation for phone {} raced; reconciling to winner: {}",
+                    normalizedPhone, ex.getMessage());
+            Customer winner = (normalizedPhone == null || normalizedPhone.isBlank())
+                    ? customerRepository.findByUsername(username).orElse(null)
+                    : customerRepository.findByPhoneNumber(normalizedPhone).orElse(null);
+            if (winner != null) {
+                return winner.getIdxno();
+            }
+            throw new ApiException("Could not resolve customer for TV provisioning", HttpStatus.CONFLICT);
+        }
+    }
+}

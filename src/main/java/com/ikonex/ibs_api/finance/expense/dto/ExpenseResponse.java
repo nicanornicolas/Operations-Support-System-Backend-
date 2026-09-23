@@ -28,4 +28,8 @@ public class ExpenseResponse {
     private LocalDateTime updatedAt;
     private String stationId;
     private String companyId;
+    private String expenseNumber;
+    private String vendorName;
+    private String referenceNumber;
+    private String recordedByUsername;
 }

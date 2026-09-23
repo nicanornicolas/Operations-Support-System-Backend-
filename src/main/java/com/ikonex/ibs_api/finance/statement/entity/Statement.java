@@ -17,6 +17,8 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.UUID;
 
+import com.ikonex.ibs_api.common.util.BusinessTime;
+
 @Entity
 @Table(name = "statements")
 @Data
@@ -31,6 +33,9 @@ public class Statement {
 
     @Column(nullable = false)
     private UUID customerId;
+
+    @Column(name = "customer_idxno")
+    private Long customerIdxno;
 
     @Column(nullable = false)
     private LocalDate startDate;
@@ -61,7 +66,7 @@ public class Statement {
 
     @PrePersist
     protected void onCreate() {
-        createdAt = LocalDateTime.now();
+        createdAt = BusinessTime.nowEat();
         if (totalCharges == null) totalCharges = BigDecimal.ZERO;
         if (totalPayments == null) totalPayments = BigDecimal.ZERO;
         if (balanceDue == null) balanceDue = BigDecimal.ZERO;

@@ -24,6 +24,17 @@ public class PppoePayment {
     @Column(name = "customer_id", nullable = false)
     private UUID customerId;
 
+    @Column(name = "customer_idxno")
+    private Long customerIdxno;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "account_id")
+    private PppoeAccount account;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "subscription_id")
+    private PppoeSubscription subscription;
+
     @Column(name = "phone_number", length = 20)
     private String phoneNumber;
 
@@ -32,6 +43,10 @@ public class PppoePayment {
 
     @Column(name = "checkout_request_id", unique = true, length = 100)
     private String checkoutRequestId;
+
+    @Builder.Default
+    @Column(name = "payment_channel", nullable = false, length = 30)
+    private String paymentChannel = "Other";
 
     @Column(nullable = false, precision = 19, scale = 2)
     private BigDecimal amount;
@@ -53,10 +68,18 @@ public class PppoePayment {
     protected void onCreate() {
         createdAt = LocalDateTime.now();
         updatedAt = LocalDateTime.now();
+        normalizePaymentChannel();
     }
 
     @PreUpdate
     protected void onUpdate() {
         updatedAt = LocalDateTime.now();
+        normalizePaymentChannel();
+    }
+
+    private void normalizePaymentChannel() {
+        if (paymentChannel == null || paymentChannel.isBlank()) {
+            paymentChannel = (mpesaReceipt != null || checkoutRequestId != null) ? "M-Pesa" : "Other";
+        }
     }
 }

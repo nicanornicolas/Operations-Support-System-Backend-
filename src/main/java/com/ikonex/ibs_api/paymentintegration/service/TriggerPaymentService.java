@@ -1,8 +1,9 @@
 package com.ikonex.ibs_api.paymentintegration.service;
 
 import com.ikonex.ibs_api.common.exception.ApiException;
-import com.ikonex.ibs_api.networkdevice.service.HotspotSessionService;
-import com.ikonex.ibs_api.paymentintegration.dto.MpesaCallbackDto;
+import com.ikonex.ibs_api.customer.entity.Customer;
+import com.ikonex.ibs_api.customer.repository.CustomerRepository;
+import com.ikonex.ibs_api.customer.repository.CustomerUserRepository;
 import com.ikonex.ibs_api.paymentintegration.dto.StkPushResponseDto;
 import com.ikonex.ibs_api.paymentintegration.dto.TriggerPaymentRequest;
 import com.ikonex.ibs_api.paymentintegration.dto.TriggerPaymentResponse;
@@ -14,7 +15,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
-import java.math.BigDecimal;
+import org.springframework.transaction.annotation.Transactional;
 import java.util.List;
 import java.util.stream.Collectors;
 
@@ -26,8 +27,10 @@ public class TriggerPaymentService {
     private final TriggerPaymentRepository triggerPaymentRepository;
     private final NetPackageRepository netPackageRepository;
     private final MpesaService mpesaService;
-    private final HotspotSessionService hotspotSessionService;
+    private final CustomerUserRepository customerUserRepository;
+    private final CustomerRepository customerRepository;
 
+    @Transactional(noRollbackFor = ApiException.class)
     public TriggerPaymentResponse triggerPayment(TriggerPaymentRequest request) {
         NetPackage netPackage = netPackageRepository.findById(request.getPackageId())
                 .orElseThrow(() -> new ApiException("Package not found with id: " + request.getPackageId(), HttpStatus.NOT_FOUND));
@@ -35,78 +38,71 @@ public class TriggerPaymentService {
              throw new ApiException("Package is inactive", HttpStatus.BAD_REQUEST);
         }
         String amount = netPackage.getPrice().toBigInteger().toString();
+        // R-04: resolve company + station context BEFORE persisting so every
+        // trigger_payments row carries company_id (station where resolvable).
+        var customerUserOpt = customerUserRepository.findByPhoneNumber(request.getCustomerNumber());
+        var customerOpt = customerRepository.findByPhoneNumber(request.getCustomerNumber());
+        String companyCode = customerUserOpt
+                .map(com.ikonex.ibs_api.customer.entity.CustomerUser::getCompanyId)
+                .orElseGet(() -> customerOpt.map(Customer::getCompanyId).orElse(null));
+        if (companyCode == null || companyCode.isBlank()) {
+            // R-04/R-09: fail fast and clearly — charging a default/legacy merchant
+            // without a resolved tenant would be cross-tenant. Do not leave a
+            // dangling INITIATING row behind either.
+            throw new ApiException("Customer number " + request.getCustomerNumber()
+                    + " has no company context; M-Pesa payment cannot be initiated. "
+                    + "Link the number to a company/station before paying.", HttpStatus.BAD_REQUEST);
+        }
+        Long stationId = null;
+        if (customerUserOpt.isPresent() && customerUserOpt.get().getStationId() != null) {
+            try {
+                stationId = Long.valueOf(customerUserOpt.get().getStationId());
+            } catch (NumberFormatException e) {
+                // non-numeric station id — leave unresolved
+            }
+        }
         TriggerPayment payment = TriggerPayment.builder()
                 .packageId(request.getPackageId().intValue())
                 .customerNumber(request.getCustomerNumber())
                 .paymentmode("mpesa")
                 .issuccessfull(false)
+                .status("INITIATING")
+                .companyId(companyCode)
+                .stationId(stationId)
                 .build();
         TriggerPayment saved = triggerPaymentRepository.save(payment);
+        
+        // Populate customerId by looking up Customer by phone number
+        if (customerOpt.isPresent()) {
+            saved.setCustomerId(customerOpt.get().getCustomerId());
+            saved = triggerPaymentRepository.save(saved);
+        }
+        
         try {
+            String accountRef = "IBS_HOTSPOT_" + request.getPackageId();
+            String transactionDesc = "Hotspot Internet Access";
             StkPushResponseDto stkResponse = mpesaService.initiateStkPush(
-                    request.getCustomerNumber(), amount, netPackage.getPackageName());
+                    request.getCustomerNumber(), amount, accountRef, transactionDesc, companyCode);
             log.info("STK Push sent. CheckoutRequestID: {}", stkResponse.getCheckoutRequestID());
+            if (stkResponse != null && stkResponse.getCheckoutRequestID() != null) {
+                saved.setCheckoutRequestId(stkResponse.getCheckoutRequestID());
+                saved = triggerPaymentRepository.save(saved);
+            }
         } catch (Exception e) {
-            log.error("STK Push failed: {}", e.getMessage());
+            if (!(e instanceof ApiException)) {
+                saved.setStatus("INITIATION_FAILED");
+                triggerPaymentRepository.save(saved);
+            }
+            log.error("STK Push failed for payment {}: {}", saved.getId(), e.getMessage(), e);
+            if (e instanceof ApiException apiException) {
+                throw apiException;
+            }
+            throw new ApiException("Unable to initiate M-Pesa STK push", HttpStatus.BAD_GATEWAY);
         }
         return toResponse(saved, netPackage.getPackageName());
     }
 
-    public void handleCallback(MpesaCallbackDto callbackDto) {
-        if (callbackDto == null || callbackDto.getBody() == null || callbackDto.getBody().getStkCallback() == null) {
-            throw new ApiException("Invalid M-Pesa callback payload", HttpStatus.BAD_REQUEST);
-        }
-        var stkCallback = callbackDto.getBody().getStkCallback();
-        if (stkCallback.getResultCode() == null) {
-            throw new ApiException("M-Pesa callback ResultCode is required", HttpStatus.BAD_REQUEST);
-        }
-        int resultCode = stkCallback.getResultCode();
-        boolean isSuccessful = resultCode == 0;
-        log.info("M-Pesa Callback - ResultCode: {} Desc: {}", resultCode, stkCallback.getResultDesc());
-
-        String mpesaRefTemp = null;
-        String phoneTemp = null;
-        BigDecimal amountTemp = BigDecimal.ZERO;
-
-        if (isSuccessful && stkCallback.getCallbackMetadata() != null) {
-            for (var item : stkCallback.getCallbackMetadata().getItem()) {
-                log.info("  {} = {}", item.getName(), item.getValue());
-                switch (item.getName()) {
-                    case "MpesaReceiptNumber" -> mpesaRefTemp = String.valueOf(item.getValue());
-                    case "PhoneNumber"        -> phoneTemp    = normalizePhone(String.valueOf(item.getValue()));
-                    case "Amount"             -> amountTemp   = new BigDecimal(String.valueOf(item.getValue()));
-                }
-            }
-        }
-
-        final String finalMpesaRef = mpesaRefTemp;
-        final String finalPhone = phoneTemp;
-        final BigDecimal finalAmount = amountTemp;
-
-        triggerPaymentRepository.findAll().stream()
-                .filter(p -> !Boolean.TRUE.equals(p.getIssuccessfull()))
-                .filter(p -> finalPhone != null && p.getCustomerNumber().contains(finalPhone.substring(Math.max(0, finalPhone.length() - 9)))) // Match last 9 digits to be safer
-                .findFirst()
-                .ifPresent(p -> {
-                    p.setIssuccessfull(isSuccessful);
-                    triggerPaymentRepository.save(p);
-                    log.info("Payment {} marked issuccessfull={}", p.getIdxno(), isSuccessful);
-               
-                    if (isSuccessful && finalPhone != null) {
-                        try {
-                            var session = hotspotSessionService.activateSession(finalPhone, finalMpesaRef, finalAmount);
-                            p.setVoucherCode(session.getVoucherCode());
-                            session.setPaymentId(p.getIdxno());
-                            triggerPaymentRepository.save(p);
-                            log.info("Hotspot session activated — voucher: {}, phone: {}, ref: {}",
-                                    session.getVoucherCode(), finalPhone, finalMpesaRef);
-                        } catch (Exception e) {
-                            log.error("Failed to activate hotspot session: {}", e.getMessage(), e);
-                        }
-                    }
-                });
-    }
-
+    @Transactional
     public List<TriggerPaymentResponse> getPayments(String paymentmode, Boolean issuccessfull) {
         return triggerPaymentRepository.findByFilters(paymentmode, issuccessfull).stream()
                 .map(payment -> {
@@ -118,7 +114,7 @@ public class TriggerPaymentService {
 
     private TriggerPaymentResponse toResponse(TriggerPayment payment, String packageName) {
         return TriggerPaymentResponse.builder()
-                .idxno(payment.getIdxno())
+                .id(payment.getId())
                 .packageId(payment.getPackageId().longValue())
                 .packageName(packageName)
                 .customerNumber(payment.getCustomerNumber())
@@ -126,13 +122,11 @@ public class TriggerPaymentService {
                 .issuccessfull(payment.getIssuccessfull())
                 .datecreated(payment.getDatecreated())
                 .voucherCode(payment.getVoucherCode())
+                .checkoutRequestId(payment.getCheckoutRequestId())
+                .status(payment.getStatus())
+                .amount(payment.getAmount())
+                .mpesaReceipt(payment.getMpesaReceipt())
+                .updatedAt(payment.getUpdatedAt())
                 .build();
-    }
-
-    private String normalizePhone(String phone) {
-        if (phone == null) return null;
-        if (phone.startsWith("254"))  return "0" + phone.substring(3);
-        if (phone.startsWith("+254")) return "0" + phone.substring(4);
-        return phone;
     }
 }

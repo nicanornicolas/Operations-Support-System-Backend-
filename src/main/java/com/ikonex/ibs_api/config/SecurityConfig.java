@@ -1,114 +1,424 @@
 package com.ikonex.ibs_api.config;
 
-import java.util.List;
-import org.springframework.beans.factory.annotation.Value;
+import com.ikonex.ibs_api.security.jwt.JwtAuthenticationFilter;
+import com.ikonex.ibs_api.security.jwt.JwtAuthenticationEntryPoint;
+import com.ikonex.ibs_api.security.jwt.JwtAccessDeniedHandler;
+import lombok.RequiredArgsConstructor;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.security.config.annotation.web.builders.HttpSecurity;
-import org.springframework.security.config.http.SessionCreationPolicy;
+import org.springframework.boot.context.properties.bind.Bindable;
+import org.springframework.boot.context.properties.bind.Binder;
+import org.springframework.core.env.Environment;
+import org.springframework.http.HttpMethod;
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
+import org.springframework.security.config.annotation.web.builders.HttpSecurity;
+import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
+import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.authorization.AuthorizationDecision;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
 import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.CorsConfigurationSource;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 
-import com.ikonex.ibs_api.security.jwt.JwtAuthenticationFilter;
-
-import lombok.RequiredArgsConstructor;
+import java.util.List;
+import jakarta.servlet.http.HttpServletRequest;
+import org.springframework.beans.factory.annotation.Value;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 @Configuration
-@RequiredArgsConstructor
+@EnableWebSecurity
 @EnableMethodSecurity
+@RequiredArgsConstructor
 public class SecurityConfig {
 
+    private static final Logger log = LoggerFactory.getLogger(SecurityConfig.class);
+    public static final List<String> HOTSPOT_ALLOWED_ORIGIN_PATTERNS = List.of(
+            "https://*.beesmartbedak.com",
+            "https://beesmartbedak.com",
+            "http://wifi.ibs",
+            "http://10.5.50.1",
+            "http://10.8.*.*",
+            "http://10.*.*.*",
+            "http://192.168.*.*",
+            "http://172.16.*.*",
+            "http://172.17.*.*",
+            "http://172.18.*.*",
+            "http://172.19.*.*",
+            "http://172.20.*.*",
+            "http://172.21.*.*",
+            "http://172.22.*.*",
+            "http://172.23.*.*",
+            "http://172.24.*.*",
+            "http://172.25.*.*",
+            "http://172.26.*.*",
+            "http://172.27.*.*",
+            "http://172.28.*.*",
+            "http://172.29.*.*",
+            "http://172.30.*.*",
+            "http://172.31.*.*",
+            "http://169.254.*.*",
+            "http://localhost:*",
+            "http://127.0.0.1:*"
+    );
+ 
     private final JwtAuthenticationFilter jwtAuthenticationFilter;
+    private final JwtAuthenticationEntryPoint jwtAuthenticationEntryPoint;
+    private final JwtAccessDeniedHandler jwtAccessDeniedHandler;
+    private final CompanyContextFilter companyContextFilter;
+    private final Environment environment;
+
+    @Value("${spring.profiles.active:default}")
+    private String activeProfile;
+
+    @Value("${mpesa.trusted-cidrs:}")
+    private List<String> trustedCidrs;
+
+    @Value("${mpesa.prod-cidrs:}")
+    private List<String> prodCidrs;
+
+    @Value("${server.trusted-proxy-count:1}")
+    private int trustedProxyCount;
+
+    @Value("${mpesa.callback-auth-token:}")
+    private String callbackAuthToken;
+
+    @Value("${radius.api-key:}")
+    private String radiusApiKeys;
+
+    @Value("${radius.basic-auth.username:}")
+    private String radiusBasicUsername;
+
+    @Value("${radius.basic-auth.password:}")
+    private String radiusBasicPassword;
+
+    private String getClientIp(HttpServletRequest request) {
+        String xff = request.getHeader("X-Forwarded-For");
+        if (xff != null && !xff.isBlank()) {
+            String[] parts = xff.split(",");
+            int n = parts.length;
+            int proxyCount = trustedProxyCount > 0 ? trustedProxyCount : 1;
+            if (n > proxyCount) {
+                return parts[n - proxyCount - 1].trim();
+            } else {
+                return request.getRemoteAddr();
+            }
+        }
+        return request.getRemoteAddr();
+    }
+
+    private boolean validateRadiusAuth(String apiKey, String authHeader, String clientIp) {
+        if (apiKey != null && radiusApiKeys != null && !radiusApiKeys.isBlank()
+                && java.util.Arrays.stream(radiusApiKeys.split(",")).map(String::trim).anyMatch(apiKey::equals)) {
+            return true;
+        }
+        if (authHeader != null && authHeader.startsWith("Basic ")
+                && radiusBasicUsername != null && !radiusBasicUsername.isBlank()
+                && radiusBasicPassword != null && !radiusBasicPassword.isBlank()) {
+            try {
+                String creds = new String(java.util.Base64.getDecoder().decode(authHeader.substring(6)));
+                if (creds.equals(radiusBasicUsername + ":" + radiusBasicPassword)) {
+                    return true;
+                }
+            } catch (Exception e) {
+                // Ignore decoding exception
+            }
+        }
+        if (clientIp != null && (
+                clientIp.equals("127.0.0.1") ||
+                clientIp.equals("0:0:0:0:0:0:0:1") ||
+                clientIp.startsWith("192.168.") ||
+                clientIp.startsWith("10.") ||
+                clientIp.startsWith("172.16.") ||
+                clientIp.startsWith("172.17.") ||
+                clientIp.startsWith("172.18.") ||
+                clientIp.startsWith("172.19.") ||
+                clientIp.startsWith("172.20.") ||
+                clientIp.startsWith("172.21.") ||
+                clientIp.startsWith("172.22.") ||
+                clientIp.startsWith("172.23.") ||
+                clientIp.startsWith("172.24.") ||
+                clientIp.startsWith("172.25.") ||
+                clientIp.startsWith("172.26.") ||
+                clientIp.startsWith("172.27.") ||
+                clientIp.startsWith("172.28.") ||
+                clientIp.startsWith("172.29.") ||
+                clientIp.startsWith("172.30.") ||
+                clientIp.startsWith("172.31.")
+        )) {
+            return true;
+        }
+        return false;
+    }
+
+    private boolean isIpInCidr(String ip, String cidr) {
+        if (cidr == null || !cidr.contains("/")) {
+            return ip.equals(cidr);
+        }
+        String[] parts = cidr.split("/");
+        String cidrIp = parts[0];
+        int prefixLength;
+        try {
+            prefixLength = Integer.parseInt(parts[1]);
+        } catch (NumberFormatException e) {
+            return ip.equals(cidrIp);
+        }
+
+        if (prefixLength == 32) {
+            return ip.equals(cidrIp);
+        } else if (prefixLength == 24) {
+            String prefix = cidrIp.substring(0, cidrIp.lastIndexOf('.') + 1);
+            return ip.startsWith(prefix);
+        } else if (prefixLength == 16) {
+            String[] ipParts = cidrIp.split("\\.");
+            if (ipParts.length >= 2) {
+                String prefix = ipParts[0] + "." + ipParts[1] + ".";
+                return ip.startsWith(prefix);
+            }
+        } else if (prefixLength == 8) {
+            String[] ipParts = cidrIp.split("\\.");
+            if (ipParts.length >= 1) {
+                String prefix = ipParts[0] + ".";
+                return ip.startsWith(prefix);
+            }
+        }
+        return ip.equals(cidrIp);
+    }
+
+    private boolean isTrustedMpesaIp(String ipAddress) {
+        if (ipAddress == null) return false;
+        if (ipAddress.equals("127.0.0.1") || ipAddress.equals("0:0:0:0:0:0:0:1")) {
+            return true;
+        }
+
+        String profile = activeProfile != null ? activeProfile.trim().toLowerCase() : "default";
+        boolean isKnownProfile = List.of("prod", "production", "dev", "default", "staging", "sandbox", "test").contains(profile);
+
+        if (!isKnownProfile) {
+            log.warn("Unknown active profile '{}' detected. Failing closed to production CIDRs only.", activeProfile);
+        }
+
+        for (String cidr : configuredCidrs("mpesa.prod-cidrs", prodCidrs)) {
+                if (isIpInCidr(ipAddress, cidr)) return true;
+        }
+
+        if (isKnownProfile && !"prod".equals(profile) && !"production".equals(profile)) {
+            for (String cidr : configuredCidrs("mpesa.trusted-cidrs", trustedCidrs)) {
+                if (isIpInCidr(ipAddress, cidr)) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    private List<String> configuredCidrs(String propertyName, List<String> fallback) {
+        List<String> bound = Binder.get(environment)
+                .bind(propertyName, Bindable.listOf(String.class))
+                .orElse(fallback == null ? List.of() : fallback);
+        return bound == null ? List.of() : bound.stream()
+                .filter(cidr -> cidr != null && !cidr.isBlank())
+                .map(String::trim)
+                .toList();
+    }
 
     @Bean
-    public SecurityFilterChain filterChain(HttpSecurity http) throws Exception {
-
+    public SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
         http
             .cors(cors -> cors.configurationSource(corsConfigurationSource()))
             .csrf(csrf -> csrf.disable())
-            .sessionManagement(session ->
-                    session.sessionCreationPolicy(
-                            SessionCreationPolicy.STATELESS))
+            .exceptionHandling(exception -> exception
+                    .authenticationEntryPoint(jwtAuthenticationEntryPoint)
+                    .accessDeniedHandler(jwtAccessDeniedHandler)
+            )
+            .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+.authorizeHttpRequests(auth -> auth
+                .requestMatchers(HttpMethod.GET, "/api/v1/provision/bootstrap").permitAll()
+                .requestMatchers(HttpMethod.POST, "/api/v1/provision/bootstrap-tokens").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
+                .requestMatchers(HttpMethod.GET, "/api/v1/hotspot/packages").permitAll()
+                .requestMatchers(HttpMethod.GET, "/api/v1/hotspot/nearby-devices").permitAll()
+                .requestMatchers(HttpMethod.GET, "/api/v1/hotspot/vouchers/statistics").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "03")
+                .requestMatchers(HttpMethod.GET, "/api/v1/hotspot/vouchers/export/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "03")
+                .requestMatchers(HttpMethod.GET, "/api/v1/hotspot/vouchers").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "03")
+                .requestMatchers(HttpMethod.GET, "/api/v1/hotspot/vouchers/{code}").permitAll()
+                .requestMatchers(HttpMethod.POST, "/api/v1/hotspot/vouchers/activate").permitAll()
+                .requestMatchers("/api/v1/hotspot/vouchers/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "03")
+                .requestMatchers(HttpMethod.POST, "/api/v1/hotspot/initiate").permitAll()
+                .requestMatchers(HttpMethod.POST, "/api/v1/hotspot/reconnect").permitAll()
+                .requestMatchers(HttpMethod.GET, "/api/v1/hotspot/devices/**").permitAll()
+                .requestMatchers(HttpMethod.GET, "/api/v1/hotspot/branding/**").permitAll()
+                .requestMatchers(HttpMethod.GET, "/api/v1/public/branding").permitAll()
+                .requestMatchers(HttpMethod.POST, "/api/v1/hotspot/provision/radius/*").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
+                .requestMatchers(HttpMethod.POST, "/api/v1/hotspot/provision/radius/*/fixup").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
+                .requestMatchers(HttpMethod.POST,
+                    "/api/v1/pppoe/payments/callback",
+                    "/api/v1/hotspot/payment/callback",
+                    "/api/payments/mpesa/callback",
+                    "/api/v1/payments/mpesa/callback"
+                ).access((authentication, context) -> {
+                    HttpServletRequest req = context.getRequest();
+                    String tokenHeader = context.getRequest().getHeader("X-Callback-Auth-Token");
+                    boolean isTokenValid = callbackAuthToken != null && !callbackAuthToken.isEmpty() && callbackAuthToken.equals(tokenHeader);
+                    boolean isIpValid = isTrustedMpesaIp(getClientIp(req));
+                    return new AuthorizationDecision(isIpValid || isTokenValid);
+                })
+                .requestMatchers(HttpMethod.POST, "/api/v1/auth/sysadmins").hasRole("SYSADMIN")
+                .requestMatchers(
+                    "/swagger-ui/**", "/v3/api-docs/**", "/swagger-ui.html",
+                    "/actuator/**",                             // Allow health checks
 
-            .authorizeHttpRequests(auth -> auth
- 
-                     .requestMatchers(
-                             "/swagger-ui/**",
-                             "/v3/api-docs/**",
-                             "/swagger-ui.html",
-                             "/api/auth/**",
-                             "/api/v1/auth/**",
-                             "/api/payments/mpesa/callback",
-                             "/hotspot/**",
-                             "/api/hotspot/**",
-                             "/api/v1/hotspot/**",
-                             "/api/v1/pppoe/radius/auth",
-                             "/api/v1/pppoe/payments/callback",
-                             "/api/v1/system/packages/active",
-                             "/api/v1/system/packages/**"
-                     )
-                     .permitAll()
-                      .requestMatchers(org.springframework.http.HttpMethod.POST, "/api/v1/tickets").authenticated()
-                     .requestMatchers("/api/v1/customer-devices/**")
-                     .hasAnyRole("SYSADMIN", "ADMIN", "CUSTOMER", "01")
-                     .requestMatchers(
-                             "/api/v1/system/users/**",
-                             "/api/v1/finance/**",
-                             "/api/v1/pppoe/sessions/**",
-                             "/api/v1/pppoe/packages/**",
-                             "/api/v1/pppoe/accounts/**",
-                             "/api/v1/network-devices/**",
-                             "/api/v1/network-routers/**",
-                             "/api/v1/statements/**",
-                             "/api/v1/expenses/**",
-                             "/api/v1/analytics/**",
-                             "/api/v1/tickets/**",
-                             "/api/v1/tickets"
-                     )
-                     // Legacy system-user logins store admin roles as numeric codes like "01".
-                     .hasAnyRole("SYSADMIN", "ADMIN", "01")
-                      .anyRequest()
-                      .authenticated()
-             )
+                    // Authentication Endpoints (explicitly listed - no wildcards)
+                    "/api/v1/auth/userlogin",
+                    "/api/v1/auth/sysadminlogin",
+                    "/api/v1/auth/forgot-password",
+                    "/api/v1/auth/reset-password",
+                    "/api/v1/auth/sysadminlogin/verify",
+                    "/api/v1/auth/step-up/verify",
+                    "/api/v1/auth/account-type",
 
-            .addFilterBefore(jwtAuthenticationFilter,UsernamePasswordAuthenticationFilter.class)
+                    // ==========================================================
+                    // PUBLIC ALLOW-LIST (captive portal + Safaricom only)
+                    // Hotspot admin ops are role-gated below. /api/payments/**
+                    // is no longer public — only the IP/token-gated callback
+                    // /api/payments/mpesa/callback is reachable.
+                    // ==========================================================
+                    "/api/v1/payments/trigger",             // Hotspot STK Push trigger (public by design)
+                    "/api/pppoe/**",                        // Legacy PPPoE captive-portal paths
+                    "/api/v1/system/packages/active"        // Hotspot/portal package listing
+                ).permitAll()
+
+                // Hotspot public (captive portal — no bearer token)
+                .requestMatchers(HttpMethod.POST, "/api/v1/hotspot/initiate").permitAll()
+                .requestMatchers(HttpMethod.POST, "/api/v1/hotspot/reconnect").permitAll()
+                .requestMatchers(HttpMethod.POST, "/api/v1/hotspot/vouchers/activate").permitAll()
+                .requestMatchers(HttpMethod.GET, "/api/v1/hotspot/devices/**").permitAll()
+                .requestMatchers(HttpMethod.POST, "/api/v1/hotspot/radius/accounting")
+                    .access((authentication, context) -> new AuthorizationDecision(validateRadiusAuth(
+                            context.getRequest().getHeader("X-Radius-Api-Key"),
+                            context.getRequest().getHeader("Authorization"),
+                            getClientIp(context.getRequest())
+                    )))
+
+                // Hotspot admin (role-gated)
+                .requestMatchers(HttpMethod.POST, "/api/v1/hotspot/vouchers/create").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
+                .requestMatchers(HttpMethod.GET, "/api/v1/hotspot/sessions/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "03")
+                .requestMatchers(HttpMethod.POST, "/api/v1/hotspot/sessions/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
+                .requestMatchers("/api/v1/hotspot/provision/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
+
+                .requestMatchers(HttpMethod.POST, "/api/v1/pppoe/radius/auth")
+                    .access((authentication, context) -> new AuthorizationDecision(validateRadiusAuth(
+                            context.getRequest().getHeader("X-Radius-Api-Key"),
+                            context.getRequest().getHeader("Authorization"),
+                            getClientIp(context.getRequest())
+                    )))
+                .requestMatchers(HttpMethod.POST, "/api/v1/radius/accounting")
+                    .access((authentication, context) -> new AuthorizationDecision(validateRadiusAuth(
+                            context.getRequest().getHeader("X-Radius-Api-Key"),
+                            context.getRequest().getHeader("Authorization"),
+                            getClientIp(context.getRequest())
+                    )))
+                .requestMatchers(HttpMethod.POST, "/api/v1/pppoe/packages").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
+                .requestMatchers(HttpMethod.GET, "/api/v1/pppoe/packages/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
+                .requestMatchers(HttpMethod.POST, "/api/v1/pppoe/accounts").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
+                .requestMatchers(HttpMethod.GET, "/api/v1/pppoe/accounts/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
+                .requestMatchers(HttpMethod.PATCH, "/api/v1/pppoe/accounts/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
+                .requestMatchers("/api/v1/pppoe/subscriptions/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "CUSTOMER", "05")
+                .requestMatchers(HttpMethod.POST, "/api/v1/pppoe/payments/stk-push").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "CUSTOMER", "05")
+                .requestMatchers("/api/v1/customer-devices/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "CUSTOMER")
+                .requestMatchers("/api/v1/finance/coa/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
+                .requestMatchers("/api/v1/finance/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
+                .requestMatchers("/api/v1/expenses/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
+                .requestMatchers("/api/v1/statements/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
+                .requestMatchers("/api/v1/analytics/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
+                .requestMatchers(HttpMethod.GET, "/api/v1/sessions/live").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "03")
+                .requestMatchers(HttpMethod.GET, "/api/v1/subscribers/hub").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "03")
+                .requestMatchers(HttpMethod.GET, "/api/v1/provisioning/nas-routers").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "03")
+                .requestMatchers("/api/v1/equipment/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
+                .requestMatchers("/api/v1/tv/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "03", "CUSTOMER", "05")
+                .requestMatchers("/api/v1/investor/**").hasAnyRole("SYSADMIN", "ADMIN", "04")
+                // Network monitor: role 03 can read (GET) but never write
+                .requestMatchers(HttpMethod.GET, "/api/v1/network/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "03")
+                .requestMatchers(HttpMethod.GET, "/api/v1/network-devices/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "03")
+                .requestMatchers(HttpMethod.GET, "/api/v1/network-routers/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "03")
+                .requestMatchers("/api/v1/network/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
+                .requestMatchers("/api/v1/network-devices/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
+                .requestMatchers("/api/v1/network-routers/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
+                .requestMatchers(HttpMethod.GET, "/api/v1/payments/mpesa/reconciliation").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
+                .requestMatchers(HttpMethod.POST, "/api/v1/payments/mpesa/reconciliation/trigger").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
+                .requestMatchers(HttpMethod.POST, "/api/v1/payments/mpesa/reconciliation/force-post").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
+                .requestMatchers(HttpMethod.POST, "/api/v1/payments/mpesa/pull/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
+                .requestMatchers(HttpMethod.POST, "/api/v1/payments/mpesa/status").authenticated()
+
+                // Track 6 — Omni-search (operator roles incl. NOC staff 03)
+                .requestMatchers(HttpMethod.GET, "/api/v1/search").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "03")
+                // Track 6 — Settings catalog + app_settings mutations (finance-law)
+                .requestMatchers("/api/v1/settings/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
+                // Track 6 — Outage compensation (preview GET + step-up-gated POST)
+                .requestMatchers(HttpMethod.GET, "/api/v1/customers/compensation/preview").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
+                .requestMatchers(HttpMethod.POST, "/api/v1/customers/bulk/compensate").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
+
+                // Track 7 — Live Operations Cockpit (all operator roles incl. 03)
+                .requestMatchers("/api/v1/dashboard/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "03")
+
+                // Track 7 — Company management extensions
+                .requestMatchers(HttpMethod.GET, "/api/v1/companies/*/payment-accounts").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
+                .requestMatchers(HttpMethod.POST, "/api/v1/companies/*/payment-accounts/test").hasAnyRole("SYSADMIN", "ADMIN", "01")
+                .requestMatchers(HttpMethod.PUT, "/api/v1/companies/*/branding").hasAnyRole("SYSADMIN", "ADMIN", "01")
+
+                // R-17: System-setup / user-management privileged gates (mutations only;
+                // nav + read (menus/all-roles/get-role/{roleCode}/users/staff/parameters) stay
+                // authenticated() so the dashboard nav + tickets pages keep working.
+                .requestMatchers(HttpMethod.POST, "/api/v1/system-setup/add-role").hasRole("SYSADMIN")
+                .requestMatchers(HttpMethod.PUT, "/api/v1/system-setup/update-role/**").hasRole("SYSADMIN")
+                .requestMatchers(HttpMethod.POST, "/api/v1/system-setup/{roleCode}/menus").hasRole("SYSADMIN")
+                .requestMatchers(HttpMethod.POST, "/api/v1/system-setup/user/register").hasAnyRole("SYSADMIN", "ADMIN", "01")
+                .requestMatchers(HttpMethod.PUT, "/api/v1/system/users/**").hasAnyRole("SYSADMIN", "ADMIN", "01")
+                .requestMatchers(HttpMethod.GET, "/api/v1/systemsetup/audit-logs").hasAnyRole("SYSADMIN", "ADMIN", "01")
+                // Track 3 — Customer 360 cockpit. Per-endpoint role gating on top of the
+                // per-call company scope guard (CustomerService.getById): investor (04) and
+                // customer (05) tokens must never reach payments, SMS, notes, tickets or live
+                // router telemetry of other same-company customers.
+                .requestMatchers(
+                        HttpMethod.GET,
+                        "/api/v1/customers/*/live-speed",
+                        "/api/v1/customers/*/analytics/**",
+                        "/api/v1/customers/*/payments",
+                        "/api/v1/customers/*/pppoe-accounts",
+                        "/api/v1/customers/*/tickets",
+                        "/api/v1/customers/*/sms",
+                        "/api/v1/customers/*/notes")
+                        .hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "03")
+                .requestMatchers(HttpMethod.POST, "/api/v1/customers/*/notes").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "03")
+                .anyRequest().authenticated()
+            )
+            .addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class)
+            .addFilterBefore(companyContextFilter, UsernamePasswordAuthenticationFilter.class)
             .formLogin(form -> form.disable());
+
         return http.build();
     }
 
-    @Value("${cors.allowed-origins:*}")
-    private String allowedOrigins;
-
     @Bean
     public CorsConfigurationSource corsConfigurationSource() {
+        CorsConfiguration configuration = new CorsConfiguration();
 
-        CorsConfiguration config = new CorsConfiguration();
-        config.setAllowedOriginPatterns(List.of(allowedOrigins.split(",")));
+        // Allows pattern wildcards WITH allowCredentials(true)
+        configuration.setAllowedOriginPatterns(HOTSPOT_ALLOWED_ORIGIN_PATTERNS);
 
-        config.setAllowedMethods(
-                List.of(
-                        "GET",
-                        "POST",
-                        "PUT",
-                        "DELETE",
-                        "PATCH",
-                        "OPTIONS"));
+        configuration.setAllowedMethods(List.of("GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"));
+        configuration.setAllowedHeaders(List.of("*"));
+        configuration.setExposedHeaders(List.of("Authorization", "Content-Type", "X-Total-Count"));
+        configuration.setAllowCredentials(true);
+        
+        // Cache CORS preflight OPTIONS responses for 1 hour to reduce mobile latency
+        configuration.setMaxAge(3600L);
 
-        config.setAllowedHeaders(List.of("*"));
-
-        config.setAllowCredentials(true);
-
-        UrlBasedCorsConfigurationSource source =
-                new UrlBasedCorsConfigurationSource();
-
-        source.registerCorsConfiguration("/**", config);
-
+        UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
+        source.registerCorsConfiguration("/**", configuration);
         return source;
     }
 
@@ -117,4 +427,3 @@ public class SecurityConfig {
         return new BCryptPasswordEncoder();
     }
 }
-

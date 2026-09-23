@@ -37,6 +37,12 @@ public class CustomerDevice {
     @Column(name = "mac_address", nullable = false, unique = true, length = 17)
     private String macAddress;
 
+    @Column(name = "service_type", length = 20)
+    private String serviceType = "HOTSPOT";
+
+    @Column(name = "package_id")
+    private Long packageId;
+
     @Column(name = "device_name", nullable = false, length = 100)
     private String deviceName;
 

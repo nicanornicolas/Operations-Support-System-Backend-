@@ -5,6 +5,7 @@ import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
 import lombok.NoArgsConstructor;
+import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.UUID;
 
@@ -34,6 +35,25 @@ public class PppoePackage {
     @Column(name = "mikrotik_rate_limit", length = 100)
     private String mikrotikRateLimit;
 
+    @Column(name = "price", precision = 19, scale = 2)
+    private BigDecimal price;
+
+    @Column(name = "max_devices", nullable = false)
+    private Integer maxDevices = 1;
+
+    // RADIUS quota/policy columns (V2026080302). Pushed into radcheck/radreply at provisioning.
+    @Column(name = "idle_timeout_seconds")
+    private Integer idleTimeoutSeconds;
+
+    @Column(name = "acct_interim_interval_seconds")
+    private Integer acctInterimIntervalSeconds;
+
+    @Column(name = "data_cap_mb")
+    private Long dataCapMb;
+
+    @Column(name = "login_time_window", length = 100)
+    private String loginTimeWindow;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private LocalDateTime createdAt;
 
@@ -47,6 +67,9 @@ public class PppoePackage {
     protected void onCreate() {
         createdAt = LocalDateTime.now();
         updatedAt = LocalDateTime.now();
+        if (maxDevices == null || maxDevices < 1) {
+            maxDevices = 1;
+        }
     }
 
     @PreUpdate

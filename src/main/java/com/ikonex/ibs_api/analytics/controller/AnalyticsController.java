@@ -29,7 +29,7 @@ import java.util.Map;
 @RequiredArgsConstructor
 @Tag(name = "Analytics", description = "Payment and profit-and-loss analytics APIs")
 @SecurityRequirement(name = "bearerAuth")
-@PreAuthorize("hasAnyRole('SYSADMIN','ADMIN','01')")
+@PreAuthorize("hasAnyRole('SYSADMIN','ADMIN','01','02')")
 public class AnalyticsController {
 
     private final AnalyticsService analyticsService;

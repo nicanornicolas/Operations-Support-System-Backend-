@@ -1,5 +1,6 @@
 package com.ikonex.ibs_api.networkdiscovery.repository;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 
@@ -10,6 +11,10 @@ import com.ikonex.ibs_api.networkdiscovery.entity.NetworkRouter;
 public interface NetworkRouterRepository extends JpaRepository<NetworkRouter, Long> {
     Optional<NetworkRouter> findByMacAddress(String macAddress);
 
+    Optional<NetworkRouter> findByCpeMacAddress(String cpeMacAddress);
+
+    List<NetworkRouter> findByParentMikrotikIdAndRouterRole(Long parentMikrotikId, String routerRole);
+
     boolean existsByMacAddress(String macAddress);
     List<NetworkRouter> findByDiscoveryStatus(String discoveryStatus);
     List<NetworkRouter> findByParentRouterId(Long parentRouterId);
@@ -17,4 +22,7 @@ public interface NetworkRouterRepository extends JpaRepository<NetworkRouter, Lo
     findByParentMikrotikIdAndParentRouterIdIsNull(
             Long parentMikrotikId
     );
+    List<NetworkRouter> findByStationIdxno(Long stationIdxno);
+    List<NetworkRouter> findByIdxnoIn(Collection<Long> idxnos);
+    List<NetworkRouter> findByCompanyId(String companyId);
 }

@@ -1,15 +1,20 @@
 package com.ikonex.ibs_api.systemsetup.service;
 
 import com.ikonex.ibs_api.common.exception.ApiException;
+import com.ikonex.ibs_api.security.jwt.UserPrincipal;
 import com.ikonex.ibs_api.systemsetup.dto.NetPackagePatchRequest;
 import com.ikonex.ibs_api.systemsetup.dto.NetPackageRequest;
 import com.ikonex.ibs_api.systemsetup.dto.NetPackageResponse;
 import com.ikonex.ibs_api.systemsetup.entity.NetPackage;
 import com.ikonex.ibs_api.systemsetup.repository.NetPackageRepository;
+import com.ikonex.ibs_api.security.service.ScopedQueryService;
 
 import lombok.RequiredArgsConstructor;
+import org.springframework.data.jpa.domain.Specification;
 import org.springframework.http.HttpStatus;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
 import java.util.stream.Collectors;
@@ -19,10 +24,14 @@ import java.util.stream.Collectors;
 public class NetPackageService {
 
     private final NetPackageRepository netPackageRepository;
+    private final ScopedQueryService scopedQueryService;
 
+    @Transactional
     public NetPackageResponse create(NetPackageRequest request) {
+        String companyId = resolvePackageCompanyId();
 
-        if (netPackageRepository.existsByPackageNameIgnoreCase(request.getPackageName())) {
+        if (companyId != null
+                && netPackageRepository.existsByCompanyIdAndPackageNameIgnoreCase(companyId, request.getPackageName())) {
             throw new ApiException("Package name already exists", HttpStatus.CONFLICT);
         }
 
@@ -32,6 +41,7 @@ public class NetPackageService {
 
         NetPackage pkg = NetPackage.builder()
                 .packageName(request.getPackageName())
+                .companyId(companyId)
                 .price(request.getPrice())
                 .packageCategory(request.getPackageCategory())
                 .validityType(request.getValidityType())
@@ -48,47 +58,87 @@ public class NetPackageService {
                 .createdBy(request.getCreatedBy())
                 .isApproved(false)
                 .maxDevices(request.getMaxDevices() != null ? request.getMaxDevices() : 1)
+                .idleTimeoutSeconds(request.getIdleTimeoutSeconds())
+                .acctInterimIntervalSeconds(request.getAcctInterimIntervalSeconds())
+                .dataCapMb(request.getDataCapMb())
+                .loginTimeWindow(request.getLoginTimeWindow())
                 .build();
 
         return toResponse(netPackageRepository.save(pkg));
     }
   
+    @Transactional(readOnly = true)
     public List<NetPackageResponse> getAll() {
-        return netPackageRepository.findAll()
+        return netPackageRepository.findAll(scopeSpec())
                 .stream()
                 .map(this::toResponse)
                 .collect(Collectors.toList());
     }
 
  
+    @Transactional(readOnly = true)
+    public List<NetPackageResponse> getAllActivePublic() {
+        return netPackageRepository.findByActiveStatusTrueAndIsApprovedTrue()
+                .stream()
+                .map(this::toResponse)
+                .collect(Collectors.toList());
+    }
+
+    @Transactional(readOnly = true)
     public List<NetPackageResponse> getAllActive() {
-        return netPackageRepository.findByActiveStatusTrue()
+        // Check if we have an authenticated principal
+        UserPrincipal currentUser = scopedQueryService.getCurrentUser();
+        if (currentUser == null) {
+            // Unauthenticated: return all active approved packages (public portal fallback)
+            return getAllActivePublic();
+        }
+        // Authenticated: apply RLS scoping
+        return netPackageRepository.findAll(scopeSpec().and(activeSpec()))
                 .stream()
                 .map(this::toResponse)
                 .collect(Collectors.toList());
     }
 
    
+    @Transactional(readOnly = true)
     public List<NetPackageResponse> getByCategory(String category) {
-        return netPackageRepository.findByPackageCategory(category)
+        return netPackageRepository.findAll(scopeSpec().and(categorySpec(category)))
+                .stream()
+                .map(this::toResponse)
+                .collect(Collectors.toList());
+    }
+
+    @Transactional(readOnly = true)
+    public List<NetPackageResponse> getActiveByCategory(String category) {
+        return netPackageRepository.findAll(scopeSpec().and(categorySpec(category)).and(activeSpec()))
+                .stream()
+                .map(this::toResponse)
+                .collect(Collectors.toList());
+    }
+
+    @Transactional(readOnly = true)
+    public List<NetPackageResponse> getActiveByCategoryPublic(String category) {
+        return netPackageRepository.findByPackageCategoryAndActiveStatusTrueAndIsApprovedTrue(category)
                 .stream()
                 .map(this::toResponse)
                 .collect(Collectors.toList());
     }
 
    
+    @Transactional(readOnly = true)
     public NetPackageResponse getById(Long idxno) {
         return toResponse(findOrThrow(idxno));
     }
 
    
+    @Transactional
     public NetPackageResponse patch(Long idxno, NetPackagePatchRequest request) {
 
         NetPackage pkg = findOrThrow(idxno);
    
         if (request.getPackageName() != null) {
             if (!request.getPackageName().equalsIgnoreCase(pkg.getPackageName())
-                    && netPackageRepository.existsByPackageNameIgnoreCase(request.getPackageName())) {
+                    && netPackageRepository.existsByCompanyIdAndPackageNameIgnoreCase(pkg.getCompanyId(), request.getPackageName())) {
                 throw new ApiException("Package name already exists", HttpStatus.CONFLICT);
             }
             pkg.setPackageName(request.getPackageName());
@@ -114,17 +164,24 @@ public class NetPackageService {
             }
             pkg.setMaxDevices(request.getMaxDevices());
         }
+        if (request.getIdleTimeoutSeconds() != null)        pkg.setIdleTimeoutSeconds(request.getIdleTimeoutSeconds());
+        if (request.getAcctInterimIntervalSeconds() != null) pkg.setAcctInterimIntervalSeconds(request.getAcctInterimIntervalSeconds());
+        if (request.getDataCapMb() != null)                 pkg.setDataCapMb(request.getDataCapMb());
+        if (request.getLoginTimeWindow() != null)           pkg.setLoginTimeWindow(request.getLoginTimeWindow());
+        if (request.getCompanyId() != null)                 pkg.setCompanyId(request.getCompanyId());
 
         return toResponse(netPackageRepository.save(pkg));
     }
 
    
+    @Transactional
     public void delete(Long idxno) {
         NetPackage pkg = findOrThrow(idxno);
         netPackageRepository.delete(pkg);
     }
 
    
+    @Transactional
     public NetPackageResponse deactivate(Long idxno) {
         NetPackage pkg = findOrThrow(idxno);
         pkg.setActiveStatus(false);
@@ -133,14 +190,40 @@ public class NetPackageService {
 
    
     private NetPackage findOrThrow(Long idxno) {
-        return netPackageRepository.findById(idxno)
+        return netPackageRepository.findOne(scopeSpec().and(idSpec(idxno)))
                 .orElseThrow(() -> new ApiException("Package not found with id: " + idxno, HttpStatus.NOT_FOUND));
+    }
+
+    private Specification<NetPackage> scopeSpec() {
+        return scopedQueryService.buildScopeSpecification(null);
+    }
+
+    private Specification<NetPackage> idSpec(Long idxno) {
+        return (root, query, cb) -> cb.equal(root.get("idxno"), idxno);
+    }
+
+    private Specification<NetPackage> activeSpec() {
+        return (root, query, cb) -> cb.isTrue(root.get("activeStatus"));
+    }
+
+    private Specification<NetPackage> categorySpec(String category) {
+        return (root, query, cb) -> cb.equal(root.get("packageCategory"), category);
+    }
+
+    private String resolvePackageCompanyId() {
+        try {
+            String companyId = scopedQueryService.resolveEffectiveCompanyScope(null);
+            return companyId == null || companyId.isBlank() ? null : companyId;
+        } catch (AccessDeniedException ex) {
+            return null;
+        }
     }
 
     private NetPackageResponse toResponse(NetPackage pkg) {
         return NetPackageResponse.builder()
                 .idxno(pkg.getIdxno())
                 .packageName(pkg.getPackageName())
+                .companyId(pkg.getCompanyId())
                 .price(pkg.getPrice())
                 .packageCategory(pkg.getPackageCategory())
                 .validityType(pkg.getValidityType())
@@ -159,6 +242,10 @@ public class NetPackageService {
                 .approvedBy(pkg.getApprovedBy())
                 .isApproved(pkg.getIsApproved())
                 .maxDevices(pkg.getMaxDevices() != null ? pkg.getMaxDevices() : 1)
+                .idleTimeoutSeconds(pkg.getIdleTimeoutSeconds())
+                .acctInterimIntervalSeconds(pkg.getAcctInterimIntervalSeconds())
+                .dataCapMb(pkg.getDataCapMb())
+                .loginTimeWindow(pkg.getLoginTimeWindow())
                 .build();
     }
 }

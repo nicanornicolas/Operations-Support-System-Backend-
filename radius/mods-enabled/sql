@@ -2,11 +2,12 @@ sql {
     driver = "rlm_sql_postgresql"
     dialect = "postgresql"
 
-    server = "db"
-    port = 5432
-    login = "ibsuser"
-    password = "ibspass"
-    radius_db = "ibsdb"
+    # Minimum modules for PPPoE auth: pap, mschap, sql, and rlm_sqlcounter when quota counters are enabled.
+    server = "${env:RADIUS_SQL_HOST}"
+    port = ${env:RADIUS_SQL_PORT}
+    login = "${env:RADIUS_SQL_USER}"
+    password = "${env:RADIUS_SQL_PASSWORD}"
+    radius_db = "${env:RADIUS_SQL_DATABASE}"
 
     read_clients = yes
 }

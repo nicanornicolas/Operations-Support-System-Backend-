@@ -3,6 +3,7 @@ package com.ikonex.ibs_api.customer.entity;
 import jakarta.persistence.*;
 import lombok.*;
 import java.time.LocalDateTime;
+import java.util.UUID;
 
 @Entity
 @Table(name = "customers")
@@ -16,6 +17,9 @@ public class Customer {
     @GeneratedValue(strategy = GenerationType.SEQUENCE, generator = "customers_seq")
     @SequenceGenerator(name = "customers_seq", sequenceName = "customers_idxno_seq", allocationSize = 1)
     private Long idxno;
+
+    @Column(name = "customer_id", unique = true, nullable = false, updatable = false)
+    private UUID customerId;
 
     @Column(nullable = false, unique = true, length = 50)
     private String username;

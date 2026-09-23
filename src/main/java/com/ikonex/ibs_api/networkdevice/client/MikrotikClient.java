@@ -10,7 +10,6 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.locks.ReentrantLock;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -23,54 +22,48 @@ public class MikrotikClient {
     private static final Logger log = LoggerFactory.getLogger(MikrotikClient.class);
     private static final int TIMEOUT_MS = 10_000;
 
-    private final ReentrantLock connectionLock = new ReentrantLock();
-
-    private Socket socket;
-    private InputStream inputStream;
-    private OutputStream outputStream;
-
-    private String lastHost;
-    private int lastPort;
-    private String lastUsername;
-    private String lastPassword;
+    private final ThreadLocal<ConnectionState> connectionState = new ThreadLocal<>();
 
     @Value("${wireguard.server.ip:disabled}")
     private String wireguardServerIp;
 
 
-    public void connect(String host, int port, String username, String password) {
-        connectionLock.lock();
+    public void connect(String host, Integer port, String username, String password) {
+        // RouterOS API socket defaults to 8728; guard against null/0 from nullable entity columns.
+        int effectivePort = (port == null || port <= 0) ? 8728 : port;
+        disconnect();
         try {
-            this.lastHost     = host;
-            this.lastPort     = port;
-            this.lastUsername = username;
-            this.lastPassword = password;
-            try {
-                socket = new Socket(host, port);
-                socket.setSoTimeout(TIMEOUT_MS);
-                inputStream  = socket.getInputStream();
-                outputStream = socket.getOutputStream();
-                login(username, password);
-            } catch (Exception e) {
-                throw new RuntimeException("Failed to connect to MikroTik at " + host + ":" + port + " — " + e.getMessage(), e);
-            }
-        } finally {
-            connectionLock.unlock();
+            Socket socket = new Socket(host, effectivePort);
+            socket.setSoTimeout(TIMEOUT_MS);
+            ConnectionState state = new ConnectionState(
+                    socket,
+                    socket.getInputStream(),
+                    socket.getOutputStream(),
+                    host,
+                    effectivePort,
+                    username,
+                    password
+            );
+            connectionState.set(state);
+            login(state, username, password);
+        } catch (Exception e) {
+            disconnect();
+            throw new RuntimeException("Failed to connect to MikroTik at " + host + ":" + effectivePort + " - " + e.getMessage(), e);
         }
     }
 
     private void reconnect() {
-        try { if (socket != null) socket.close(); } catch (Exception ignored) {}
-        connect(lastHost, lastPort, lastUsername, lastPassword);
+        ConnectionState state = requireConnection();
+        connect(state.host(), state.port(), state.username(), state.password());
     }
 
-    private void login(String username, String password) throws Exception {
-        sendWord("/login");
-        sendWord("=name=" + username);
-        sendWord("=password=" + password);
-        sendWord("");
+    private void login(ConnectionState state, String username, String password) throws Exception {
+        sendWord(state, "/login");
+        sendWord(state, "=name=" + username);
+        sendWord(state, "=password=" + password);
+        sendWord(state, "");
 
-        List<Map<String, String>> response = readResponse();
+        List<Map<String, String>> response = readResponse(state);
 
         for (Map<String, String> sentence : response) {
             if ("!trap".equals(sentence.get("type"))) {
@@ -82,46 +75,43 @@ public class MikrotikClient {
  
     public List<Map<String, String>> executeCommand(String command, String... params)
     {
-        connectionLock.lock();
+        ConnectionState state = requireConnection();
         try {
-            sendWord(command);
+            sendWord(state, command);
             for (String param : params) {
-                sendWord(param);
+                sendWord(state, param);
             }
-            sendWord("");
-            return readResponse();
+            sendWord(state, "");
+            return readResponse(state);
         } catch (Exception e) {
-            throw new RuntimeException("Failed to execute command: " + command + " — " + e.getMessage(), e);
-        } finally {
-            connectionLock.unlock();
+            throw new RuntimeException("Failed to execute command: " + command + " - " + e.getMessage(), e);
         }
     }
 
   
     public void disconnect() {
-        connectionLock.lock();
+        ConnectionState state = connectionState.get();
+        if (state == null) {
+            return;
+        }
         try {
-            if (socket != null && !socket.isClosed()) {
+            if (state.socket() != null && !state.socket().isClosed()) {
                 try {
-                    sendWord("/quit");
-                    sendWord("");
+                    sendWord(state, "/quit");
+                    sendWord(state, "");
                 } catch (Exception ignored) {}
                 try {
-                    socket.close();
+                    state.socket().close();
                 } catch (Exception ignored) {}
             }
         } finally {
-            connectionLock.unlock();
+            connectionState.remove();
         }
     }
 
     public boolean isConnected() {
-        connectionLock.lock();
-        try {
-            return socket != null && socket.isConnected() && !socket.isClosed();
-        } finally {
-            connectionLock.unlock();
-        }
+        ConnectionState state = connectionState.get();
+        return state != null && state.socket() != null && state.socket().isConnected() && !state.socket().isClosed();
     }
 
    
@@ -175,43 +165,51 @@ public class MikrotikClient {
         }
     }
  
-    private void sendWord(String word) throws IOException {
+    private ConnectionState requireConnection() {
+        ConnectionState state = connectionState.get();
+        if (state == null || state.socket() == null || state.socket().isClosed()) {
+            throw new IllegalStateException("MikroTik connection is not open for this thread");
+        }
+        return state;
+    }
+
+    private void sendWord(ConnectionState state, String word) throws IOException {
         byte[] bytes = word.getBytes(StandardCharsets.UTF_8);
-        writeLength(bytes.length);
-        outputStream.write(bytes);
+        writeLength(state, bytes.length);
+        state.outputStream().write(bytes);
         if (word.isEmpty()) {
-            outputStream.flush();
+            state.outputStream().flush();
         }
     }
 
-    private void writeLength(int length) throws IOException {
+    private void writeLength(ConnectionState state, int length) throws IOException {
         if (length < 0x80)
         {
-            outputStream.write(length);
+            state.outputStream().write(length);
         } else if (length < 0x4000) {
             length |= 0x8000;
-            outputStream.write((length >> 8) & 0xFF);
-            outputStream.write(length & 0xFF);
+            state.outputStream().write((length >> 8) & 0xFF);
+            state.outputStream().write(length & 0xFF);
         } else if (length < 0x200000) {
             length |= 0xC00000;
-            outputStream.write((length >> 16) & 0xFF);
-            outputStream.write((length >> 8) & 0xFF);
-            outputStream.write(length & 0xFF);
+            state.outputStream().write((length >> 16) & 0xFF);
+            state.outputStream().write((length >> 8) & 0xFF);
+            state.outputStream().write(length & 0xFF);
         } else {
-            outputStream.write(0xF0);
-            outputStream.write((length >> 24) & 0xFF);
-            outputStream.write((length >> 16) & 0xFF);
-            outputStream.write((length >>  8) & 0xFF);
-            outputStream.write(length & 0xFF);
+            state.outputStream().write(0xF0);
+            state.outputStream().write((length >> 24) & 0xFF);
+            state.outputStream().write((length >> 16) & 0xFF);
+            state.outputStream().write((length >>  8) & 0xFF);
+            state.outputStream().write(length & 0xFF);
         }
     }
     
-    private List<Map<String, String>> readResponse() throws IOException {
+    private List<Map<String, String>> readResponse(ConnectionState state) throws IOException {
         List<Map<String, String>> sentences = new ArrayList<>();
         Map<String, String> current = new LinkedHashMap<>();
 
         while (true) {
-            String word = readWord();
+            String word = readWord(state);
             if (word.isEmpty()) {
                 if (!current.isEmpty())
                 {
@@ -234,26 +232,36 @@ public class MikrotikClient {
         return sentences;
     }
 
-    private String readWord() throws IOException {
-        int length = readLength();
+    private String readWord(ConnectionState state) throws IOException {
+        int length = readLength(state);
         if (length == 0) return "";
         byte[] bytes = new byte[length];
         int read = 0;
         while (read < length) {
-            int n = inputStream.read(bytes, read, length - read);
+            int n = state.inputStream().read(bytes, read, length - read);
             if (n < 0) throw new EOFException("Connection closed by MikroTik");
             read += n;
         }
         return new String(bytes, StandardCharsets.UTF_8);
     }
 
-    private int readLength() throws IOException {
-        int b = inputStream.read();
+    private int readLength(ConnectionState state) throws IOException {
+        int b = state.inputStream().read();
         if (b < 0) throw new EOFException("Connection closed");
         if ((b & 0x80) == 0x00) return b;
-        if ((b & 0xC0) == 0x80) return ((b & 0x3F) << 8) | inputStream.read();
-        if ((b & 0xE0) == 0xC0) return ((b & 0x1F) << 16) | (inputStream.read() << 8) | inputStream.read();
-        if ((b & 0xF0) == 0xE0) return ((b & 0x0F) << 24) | (inputStream.read() << 16) | (inputStream.read() << 8) | inputStream.read();
-        return (inputStream.read() << 24) | (inputStream.read() << 16) | (inputStream.read() << 8) | inputStream.read();
+        if ((b & 0xC0) == 0x80) return ((b & 0x3F) << 8) | state.inputStream().read();
+        if ((b & 0xE0) == 0xC0) return ((b & 0x1F) << 16) | (state.inputStream().read() << 8) | state.inputStream().read();
+        if ((b & 0xF0) == 0xE0) return ((b & 0x0F) << 24) | (state.inputStream().read() << 16) | (state.inputStream().read() << 8) | state.inputStream().read();
+        return (state.inputStream().read() << 24) | (state.inputStream().read() << 16) | (state.inputStream().read() << 8) | state.inputStream().read();
     }
+
+    private record ConnectionState(
+            Socket socket,
+            InputStream inputStream,
+            OutputStream outputStream,
+            String host,
+            int port,
+            String username,
+            String password
+    ) {}
 }

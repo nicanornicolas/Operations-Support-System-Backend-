@@ -6,8 +6,10 @@ import com.ikonex.ibs_api.common.response.ResponseFactory;
 import com.ikonex.ibs_api.finance.expense.dto.ExpenseRequest;
 import com.ikonex.ibs_api.finance.expense.dto.ExpenseResponse;
 import com.ikonex.ibs_api.finance.expense.dto.ExpenseSummary;
+import com.ikonex.ibs_api.finance.expense.entity.Expense;
 import com.ikonex.ibs_api.finance.expense.enums.ExpenseCategory;
 import com.ikonex.ibs_api.finance.expense.service.ExpenseService;
+import com.ikonex.ibs_api.security.service.ScopedQueryService;
 import com.ikonex.ibs_api.systemsetup.service.AuditLogService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -17,6 +19,7 @@ import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.domain.Specification;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -40,10 +43,11 @@ import java.util.UUID;
 @RequiredArgsConstructor
 @Tag(name = "Expenses", description = "Expense management APIs")
 @SecurityRequirement(name = "bearerAuth")
-@PreAuthorize("hasAnyRole('SYSADMIN','ADMIN','01')")
+@PreAuthorize("hasAnyRole('SYSADMIN','ADMIN','01','02')")
 public class ExpenseController {
 
     private final ExpenseService expenseService;
+    private final ScopedQueryService scopedQueryService;
     private final AuditLogService auditLogService;
 
     @PostMapping
@@ -66,12 +70,14 @@ public class ExpenseController {
     @GetMapping
     @Operation(summary = "Get expenses with date range and category filtering")
     public ResponseEntity<ApiResponse<Page<ExpenseResponse>>> getExpenses(
+            @RequestParam(required = false) String companyId,
             @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate startDate,
             @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate endDate,
             @RequestParam(required = false) ExpenseCategory category,
             Pageable pageable) {
+        Specification<Expense> rlsSpec = scopedQueryService.buildScopeSpecification(companyId, null);
         return ResponseFactory.success("Expenses retrieved successfully",
-                expenseService.getExpenses(startDate, endDate, category, pageable));
+                expenseService.getExpenses(rlsSpec, startDate, endDate, category, pageable));
     }
 
     @PutMapping("/{id}")

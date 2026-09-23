@@ -1,8 +1,13 @@
 package com.ikonex.ibs_api.security.jwt;
 
 import java.io.IOException;
+import java.util.ArrayList;
+import java.util.List;
 
+import com.ikonex.ibs_api.security.jwt.service.JwtBlacklistService;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.GrantedAuthority;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.web.authentication.WebAuthenticationDetailsSource;
 import org.springframework.stereotype.Component;
@@ -19,6 +24,7 @@ import lombok.RequiredArgsConstructor;
 public class JwtAuthenticationFilter extends OncePerRequestFilter
 {
     private final JwtUtil jwtUtil;
+    private final JwtBlacklistService jwtBlacklistService;
 
     @Override
     protected void doFilterInternal(
@@ -37,27 +43,48 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter
             return;
         }
 
-        String token =
-                authHeader.substring(7);
+        String token = authHeader.substring(7).trim();
+        if (token.isEmpty()) {
+            response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
+            response.getWriter().write("{\"error\": \"Invalid or expired JWT token.\"}");
+            return;
+        }
 
-        if (jwtUtil.isTokenValid(token))
+        // Check if token is blacklisted
+        if (jwtBlacklistService.isBlacklisted(token)) {
+            response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
+            response.getWriter().write("{\"error\": \"Token has been revoked/logged out\"}");
+            return;
+        }
+
+        if (!jwtUtil.isTokenValid(token)) {
+            response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
+            response.getWriter().write("{\"error\": \"Invalid or expired JWT token.\"}");
+            return;
+        }
+
         {
             String username = jwtUtil.extractUsername(token);
             String role = jwtUtil.extractRole(token);
             String stationId = jwtUtil.extractStationId(token);
             String companyId = jwtUtil.extractCompanyId(token);
+            java.util.UUID investorScope = jwtUtil.extractInvestorScope(token);
+            java.lang.Long regionScope = jwtUtil.extractRegionScope(token);
 
             UserPrincipal principal = UserPrincipal.builder()
                     .username(username)
                     .role(role)
                     .stationId(stationId)
                     .companyId(companyId)
+                    .companyScope(companyId)
+                    .investorScope(investorScope)
+                    .regionScope(regionScope)
                     .build();
 
-            java.util.List<org.springframework.security.core.GrantedAuthority> authorities = new java.util.ArrayList<>();
+            List<GrantedAuthority> authorities = new ArrayList<>();
             if (role != null) {
                 String roleName = role.startsWith("ROLE_") ? role : "ROLE_" + role;
-                authorities.add(new org.springframework.security.core.authority.SimpleGrantedAuthority(roleName));
+                authorities.add(new SimpleGrantedAuthority(roleName));
             }
 
             UsernamePasswordAuthenticationToken auth =

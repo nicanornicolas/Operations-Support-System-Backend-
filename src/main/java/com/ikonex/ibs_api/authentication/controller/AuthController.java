@@ -1,6 +1,7 @@
 package com.ikonex.ibs_api.authentication.controller;
 
 import org.springframework.http.HttpStatus;
+import java.util.Date;
 import java.util.Map;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -10,21 +11,40 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import com.ikonex.ibs_api.authentication.dto.AuthResponse;
 import com.ikonex.ibs_api.authentication.dto.LoginRequest;
+import com.ikonex.ibs_api.authentication.dto.AccountTypeRequest;
+import com.ikonex.ibs_api.authentication.dto.AccountTypeResponse;
 import com.ikonex.ibs_api.authentication.dto.ForgotPasswordRequest;
 import com.ikonex.ibs_api.authentication.dto.ResetPasswordWithOtpRequest;
 import com.ikonex.ibs_api.authentication.dto.SysAdminLoginRequest;
 import com.ikonex.ibs_api.authentication.dto.SysAdminOtpVerifyRequest;
+import com.ikonex.ibs_api.authentication.dto.StepUpVerifyRequest;
+import com.ikonex.ibs_api.authentication.dto.StepUpVerifyResponse;
+import com.ikonex.ibs_api.authentication.dto.BootstrapSysAdminRequest;
+import com.ikonex.ibs_api.authentication.dto.CreateSysAdminRequest;
+import com.ikonex.ibs_api.authentication.entity.ApiUser;
+import com.ikonex.ibs_api.authentication.repository.ApiUserRepository;
 import com.ikonex.ibs_api.authentication.service.AuthService;
 import com.ikonex.ibs_api.authentication.service.OtpService;
 import com.ikonex.ibs_api.authentication.service.SysAdminAuthService;
 import com.ikonex.ibs_api.common.audit.AuditModules;
 import com.ikonex.ibs_api.common.response.ApiResponse;
 import com.ikonex.ibs_api.common.response.ResponseFactory;
+import com.ikonex.ibs_api.customer.entity.CustomerUser;
+import com.ikonex.ibs_api.customer.repository.CustomerUserRepository;
+import com.ikonex.ibs_api.domain.company.entity.Company;
+import com.ikonex.ibs_api.domain.company.repository.CompanyRepository;
+import com.ikonex.ibs_api.security.SecurityUtils;
+import com.ikonex.ibs_api.security.jwt.JwtUtil;
+import com.ikonex.ibs_api.security.jwt.UserPrincipal;
+import com.ikonex.ibs_api.security.jwt.service.JwtBlacklistService;
+import com.ikonex.ibs_api.security.stepup.StepUpAuthService;
 import com.ikonex.ibs_api.systemsetup.service.AuditLogService;
 import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.security.SecurityRequirement;
+import jakarta.servlet.http.HttpServletRequest;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.crypto.password.PasswordEncoder;
-import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.RequestParam;
 
 @RestController
@@ -37,6 +57,12 @@ public class AuthController {
     private final AuditLogService auditLogService;
     private final SysAdminAuthService sysAdminAuthService;
     private final PasswordEncoder passwordEncoder;
+    private final JwtUtil jwtUtil;
+    private final JwtBlacklistService jwtBlacklistService;
+    private final ApiUserRepository apiUserRepository;
+    private final CustomerUserRepository customerUserRepository;
+    private final CompanyRepository companyRepository;
+    private final StepUpAuthService stepUpAuthService;
 
     @Operation(summary = "User Login", security = {})
     @PostMapping("/userlogin")
@@ -74,6 +100,13 @@ public class AuthController {
             );
             return ResponseFactory.error(HttpStatus.UNAUTHORIZED, e.getMessage());
         }
+    }
+
+    @Operation(summary = "Determine account type for automatic login routing", security = {})
+    @PostMapping("/account-type")
+    public ResponseEntity<ApiResponse<AccountTypeResponse>> accountType(@RequestBody AccountTypeRequest request) {
+        AccountTypeResponse response = authService.determineAccountType(request);
+        return ResponseFactory.success("Account type resolved", response);
     }
 
     @PostMapping("/forgot-password")
@@ -114,9 +147,151 @@ public class AuthController {
             );
 
             return ResponseFactory.success("Password reset successfully.", null);
-
+        
         } catch (RuntimeException e) {
             return ResponseFactory.error(HttpStatus.BAD_REQUEST, e.getMessage());
         }
+    }
+
+    @PostMapping("/refresh-token")
+    @Operation(summary = "Refresh an active JWT token before expiration")
+    public ResponseEntity<ApiResponse<Map<String, String>>> refreshToken(HttpServletRequest request) {
+        String authHeader = request.getHeader("Authorization");
+        if (authHeader == null || !authHeader.startsWith("Bearer ")) {
+            return ResponseFactory.error(HttpStatus.BAD_REQUEST, "Authorization Bearer header is required");
+        }
+
+        String token = authHeader.substring(7);
+        if (jwtBlacklistService.isBlacklisted(token)) {
+            return ResponseFactory.error(HttpStatus.UNAUTHORIZED, "Token has been revoked");
+        }
+
+        if (!jwtUtil.isTokenValid(token)) {
+            return ResponseFactory.error(HttpStatus.UNAUTHORIZED, "Invalid or expired token");
+        }
+
+        String username = jwtUtil.extractUsername(token);
+        String role = jwtUtil.extractRole(token);
+
+        // R-13: re-derive the principal from the DATABASE, never from JWT claims.
+        // A revoked/inactive/deleted user can no longer extend a token via refresh.
+        UserPrincipal principal;
+        if (SecurityUtils.ROLE_SYSADMIN.equals(role)) {
+            ApiUser sysUser = apiUserRepository.findByUsername(username).orElse(null);
+            if (sysUser == null || Boolean.TRUE.equals(sysUser.getLocked())) {
+                return ResponseFactory.error(HttpStatus.UNAUTHORIZED, "Account is no longer active");
+            }
+            principal = UserPrincipal.builder()
+                    .username(sysUser.getUsername())
+                    .role(SecurityUtils.ROLE_SYSADMIN)
+                    .build();
+        } else {
+            CustomerUser user = customerUserRepository.findByUsername(username).orElse(null);
+            if (user == null) {
+                return ResponseFactory.error(HttpStatus.UNAUTHORIZED, "Account no longer exists");
+            }
+            if (!Boolean.TRUE.equals(user.getIsactive())) {
+                return ResponseFactory.error(HttpStatus.UNAUTHORIZED, "Account is inactive");
+            }
+            if (Boolean.TRUE.equals(user.getAccountLocked())) {
+                return ResponseFactory.error(HttpStatus.UNAUTHORIZED, "Account is locked");
+            }
+            String companyScope = resolveCompanyCode(user.getCompanyId());
+            principal = UserPrincipal.builder()
+                    .username(user.getUsername())
+                    .role(user.getRole())
+                    .stationId(user.getStationId())
+                    .companyId(companyScope)
+                    .companyScope(companyScope)
+                    .investorScope(user.getInvestorId())
+                    .regionScope(user.getRegionId())
+                    .build();
+        }
+
+        String newToken = jwtUtil.generateToken(principal);
+        return ResponseFactory.success("Token refreshed successfully", Map.of("token", newToken));
+    }
+
+    private String resolveCompanyCode(String companyId) {
+        if (companyId == null) {
+            return null;
+        }
+        try {
+            java.util.UUID uuid = java.util.UUID.fromString(companyId);
+            return companyRepository.findById(uuid)
+                    .map(Company::getCode)
+                    .orElse(companyId);
+        } catch (IllegalArgumentException e) {
+            return companyId;
+        }
+    }
+
+    @PostMapping("/logout")
+    @Operation(summary = "Revoke current JWT token and log out")
+    public ResponseEntity<ApiResponse<String>> logout(HttpServletRequest request) {
+        String authHeader = request.getHeader("Authorization");
+        if (authHeader != null && authHeader.startsWith("Bearer ")) {
+            String token = authHeader.substring(7);
+            String username = jwtUtil.extractUsername(token);
+            Date expiration = jwtUtil.extractExpiration(token);
+
+            jwtBlacklistService.blacklistToken(token, username, expiration);
+        }
+        return ResponseFactory.success("Logged out successfully", "Token revoked");
+    }
+
+    @Operation(summary = "Step-up re-authentication — verifies the password and issues a 10-minute step-up token",
+               security = @SecurityRequirement(name = "bearerAuth"))
+    @PostMapping("/step-up/verify")
+    public ResponseEntity<ApiResponse<StepUpVerifyResponse>> stepUpVerify(
+            @RequestBody StepUpVerifyRequest request) {
+        UserPrincipal principal = SecurityUtils.getCurrentUser();
+        if (principal == null) {
+            return ResponseFactory.error(HttpStatus.UNAUTHORIZED, "Not authenticated");
+        }
+        StepUpVerifyResponse response = stepUpAuthService.verifyAndIssue(request.password(), principal);
+        return ResponseFactory.success("Step-up verified", response);
+    }
+
+@Operation(summary = "SysAdmin login — validates password and returns JWT directly",
+                security = @SecurityRequirement(name = "bearerAuth"))
+    @PostMapping("/sysadminlogin")
+    public ResponseEntity<ApiResponse<AuthResponse>> sysAdminLogin(@RequestBody SysAdminLoginRequest request) {
+        AuthResponse response = sysAdminAuthService.login(request);
+        return ResponseFactory.success("SysAdmin login successful", response);
+    }
+
+    @Operation(summary = "SysAdmin OTP verification — validates OTP and issues JWT",
+               security = @SecurityRequirement(name = "bearerAuth"))
+    @PostMapping("/sysadminlogin/verify")
+    public ResponseEntity<ApiResponse<AuthResponse>> sysAdminVerify(@RequestBody SysAdminOtpVerifyRequest request) {
+        AuthResponse response = sysAdminAuthService.verify(request);
+        return ResponseFactory.success("SysAdmin login successful", response);
+    }
+
+    @Operation(summary = "Bootstrap the first SYSADMIN account — only works when apiuser table is empty",
+               security = @SecurityRequirement(name = "bearerAuth"))
+    @PostMapping("/bootstrap-sysadmin")
+    public ResponseEntity<ApiResponse<AuthResponse>> bootstrapSysAdmin(
+            @RequestHeader(value = "X-Bootstrap-Token", required = false) String bootstrapToken,
+            @RequestBody BootstrapSysAdminRequest request) {
+        AuthResponse response = sysAdminAuthService.bootstrap(bootstrapToken, request);
+        return ResponseFactory.success("SYSADMIN bootstrap completed", response);
+    }
+
+    @Operation(summary = "Create a new SYSADMIN account — requires existing SYSADMIN authentication",
+               security = @SecurityRequirement(name = "bearerAuth"))
+    @PreAuthorize("hasRole('SYSADMIN')")
+    @PostMapping("/sysadmins")
+    public ResponseEntity<ApiResponse<AuthResponse>> createSysAdmin(@RequestBody CreateSysAdminRequest request) {
+        String caller = SecurityUtils.getCurrentUsername();
+        AuthResponse response = sysAdminAuthService.createSysAdmin(
+                request.getUsername(),
+                request.getEmail(),
+                request.getPassword(),
+                "SYSADMIN account created by " + caller + " for user: " + request.getUsername(),
+                "/api/v1/auth/sysadmins"
+        );
+        return ResponseFactory.success("SYSADMIN account created", response);
     }
 }

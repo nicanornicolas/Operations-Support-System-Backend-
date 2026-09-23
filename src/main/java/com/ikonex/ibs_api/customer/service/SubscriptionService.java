@@ -12,12 +12,15 @@ import com.ikonex.ibs_api.customer.repository.PppoeAccountRepository;
 import com.ikonex.ibs_api.customer.repository.PppoePackageRepository;
 import com.ikonex.ibs_api.customer.repository.PppoeSubscriptionRepository;
 import lombok.RequiredArgsConstructor;
+import com.ikonex.ibs_api.customer.repository.CustomerUserRepository;
+import com.ikonex.ibs_api.customer.entity.CustomerUser;
+
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-
-import java.time.temporal.ChronoUnit;
 import java.time.LocalDate;
+import java.time.ZoneId;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -26,11 +29,14 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class SubscriptionService {
     private static final int STANDARD_SESSION_DAYS = 30;
+    private static final ZoneId EAT_ZONE = ZoneId.of("Africa/Nairobi");
 
     private final PppoeSubscriptionRepository pppoeSubscriptionRepository;
     private final PppoePackageRepository pppoePackageRepository;
     private final PppoeAccountRepository pppoeAccountRepository;
     private final MikrotikService mikrotikService;
+    private final RadiusUserService radiusUserService;
+    private final CustomerUserRepository customerUserRepository;
 
     private Optional<PppoeSubscription> getActiveSubscription(UUID customerId) {
         List<PppoeSubscription> subscriptions = pppoeSubscriptionRepository.findByCustomerIdAndStatus(customerId, PppoeSubscriptionStatus.ACTIVE);
@@ -46,39 +52,83 @@ public class SubscriptionService {
     public void assignPackage(AssignPackageRequest request) {
         validatePppoeCustomer(request.getCustomerId());
 
+        CustomerUser customer = customerUserRepository.findByUserid(request.getCustomerId().toString())
+                .orElseThrow(() -> new ApiException("Customer not found", HttpStatus.NOT_FOUND));
+        Long customerIdxno = customer.getIdxno();
+
         PppoePackage pppoePackage = pppoePackageRepository.findById(request.getPackageId())
                 .orElseThrow(() -> new ApiException("Package not found", HttpStatus.NOT_FOUND));
 
         LocalDate startDate = LocalDate.now();
         LocalDate expiryDate = startDate.plusDays(resolveDurationDays(pppoePackage));
 
-        // Check for existing active subscription
-        Optional<PppoeSubscription> optionalSubscription = getActiveSubscription(request.getCustomerId());
-
-        PppoeSubscription subscription;
-        if (optionalSubscription.isEmpty()) {
-            // Create new subscription if none active
-            subscription = PppoeSubscription.builder()
-                    .customerId(request.getCustomerId())
-                    .packageId(request.getPackageId())
-                    .startDate(startDate)
-                    .expiryDate(expiryDate)
-                    .status(PppoeSubscriptionStatus.ACTIVE)
-                    .isActive(true)
-                    .build();
+        PppoeAccount account = null;
+        if (request.getAccountId() != null) {
+            account = pppoeAccountRepository.findById(request.getAccountId())
+                    .orElseThrow(() -> new ApiException("PPPoE account not found", HttpStatus.NOT_FOUND));
+            if (!account.getCustomerId().equals(request.getCustomerId())) {
+                throw new ApiException("PPPoE account does not belong to customer", HttpStatus.BAD_REQUEST);
+            }
         } else {
-            // Update existing active subscription
-            subscription = optionalSubscription.get();
-            subscription.setPackageId(request.getPackageId());
-            subscription.setStartDate(startDate);
-            subscription.setExpiryDate(expiryDate);
-            subscription.setStatus(PppoeSubscriptionStatus.ACTIVE);
-            subscription.setIsActive(true);
+            List<PppoeAccount> accounts = pppoeAccountRepository.findByCustomerId(request.getCustomerId());
+            if (!accounts.isEmpty()) {
+                account = accounts.get(0);
+            }
         }
 
+        List<PppoeSubscription> activeSubs = account != null
+                ? pppoeSubscriptionRepository.findByAccount_IdAndStatus(account.getId(), PppoeSubscriptionStatus.ACTIVE)
+                : pppoeSubscriptionRepository.findByCustomerIdAndStatus(request.getCustomerId(), PppoeSubscriptionStatus.ACTIVE);
+        for (PppoeSubscription activeSub : activeSubs) {
+            activeSub.setStatus(PppoeSubscriptionStatus.CANCELLED);
+            activeSub.setIsActive(false);
+            pppoeSubscriptionRepository.save(activeSub);
+        }
+
+        // Create new subscription entry
+        PppoeSubscription subscription = PppoeSubscription.builder()
+                .customerId(request.getCustomerId())
+                .customerIdxno(customerIdxno)
+                .account(account)
+                .packageId(request.getPackageId())
+                .startDate(startDate)
+                .expiryDate(expiryDate)
+                .status(PppoeSubscriptionStatus.ACTIVE)
+                .isActive(true)
+                .build();
+
         pppoeSubscriptionRepository.save(subscription);
-        pppoeAccountRepository.findByCustomerId(request.getCustomerId())
-                .forEach(account -> mikrotikService.updatePackageAndResetSession(account, pppoePackage));
+
+        if (account != null) {
+            radiusUserService.enableUser(account.getUsername());
+            // Business expiry is EAT midnight, independent of JVM/default/UTC timezone.
+            radiusUserService.updateUserPlan(
+                    account.getUsername(),
+                    pppoePackage.getMikrotikRateLimit(),
+                    expiryDate.atStartOfDay(EAT_ZONE).toLocalDateTime(),
+                    null,
+                    pppoePackage.getIdleTimeoutSeconds(),
+                    toIntegerDataCap(pppoePackage.getDataCapMb()),
+                    pppoePackage.getLoginTimeWindow(),
+                    pppoePackage.getAcctInterimIntervalSeconds());
+            mikrotikService.updatePackageAndResetSession(account, pppoePackage);
+        } else {
+            pppoeAccountRepository.findByCustomerId(request.getCustomerId())
+                    .forEach(acc -> {
+                        radiusUserService.enableUser(acc.getUsername());
+                        // Business expiry is EAT midnight, independent of JVM/default/UTC timezone.
+                        radiusUserService.updateUserPlan(
+                                acc.getUsername(),
+                                pppoePackage.getMikrotikRateLimit(),
+                                expiryDate.atStartOfDay(EAT_ZONE).toLocalDateTime(),
+                                null,
+                                pppoePackage.getIdleTimeoutSeconds(),
+                                toIntegerDataCap(pppoePackage.getDataCapMb()),
+                                pppoePackage.getLoginTimeWindow(),
+                                pppoePackage.getAcctInterimIntervalSeconds());
+                        mikrotikService.updatePackageAndResetSession(acc, pppoePackage);
+                    });
+        }
     }
 
     @Transactional
@@ -87,13 +137,60 @@ public class SubscriptionService {
     }
 
     @Transactional
+    public void renewSubscription(UUID customerId, UUID accountId) {
+        renewOrReactivateSubscription(customerId, accountId);
+    }
+
+    @Transactional
     public void renewOrReactivateSubscription(UUID customerId) {
+        renewOrReactivateSubscriptionInternal(customerId, null);
+    }
+
+    @Transactional
+    public void renewOrReactivateSubscription(UUID customerId, UUID accountId) {
+        renewOrReactivateSubscriptionInternal(customerId, accountId);
+    }
+
+    @Transactional
+    public void renewOrReactivateSubscriptionForPayment(UUID customerId, UUID accountId, UUID subscriptionId) {
+        if (subscriptionId != null) {
+            renewOrReactivateSubscriptionInternal(customerId, accountId, subscriptionId);
+            return;
+        }
+        renewOrReactivateSubscriptionInternal(customerId, accountId);
+    }
+
+    private void renewOrReactivateSubscriptionInternal(UUID customerId, UUID accountId) {
+        renewOrReactivateSubscriptionInternal(customerId, accountId, null);
+    }
+
+    private void renewOrReactivateSubscriptionInternal(UUID customerId, UUID accountId, UUID subscriptionId) {
         validatePppoeCustomer(customerId);
 
-        PppoeSubscription subscription = pppoeSubscriptionRepository.findByCustomerId(customerId).stream()
-                .filter(s -> s.getStatus() != PppoeSubscriptionStatus.CANCELLED)
-                .max((s1, s2) -> s1.getCreatedAt().compareTo(s2.getCreatedAt()))
-                .orElseThrow(() -> new ApiException("Subscription not found", HttpStatus.NOT_FOUND));
+        CustomerUser customer = customerUserRepository.findByUserid(customerId.toString())
+                .orElseThrow(() -> new ApiException("Customer not found", HttpStatus.NOT_FOUND));
+        Long customerIdxno = customer.getIdxno();
+
+        PppoeSubscription subscription;
+        if (subscriptionId != null) {
+            subscription = pppoeSubscriptionRepository.findById(subscriptionId)
+                    .filter(s -> s.getCustomerId().equals(customerId))
+                    .orElseThrow(() -> new ApiException("Subscription not found for this payment", HttpStatus.NOT_FOUND));
+            if (accountId != null && (subscription.getAccount() == null || !subscription.getAccount().getId().equals(accountId))) {
+                throw new ApiException("Payment account does not match subscription", HttpStatus.BAD_REQUEST);
+            }
+        } else if (accountId != null) {
+            subscription = pppoeSubscriptionRepository.findByAccount_Id(accountId).stream()
+                    .filter(s -> s.getCustomerId().equals(customerId))
+                    .filter(s -> s.getStatus() != PppoeSubscriptionStatus.CANCELLED)
+                    .max((s1, s2) -> s1.getCreatedAt().compareTo(s2.getCreatedAt()))
+                    .orElseThrow(() -> new ApiException("Subscription not found for this account", HttpStatus.NOT_FOUND));
+        } else {
+            subscription = pppoeSubscriptionRepository.findByCustomerId(customerId).stream()
+                    .filter(s -> s.getStatus() != PppoeSubscriptionStatus.CANCELLED)
+                    .max((s1, s2) -> s1.getCreatedAt().compareTo(s2.getCreatedAt()))
+                    .orElseThrow(() -> new ApiException("Subscription not found", HttpStatus.NOT_FOUND));
+        }
 
         PppoePackage pppoePackage = pppoePackageRepository.findById(subscription.getPackageId())
                 .orElseThrow(() -> new ApiException("Package not found", HttpStatus.NOT_FOUND));
@@ -107,18 +204,46 @@ public class SubscriptionService {
         subscription.setExpiryDate(baseDate.plusDays(resolveDurationDays(pppoePackage)));
         subscription.setStatus(PppoeSubscriptionStatus.ACTIVE);
         subscription.setIsActive(true);
+        subscription.setCustomerIdxno(customerIdxno);
+
+        PppoeAccount accountToRenew = null;
+        if (accountId != null) {
+            accountToRenew = pppoeAccountRepository.findById(accountId)
+                    .orElseThrow(() -> new ApiException("Account not found", HttpStatus.NOT_FOUND));
+            subscription.setAccount(accountToRenew);
+        } else {
+            accountToRenew = subscription.getAccount() != null 
+                    ? subscription.getAccount()
+                    : pppoeAccountRepository.findByCustomerId(customerId).stream()
+                        .findFirst().orElse(null);
+            if (accountToRenew != null && subscription.getAccount() == null) {
+                subscription.setAccount(accountToRenew);
+            }
+        }
 
         pppoeSubscriptionRepository.save(subscription);
-        pppoeAccountRepository.findByCustomerId(customerId).forEach(account -> {
-            boolean wasSuspended = account.getStatus() == PppoeAccountStatus.SUSPENDED;
-            account.setStatus(PppoeAccountStatus.ACTIVE);
-            account.setIsActive(true);
-            pppoeAccountRepository.save(account);
+
+        if (accountToRenew != null) {
+            boolean wasSuspended = accountToRenew.getStatus() == PppoeAccountStatus.SUSPENDED;
+            accountToRenew.setStatus(PppoeAccountStatus.ACTIVE);
+            accountToRenew.setIsActive(true);
+            accountToRenew.setCustomerIdxno(customerIdxno);
+            pppoeAccountRepository.save(accountToRenew);
             if (wasSuspended) {
-                mikrotikService.enablePppoeSecret(account);
+                radiusUserService.enableUser(accountToRenew.getUsername());
             }
-            mikrotikService.updatePackageAndResetSession(account, pppoePackage);
-        });
+            // Business expiry is EAT midnight, independent of JVM/default/UTC timezone.
+            radiusUserService.updateUserPlan(
+                    accountToRenew.getUsername(),
+                    pppoePackage.getMikrotikRateLimit(),
+                    subscription.getExpiryDate().atStartOfDay(EAT_ZONE).toLocalDateTime(),
+                    null,
+                    pppoePackage.getIdleTimeoutSeconds(),
+                    toIntegerDataCap(pppoePackage.getDataCapMb()),
+                    pppoePackage.getLoginTimeWindow(),
+                    pppoePackage.getAcctInterimIntervalSeconds());
+            mikrotikService.updatePackageAndResetSession(accountToRenew, pppoePackage);
+        }
     }
 
     public boolean checkExpiry(UUID customerId) {
@@ -142,6 +267,7 @@ public class SubscriptionService {
         return PppoeSubscriptionResponse.builder()
                 .id(subscription.getId())
                 .customerId(subscription.getCustomerId())
+                .accountId(subscription.getAccount() != null ? subscription.getAccount().getId() : null)
                 .packageId(subscription.getPackageId())
                 .packageName(packageName)
                 .startDate(subscription.getStartDate())
@@ -158,6 +284,16 @@ public class SubscriptionService {
         return pppoePackage.getDurationDays() != null && pppoePackage.getDurationDays() > 0
                 ? pppoePackage.getDurationDays()
                 : STANDARD_SESSION_DAYS;
+    }
+
+    private Integer toIntegerDataCap(Long dataCapMb) {
+        if (dataCapMb == null) {
+            return null;
+        }
+        if (dataCapMb > Integer.MAX_VALUE) {
+            throw new ApiException("Package data cap exceeds supported RADIUS provisioning range", HttpStatus.BAD_REQUEST);
+        }
+        return dataCapMb.intValue();
     }
 
     public void validatePppoeCustomer(UUID customerId) {

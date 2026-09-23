@@ -2,7 +2,7 @@ package com.ikonex.ibs_api.finance.expense.entity;
 
 import com.ikonex.ibs_api.finance.expense.enums.ExpenseCategory;
 import com.ikonex.ibs_api.finance.expense.enums.ExpenseCategoryConverter;
-import com.ikonex.ibs_api.systemsetup.entity.SystemUser;
+import com.ikonex.ibs_api.customer.entity.CustomerUser;
 import jakarta.persistence.Column;
 import jakarta.persistence.Convert;
 import jakarta.persistence.Entity;
@@ -24,6 +24,8 @@ import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.UUID;
+
+import com.ikonex.ibs_api.common.util.BusinessTime;
 
 @Entity
 @Table(name = "expenses")
@@ -74,7 +76,7 @@ public class Expense {
 
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "created_by_id")
-    private SystemUser createdBy;
+    private CustomerUser createdBy;
 
     @Column(name = "created_at", updatable = false)
     private LocalDateTime createdAt;
@@ -87,6 +89,18 @@ public class Expense {
 
     @Column(name = "company_id", length = 50)
     private String companyId;
+
+    @Column(name = "expense_number", length = 50)
+    private String expenseNumber;
+
+    @Column(name = "vendor_name", length = 100)
+    private String vendorName;
+
+    @Column(name = "reference_number", length = 100)
+    private String referenceNumber;
+
+    @Column(name = "recorded_by_username", length = 100)
+    private String recordedByUsername;
 
     @PrePersist
     protected void onCreate() {
@@ -105,12 +119,12 @@ public class Expense {
         if (paymentMethod == null || paymentMethod.isBlank()) {
             paymentMethod = "CASH";
         }
-        createdAt = LocalDateTime.now();
-        updatedAt = LocalDateTime.now();
+        createdAt = BusinessTime.nowEat();
+        updatedAt = BusinessTime.nowEat();
     }
 
     @PreUpdate
     protected void onUpdate() {
-        updatedAt = LocalDateTime.now();
+        updatedAt = BusinessTime.nowEat();
     }
 }

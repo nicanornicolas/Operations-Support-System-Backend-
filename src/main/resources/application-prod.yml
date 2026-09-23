@@ -1,16 +1,49 @@
 spring:
   datasource:
-    url: jdbc:postgresql://ibs-postgres:5432/ibsdb
-    username: ibsuser
-    password: ibspass
+    url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://ibs-postgres:5432/ibsdb}
+    username: ${DB_USERNAME}
+    password: ${DB_PASSWORD}
+
+cors:
+  allowed-origins: ${CORS_ALLOWED_ORIGINS:*}
+
+radius:
+  coa:
+    enabled: ${RADIUS_COA_ENABLED:true}
+    default-secret: ${RADIUS_COA_DEFAULT_SECRET:?RADIUS_COA_DEFAULT_SECRET is required}
+    port: ${RADIUS_COA_PORT:3799}
+
+resilience4j:
+  circuitbreaker:
+    instances:
+      darajaPull:
+        slidingWindowSize: 20
+        minimumNumberOfCalls: 5
+        failureRateThreshold: 50
+        waitDurationInOpenState: 30s
+        permittedNumberOfCallsInHalfOpenState: 3
+      darajaQuery:
+        slidingWindowSize: 20
+        minimumNumberOfCalls: 5
+        failureRateThreshold: 50
+        waitDurationInOpenState: 30s
+        permittedNumberOfCallsInHalfOpenState: 3
+  retry:
+    instances:
+      darajaCall:
+        maxAttempts: 3
+        waitDuration: 1s
+        retryExceptions:
+          - java.io.IOException
+          - org.springframework.web.reactive.function.client.WebClientResponseException$ServiceUnavailable
 
 wireguard:
-  mock: false
+  mock: ${WIREGUARD_MOCK:false}
   config:
-    path: /etc/wireguard/wg0.conf
+    path: ${WIREGUARD_CONFIG_PATH:/etc/wireguard/wg0.conf}
   billing:
     config:
-      path: /etc/wireguard/wg-billing.conf
+      path: ${WIREGUARD_CONFIG_PATH:/etc/wireguard/wg-billing.conf}
   tunnel:
-    base-ip: 192.168.216
+    base-ip: ${WIREGUARD_TUNNEL_BASE_IP:10.8.0.0/16}
     start-index: 4
