@@ -6,10 +6,9 @@ public class HotspotPaymentRequest {
     private String phone;         
     private String paymentMode;   
     private String macAddress;    
-                                    
+                                   
     private String clientMac;    
     private String clientIp;    
-    private String companyCode;
 
     public Long getPackageId() { return packageId; }
     public void setPackageId(Long packageId) { this.packageId = packageId; }
@@ -23,6 +22,4 @@ public class HotspotPaymentRequest {
     public void setClientMac(String clientMac) { this.clientMac = clientMac; }
     public String getClientIp() { return clientIp; }
     public void setClientIp(String clientIp) { this.clientIp = clientIp; }
-    public String getCompanyCode() { return companyCode; }
-    public void setCompanyCode(String companyCode) { this.companyCode = companyCode; }
 }

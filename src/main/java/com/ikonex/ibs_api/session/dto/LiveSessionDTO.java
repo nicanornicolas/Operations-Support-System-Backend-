@@ -24,10 +24,10 @@ public class LiveSessionDTO {
     private String routerName;
     @Schema(description = "Serving router management IP.")
     private String routerManagementIp;
-    @Schema(description = "Download bytes from RADIUS output octets or hotspot session counters.")
-    private Long downloadBytes;
-    @Schema(description = "Upload bytes from RADIUS input octets or hotspot session counters.")
-    private Long uploadBytes;
+    @Schema(description = "Lossless cumulative download bytes from RADIUS output octets/gigawords or hotspot session counters. String encoded to avoid JavaScript precision loss. Zero means an observed real counter value of zero, not backend unavailability.")
+    private String downloadBytes;
+    @Schema(description = "Lossless cumulative upload bytes from RADIUS input octets/gigawords or hotspot session counters. String encoded to avoid JavaScript precision loss. Zero means an observed real counter value of zero, not backend unavailability.")
+    private String uploadBytes;
     @Schema(description = "Online duration formatted as Xd Yh Zm.")
     private String onlineDurationFormatted;
     @Schema(description = "Connection start time in ISO-8601 instant format.")

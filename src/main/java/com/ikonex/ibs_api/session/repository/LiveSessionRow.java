@@ -11,8 +11,8 @@ public record LiveSessionRow(
         String assignedIp,
         String routerName,
         String routerManagementIp,
-        long downloadBytes,
-        long uploadBytes,
+        String downloadBytes,
+        String uploadBytes,
         LocalDateTime connectedAt,
         LocalDate expiryDate,
         LocalDateTime expiresAt
