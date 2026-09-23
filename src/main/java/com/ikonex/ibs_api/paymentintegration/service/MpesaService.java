@@ -1,5 +1,7 @@
 package com.ikonex.ibs_api.paymentintegration.service;
 
+import com.ikonex.ibs_api.paymentintegration.repository.TriggerPaymentRepository;
+import com.ikonex.ibs_api.customer.repository.PppoePaymentRepository;
 import com.ikonex.ibs_api.common.exception.ApiException;
 import com.ikonex.ibs_api.domain.company.entity.PaymentAccount;
 import com.ikonex.ibs_api.domain.company.entity.PaymentAccountType;
@@ -18,6 +20,7 @@ import org.springframework.web.reactive.function.client.WebClient;
 import org.springframework.web.reactive.function.client.WebClientResponseException;
 
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
@@ -25,6 +28,7 @@ import java.util.Base64;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.ConcurrentHashMap;
 
 @Slf4j
 @Service
@@ -36,17 +40,55 @@ public class MpesaService {
     private final PaymentAccountRepository paymentAccountRepository;
     private final EncryptionUtil encryptionUtil;
     private final CompanyMpesaCredentialsResolver companyMpesaCredentialsResolver;
+    private final TriggerPaymentRepository triggerPaymentRepository;
+    private final PppoePaymentRepository pppoePaymentRepository;
 
     record MpesaCredentials(PaymentAccountType accountType, String shortCode, String partyB,
                             String consumerKey, String consumerSecret, String passkey) {}
 
-    public String getAccessToken() {
-        return getAccessToken(fallbackCredentials());
+    // Token cache: keyed by consumerKey, 55-min TTL (5 min buffer before 60-min expiry)
+    private record CachedToken(String token, Instant expiresAt) {}
+    private final Map<String, CachedToken> tokenCache = new ConcurrentHashMap<>();
+
+    public String getAccessTokenForCompany(String companyCode) {
+        MpesaCredentials credentials = resolvePaymentCredentials(companyCode);
+        return getAccessToken(credentials);
+    }
+
+    public String getAccessTokenForTransaction(String checkoutRequestId, String receiptNo) {
+        // 1. Try TriggerPayment (hotspot)
+        String companyCode = triggerPaymentRepository
+                .findByTransactionIdentifiers(checkoutRequestId, receiptNo)
+                .map(TriggerPayment::getCompanyId)
+                .orElse(null);
+
+        // 2. Fallback to PppoePayment
+        if (companyCode == null) {
+            companyCode = pppoePaymentRepository
+                    .findByTransactionIdentifiers(checkoutRequestId, receiptNo)
+                    .map(p -> p.getAccount().getCompanyId())
+                    .orElse(null);
+        }
+
+        if (companyCode == null || companyCode.isBlank()) {
+            throw new ApiException("Cannot resolve company for transaction: " + checkoutRequestId, HttpStatus.BAD_REQUEST);
+        }
+        return getAccessTokenForCompany(companyCode);
     }
 
     private String getAccessToken(MpesaCredentials credentials) {
         requireCredentialValue(credentials.consumerKey(), "consumer key");
         requireCredentialValue(credentials.consumerSecret(), "consumer secret");
+
+        String cacheKey = credentials.consumerKey();
+        CachedToken cached = tokenCache.get(cacheKey);
+
+        // Reuse token if valid for at least another 5 minutes (300 seconds)
+        if (cached != null && cached.expiresAt().isAfter(Instant.now().plusSeconds(300))) {
+            return cached.token();
+        }
+
+        // Call Safaricom OAuth endpoint
         String basicCredentials = credentials.consumerKey() + ":" + credentials.consumerSecret();
         String encodedCredentials = Base64.getEncoder()
                 .encodeToString(basicCredentials.getBytes(StandardCharsets.UTF_8));
@@ -67,16 +109,14 @@ public class MpesaService {
             }
 
             log.info("Access token retrieved successfully");
-            return response.get("access_token").toString();
+            String freshToken = response.get("access_token").toString();
+            tokenCache.put(cacheKey, new CachedToken(freshToken, Instant.now().plusSeconds(3500)));
+            return freshToken;
 
         } catch (WebClientResponseException e) {
             log.error("Auth failed - Status: {} Body: {}", e.getStatusCode(), e.getResponseBodyAsString());
             throw new RuntimeException("M-Pesa auth failed: " + e.getResponseBodyAsString());
         }
-    }
-
-    public String getAuthToken() {
-        return getAccessToken();
     }
 
     public record AccessTokenProbe(boolean ok, String message, long latencyMs) {}

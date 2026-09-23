@@ -92,6 +92,17 @@ public interface TriggerPaymentRepository extends JpaRepository<TriggerPayment, 
             @Param("endTime") LocalDateTime endTime);
 
     List<TriggerPayment> findByCustomerIdAndDatecreatedBetween(UUID customerId, LocalDateTime start, LocalDateTime end);
+
+    @Query("""
+            SELECT tp FROM TriggerPayment tp 
+            WHERE (:crid IS NOT NULL AND tp.checkoutRequestId = :crid)
+               OR (:receipt IS NOT NULL AND tp.mpesaReceipt = :receipt)
+            ORDER BY tp.datecreated DESC
+            """)
+    Optional<TriggerPayment> findByTransactionIdentifiers(
+            @Param("crid") String checkoutRequestId,
+            @Param("receipt") String mpesaReceipt
+    );
 }
 
 
