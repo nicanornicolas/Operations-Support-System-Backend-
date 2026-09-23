@@ -46,6 +46,9 @@ public class TriggerPayment {
     @Column(name = "voucher_code", length = 20)
     private String voucherCode;
 
+    @Column(name = "session_id")
+    private Long sessionId;
+
     @Column(name = "checkout_request_id", length = 100)
     private String checkoutRequestId;
 
