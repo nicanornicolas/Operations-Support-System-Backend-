@@ -1,6 +1,7 @@
 package com.ikonex.ibs_api.systemsetup.service;
 
 import com.ikonex.ibs_api.common.exception.ApiException;
+import com.ikonex.ibs_api.security.jwt.UserPrincipal;
 import com.ikonex.ibs_api.systemsetup.dto.NetPackagePatchRequest;
 import com.ikonex.ibs_api.systemsetup.dto.NetPackageRequest;
 import com.ikonex.ibs_api.systemsetup.dto.NetPackageResponse;
@@ -76,7 +77,22 @@ public class NetPackageService {
 
  
     @Transactional(readOnly = true)
+    public List<NetPackageResponse> getAllActivePublic() {
+        return netPackageRepository.findByActiveStatusTrueAndIsApprovedTrue()
+                .stream()
+                .map(this::toResponse)
+                .collect(Collectors.toList());
+    }
+
+    @Transactional(readOnly = true)
     public List<NetPackageResponse> getAllActive() {
+        // Check if we have an authenticated principal
+        UserPrincipal currentUser = scopedQueryService.getCurrentUser();
+        if (currentUser == null) {
+            // Unauthenticated: return all active approved packages (public portal fallback)
+            return getAllActivePublic();
+        }
+        // Authenticated: apply RLS scoping
         return netPackageRepository.findAll(scopeSpec().and(activeSpec()))
                 .stream()
                 .map(this::toResponse)
@@ -95,6 +111,14 @@ public class NetPackageService {
     @Transactional(readOnly = true)
     public List<NetPackageResponse> getActiveByCategory(String category) {
         return netPackageRepository.findAll(scopeSpec().and(categorySpec(category)).and(activeSpec()))
+                .stream()
+                .map(this::toResponse)
+                .collect(Collectors.toList());
+    }
+
+    @Transactional(readOnly = true)
+    public List<NetPackageResponse> getActiveByCategoryPublic(String category) {
+        return netPackageRepository.findByPackageCategoryAndActiveStatusTrueAndIsApprovedTrue(category)
                 .stream()
                 .map(this::toResponse)
                 .collect(Collectors.toList());

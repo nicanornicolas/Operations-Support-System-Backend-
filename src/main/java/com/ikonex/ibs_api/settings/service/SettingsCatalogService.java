@@ -83,9 +83,9 @@ public class SettingsCatalogService {
     public SettingsDto.GatewayTestResponse testDaraja(String companyCode) {
         long started = System.nanoTime();
         try {
-            mpesaService.getAccessToken();
+            mpesaService.getAccessTokenForCompany(companyCode);
             long latencyMs = (System.nanoTime() - started) / 1_000_000L;
-            return new SettingsDto.GatewayTestResponse(true, "M-Pesa connectivity OK (access token issued)", latencyMs);
+            return new SettingsDto.GatewayTestResponse(true, "M-Pesa connectivity OK for " + companyCode, latencyMs);
         } catch (RuntimeException e) {
             long latencyMs = (System.nanoTime() - started) / 1_000_000L;
             String reason = e.getMessage() == null ? "Unknown Daraja error" : e.getMessage();
