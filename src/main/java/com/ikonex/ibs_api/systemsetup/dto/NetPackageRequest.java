@@ -10,6 +10,8 @@ public class NetPackageRequest {
     @NotBlank(message = "Package name is required")
     private String packageName;
 
+    private String companyId;
+
     @NotNull(message = "Price is required")
     @DecimalMin(value = "0.0", inclusive = false, message = "Price must be greater than 0")
     private BigDecimal price;
@@ -51,6 +53,4 @@ public class NetPackageRequest {
     private Long dataCapMb;
 
     private String loginTimeWindow;
-
-    private String companyId;
 }

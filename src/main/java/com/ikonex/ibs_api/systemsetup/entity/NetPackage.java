@@ -21,6 +21,9 @@ public class NetPackage {
     @Column(name = "package_name", nullable = false, length = 150)
     private String packageName;
 
+    @Column(name = "company_id", length = 50)
+    private String companyId;
+
     @Column(nullable = false, precision = 10, scale = 2)
     private BigDecimal price;
 
@@ -92,9 +95,6 @@ public class NetPackage {
     @Column(name = "login_time_window", length = 100)
     private String loginTimeWindow;
 
-    @Column(name = "company_id", length = 50)
-    private String companyId;
-
     @PrePersist
     public void prePersist() {
         if (dateCreated == null) dateCreated = LocalDateTime.now();
@@ -102,7 +102,7 @@ public class NetPackage {
         if (enableBurst == null) enableBurst = false;
         if (isApproved == null) isApproved = false;
         if (maxDevices == null) maxDevices = 1;
-if (serviceType == null || serviceType.isBlank()) {
+        if (serviceType == null || serviceType.isBlank()) {
             serviceType = "TV".equalsIgnoreCase(packageCategory) ? "TV" : "HOTSPOT";
         }
     }

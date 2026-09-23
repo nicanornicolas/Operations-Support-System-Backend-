@@ -204,22 +204,8 @@ public class NetworkRouterService {
                                         "Router not found"
                                 ));
 
-        if(request.getRouterName() != null && !request.getRouterName().isBlank()) {
-            String newName = request.getRouterName().trim();
-            router.setName(newName);
-
-            // SYNC: Update network_device so telemetry & monitoring table matches
-            networkDeviceRepository.findByIpAddress(router.getIpAddress()).ifPresent(device -> {
-                device.setName(newName);
-                networkDeviceRepository.save(device);
-            });
-            // Also try by vpnIp if ipAddress didn't match
-            if (router.getVpnIp() != null) {
-                networkDeviceRepository.findByIpAddress(router.getVpnIp()).ifPresent(device -> {
-                    device.setName(newName);
-                    networkDeviceRepository.save(device);
-                });
-            }
+        if(request.getRouterName() != null) {
+            router.setName(request.getRouterName());
         }
 
         if(request.getServiceMode() != null) {

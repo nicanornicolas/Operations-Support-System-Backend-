@@ -29,8 +29,8 @@ public class JdbcLiveSessionRepository implements LiveSessionRepository {
                         rs.getString("assigned_ip"),
                         rs.getString("router_name"),
                         rs.getString("router_management_ip"),
-                        rs.getLong("download_bytes"),
-                        rs.getLong("upload_bytes"),
+                        rs.getString("download_bytes"),
+                        rs.getString("upload_bytes"),
                         toLocalDateTime(rs.getTimestamp("connected_at")),
                         toLocalDate(rs.getDate("expiry_date")),
                         toLocalDateTime(rs.getTimestamp("expires_at"))
@@ -47,6 +47,33 @@ public class JdbcLiveSessionRepository implements LiveSessionRepository {
                 companyId, companyId, stationId, stationId,
                 companyId, companyId, stationId, stationId);
         return count != null ? count : 0L;
+    }
+
+    @Override
+    public LiveSessionKpiRow getLiveSessionKpis(String companyId, String stationId) {
+        String sql = """
+                SELECT
+                    COUNT(*) AS currently_connected,
+                    COUNT(*) FILTER (WHERE protocol = 'PPPoE') AS pppoe_count,
+                    COUNT(*) FILTER (WHERE protocol = 'Hotspot') AS hotspot_count,
+                    COALESCE(SUM(download_bytes), 0) AS download_bytes_total,
+                    COALESCE(SUM(upload_bytes), 0) AS upload_bytes_total,
+                    COALESCE(SUM(download_bytes + upload_bytes), 0) AS total_bytes_total
+                FROM (
+                %s
+                ) live
+                """.formatted(liveSessionsSql());
+        return jdbcTemplate.queryForObject(sql,
+                (rs, rowNum) -> new LiveSessionKpiRow(
+                        rs.getLong("currently_connected"),
+                        rs.getLong("pppoe_count"),
+                        rs.getLong("hotspot_count"),
+                        rs.getString("download_bytes_total"),
+                        rs.getString("upload_bytes_total"),
+                        rs.getString("total_bytes_total")
+                ),
+                companyId, companyId, stationId, stationId,
+                companyId, companyId, stationId, stationId);
     }
 
     private String liveSessionsSql() {

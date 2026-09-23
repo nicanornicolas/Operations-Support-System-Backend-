@@ -178,35 +178,23 @@ public class HotspotSessionService {
         session.setConcurrentUserLimit(resolveConcurrentUserLimit(pkg));
         session.setAmountPaid(pkg.getPrice());
 
-        // Deterministic company resolution (strict priority, no fallback to authenticated user for public portal)
-        // Priority 1: Explicit request parameter (from frontend URL ?company= or request body)
-        // Priority 2: Router company (from device subnet match)
-        // Priority 3: Package company (from NetPackage.companyId)
-        // Priority 4: Fail explicitly — no fallback to SecurityUtils.getCurrentUser()
-        String sessionCompanyId = null;
         String sessionStationId = null;
-
-        if (request.getCompanyCode() != null && !request.getCompanyCode().isBlank()) {
-            sessionCompanyId = request.getCompanyCode();
-            log.debug("[Hotspot] Company resolved from explicit request parameter: {}", sessionCompanyId);
-        } else if (device != null && device.getCompanyId() != null && !device.getCompanyId().isBlank()) {
-            sessionCompanyId = device.getCompanyId();
+        String sessionCompanyId = null;
+        if (device != null) {
             sessionStationId = device.getStationId();
-            log.debug("[Hotspot] Company resolved from router device: {}", sessionCompanyId);
-        } else if (pkg.getCompanyId() != null && !pkg.getCompanyId().isBlank()) {
-            sessionCompanyId = pkg.getCompanyId();
-            log.debug("[Hotspot] Company resolved from package: {}", sessionCompanyId);
-        } else {
-            throw new IllegalStateException("Unable to identify network provider. Please reconnect to the Wi-Fi.");
+            sessionCompanyId = device.getCompanyId();
         }
-
+        if (sessionStationId == null || sessionCompanyId == null) {
+            com.ikonex.ibs_api.security.jwt.UserPrincipal currentUser = com.ikonex.ibs_api.security.SecurityUtils.getCurrentUser();
+            if (currentUser != null) {
+                if (sessionStationId == null) sessionStationId = currentUser.getStationId();
+                if (sessionCompanyId == null) sessionCompanyId = currentUser.getCompanyId();
+            }
+        }
         session.setStationId(sessionStationId);
         session.setCompanyId(sessionCompanyId);
         session.setSessionStatus("PENDING");
         session.setStartedAt(LocalDateTime.now());
-        // Allocate the credential before collecting money.  The callback must
-        // never invent a second voucher for this purchase.
-        session.setVoucherCode(generateUniqueVoucherCode());
 
         HotspotSession saved = sessionRepository.save(session);
 
@@ -217,22 +205,8 @@ public class HotspotSessionService {
                 .paymentmode("mpesa")
                 .issuccessfull(false)
                 .status("INITIATING")
-                .voucherCode(saved.getVoucherCode())
-                .macAddress(mac)
-                .amount(pkg.getPrice())
-                .companyId(sessionCompanyId)
-                .routerId(device.getId())
                 .build();
-        if (sessionStationId != null) {
-            try {
-                payment.setStationId(Long.valueOf(sessionStationId));
-            } catch (NumberFormatException ignored) {
-                log.warn("[Hotspot] Session station {} is not numeric; payment station left unset", sessionStationId);
-            }
-        }
         payment = triggerPaymentRepository.save(payment);
-        saved.setPaymentId(payment.getId());
-        saved = sessionRepository.save(saved);
 
         // Trigger STK push and persist CheckoutRequestID so callback routing is deterministic.
         try {
@@ -304,29 +278,6 @@ public class HotspotSessionService {
         }
 
         HotspotSession session = pending.get(0);
-        return Optional.ofNullable(
-                activateSession(session, mpesaReference, amount, paymentId)
-        );
-    }
-
-    /** Activate the exact session created with a payment. Never correlate a
-     * callback to a different device merely because it shares the same phone. */
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public Optional<HotspotSession> activateSessionByPaymentId(UUID paymentId,
-                                                                 String mpesaReference,
-                                                                 BigDecimal amount) {
-        if (paymentId == null) return Optional.empty();
-        return sessionRepository.findByPaymentId(paymentId)
-                .map(session -> activateSession(session, mpesaReference, amount, paymentId));
-    }
-
-    private HotspotSession activateSession(HotspotSession session,
-                                           String mpesaReference,
-                                           BigDecimal amount,
-                                           UUID paymentId) {
-        if (!"PENDING".equals(session.getSessionStatus())) {
-            return session;
-        }
         session.setSessionStatus("ACTIVE");
         session.setMpesaReference(mpesaReference);
         session.setAmountPaid(amount);
@@ -336,10 +287,8 @@ public class HotspotSessionService {
         }
         session.setExpiresAt(LocalDateTime.now(EAT_ZONE).plusHours(session.getDurationHours()));
         
-        String voucherCode = session.getVoucherCode();
-        if (voucherCode == null || voucherCode.isBlank()) {
-            voucherCode = generateUniqueVoucherCode();
-        }
+        // Generate voucher code
+        String voucherCode = generateVoucherCode();
         session.setVoucherCode(voucherCode);
         session.setConcurrentUserLimit(resolveConcurrentUserLimit(session));
         session.setVoucherType("PAID");
@@ -371,28 +320,7 @@ public class HotspotSessionService {
                 session.getMacAddress(), voucherCode, mpesaReference,
                 session.getExpiresAt(), getDeviceName(session));
 
-        return session;
-    }
-
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public HotspotSession retryProvisioning(UUID paymentId) {
-        HotspotSession session = sessionRepository.findByPaymentId(paymentId)
-                .orElseThrow(() -> new ApiException("No uniquely linked hotspot session for payment " + paymentId,
-                        HttpStatus.CONFLICT));
-        if (session.getVoucherCode() == null || session.getVoucherCode().isBlank()) {
-            session.setVoucherCode(generateUniqueVoucherCode());
-        }
-        if (!"ACTIVE".equals(session.getSessionStatus())) {
-            throw new ApiException("Linked hotspot session is not active and cannot be re-provisioned",
-                    HttpStatus.CONFLICT);
-        }
-        sessionRepository.save(session);
-        syncHotspotVoucherToRadius(session);
-        if (session.getIpAddress() != null && !session.getIpAddress().isBlank()
-                && session.getMacAddress() != null && !session.getMacAddress().isBlank()) {
-            loginHotspotUserByVoucher(session);
-        }
-        return session;
+        return Optional.of(session);
     }
 
     @Transactional

@@ -8,16 +8,16 @@ import lombok.Data;
 @Builder
 @Schema(description = "KPIs for currently connected subscriber sessions.")
 public class LiveSessionKpisDTO {
-    @Schema(description = "Total currently connected sessions.")
+    @Schema(description = "Total currently connected sessions in the full authorized query scope, not just the returned page.")
     private long currentlyConnected;
-    @Schema(description = "Current PPPoE session count.")
+    @Schema(description = "Current PPPoE session count in the full authorized query scope.")
     private long pppoeCount;
-    @Schema(description = "Current Hotspot session count.")
+    @Schema(description = "Current Hotspot session count in the full authorized query scope.")
     private long hotspotCount;
-    @Schema(description = "Total download bytes.")
-    private long downloadBytesTotal;
-    @Schema(description = "Total upload bytes.")
-    private long uploadBytesTotal;
-    @Schema(description = "Total upload plus download bytes.")
-    private long totalBytesTotal;
+    @Schema(description = "Lossless cumulative download bytes across the full authorized query scope. String encoded to avoid JavaScript precision loss.")
+    private String downloadBytesTotal;
+    @Schema(description = "Lossless cumulative upload bytes across the full authorized query scope. String encoded to avoid JavaScript precision loss.")
+    private String uploadBytesTotal;
+    @Schema(description = "Lossless cumulative upload plus download bytes across the full authorized query scope. String encoded to avoid JavaScript precision loss.")
+    private String totalBytesTotal;
 }
