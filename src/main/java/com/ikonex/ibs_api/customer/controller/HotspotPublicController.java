@@ -43,8 +43,8 @@ public class HotspotPublicController {
     public ResponseEntity<ApiResponse<List<NetPackageResponse>>> getPublicHotspotPackages(
             @RequestParam(required = false) String category) {
         List<NetPackageResponse> activePackages = category == null || category.isBlank()
-                ? netPackageService.getAllActive()
-                : netPackageService.getActiveByCategory(category);
+                ? netPackageService.getAllActivePublic()
+                : netPackageService.getActiveByCategoryPublic(category);
         return ResponseFactory.success("Active packages retrieved successfully", activePackages);
     }
 
