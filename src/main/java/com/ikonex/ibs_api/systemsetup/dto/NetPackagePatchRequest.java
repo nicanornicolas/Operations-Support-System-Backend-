@@ -9,6 +9,8 @@ public class NetPackagePatchRequest {
 
     private String packageName;
 
+    private String companyId;
+
     private BigDecimal price;
 
     private String packageCategory;
@@ -49,6 +51,4 @@ public class NetPackagePatchRequest {
     private Long dataCapMb;
 
     private String loginTimeWindow;
-
-    private String companyId;
 }

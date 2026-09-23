@@ -3,6 +3,7 @@ package com.ikonex.ibs_api.session.service;
 import com.ikonex.ibs_api.session.dto.LiveSessionDTO;
 import com.ikonex.ibs_api.session.dto.LiveSessionKpisDTO;
 import com.ikonex.ibs_api.session.dto.LiveSessionListResponse;
+import com.ikonex.ibs_api.session.repository.LiveSessionKpiRow;
 import com.ikonex.ibs_api.session.repository.LiveSessionRepository;
 import com.ikonex.ibs_api.session.repository.LiveSessionRow;
 import com.ikonex.ibs_api.session.util.LiveSessionFormatters;
@@ -29,8 +30,11 @@ public class LiveSessionService {
 
     @Transactional(readOnly = true)
     public LiveSessionListResponse listLiveSessions(Pageable pageable, String companyId, String stationId) {
-        List<LiveSessionRow> rows = liveSessionRepository.findLiveSessions(pageable, blankToNull(companyId), blankToNull(stationId));
-        long total = liveSessionRepository.countLiveSessions(blankToNull(companyId), blankToNull(stationId));
+        String effectiveCompanyId = blankToNull(companyId);
+        String effectiveStationId = blankToNull(stationId);
+        List<LiveSessionRow> rows = liveSessionRepository.findLiveSessions(pageable, effectiveCompanyId, effectiveStationId);
+        long total = liveSessionRepository.countLiveSessions(effectiveCompanyId, effectiveStationId);
+        LiveSessionKpiRow kpis = liveSessionRepository.getLiveSessionKpis(effectiveCompanyId, effectiveStationId);
         Instant now = Instant.now();
         LocalDate today = LocalDate.now(EAT_ZONE);
 
@@ -40,7 +44,7 @@ public class LiveSessionService {
 
         Page<LiveSessionDTO> page = new PageImpl<>(items, pageable, total);
         return LiveSessionListResponse.builder()
-                .kpis(toKpis(items))
+                .kpis(toKpis(kpis))
                 .sessions(page)
                 .build();
     }
@@ -70,23 +74,15 @@ public class LiveSessionService {
                 .build();
     }
 
-    private LiveSessionKpisDTO toKpis(List<LiveSessionDTO> items) {
-        long pppoeCount = items.stream().filter(i -> "PPPoE".equals(i.getProtocol())).count();
-        long hotspotCount = items.stream().filter(i -> "Hotspot".equals(i.getProtocol())).count();
-        long downloadTotal = items.stream().mapToLong(i -> safe(i.getDownloadBytes())).sum();
-        long uploadTotal = items.stream().mapToLong(i -> safe(i.getUploadBytes())).sum();
+    private LiveSessionKpisDTO toKpis(LiveSessionKpiRow kpis) {
         return LiveSessionKpisDTO.builder()
-                .currentlyConnected(items.size())
-                .pppoeCount(pppoeCount)
-                .hotspotCount(hotspotCount)
-                .downloadBytesTotal(downloadTotal)
-                .uploadBytesTotal(uploadTotal)
-                .totalBytesTotal(downloadTotal + uploadTotal)
+                .currentlyConnected(kpis != null ? kpis.currentlyConnected() : 0L)
+                .pppoeCount(kpis != null ? kpis.pppoeCount() : 0L)
+                .hotspotCount(kpis != null ? kpis.hotspotCount() : 0L)
+                .downloadBytesTotal(kpis != null ? kpis.downloadBytesTotal() : "0")
+                .uploadBytesTotal(kpis != null ? kpis.uploadBytesTotal() : "0")
+                .totalBytesTotal(kpis != null ? kpis.totalBytesTotal() : "0")
                 .build();
-    }
-
-    private static long safe(Long value) {
-        return value != null ? value : 0L;
     }
 
     private static String blankToNull(String value) {
