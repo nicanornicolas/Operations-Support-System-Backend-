@@ -31,6 +31,26 @@ public interface HotspotSessionRepository extends JpaRepository<HotspotSession, 
 
     Optional<HotspotSession> findFirstByVoucherCodeIgnoreCaseOrderByCreatedAtDesc(String voucherCode);
 
+    @Query("""
+            SELECT s FROM HotspotSession s
+            WHERE (:identifier IS NOT NULL AND (
+                UPPER(s.voucherCode) = UPPER(:identifier)
+                OR s.clientPhone = :identifier
+                OR s.payerPhone = :identifier
+            ))
+            OR (:cleanMac IS NOT NULL AND UPPER(s.macAddress) = UPPER(:cleanMac))
+            ORDER BY
+                CASE s.sessionStatus
+                    WHEN 'ACTIVE' THEN 1
+                    WHEN 'PENDING' THEN 2
+                    ELSE 3
+                END,
+                s.createdAt DESC
+            """)
+    List<HotspotSession> findSessionsByAccountingIdentifier(
+            @Param("identifier") String identifier,
+            @Param("cleanMac") String cleanMac);
+
     List<HotspotSession> findByDeviceIdOrderByCreatedAtDesc(Long deviceId);
 
     List<HotspotSession> findByMacAddressOrderByCreatedAtDesc(String macAddress);
