@@ -22,4 +22,8 @@ public interface NetPackageRepository extends JpaRepository<NetPackage, Long>, J
     boolean existsByCompanyIdAndPackageNameIgnoreCase(String companyId, String packageName);
 
     Optional<NetPackage> findByCompanyIdAndPackageNameIgnoreCase(String companyId, String packageName);
+
+    List<NetPackage> findByActiveStatusTrueAndIsApprovedTrue();
+
+    List<NetPackage> findByPackageCategoryAndActiveStatusTrueAndIsApprovedTrue(String packageCategory);
 }
