@@ -11,6 +11,11 @@ import com.ikonex.ibs_api.customer.enums.PppoePaymentStatus;
 import com.ikonex.ibs_api.customer.repository.CustomerRepository;
 import com.ikonex.ibs_api.customer.repository.CustomerUserRepository;
 import com.ikonex.ibs_api.customer.repository.PppoePaymentRepository;
+import com.ikonex.ibs_api.domain.company.entity.Company;
+import com.ikonex.ibs_api.domain.company.entity.PaymentAccount;
+import com.ikonex.ibs_api.domain.company.entity.PaymentAccountType;
+import com.ikonex.ibs_api.domain.company.repository.CompanyRepository;
+import com.ikonex.ibs_api.domain.company.repository.PaymentAccountRepository;
 import com.ikonex.ibs_api.domain.reconciliation.entity.PaymentGatewayEvent;
 import com.ikonex.ibs_api.domain.reconciliation.entity.PaymentIntent;
 import com.ikonex.ibs_api.domain.reconciliation.repository.PaymentGatewayEventRepository;
@@ -69,6 +74,8 @@ public class DarajaReconciliationService {
     private final ObjectMapper objectMapper;
     private final PppoePaymentRepository pppoePaymentRepository;
     private final TriggerPaymentRepository triggerPaymentRepository;
+    private final CompanyRepository companyRepository;
+    private final PaymentAccountRepository paymentAccountRepository;
     private final MpesaTransactionStatusAuditRepository auditRepository;
     private final MpesaReconciliationEntryRepository reconciliationRepository;
     private final PaymentIntentRepository paymentIntentRepository;
@@ -117,7 +124,7 @@ public class DarajaReconciliationService {
                     .header(HttpHeaders.AUTHORIZATION, "Bearer " + mpesaService.getAccessTokenForCompany(companyCode))
                     .contentType(MediaType.APPLICATION_JSON)
                     .bodyValue(Map.of(
-                            "ShortCode", mpesaConfig.getShortcode(),
+                            "ShortCode", shortCode,
                             "StartDate", from.format(DARAJA_DATE_TIME),
                             "EndDate", to.format(DARAJA_DATE_TIME),
                             // Safaricom's Pull Transactions validator rejects missing/absent
@@ -139,7 +146,7 @@ public class DarajaReconciliationService {
             // clean 200 OK summary instead of an unhandled 500.
             String safaricomError = ex.getResponseBodyAsString();
             log.warn("[Daraja Pull] Safaricom 400 Bad Request: {}. Shortcode {} may not be enabled for Pull.",
-                    safaricomError, mpesaConfig.getShortcode());
+                    safaricomError, shortCode);
             return List.of();
         } catch (Exception ex) {
             log.error("[Daraja Pull] Sweep call failed: {}", ex.getMessage(), ex);
