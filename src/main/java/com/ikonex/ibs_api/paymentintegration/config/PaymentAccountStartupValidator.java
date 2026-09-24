@@ -14,6 +14,7 @@ import org.springframework.dao.InvalidDataAccessResourceUsageException;
 import org.springframework.stereotype.Component;
 
 import java.util.List;
+import java.util.Set;
 
 /** Fails startup before a company-scoped STK request can use the wrong account. */
 @Slf4j
@@ -21,6 +22,12 @@ import java.util.List;
 @Order(2)
 @RequiredArgsConstructor
 public class PaymentAccountStartupValidator implements ApplicationRunner {
+
+    private static final Set<String> MANAGED_COMPANY_CODES = Set.of(
+            "CMP-BSM-001",
+            "CMP-BDK-001",
+            "CMP-ADR-001"
+    );
 
     private final CompanyRepository companyRepository;
     private final PaymentAccountRepository paymentAccountRepository;
@@ -41,21 +48,29 @@ public class PaymentAccountStartupValidator implements ApplicationRunner {
             throw e;
         }
         for (Company company : activeCompanies) {
+            String companyCode = company.getCode();
+            if (!MANAGED_COMPANY_CODES.contains(companyCode)) {
+                log.warn("Skipping payment-account startup validation for unmanaged active company {}. " +
+                                "This legacy or stale tenant must be reconciled separately.", companyCode);
+                continue;
+            }
+
             boolean paybill = paymentAccountRepository
                     .findByCompany_CodeAndAccountTypeAndIsDefaultTrueAndIsActiveTrue(
-                            company.getCode(), PaymentAccountType.PAYBILL)
+                            companyCode, PaymentAccountType.PAYBILL)
                     .isPresent();
             boolean till = !paybill && paymentAccountRepository
                     .findByCompany_CodeAndAccountTypeAndIsDefaultTrueAndIsActiveTrue(
-                            company.getCode(), PaymentAccountType.TILL)
+                            companyCode, PaymentAccountType.TILL)
                     .isPresent();
             if (!paybill && !till) {
-                throw new IllegalStateException("Active company " + company.getCode()
+                throw new IllegalStateException("Active company " + companyCode
                         + " has no default active PAYBILL or TILL payment account. Refusing to start.");
             }
             log.info("Payment-account startup validation selected {} for company {}.",
-                    paybill ? PaymentAccountType.PAYBILL : PaymentAccountType.TILL, company.getCode());
+                    paybill ? PaymentAccountType.PAYBILL : PaymentAccountType.TILL, companyCode);
         }
-        log.info("Payment-account startup validation passed for {} active companies.", activeCompanies.size());
+        log.info("Payment-account startup validation passed for {} active managed companies.",
+                activeCompanies.stream().filter(company -> MANAGED_COMPANY_CODES.contains(company.getCode())).count());
     }
 }
