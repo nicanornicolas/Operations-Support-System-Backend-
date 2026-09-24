@@ -227,6 +227,27 @@ public class HotspotSessionService {
                 if (sessionCompanyId == null) sessionCompanyId = currentUser.getCompanyId();
             }
         }
+        // Captive portal CNA safeguard: iOS/Android WebSheet strips the MikroTik
+        // redirect URL params (?ip=, ?mac=), so resolveDeviceFromIp() above returned
+        // null, and the public endpoint has no JWT principal.  The package itself
+        // always carries its owning company_code (net_packages.company_id is a
+        // varchar code), so use that for M-Pesa credential resolution instead of
+        // failing closed on an empty company context.
+        if (sessionCompanyId == null || sessionCompanyId.isBlank()) {
+            String pkgCompany = pkg.getCompanyId();
+            if (pkgCompany != null && !pkgCompany.isBlank()) {
+                sessionCompanyId = pkgCompany;
+                log.info("[Hotspot] No device/user company context — falling back to package.company_id={}", sessionCompanyId);
+            }
+        }
+        // Fail closed with a clear message *before* writing TriggerPayment or
+        // calling Safaricom, so the error is actionable and not buried downstream.
+        if (sessionCompanyId == null || sessionCompanyId.isBlank()) {
+            throw new ApiException(
+                    "Hotspot payment service is not configured: no company context could be resolved for this request. " +
+                    "Please verify that the router, user, or package carries a valid company_id.",
+                    HttpStatus.SERVICE_UNAVAILABLE);
+        }
         session.setStationId(sessionStationId);
         session.setCompanyId(sessionCompanyId);
         session.setSessionStatus("PENDING");
