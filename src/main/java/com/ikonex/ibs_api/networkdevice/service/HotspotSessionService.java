@@ -214,19 +214,94 @@ public class HotspotSessionService {
         session.setAmountPaid(pkg.getPrice());
         session.setVoucherCode(generateUniqueVoucherCode());
 
-        String sessionStationId = null;
-        String sessionCompanyId = null;
-        if (device != null) {
-            sessionStationId = device.getStationId();
-            sessionCompanyId = device.getCompanyId();
+        // Capture every resolution source independently FIRST.  We keep these
+        // raw snapshots around so the diagnostic dump in the fail-closed branch
+        // always prints the truth from each source — never the coalesced result.
+        String rawDeviceCompany = device != null ? device.getCompanyId() : null;
+        String rawDeviceStation = device != null ? device.getStationId() : null;
+        String rawJwtCompany = null;
+        String rawJwtStation = null;
+        com.ikonex.ibs_api.security.jwt.UserPrincipal currentUser =
+                com.ikonex.ibs_api.security.SecurityUtils.getCurrentUser();
+        if (currentUser != null) {
+            rawJwtCompany = currentUser.getCompanyId();
+            rawJwtStation = currentUser.getStationId();
         }
-        if (sessionStationId == null || sessionCompanyId == null) {
-            com.ikonex.ibs_api.security.jwt.UserPrincipal currentUser = com.ikonex.ibs_api.security.SecurityUtils.getCurrentUser();
-            if (currentUser != null) {
-                if (sessionStationId == null) sessionStationId = currentUser.getStationId();
-                if (sessionCompanyId == null) sessionCompanyId = currentUser.getCompanyId();
-            }
+        // Captive portal frontend tenant declaration — the public endpoint has no
+        // JWT, iOS/Android CNA strips URL params, legacy DB rows carry NULL
+        // company_ids.  The portal itself is the only source that ALWAYS knows.
+        String requestedCompany = request.getCompanyId() != null && !request.getCompanyId().isBlank()
+                ? request.getCompanyId().trim()
+                : null;
+        String pkgCompany = pkg.getCompanyId();
+
+        // Coalesce station + company into the session-scoped values, preferring
+        // the authoritative sources (known device, then JWT principal).
+        String sessionStationId = rawDeviceStation != null ? rawDeviceStation : rawJwtStation;
+        String sessionCompanyId = rawDeviceCompany != null && !rawDeviceCompany.isBlank()
+                ? rawDeviceCompany
+                : (rawJwtCompany != null && !rawJwtCompany.isBlank() ? rawJwtCompany : null);
+
+        // Track-2 (P2) cross-tenant guard.  network_device.company_id is the
+        // canonical source of tenant for the router the phone is actually
+        // connected to.  If the captive portal sent a different tenant code we
+        // must never silently coerce — that posts money into the wrong paybill.
+        if (requestedCompany != null && rawDeviceCompany != null && !rawDeviceCompany.isBlank()
+                && !requestedCompany.equalsIgnoreCase(rawDeviceCompany)) {
+            log.error("[Hotspot] Tenant MISMATCH rejected — request.company_id='{}'"
+                            + " vs device.company_id='{}' (device={}, clientIp={})."
+                            + " The captive portal config is wrong for this router.",
+                    requestedCompany, rawDeviceCompany,
+                    device != null ? device.getName() : "?", request.getClientIp());
+            throw new ApiException(
+                    "Hotspot payment service is misconfigured: the captive portal reports company "
+                            + requestedCompany + " but the connected router belongs to "
+                            + rawDeviceCompany + ". Please contact support.",
+                    HttpStatus.BAD_REQUEST);
         }
+
+        // Fallback chain (strict authoritativeness order — do NOT reorder):
+        //   1. network_device.company_id  (canonical — we know which router)
+        //   2. JWT principal.company_id   (authenticated admin, rare on public)
+        //   3. request.company_id         (captive portal frontend declaration)
+        //   4. net_packages.company_id    (package tenancy, legacy-nullable)
+        String resolvedVia = null;
+        if (sessionCompanyId != null && !sessionCompanyId.isBlank()) {
+            resolvedVia = rawDeviceCompany != null ? "network_device (" + (device != null ? device.getName() : "?") + ")" : "jwt_principal";
+        } else if (requestedCompany != null) {
+            sessionCompanyId = requestedCompany;
+            resolvedVia = "request.company_id (captive-portal frontend)";
+            log.info("[Hotspot] No device/JWT company context — using portal-declared company_id={}", sessionCompanyId);
+        } else if (pkgCompany != null && !pkgCompany.isBlank()) {
+            sessionCompanyId = pkgCompany;
+            resolvedVia = "net_packages.company_id (package-scoped)";
+            log.info("[Hotspot] No device/JWT/request company context — falling back to package.company_id={}", sessionCompanyId);
+        }
+
+        // Fail closed.  Dump the exact raw value from every source so the admin
+        // sees in one line which is missing instead of triangulating.
+        if (sessionCompanyId == null || sessionCompanyId.isBlank()) {
+            String deviceName = device != null ? device.getName() : "(unresolved from ip=" + request.getClientIp() + ")";
+            String diag = String.format(
+                    "sources={device.company_id=%s, jwt.company_id=%s, request.company_id=%s, package.company_id=%s}"
+                            + " | context={package_id=%d, package_name='%s', device='%s', client_ip=%s, mac=%s, phone=%s}",
+                    rawDeviceCompany == null ? "(null)" : rawDeviceCompany,
+                    rawJwtCompany == null ? "(public endpoint, no jwt)" : rawJwtCompany,
+                    requestedCompany == null ? "(missing — captive portal MUST send this)" : requestedCompany,
+                    pkgCompany == null ? "(null — unscoped legacy package)" : pkgCompany,
+                    pkg.getIdxno(), pkg.getPackageName(), deviceName,
+                    request.getClientIp(), request.getMacAddress(), request.getPhone());
+            log.error("[Hotspot] Company resolution FAILED — all 4 sources exhausted. {}", diag);
+            throw new ApiException(
+                    "Hotspot payment service is not configured. "
+                            + "Fix: the captive portal must send its tenant in the request 'companyId' field, "
+                            + "OR the router row (network_device.company_id) must be set, "
+                            + "OR the package row (net_packages.company_id) must be set. "
+                            + "Diagnostic: " + diag,
+                    HttpStatus.SERVICE_UNAVAILABLE);
+        }
+        log.info("[Hotspot] Company resolved via {} → company_id={}", resolvedVia, sessionCompanyId);
+
         session.setStationId(sessionStationId);
         session.setCompanyId(sessionCompanyId);
         session.setSessionStatus("PENDING");
