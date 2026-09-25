@@ -102,8 +102,13 @@ public class UnifiedPaymentCallbackService {
         int resultCode = stkCallback.getResultCode();
         String resultDesc = stkCallback.getResultDesc();
 
-        if ("COMPLETED".equals(payment.getStatus()) || "PAID_TV_MAC_MISSING".equals(payment.getStatus())) {
-            log.warn("[CALLBACK] Duplicate Hotspot callback ignored for CheckoutID: {}", payment.getCheckoutRequestId());
+        // Any settled status (PAID_GL_POSTED, PAID_GL_PENDING, PAID_PROVISIONING_FAILED,
+        // COMPLETED, ...) means the money already landed: a replayed callback (Daraja
+        // retry or STK-query reconciliation) must not re-post the ledger or re-provision.
+        // Unprovisioned payments are retried by the provisioning sweep instead.
+        if (Boolean.TRUE.equals(payment.getIssuccessfull())) {
+            log.warn("[CALLBACK] Duplicate Hotspot callback ignored for CheckoutID: {} (status {})",
+                    payment.getCheckoutRequestId(), payment.getStatus());
             return;
         }
 
@@ -225,7 +230,10 @@ public class UnifiedPaymentCallbackService {
                 provisionTvPlane(payment, activatedSession, phone);
             }
 
-            if (!tvMacMissing && payment.getSessionId() != null && "PAID_GL_POSTED".equals(payment.getStatus())) {
+            // Internet access follows the money, not the GL write: a PAID_GL_PENDING
+            // payment is still paid and must be connected; the GL is force-posted later.
+            if (!tvMacMissing && payment.getSessionId() != null
+                    && ("PAID_GL_POSTED".equals(payment.getStatus()) || "PAID_GL_PENDING".equals(payment.getStatus()))) {
                 eventPublisher.publishEvent(new HotspotPaymentSettledEvent(payment.getId()));
             }
 

@@ -1,9 +1,11 @@
 package com.ikonex.ibs_api.paymentintegration.scheduler;
 
+import com.ikonex.ibs_api.common.util.BusinessTime;
 import com.ikonex.ibs_api.paymentintegration.dto.MpesaCallbackDto;
 import com.ikonex.ibs_api.paymentintegration.dto.StkPushQueryResponseDto;
 import com.ikonex.ibs_api.paymentintegration.entity.TriggerPayment;
 import com.ikonex.ibs_api.paymentintegration.repository.TriggerPaymentRepository;
+import com.ikonex.ibs_api.paymentintegration.service.HotspotProvisioningEventListener;
 import com.ikonex.ibs_api.paymentintegration.service.MpesaService;
 import com.ikonex.ibs_api.paymentintegration.service.UnifiedPaymentCallbackService;
 import lombok.RequiredArgsConstructor;
@@ -25,9 +27,13 @@ public class PaymentReconciliationScheduler {
     private final TriggerPaymentRepository triggerPaymentRepository;
     private final MpesaService mpesaService;
     private final UnifiedPaymentCallbackService callbackService;
+    private final HotspotProvisioningEventListener hotspotProvisioningEventListener;
 
     @Value("${mpesa.reconciliation.time-window-minutes:30}")
     private int reconciliationTimeWindowMinutes;
+
+    @Value("${hotspot.provisioning.retry-window-minutes:60}")
+    private int provisioningRetryWindowMinutes;
 
     @Scheduled(fixedDelayString = "${mpesa.reconciliation.fixed-delay-ms:120000}")
     public void reconcileStuckPayments() {
@@ -56,6 +62,31 @@ public class PaymentReconciliationScheduler {
                 }
             } catch (Exception e) {
                 log.error("STK reconciliation failed for {}", payment.getCheckoutRequestId(), e);
+            }
+        }
+    }
+
+    /**
+     * Paid-but-not-connected recovery: a settled hotspot payment whose provisioning
+     * failed (or never ran) is retried until it reaches COMPLETED or its initiation
+     * time ages out of the window (bounding retries of a permanent failure). The
+     * 5-minute floor keeps the sweep off payments the settlement event is still
+     * provisioning.
+     */
+    @Scheduled(fixedDelayString = "${hotspot.provisioning.retry-delay-ms:120000}")
+    public void retryUnprovisionedPayments() {
+        LocalDateTime endTime = BusinessTime.nowEat().minusMinutes(5);
+        LocalDateTime startTime = endTime.minusMinutes(provisioningRetryWindowMinutes);
+
+        List<TriggerPayment> payments = triggerPaymentRepository.findPendingPaymentsInTimeWindow(
+                List.of("PAID_GL_POSTED", "PAID_GL_PENDING", "PAID_PROVISIONING_FAILED"), startTime, endTime);
+
+        for (TriggerPayment payment : payments) {
+            if (payment.getSessionId() == null) {
+                continue; // legacy /trigger-payment rows have no session to activate
+            }
+            if (hotspotProvisioningEventListener.provision(payment.getId())) {
+                log.warn("Recovered unprovisioned hotspot payment {} (was {})", payment.getId(), payment.getStatus());
             }
         }
     }
