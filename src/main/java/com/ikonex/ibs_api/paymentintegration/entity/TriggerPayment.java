@@ -82,6 +82,11 @@ public class TriggerPayment {
     @Column(name = "station_id")
     private Long stationId;
 
+    // Operational station code ('STATION-001'); station_id above is the numeric
+    // ledger dimension and is NULL for code-based stations (V2026092503).
+    @Column(name = "station_code", length = 50)
+    private String stationCode;
+
     @Column(name = "router_id")
     private Long routerId;
 
