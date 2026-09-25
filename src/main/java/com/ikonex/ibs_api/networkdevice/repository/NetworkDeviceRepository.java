@@ -26,6 +26,10 @@ public interface NetworkDeviceRepository extends JpaRepository<NetworkDevice, Lo
 
     Optional<NetworkDevice> findFirstByActiveTrueAndDeviceTypeIgnoreCaseOrderByIdAsc(String deviceType);
 
+    List<NetworkDevice> findByActiveTrueAndDeviceTypeIgnoreCase(String deviceType);
+
+    List<NetworkDevice> findByActiveTrueAndDeviceTypeIgnoreCaseAndNameIgnoreCase(String deviceType, String name);
+
     @Query("SELECT d FROM NetworkDevice d WHERE d.active = true " +
            "AND LOWER(d.deviceType) = 'mikrotik' " +
            "AND (d.hotspotSubnet LIKE CONCAT(:ipPrefix, '.%') OR d.ipAddress LIKE CONCAT(:ipPrefix, '.%')) " +
