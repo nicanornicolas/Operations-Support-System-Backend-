@@ -1,29 +1,57 @@
 package com.ikonex.ibs_api.provisioning.service;
 
+import com.ikonex.ibs_api.common.util.ApiTime;
 import com.ikonex.ibs_api.provisioning.dto.NasRouterKpis;
 import com.ikonex.ibs_api.provisioning.dto.NasRouterListResponse;
 import com.ikonex.ibs_api.provisioning.dto.NasRouterRow;
 import com.ikonex.ibs_api.provisioning.repository.NasRouterRawRow;
 import com.ikonex.ibs_api.provisioning.repository.NasRouterRepository;
+import com.ikonex.ibs_api.security.service.ScopedQueryService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
 
 @Service
 @RequiredArgsConstructor
 public class NasRouterService {
 
+    public static final String ONLINE = "ONLINE";
+    public static final String DEGRADED = "DEGRADED";
+    public static final String OFFLINE = "OFFLINE";
+    public static final String NOT_PROVISIONED = "NOT_PROVISIONED";
+    /** Telemetry polls every 30 s (monitoring.telemetry.interval-ms); 5 min = 10 missed polls. */
+    public static final Duration TELEMETRY_STALE_AFTER = Duration.ofMinutes(5);
+
     private final NasRouterRepository repository;
+    private final ScopedQueryService scopedQueryService;
+    private Clock clock = Clock.systemUTC();
+
+    void setClock(Clock clock) {
+        this.clock = clock;
+    }
 
     @Transactional(readOnly = true)
     public NasRouterListResponse listNasRouters() {
+        // Tenant boundary: non-SYSADMIN callers only see their company's routers.
+        return listNasRoutersForScope(scopedQueryService.resolveEffectiveCompanyScope(null));
+    }
+
+    /** For callers that already resolved the tenant scope (null = all companies). */
+    @Transactional(readOnly = true)
+    public NasRouterListResponse listNasRoutersForScope(String scope) {
+        Instant now = clock.instant();
         List<NasRouterRow> rows = repository.findNasRouters().stream()
-                .map(this::toRow)
+                .filter(raw -> scope == null || scope.equals(raw.companyCode()))
+                .map(raw -> toRow(raw, now))
                 .toList();
         return NasRouterListResponse.builder()
                 .kpis(kpis(rows))
@@ -31,71 +59,112 @@ public class NasRouterService {
                 .build();
     }
 
-    private NasRouterRow toRow(NasRouterRawRow raw) {
-        int activeSessions = activeSessions(raw);
+    NasRouterRow toRow(NasRouterRawRow raw, Instant now) {
+        boolean hasTelemetry = raw.snapshotAt() != null;
+        Instant snapshotAt = ApiTime.fromEat(raw.snapshotAt());
         return NasRouterRow.builder()
                 .routerId(raw.routerId())
                 .deviceId(raw.deviceId())
                 .name(raw.name())
                 .model(raw.model())
                 .serialNumber(raw.serialNumber())
-                .status(status(raw, activeSessions))
+                .status(status(raw))
                 .online(online(raw))
                 .managementIp(raw.managementIp())
                 .winboxTunnelAddress(raw.winboxTunnelAddress())
                 .winboxTunnelPort(raw.winboxTunnelPort())
-                .activeSessions(activeSessions)
-                .cpuUsage(safeInt(raw.cpuUsage()))
-                .freeMemory(safeLong(raw.freeMemory()))
-                .totalMemory(safeLong(raw.totalMemory()))
+                .activeSessions(activeSessions(raw))
+                .cpuUsage(hasTelemetry ? raw.cpuUsage() : null)
+                .latencyMs(hasTelemetry ? raw.latencyMs() : null)
+                .freeMemory(hasTelemetry ? raw.freeMemory() : null)
+                .totalMemory(hasTelemetry ? raw.totalMemory() : null)
                 .uptime(raw.uptime())
-                .snapshotAt(raw.snapshotAt())
+                .snapshotAt(snapshotAt)
+                .telemetryStatus(telemetryStatus(snapshotAt, now))
                 .companyCode(raw.companyCode())
                 .stationName(raw.stationName())
+                .links(links(raw.routerId(), raw.deviceId()))
                 .build();
     }
 
-    private NasRouterKpis kpis(List<NasRouterRow> rows) {
-        long onlineCount = rows.stream().filter(row -> Boolean.TRUE.equals(row.getOnline())).count();
-        long healthyCount = rows.stream().filter(row -> "ONLINE".equals(row.getStatus())).count();
-        long activeSessionsTotal = rows.stream().mapToLong(row -> safeInt(row.getActiveSessions())).sum();
-        BigDecimal cpuAvg = rows.isEmpty() ? BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP)
-                : BigDecimal.valueOf(rows.stream().mapToLong(row -> safeInt(row.getCpuUsage())).sum())
-                .divide(BigDecimal.valueOf(rows.size()), 2, RoundingMode.HALF_UP);
-        BigDecimal memoryAvg = rows.isEmpty() ? BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP)
-                : BigDecimal.valueOf(rows.stream().mapToDouble(this::memoryUsedPercent).sum())
-                .divide(BigDecimal.valueOf(rows.size()), 2, RoundingMode.HALF_UP);
+    static String telemetryStatus(Instant snapshotAt, Instant now) {
+        if (snapshotAt == null) {
+            return "UNAVAILABLE";
+        }
+        return Duration.between(snapshotAt, now).compareTo(TELEMETRY_STALE_AFTER) > 0 ? "STALE" : "LIVE";
+    }
+
+    static NasRouterRow.Links links(Long routerId, Long deviceId) {
+        return NasRouterRow.Links.builder()
+                .router(routerId == null ? null : "/api/v1/network-routers/" + routerId)
+                .routerAction(routerId == null ? null : "/api/v1/network-routers/" + routerId + "/action")
+                .telemetryLatest(routerId == null ? null : "/api/v1/network/monitoring/router/" + routerId + "/latest")
+                .deviceInterfaces(deviceId == null ? null : "/api/v1/network-devices/" + deviceId + "/interfaces")
+                .deviceStatus(deviceId == null ? null : "/api/v1/network-devices/" + deviceId + "/status")
+                .deviceDelete(deviceId == null ? null : "/api/v1/network-devices/" + deviceId)
+                .build();
+    }
+
+    static NasRouterKpis kpis(List<NasRouterRow> rows) {
+        long healthy = count(rows, ONLINE);
+        long degraded = count(rows, DEGRADED);
+        long offline = count(rows, OFFLINE);
+        long notProvisioned = count(rows, NOT_PROVISIONED);
+        List<NasRouterRow> withTelemetry = rows.stream()
+                .filter(row -> row.getSnapshotAt() != null)
+                .toList();
+        BigDecimal cpuAvg = withTelemetry.isEmpty() ? null
+                : BigDecimal.valueOf(withTelemetry.stream().mapToLong(row -> safeInt(row.getCpuUsage())).sum())
+                .divide(BigDecimal.valueOf(withTelemetry.size()), 2, RoundingMode.HALF_UP);
+        List<Double> memory = withTelemetry.stream()
+                .map(row -> memoryUsedPercent(row.getFreeMemory(), row.getTotalMemory()))
+                .filter(Objects::nonNull)
+                .toList();
+        BigDecimal memoryAvg = memory.isEmpty() ? null
+                : BigDecimal.valueOf(memory.stream().mapToDouble(Double::doubleValue).sum())
+                .divide(BigDecimal.valueOf(memory.size()), 2, RoundingMode.HALF_UP);
 
         return NasRouterKpis.builder()
                 .totalCount((long) rows.size())
-                .onlineCount(onlineCount)
-                .offlineCount(rows.size() - onlineCount)
-                .healthyCount(healthyCount)
+                .onlineCount(healthy + degraded)
+                .offlineCount(offline)
+                .healthyCount(healthy)
+                .degradedCount(degraded)
+                .notProvisionedCount(notProvisioned)
                 .cpuAvg(cpuAvg)
                 .memoryAvg(memoryAvg)
-                .activeSessionsTotal(activeSessionsTotal)
+                .rowsWithTelemetry((long) withTelemetry.size())
+                .activeSessionsTotal(rows.stream().mapToLong(row -> safeInt(row.getActiveSessions())).sum())
                 .build();
     }
 
-    private String status(NasRouterRawRow raw, int activeSessions) {
+    private static long count(List<NasRouterRow> rows, String status) {
+        return rows.stream().filter(row -> status.equals(row.getStatus())).count();
+    }
+
+    static String status(NasRouterRawRow raw) {
         if (raw.routerId() == null) {
-            return "NOT_PROVISIONED";
+            return NOT_PROVISIONED;
         }
-        boolean online = online(raw);
-        if (!online) {
-            return "OFFLINE";
+        if (!online(raw)) {
+            return OFFLINE;
         }
-        if (safeInt(raw.cpuUsage()) >= 85 || memoryUsedPercent(safeLong(raw.freeMemory()), safeLong(raw.totalMemory())) >= 90) {
-            return "DEGRADED";
+        // Resource thresholds only apply when telemetry exists; missing telemetry is
+        // not evidence of health or of degradation.
+        if (raw.snapshotAt() != null) {
+            Double memoryUsed = memoryUsedPercent(raw.freeMemory(), raw.totalMemory());
+            if (safeInt(raw.cpuUsage()) >= 85 || (memoryUsed != null && memoryUsed >= 90)) {
+                return DEGRADED;
+            }
         }
         String nodeStatus = raw.routerNodeStatus() == null ? "" : raw.routerNodeStatus().toUpperCase(Locale.ROOT);
         if (nodeStatus.contains("DEGRADED") || nodeStatus.contains("WARNING")) {
-            return "DEGRADED";
+            return DEGRADED;
         }
-        return "ONLINE";
+        return ONLINE;
     }
 
-    private boolean online(NasRouterRawRow raw) {
+    static boolean online(NasRouterRawRow raw) {
         if (Boolean.TRUE.equals(raw.deviceOnline())) {
             return true;
         }
@@ -103,31 +172,23 @@ public class NasRouterService {
         return nodeStatus.equals("ONLINE") || nodeStatus.equals("UP") || nodeStatus.equals("ACTIVE");
     }
 
-    private int activeSessions(NasRouterRawRow raw) {
+    private static int activeSessions(NasRouterRawRow raw) {
         if (raw.snapshotPppoeSessions() != null || raw.snapshotHotspotSessions() != null) {
             return safeInt(raw.snapshotPppoeSessions()) + safeInt(raw.snapshotHotspotSessions());
         }
         return safeInt(raw.fallbackActiveSessions());
     }
 
-    private double memoryUsedPercent(NasRouterRow row) {
-        return memoryUsedPercent(row.getFreeMemory(), row.getTotalMemory());
-    }
-
-    private double memoryUsedPercent(Long freeMemory, Long totalMemory) {
+    private static Double memoryUsedPercent(Long freeMemory, Long totalMemory) {
         if (totalMemory == null || totalMemory <= 0) {
-            return 0.0;
+            return null;
         }
         long safeFree = Math.max(0L, freeMemory == null ? 0L : freeMemory);
         long used = Math.max(0L, totalMemory - safeFree);
         return (used * 100.0) / totalMemory;
     }
 
-    private int safeInt(Integer value) {
+    private static int safeInt(Integer value) {
         return value == null ? 0 : value;
-    }
-
-    private long safeLong(Long value) {
-        return value == null ? 0L : value;
     }
 }

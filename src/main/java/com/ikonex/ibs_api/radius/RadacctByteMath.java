@@ -25,4 +25,17 @@ public final class RadacctByteMath {
 
     /** Grand total (input + output) for quota enforcement and peak-hour cells. */
     public static final String GRAND_TOTAL_PG = INPUT_TOTAL_PG + " + " + OUTPUT_TOTAL_PG;
+
+    /**
+     * Java counterpart of the SQL totals: {@code gigawords * 2^32 + octets}.
+     * Returns null when the octet counter was not reported (so "no counter" stays
+     * distinct from zero traffic); a missing gigaword counter means no wrap yet.
+     */
+    public static Long combine(Long gigawords, Long octets) {
+        if (octets == null) {
+            return null;
+        }
+        long wraps = gigawords == null ? 0L : gigawords;
+        return Math.addExact(Math.multiplyExact(wraps, GIGAWORD_FACTOR), octets);
+    }
 }

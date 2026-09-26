@@ -175,7 +175,7 @@ public class OperationsCockpitService {
                        SELECT nd.vpn_ip
                          FROM network_device nd
                         WHERE nd.vpn_ip IS NOT NULL
-                          AND (? IS NULL OR nd.company_id = ?)
+                          AND (CAST(? AS varchar) IS NULL OR nd.company_id = CAST(? AS varchar))
                    )
                 """;
         return jdbcTemplate.queryForObject(sql, Long.class, effectiveScope, effectiveScope);
@@ -187,7 +187,7 @@ public class OperationsCockpitService {
                   FROM pppoe_subscriptions ps
                   JOIN pppoe_accounts pa ON ps.account_id = pa.id
                  WHERE ps.status = 'ACTIVE'
-                   AND (? IS NULL OR pa.company_id = ?)
+                   AND (CAST(? AS varchar) IS NULL OR pa.company_id = CAST(? AS varchar))
                 """;
         return jdbcTemplate.queryForObject(sql, Long.class, effectiveScope, effectiveScope);
     }
@@ -203,7 +203,7 @@ public class OperationsCockpitService {
                        SELECT nd.vpn_ip
                          FROM network_device nd
                         WHERE nd.vpn_ip IS NOT NULL
-                          AND (? IS NULL OR nd.company_id = ?)
+                          AND (CAST(? AS varchar) IS NULL OR nd.company_id = CAST(? AS varchar))
                    )
                 """.formatted(RadacctByteMath.INPUT_TOTAL_PG, RadacctByteMath.OUTPUT_TOTAL_PG);
         Double result = jdbcTemplate.queryForObject(sql, Double.class, effectiveScope, effectiveScope);
@@ -230,7 +230,7 @@ public class OperationsCockpitService {
                   JOIN pppoe_accounts pa ON pp.account_id = pa.id
                  WHERE pp.status = 'COMPLETED'
                    AND pp.created_at >= ? AND pp.created_at < ?
-                   AND (? IS NULL OR pa.company_id = ?)
+                   AND (CAST(? AS varchar) IS NULL OR pa.company_id = CAST(? AS varchar))
                 """;
         pppoe = jdbcTemplate.queryForObject(pppoeSql, BigDecimal.class, from, to, effectiveScope, effectiveScope);
 
@@ -240,7 +240,7 @@ public class OperationsCockpitService {
                   FROM trigger_payments tp
                  WHERE tp.status = 'COMPLETED'
                    AND tp.datecreated >= ? AND tp.datecreated < ?
-                   AND (? IS NULL OR tp.company_id = ?)
+                   AND (CAST(? AS varchar) IS NULL OR tp.company_id = CAST(? AS varchar))
                 """;
         trigger = jdbcTemplate.queryForObject(triggerSql, BigDecimal.class, from, to, effectiveScope, effectiveScope);
 
@@ -256,7 +256,7 @@ public class OperationsCockpitService {
                   JOIN pppoe_accounts pa ON ps.account_id = pa.id
                  WHERE ps.status = 'ACTIVE'
                    AND ps.expiry_date = ?
-                   AND (? IS NULL OR pa.company_id = ?)
+                   AND (CAST(? AS varchar) IS NULL OR pa.company_id = CAST(? AS varchar))
                 """;
         return jdbcTemplate.queryForObject(sql, Long.class, tomorrow, effectiveScope, effectiveScope);
     }
@@ -276,7 +276,7 @@ public class OperationsCockpitService {
                  WHERE ps.status = 'ACTIVE'
                    AND ps.expiry_date > ?
                    AND ps.expiry_date <= ?
-                   AND (? IS NULL OR pa.company_id = ?)
+                   AND (CAST(? AS varchar) IS NULL OR pa.company_id = CAST(? AS varchar))
                  ORDER BY ps.expiry_date ASC
                  LIMIT 7
                 """;
@@ -301,7 +301,7 @@ public class OperationsCockpitService {
                   JOIN network_device nd ON r.nasipaddress = nd.vpn_ip
                  WHERE r.acctstarttime >= ?
                    AND nd.vpn_ip IS NOT NULL
-                   AND (? IS NULL OR nd.company_id = ?)
+                   AND (CAST(? AS varchar) IS NULL OR nd.company_id = CAST(? AS varchar))
                  GROUP BY nd.name
                 """.formatted(RadacctByteMath.GRAND_TOTAL_PG);
         List<OperationsCockpitResponse.RouterTrafficItem> items = jdbcTemplate.query(sql, (rs, rowNum) -> {
@@ -346,7 +346,7 @@ public class OperationsCockpitService {
                        SELECT nd.vpn_ip
                          FROM network_device nd
                         WHERE nd.vpn_ip IS NOT NULL
-                          AND (? IS NULL OR nd.company_id = ?)
+                          AND (CAST(? AS varchar) IS NULL OR nd.company_id = CAST(? AS varchar))
                    )
                  GROUP BY day_of_week, hour_of_day
                 """.formatted(RadacctByteMath.GRAND_TOTAL_PG);
@@ -443,7 +443,7 @@ public class OperationsCockpitService {
                   FROM pppoe_payments pp
                   JOIN pppoe_accounts pa ON pp.account_id = pa.id
                  WHERE pp.created_at >= ? AND pp.created_at < ?
-                   AND (? IS NULL OR pa.company_id = ?)
+                   AND (CAST(? AS varchar) IS NULL OR pa.company_id = CAST(? AS varchar))
                 UNION ALL
                 SELECT tp.id,
                        tp.amount,
@@ -451,7 +451,7 @@ public class OperationsCockpitService {
                        tp.datecreated AS pay_time
                   FROM trigger_payments tp
                  WHERE tp.datecreated >= ? AND tp.datecreated < ?
-                   AND (? IS NULL OR tp.company_id = ?)
+                   AND (CAST(? AS varchar) IS NULL OR tp.company_id = CAST(? AS varchar))
                  ORDER BY pay_time DESC
                  LIMIT 1
                 """;
@@ -527,7 +527,7 @@ public class OperationsCockpitService {
                  WHERE tp.datecreated >= ? AND tp.datecreated < ?
                    AND tp.status <> 'COMPLETED'
                    AND tp.status <> 'FAILED'
-                   AND (? IS NULL OR tp.company_id = ?)
+                   AND (CAST(? AS varchar) IS NULL OR tp.company_id = CAST(? AS varchar))
                 """;
         Integer unreconciled = jdbcTemplate.queryForObject(sql, Integer.class, todayFrom, todayTo, effectiveScope, effectiveScope);
         if (unreconciled != null && unreconciled > 0) {
@@ -554,7 +554,7 @@ public class OperationsCockpitService {
                   FROM pppoe_payments pp
                   JOIN pppoe_accounts pa ON pp.account_id = pa.id
                  WHERE pp.created_at >= ? AND pp.created_at < ?
-                   AND (? IS NULL OR pa.company_id = ?)
+                   AND (CAST(? AS varchar) IS NULL OR pa.company_id = CAST(? AS varchar))
                 UNION ALL
                 SELECT tp.id,
                        tp.amount,
@@ -562,7 +562,7 @@ public class OperationsCockpitService {
                        tp.datecreated AS pay_time
                   FROM trigger_payments tp
                  WHERE tp.datecreated >= ? AND tp.datecreated < ?
-                   AND (? IS NULL OR tp.company_id = ?)
+                   AND (CAST(? AS varchar) IS NULL OR tp.company_id = CAST(? AS varchar))
                  ORDER BY pay_time DESC
                  LIMIT 7
                 """;
@@ -585,14 +585,14 @@ public class OperationsCockpitService {
                   FROM pppoe_payments pp
                   JOIN pppoe_accounts pa ON pp.account_id = pa.id
                  WHERE pp.created_at >= ? AND pp.created_at < ?
-                   AND (? IS NULL OR pa.company_id = ?)
+                   AND (CAST(? AS varchar) IS NULL OR pa.company_id = CAST(? AS varchar))
                 """;
         Integer pppoeCount = jdbcTemplate.queryForObject(countSql, Integer.class, todayFrom, todayTo, effectiveScope, effectiveScope);
         String countSqlTrigger = """
                 SELECT COUNT(*)
                   FROM trigger_payments tp
                  WHERE tp.datecreated >= ? AND tp.datecreated < ?
-                   AND (? IS NULL OR tp.company_id = ?)
+                   AND (CAST(? AS varchar) IS NULL OR tp.company_id = CAST(? AS varchar))
                 """;
         Integer triggerCount = jdbcTemplate.queryForObject(countSqlTrigger, Integer.class, todayFrom, todayTo, effectiveScope, effectiveScope);
         long total = (pppoeCount != null ? pppoeCount : 0) + (triggerCount != null ? triggerCount : 0);
@@ -694,7 +694,7 @@ public class OperationsCockpitService {
                        COUNT(CASE WHEN nd.online = true THEN 1 END) as healthy
                   FROM network_device nd
                  WHERE nd.vpn_ip IS NOT NULL
-                   AND (? IS NULL OR nd.company_id = ?)
+                   AND (CAST(? AS varchar) IS NULL OR nd.company_id = CAST(? AS varchar))
                 """;
         Map<String, Object> row = jdbcTemplate.queryForMap(sql, effectiveScope, effectiveScope);
         int total = ((Number) row.getOrDefault("total", 0)).intValue();

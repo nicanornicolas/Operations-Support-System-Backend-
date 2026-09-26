@@ -1,5 +1,6 @@
 package com.ikonex.ibs_api.networkdevice.service;
 
+import com.ikonex.ibs_api.radius.RadacctByteMath;
 import com.ikonex.ibs_api.common.exception.ApiException;
 import com.ikonex.ibs_api.common.util.BusinessTime;
 import com.ikonex.ibs_api.common.util.MacUtils;
@@ -1579,11 +1580,14 @@ public class HotspotSessionService {
         if (request.getCallingStationId() != null && !request.getCallingStationId().isBlank()) {
             session.setMacAddress(MacUtils.normalize(request.getCallingStationId()));
         }
+        // Webhook senders may pass raw 32-bit octets plus gigawords; the radacct
+        // poller passes totals already combined (gigawords null). Either way the
+        // stored value is the full 64-bit cumulative byte count.
         if (request.getAcctInputOctets() != null) {
-            session.setDataUploadedBytes(request.getAcctInputOctets());
+            session.setDataUploadedBytes(RadacctByteMath.combine(request.getAcctInputGigawords(), request.getAcctInputOctets()));
         }
         if (request.getAcctOutputOctets() != null) {
-            session.setDataDownloadedBytes(request.getAcctOutputOctets());
+            session.setDataDownloadedBytes(RadacctByteMath.combine(request.getAcctOutputGigawords(), request.getAcctOutputOctets()));
         }
 
         String status = request.getAcctStatusType();
