@@ -54,6 +54,9 @@ public class TriggerPaymentService {
                     + "Link the number to a company/station before paying.", HttpStatus.BAD_REQUEST);
         }
         Long stationId = null;
+        String stationCode = customerUserOpt
+                .map(com.ikonex.ibs_api.customer.entity.CustomerUser::getStationId)
+                .orElse(null);
         if (customerUserOpt.isPresent() && customerUserOpt.get().getStationId() != null) {
             try {
                 stationId = Long.valueOf(customerUserOpt.get().getStationId());
@@ -69,6 +72,7 @@ public class TriggerPaymentService {
                 .status("INITIATING")
                 .companyId(companyCode)
                 .stationId(stationId)
+                .stationCode(stationCode)
                 .build();
         TriggerPayment saved = triggerPaymentRepository.save(payment);
         

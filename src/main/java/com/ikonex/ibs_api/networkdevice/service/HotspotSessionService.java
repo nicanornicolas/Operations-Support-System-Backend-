@@ -27,6 +27,9 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.hibernate.Hibernate;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -73,6 +76,10 @@ public class HotspotSessionService {
 
     @Value("${hotspot.radius.only:true}")
     private boolean radiusOnlyMode;
+
+    /** Emergency switch: restore the legacy "lowest-id MikroTik" guess when the router can't be identified. */
+    @Value("${hotspot.device-resolution.allow-first-active-fallback:false}")
+    private boolean allowFirstActiveDeviceFallback;
 
     @Value("${mikrotik.walled-garden.api-host:}")
     private String walledGardenApiHost;
@@ -153,7 +160,7 @@ public class HotspotSessionService {
         }
 
         // Resolve MikroTik device — uses subnet matching for multi-device setups
-        NetworkDevice device = resolveDeviceFromIp(request.getClientIp());
+        NetworkDevice device = resolveServingDevice(request.getRouterIdentity(), request.getClientIp());
 
         // ── CNA SAFEGUARD: resolve the physical hardware MAC from the router ──
         // The router's `/ip/hotspot/host` table is the authoritative DHCP binding
@@ -321,6 +328,7 @@ public class HotspotSessionService {
                 .macAddress(mac)
                 .companyId(sessionCompanyId)
                 .stationId(parseLongOrNull(sessionStationId))
+                .stationCode(sessionStationId)
                 .routerId(device != null ? device.getId() : null)
                 .build();
         payment = triggerPaymentRepository.save(payment);
@@ -447,60 +455,88 @@ public class HotspotSessionService {
         return Optional.of(session);
     }
 
+    /**
+     * Session activation + RADIUS rows + COMPLETED commit atomically: a payment is
+     * never COMPLETED unless its radcheck/radreply rows committed with it. On any
+     * failure the whole transaction rolls back — the caller records
+     * PAID_PROVISIONING_FAILED via {@link #markHotspotPaymentProvisioningFailed}.
+     */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void provisionSettledPayment(UUID paymentId) {
         TriggerPayment payment = triggerPaymentRepository.findById(paymentId)
                 .orElseThrow(() -> new ApiException("Hotspot payment not found: " + paymentId, HttpStatus.NOT_FOUND));
+        if ("COMPLETED".equals(payment.getStatus())) {
+            log.info("[Hotspot-Provisioning] paymentId={} already COMPLETED — skipping", paymentId);
+            return;
+        }
         if (payment.getSessionId() == null) {
             throw new ApiException("Hotspot payment has no linked session: " + paymentId, HttpStatus.BAD_REQUEST);
         }
         HotspotSession session = sessionRepository.findById(payment.getSessionId())
                 .orElseThrow(() -> new ApiException("Linked hotspot session not found: " + payment.getSessionId(),
                         HttpStatus.NOT_FOUND));
-        try {
-            if (session.getVoucherCode() == null || session.getVoucherCode().isBlank()) {
-                session.setVoucherCode(generateUniqueVoucherCode());
-            }
-            session.setSessionStatus("ACTIVE");
-            session.setMpesaReference(payment.getMpesaReceipt());
-            if (payment.getAmount() != null) {
-                session.setAmountPaid(payment.getAmount());
-            }
-            session.setStartedAt(BusinessTime.nowEat());
-            long durationSeconds = session.getSessionTimeout() != null && session.getSessionTimeout() > 0
-                    ? session.getSessionTimeout()
-                    : (long) session.getDurationHours() * 3600L;
-            session.setExpiresAt(BusinessTime.nowEat().plusSeconds(durationSeconds));
-            session.setConcurrentUserLimit(resolveConcurrentUserLimit(session));
-            session.setVoucherType("PAID");
-            session.setVoucherBatchId("HOT-" + payment.getId());
-            session.setRedeemedAt(session.getStartedAt());
-            session.setPaymentId(payment.getId());
-            sessionRepository.save(session);
+        if (session.getVoucherCode() == null || session.getVoucherCode().isBlank()) {
+            session.setVoucherCode(generateUniqueVoucherCode());
+        }
+        session.setSessionStatus("ACTIVE");
+        session.setMpesaReference(payment.getMpesaReceipt());
+        if (payment.getAmount() != null) {
+            session.setAmountPaid(payment.getAmount());
+        }
+        session.setStartedAt(BusinessTime.nowEat());
+        long durationSeconds = session.getSessionTimeout() != null && session.getSessionTimeout() > 0
+                ? session.getSessionTimeout()
+                : (long) session.getDurationHours() * 3600L;
+        session.setExpiresAt(BusinessTime.nowEat().plusSeconds(durationSeconds));
+        session.setConcurrentUserLimit(resolveConcurrentUserLimit(session));
+        session.setVoucherType("PAID");
+        session.setVoucherBatchId("HOT-" + payment.getId());
+        session.setRedeemedAt(session.getStartedAt());
+        session.setPaymentId(payment.getId());
+        sessionRepository.save(session);
 
-            syncHotspotVoucherToRadius(session);
+        syncHotspotVoucherToRadius(session);
 
-            if (session.getIpAddress() != null && session.getMacAddress() != null
-                    && !session.getMacAddress().equals(session.getVoucherCode())) {
-                try {
+        if (session.getIpAddress() != null && session.getMacAddress() != null
+                && !session.getMacAddress().equals(session.getVoucherCode())) {
+            loginAfterCommit(session);
+        }
+
+        payment.setVoucherCode(session.getVoucherCode());
+        payment.setStatus("COMPLETED");
+        payment.setIssuccessfull(true);
+        triggerPaymentRepository.save(payment);
+        log.info("[Hotspot-Provisioning] COMPLETED paymentId={} sessionId={} voucher={}",
+                paymentId, session.getId(), session.getVoucherCode());
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void markHotspotPaymentProvisioningFailed(UUID paymentId) {
+        triggerPaymentRepository.findById(paymentId)
+                .filter(payment -> !"COMPLETED".equals(payment.getStatus()))
+                .ifPresent(payment -> {
+                    payment.setStatus("PAID_PROVISIONING_FAILED");
+                    payment.setIssuccessfull(true);
+                    triggerPaymentRepository.save(payment);
+                });
+    }
+
+    /**
+     * The router's /ip/hotspot/active/login immediately fires an Access-Request, and
+     * FreeRADIUS reads radcheck on its own connection — so the login must wait until
+     * the radcheck rows are committed, or FreeRADIUS answers Access-Reject.
+     */
+    private void loginAfterCommit(HotspotSession session) {
+        Hibernate.initialize(session.getDevice());
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
                     loginHotspotUserByVoucher(session);
-                } catch (Exception e) {
-                    log.warn("[Hotspot] Post-settlement auto-login failed for session {}: {}",
-                            session.getId(), e.getMessage());
                 }
-            }
-
-            payment.setVoucherCode(session.getVoucherCode());
-            payment.setStatus("COMPLETED");
-            payment.setIssuccessfull(true);
-            triggerPaymentRepository.save(payment);
-            log.info("[Hotspot-Provisioning] COMPLETED paymentId={} sessionId={} voucher={}",
-                    paymentId, session.getId(), session.getVoucherCode());
-        } catch (Exception e) {
-            payment.setStatus("PAID_PROVISIONING_FAILED");
-            payment.setIssuccessfull(true);
-            triggerPaymentRepository.save(payment);
-            throw e;
+            });
+        } else {
+            loginHotspotUserByVoucher(session);
         }
     }
 
@@ -616,7 +652,14 @@ public class HotspotSessionService {
             }
         }
         if (macToBind == null && clientIp != null && !clientIp.isBlank()) {
-            NetworkDevice lookupDevice = session.getDevice() != null ? session.getDevice() : resolveDeviceFromIp(clientIp);
+            NetworkDevice lookupDevice = session.getDevice();
+            if (lookupDevice == null) {
+                try {
+                    lookupDevice = resolveServingDevice(null, clientIp);
+                } catch (ApiException e) {
+                    lookupDevice = null; // no router to ask — falls through to the MAC-required error
+                }
+            }
             macToBind = resolvePhysicalMacFromRouter(lookupDevice, clientIp).orElse(null);
             if (macToBind != null) {
                 log.info("[Hotspot] Voucher activation recovered MAC {} from router for IP {}", macToBind, clientIp);
@@ -658,11 +701,7 @@ public class HotspotSessionService {
         }
         sessionRepository.save(session);
 
-        try {
-            loginHotspotUserByVoucher(session);
-        } catch (Exception e) {
-            log.warn("[Hotspot] Voucher activate auto-login failed for session {}: {}", session.getId(), e.getMessage());
-        }
+        loginAfterCommit(session);
 
         log.info("[Hotspot] Voucher activated — code: {}, MAC: {}", code, macToBind);
         return session;
@@ -1667,29 +1706,65 @@ public class HotspotSessionService {
         return octets[0] + ":" + octets[1] + ":" + octets[2] + ":••:••:••";
     }
 
-    // ── Resolve which MikroTik device serves this client IP ───────────────
-    // For single device — always returns that device
-    // For multiple devices — matches client IP subnet to device hotspot subnet
-    private NetworkDevice resolveDeviceFromIp(String clientIp) {
-        if (clientIp != null) {
-            List<NetworkDevice> candidates =
-                    deviceRepository.findActiveMikrotikCandidatesByIpPrefix(subnetPrefix(clientIp));
-            for (NetworkDevice d : candidates) {
-                // Try hotspot subnet match first (most accurate)
-                if (d.getHotspotSubnet() != null) {
-                    if (isIpInSubnet(clientIp, d.getHotspotSubnet())) return d;
-                }
-                // Fallback — simple prefix match with device IP
-                if (subnetPrefix(clientIp).equals(subnetPrefix(d.getIpAddress()))) return d;
+    // ── Resolve which MikroTik device serves this client ──────────────────
+    // The serving router decides the tenant (company/station), the router_id
+    // dimension and where the auto-login is sent, so it must never be guessed.
+    // Order: RouterOS identity from the portal → a UNIQUE client-IP match → the
+    // only active MikroTik (single-router deployments) → fail closed.
+    private NetworkDevice resolveServingDevice(String routerIdentity, String clientIp) {
+        if (routerIdentity != null && !routerIdentity.isBlank()) {
+            List<NetworkDevice> byIdentity = deviceRepository
+                    .findByActiveTrueAndDeviceTypeIgnoreCaseAndNameIgnoreCase("MIKROTIK", routerIdentity.trim());
+            if (byIdentity.size() == 1) {
+                return byIdentity.get(0);
+            }
+            throw deviceResolutionFailure(byIdentity.isEmpty()
+                    ? "no active MikroTik in network_device is named '" + routerIdentity.trim() + "'"
+                    : "several active MikroTik rows are named '" + routerIdentity.trim() + "'", byIdentity);
+        }
+
+        if (clientIp != null && !clientIp.isBlank()) {
+            List<NetworkDevice> byIp = deviceRepository.findActiveMikrotikCandidatesByIpPrefix(subnetPrefix(clientIp))
+                    .stream()
+                    .filter(d -> (d.getHotspotSubnet() != null && isIpInSubnet(clientIp, d.getHotspotSubnet()))
+                            || subnetPrefix(clientIp).equals(subnetPrefix(d.getIpAddress())))
+                    .toList();
+            if (byIp.size() == 1) {
+                return byIp.get(0);
+            }
+            if (byIp.size() > 1) {
+                return fallbackOrFail("client IP " + clientIp + " matches several routers' hotspot subnets", byIp);
             }
         }
 
-        return deviceRepository.findFirstByActiveTrueAndDeviceTypeIgnoreCaseOrderByIdAsc("MIKROTIK")
-                .map(device -> {
-                    log.warn("[Hotspot] Could not match IP {} to a device — using first active MikroTik", clientIp);
-                    return device;
-                })
-                .orElseThrow(() -> new RuntimeException("No active MikroTik devices found"));
+        List<NetworkDevice> allActive = deviceRepository.findByActiveTrueAndDeviceTypeIgnoreCase("MIKROTIK");
+        if (allActive.size() == 1) {
+            return allActive.get(0);
+        }
+        return fallbackOrFail("client IP " + clientIp + " matches no router and no routerIdentity was sent", allActive);
+    }
+
+    private NetworkDevice fallbackOrFail(String reason, List<NetworkDevice> candidates) {
+        if (allowFirstActiveDeviceFallback && !candidates.isEmpty()) {
+            NetworkDevice first = candidates.stream()
+                    .min(java.util.Comparator.comparing(NetworkDevice::getId))
+                    .orElseThrow();
+            log.warn("[Hotspot] {} — legacy fallback to lowest-id router {} (id={}). Tenant attribution may be wrong.",
+                    reason, first.getName(), first.getId());
+            return first;
+        }
+        throw deviceResolutionFailure(reason, candidates);
+    }
+
+    private ApiException deviceResolutionFailure(String reason, List<NetworkDevice> candidates) {
+        String listed = candidates.stream()
+                .map(d -> d.getName() + "(id=" + d.getId() + ", company=" + d.getCompanyId()
+                        + ", ip=" + d.getIpAddress() + ", subnet=" + d.getHotspotSubnet() + ")")
+                .collect(Collectors.joining(", "));
+        log.error("[Hotspot] Serving router resolution FAILED — {}. candidates=[{}]", reason, listed);
+        return new ApiException("Hotspot payment service could not identify your Wi-Fi router. "
+                + "Please reconnect to the hotspot and try again, or contact support.",
+                HttpStatus.SERVICE_UNAVAILABLE);
     }
 
     private NetworkDevice resolveManualVoucherDevice(ManualVoucherRequest request) {

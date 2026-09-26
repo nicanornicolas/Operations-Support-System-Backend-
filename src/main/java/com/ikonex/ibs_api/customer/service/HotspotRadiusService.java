@@ -169,8 +169,14 @@ public class HotspotRadiusService {
 
                 simultaneousUseInserts.add(new Object[]{ username, limitStr });
 
-                if (r.rateLimit() != null && !r.rateLimit().isBlank()) {
-                    rateLimitInserts.add(new Object[]{ username, r.rateLimit() });
+                if (isValidMikrotikRateLimit(r.rateLimit())) {
+                    rateLimitInserts.add(new Object[]{ username, r.rateLimit().trim() });
+                } else if (r.rateLimit() != null) {
+                    // "default" (package without speeds) or a leaked "string" placeholder makes
+                    // RouterOS fail queue creation after Access-Accept: authenticated, no traffic.
+                    // Omitting the attribute falls back to the router's hotspot user profile.
+                    log.warn("[Hotspot-Radius] Skipping invalid Mikrotik-Rate-Limit '{}' for username {}",
+                            r.rateLimit(), username);
                 }
 
                 if (r.expiryDate() != null) {
@@ -353,6 +359,14 @@ public class HotspotRadiusService {
             usernames.add(normalizePhoneForRadius(r.phoneNumber()));
         }
         return usernames.stream().distinct().toList();
+    }
+
+    /** RouterOS rate-limit: rx[/tx] with optional k/M/G suffix, optionally followed by burst fields. */
+    private static final java.util.regex.Pattern MIKROTIK_RATE_LIMIT =
+            java.util.regex.Pattern.compile("^\\d+[kKmMgG]?(/\\d+[kKmMgG]?)?(\\s+\\S.*)?$");
+
+    private boolean isValidMikrotikRateLimit(String rateLimit) {
+        return rateLimit != null && MIKROTIK_RATE_LIMIT.matcher(rateLimit.trim()).matches();
     }
 
     private int resolveAcctInterim(Integer packageAcctInterimSeconds) {

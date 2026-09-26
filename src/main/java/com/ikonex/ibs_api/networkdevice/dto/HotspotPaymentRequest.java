@@ -25,6 +25,14 @@ public class HotspotPaymentRequest {
      */
     private String companyId;
 
+    /**
+     * RouterOS identity of the serving router — the captive portal forwards the
+     * hotspot login page variable {@code $(identity)}. ZTP sets the identity to
+     * {@code network_device.name}, so this pins the exact router. Every router
+     * shares the 10.5.50.0/24 hotspot subnet, so {@code clientIp} alone cannot.
+     */
+    private String routerIdentity;
+
     public Long getPackageId() { return packageId; }
     public void setPackageId(Long packageId) { this.packageId = packageId; }
     public String getPhone() { return phone; }
@@ -40,4 +48,7 @@ public class HotspotPaymentRequest {
 
     public String getCompanyId() { return companyId; }
     public void setCompanyId(String companyId) { this.companyId = companyId; }
+
+    public String getRouterIdentity() { return routerIdentity; }
+    public void setRouterIdentity(String routerIdentity) { this.routerIdentity = routerIdentity; }
 }
