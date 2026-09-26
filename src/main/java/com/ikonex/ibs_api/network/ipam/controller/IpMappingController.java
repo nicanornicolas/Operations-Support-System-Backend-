@@ -79,9 +79,16 @@ public class IpMappingController {
     }
 
     @GetMapping("/ip-pools")
-    @Operation(summary = "List configured IP pools and live utilization stats")
+    @Operation(summary = "List configured IP pools and live utilization stats",
+            description = "Tenant scoped: a pool belongs to COALESCE(pool.company_id, device.company_id); non-SYSADMIN "
+                    + "callers see only their company's pools, an unscoped SYSADMIN sees all (including unowned pools). "
+                    + "Usage counting, capacity, freshness and invariants are documented on IpPoolResponse. A pool whose "
+                    + "probe fails or whose subnet is invalid is still returned with probeStatus/stale/probeError; it "
+                    + "never fails the whole list.")
     @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "200",
-            description = "IP pools retrieved successfully")
+            description = "IP pools retrieved successfully",
+            content = @io.swagger.v3.oas.annotations.media.Content(array = @io.swagger.v3.oas.annotations.media.ArraySchema(
+                    schema = @io.swagger.v3.oas.annotations.media.Schema(implementation = IpPoolResponse.class))))
     public ResponseEntity<com.ikonex.ibs_api.common.response.ApiResponse<List<IpPoolResponse>>> getIpPools() {
         return ResponseFactory.success("IP pools retrieved successfully", ipPoolService.listAllPoolsAsDto());
     }
