@@ -8,6 +8,7 @@ import com.ikonex.ibs_api.paymentintegration.repository.TriggerPaymentRepository
 import com.ikonex.ibs_api.paymentintegration.service.HotspotProvisioningEventListener;
 import com.ikonex.ibs_api.paymentintegration.service.MpesaService;
 import com.ikonex.ibs_api.paymentintegration.service.UnifiedPaymentCallbackService;
+import com.ikonex.ibs_api.tv.service.TvPaymentProvisioningService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
@@ -28,6 +29,10 @@ public class PaymentReconciliationScheduler {
     private final MpesaService mpesaService;
     private final UnifiedPaymentCallbackService callbackService;
     private final HotspotProvisioningEventListener hotspotProvisioningEventListener;
+    private final TvPaymentProvisioningService tvPaymentProvisioningService;
+
+    @Value("${tv.provisioning.retry-window-minutes:1440}")
+    private int tvProvisioningRetryWindowMinutes;
 
     @Value("${mpesa.reconciliation.time-window-minutes:30}")
     private int reconciliationTimeWindowMinutes;
@@ -87,6 +92,35 @@ public class PaymentReconciliationScheduler {
             }
             if (hotspotProvisioningEventListener.provision(payment.getId())) {
                 log.warn("Recovered unprovisioned hotspot payment {} (was {})", payment.getId(), payment.getStatus());
+            }
+        }
+    }
+
+    /**
+     * Paid-but-no-TV-entitlement recovery. Covers captive-portal TV purchases, which
+     * have a MAC but no hotspot session (the hotspot sweep above skips them). A row is
+     * retried while it settled inside {@code tv.provisioning.retry-window-minutes}
+     * (default 24h) and has fewer than {@code tv.provisioning.max-attempts} attempts;
+     * after that it stays parked for an operator. Each attempt is idempotent per
+     * payment (row lock + provisioned_at), so overlapping with the settlement
+     * listener cannot extend an entitlement twice.
+     */
+    @Scheduled(fixedDelayString = "${tv.provisioning.retry-delay-ms:120000}")
+    public void retryUnprovisionedTvPayments() {
+        LocalDateTime endTime = BusinessTime.nowEat().minusMinutes(2);
+        LocalDateTime startTime = endTime.minusMinutes(tvProvisioningRetryWindowMinutes);
+        List<TriggerPayment> payments;
+        try {
+            payments = triggerPaymentRepository.findTvPaymentsAwaitingProvisioning(
+                    startTime, endTime, tvPaymentProvisioningService.maxAttempts());
+        } catch (Exception e) {
+            log.error("[TV-PROVISION] Could not load unprovisioned TV payments", e);
+            return;
+        }
+        for (TriggerPayment payment : payments) {
+            TvPaymentProvisioningService.Outcome outcome = tvPaymentProvisioningService.provision(payment.getId());
+            if (outcome == TvPaymentProvisioningService.Outcome.PROVISIONED) {
+                log.warn("[TV-PROVISION] Recovered unprovisioned TV payment {} (was {})", payment.getId(), payment.getStatus());
             }
         }
     }

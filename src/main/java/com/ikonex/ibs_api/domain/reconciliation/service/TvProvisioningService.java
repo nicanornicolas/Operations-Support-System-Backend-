@@ -13,6 +13,10 @@ import com.ikonex.ibs_api.domain.company.entity.Company;
 import com.ikonex.ibs_api.domain.company.repository.CompanyRepository;
 import com.ikonex.ibs_api.domain.entitlement.entity.ServiceEntitlement;
 import com.ikonex.ibs_api.domain.entitlement.service.EntitlementService;
+import com.ikonex.ibs_api.domain.reconciliation.entity.ServiceOrder;
+import com.ikonex.ibs_api.domain.reconciliation.entity.ServiceOrderStatus;
+import com.ikonex.ibs_api.domain.reconciliation.entity.ServiceType;
+import com.ikonex.ibs_api.domain.reconciliation.repository.ServiceOrderRepository;
 import com.ikonex.ibs_api.systemsetup.entity.NetPackage;
 import com.ikonex.ibs_api.systemsetup.repository.NetPackageRepository;
 import lombok.RequiredArgsConstructor;
@@ -21,6 +25,8 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -48,23 +54,95 @@ public class TvProvisioningService {
     private final NetPackageRepository netPackageRepository;
     private final CustomerDeviceService customerDeviceService;
     private final EntitlementService entitlementService;
+    private final ServiceOrderRepository serviceOrderRepository;
+
+    /** Error code (ApiException message) when a phone already belongs to a customer of another company. */
+    public static final String PHONE_OTHER_TENANT = "TV_CUSTOMER_PHONE_OTHER_TENANT";
 
     /**
-     * Path 1 - live captive-portal TV purchase (no service_order exists).
+     * Path 1 - live captive-portal TV purchase without a payment row.
+     * Creates a one-off COMPLETED service_orders anchor: service_entitlements.service_order_id
+     * is a NOT NULL foreign key to service_orders, so the random UUID this method used
+     * to pass failed the constraint on every first-time TV entitlement.
      */
     @Transactional
     public ServiceEntitlement provisionTvForPortal(String phone, String macAddress, Long packageId,
                                                    String companyCode, Long stationId, Long routerId,
                                                    String ipAddress, String deviceName) {
+        return provisionTvForPayment(null, phone, macAddress, packageId, companyCode, stationId, routerId,
+                "TVP-" + UUID.randomUUID(), null);
+    }
+
+    /**
+     * Path 1 for a settled trigger_payments row (captive-portal TV purchase).
+     * <p>
+     * Idempotent per {@code orderNumber}: the payment's COMPLETED service_orders anchor
+     * is created once and reused, and the entitlement service treats a replay for the
+     * same order as a no-op. Callers must also hold the payment row lock and record
+     * provisioned_at in the same transaction, which covers the extend case.
+     *
+     * @param customerIdxno customer resolved at initiation, or null to resolve by phone
+     * @param orderNumber   deterministic per payment, e.g. "TVP-" + payment id (max 50 chars)
+     * @param amount        charged amount (service_orders.amount is NOT NULL; falls back to the package price)
+     */
+    @Transactional
+    public ServiceEntitlement provisionTvForPayment(Long customerIdxno, String phone, String macAddress, Long packageId,
+                                                    String companyCode, Long stationId, Long routerId,
+                                                    String orderNumber, BigDecimal amount) {
         String normalizedMac = normalizeMac(macAddress);
         NetPackage pkg = findPackage(packageId);
         UUID companyUuid = resolveCompanyUuid(companyCode);
-        Long customerIdxno = ensureCustomer(phone, companyCode,
-                stationId != null ? String.valueOf(stationId) : null);
+        Long ownerIdxno = customerIdxno != null ? customerIdxno
+                : ensureCustomer(phone, companyCode, stationId != null ? String.valueOf(stationId) : null);
 
-        provisionMab(customerIdxno, normalizedMac, deviceName, pkg);
+        BigDecimal orderAmount = amount != null ? amount : (pkg.getPrice() != null ? pkg.getPrice() : BigDecimal.ZERO);
+        ServiceOrder anchor = serviceOrderRepository.findByOrderNumber(orderNumber)
+                .orElseGet(() -> serviceOrderRepository.save(ServiceOrder.builder()
+                        .orderNumber(orderNumber)
+                        .customerId(ownerIdxno)
+                        .packageId(packageId)
+                        .amount(orderAmount.setScale(2, RoundingMode.HALF_UP))
+                        .currency("KES")
+                        .serviceType(ServiceType.TV)
+                        .status(ServiceOrderStatus.COMPLETED)
+                        .companyId(companyUuid)
+                        .stationId(stationId)
+                        .routerId(routerId)
+                        .build()));
+
+        provisionMab(ownerIdxno, normalizedMac, null, pkg);
         return entitlementService.createOrExtendTvEntitlement(
-                customerIdxno, companyUuid, stationId, routerId, packageId, normalizedMac, ipAddress, UUID.randomUUID());
+                ownerIdxno, companyUuid, stationId, routerId, packageId, normalizedMac, null, anchor.getId());
+    }
+
+    /**
+     * Customer user that owns {@code phone} and may be used in {@code companyCode}:
+     * same company, or a legacy row with no company. users.phone_number is globally
+     * unique, so the lookup is deterministic (never more than one row).
+     */
+    @Transactional(readOnly = true)
+    public Optional<CustomerUser> findTenantCustomerUser(String phone, String companyCode) {
+        if (phone == null || phone.isBlank()) {
+            return Optional.empty();
+        }
+        return customerUserRepository.findByPhoneNumber(phone.trim())
+                .filter(user -> sameTenant(user.getCompanyId(), companyCode));
+    }
+
+    /** True when the phone is already registered to a customer of a different company. */
+    @Transactional(readOnly = true)
+    public boolean phoneOwnedByOtherTenant(String phone, String companyCode) {
+        if (phone == null || phone.isBlank()) {
+            return false;
+        }
+        return customerUserRepository.findByPhoneNumber(phone.trim())
+                .map(user -> !sameTenant(user.getCompanyId(), companyCode))
+                .orElse(false);
+    }
+
+    static boolean sameTenant(String rowCompany, String companyCode) {
+        return rowCompany == null || rowCompany.isBlank() || companyCode == null
+                || rowCompany.trim().equalsIgnoreCase(companyCode.trim());
     }
 
     @Transactional
@@ -162,6 +240,11 @@ public class TvProvisioningService {
         Optional<CustomerUser> userOpt = (normalizedPhone == null || normalizedPhone.isBlank())
                 ? Optional.empty() : customerUserRepository.findByPhoneNumber(normalizedPhone);
 
+        if (userOpt.isPresent() && !sameTenant(userOpt.get().getCompanyId(), companyCode)) {
+            // users.phone_number is globally unique: another tenant's customer owns this
+            // phone. Never attach this tenant's entitlement to it; fail deterministically.
+            throw new ApiException(PHONE_OTHER_TENANT, HttpStatus.CONFLICT);
+        }
         if (userOpt.isPresent()) {
             CustomerUser existing = userOpt.get();
             Optional<Customer> customerOpt = customerRepository.findByUsername(existing.getUsername());

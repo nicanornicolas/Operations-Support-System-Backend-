@@ -1,15 +1,24 @@
 package com.ikonex.ibs_api.tv.controller;
 
 import com.ikonex.ibs_api.common.response.ResponseFactory;
+import com.ikonex.ibs_api.common.web.RequestIdFilter;
+import com.ikonex.ibs_api.security.SecurityUtils;
 import com.ikonex.ibs_api.tv.dto.TvDeviceVerifyRequest;
 import com.ikonex.ibs_api.tv.dto.TvDeviceVerifyResponse;
 import com.ikonex.ibs_api.tv.dto.TvPackageOption;
 import com.ikonex.ibs_api.tv.dto.TvPaymentInitiateRequest;
 import com.ikonex.ibs_api.tv.dto.TvPaymentInitiateResponse;
 import com.ikonex.ibs_api.tv.dto.TvPaymentStatusResponse;
+import com.ikonex.ibs_api.tv.exception.TvApiException;
+import com.ikonex.ibs_api.tv.security.TvCaller;
+import com.ikonex.ibs_api.tv.security.TvCallerResolver;
+import com.ikonex.ibs_api.tv.security.TvPortalTokenService;
 import com.ikonex.ibs_api.tv.service.TvPrepaymentService;
 import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.enums.ParameterIn;
 import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
 import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
@@ -17,63 +26,150 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
-import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
-import org.springframework.web.bind.annotation.RequestBody;
-import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
-import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
+/**
+ * TV captive-portal purchase API.
+ *
+ * <pre>
+ * Endpoint                                   Public  Portal token  Customer JWT  Staff JWT
+ * POST /api/v1/tv/devices/verify              yes    -             yes           yes
+ * GET  /api/v1/tv/packages/eligible           no     yes           yes           yes
+ * POST /api/v1/tv/payments/initiate           no     yes           yes           yes
+ * GET  /api/v1/tv/payments/{ref}/status       no     yes           yes (own)     yes (tenant)
+ * </pre>
+ * URL-level security permits all four; authentication is enforced here
+ * (TvCallerResolver) so a captive-portal user without a JWT can use the signed
+ * portal token. Errors use the standard envelope with {@code message} = stable code
+ * and {@code data} = {code, detail, requestId, ...}.
+ */
 @RestController
 @RequestMapping("/api/v1/tv")
 @RequiredArgsConstructor
-@Tag(name = "TV Prepayment", description = "TV device verification, packages, and pre-payment endpoints")
-@SecurityRequirement(name = "bearerAuth")
-@PreAuthorize("hasAnyRole('SYSADMIN','ADMIN','01','02','03','CUSTOMER','05')")
+@Tag(name = "TV Prepayment", description = """
+        TV device verification, packages and pre-payment for captive-portal users. Money is decimal \
+        string scale 2 in KES; timestamps are UTC ISO-8601 instants. Error envelope: \
+        {status, success:false, message:<CODE>, data:{code, detail, requestId, ...}, timestamp}.""")
 public class TvPrepaymentController {
 
+    private static final String AUTH_DOC = """
+            Auth: header X-TV-Portal-Token (from POST /api/v1/tv/devices/verify) OR a bearer JWT with role \
+            SYSADMIN, ADMIN, 01, 02, 03, CUSTOMER or 05. When X-TV-Portal-Token is present it is used and must \
+            be valid (401 TV_PORTAL_TOKEN_INVALID / TV_PORTAL_TOKEN_EXPIRED); a request naming another company, \
+            MAC or phone than the token binds gets 403 TV_PORTAL_TOKEN_MISMATCH. JWT callers act only in their \
+            own company (SYSADMIN: the X-Company-Context company); otherwise 403 TV_TENANT_FORBIDDEN. \
+            No credentials: 401 TV_AUTHENTICATION_REQUIRED.""";
+
     private final TvPrepaymentService tvPrepaymentService;
+    private final TvCallerResolver callerResolver;
 
     @PostMapping("/devices/verify")
-    @Operation(summary = "Verify TV device payment eligibility")
-    @ApiResponse(responseCode = "200", description = "TV device verification result",
+    @Operation(summary = "Verify a TV device and get a portal token (public)", description = """
+            Public (no JWT needed). Resolves the tenant from the router serving the portal, then a JWT if one \
+            is sent, then the portal-declared companyId; fails closed with 503 TV_TENANT_UNRESOLVED. Returns a \
+            30-minute HMAC-SHA256 portalToken binding companyCode, stationId, normalizedMac and normalizedPhone. \
+            Phone rules: customerPhone owns the customer record and the TV entitlement; the M-Pesa payer phone \
+            sent to initiate may differ. Errors: 422 TV_INVALID_PHONE / TV_INVALID_MAC, 400 TV_TENANT_MISMATCH, \
+            409 TV_CUSTOMER_PHONE_OTHER_TENANT (phone registered with another company), \
+            503 TV_PORTAL_TOKEN_NOT_CONFIGURED.""")
+    @ApiResponse(responseCode = "200", description = "Verification result with portal token",
             content = @Content(schema = @Schema(implementation = TvDeviceVerifyResponse.class)))
     public ResponseEntity<com.ikonex.ibs_api.common.response.ApiResponse<TvDeviceVerifyResponse>> verifyDevice(
             @Valid @RequestBody TvDeviceVerifyRequest request) {
-        return ResponseFactory.success("TV device verification completed", tvPrepaymentService.verify(request));
+        boolean jwtCaller = SecurityUtils.getCurrentUser() != null;
+        return ResponseFactory.success("TV device verification completed", tvPrepaymentService.verify(request, jwtCaller));
     }
 
     @GetMapping("/packages/eligible")
-    @Operation(summary = "List TV packages eligible for a device")
+    @Operation(summary = "List TV packages purchasable in the caller's tenant", description = AUTH_DOC + """
+             Returns only TV-category packages that are active, approved and owned by the tenant (or unscoped \
+            legacy packages). stationId is accepted for compatibility; packages are not station-scoped.""")
     @ApiResponse(responseCode = "200", description = "TV-only eligible package list")
     public ResponseEntity<com.ikonex.ibs_api.common.response.ApiResponse<List<TvPackageOption>>> getEligiblePackages(
+            @Parameter(in = ParameterIn.HEADER, name = TvPortalTokenService.HEADER)
+            @RequestHeader(value = TvPortalTokenService.HEADER, required = false) String portalToken,
             @RequestParam(required = false) String companyCode,
             @RequestParam(required = false) String stationId,
             @RequestParam(required = false) String macAddress) {
-        return ResponseFactory.success("TV packages loaded", tvPrepaymentService.eligiblePackages(companyCode, stationId, macAddress));
+        TvCaller caller = callerResolver.resolve(portalToken, companyCode, true);
+        return ResponseFactory.success("TV packages loaded", tvPrepaymentService.eligiblePackages(caller, stationId, macAddress));
     }
 
     @PostMapping("/payments/initiate")
-    @Operation(summary = "Initiate a TV package pre-payment")
-    @ApiResponse(responseCode = "201", description = "TV prepayment intent accepted and STK triggered",
+    @SecurityRequirement(name = "bearerAuth")
+    @Operation(summary = "Initiate a TV package pre-payment (M-Pesa STK push)", description = AUTH_DOC + """
+             Idempotency: header Idempotency-Key is required (8-120 chars [A-Za-z0-9._:-], UUID recommended; \
+            400 IDEMPOTENCY_KEY_REQUIRED / IDEMPOTENCY_KEY_INVALID). Scope = caller (portal token binding or JWT \
+            username) + endpoint + key, bound to a SHA-256 of the canonical body (company, packageId, amount, \
+            payer phone, customer phone, MAC, customerId). Same key + same body: the first response is replayed \
+            (201 with replayed=true, or the same 502) and no second STK push is ever sent. Same key + different \
+            body: 422 IDEMPOTENCY_KEY_REUSED. Concurrent duplicate still running: 409 \
+            IDEMPOTENCY_REQUEST_IN_PROGRESS (retry with the same key). Keys are remembered 24h in the cache and \
+            permanently through the payment row. Validation errors (422, 409 AMOUNT_MISMATCH) do not spend the key. \
+            Amount: submittedAmount must equal the server price, else 409 with message AMOUNT_MISMATCH and \
+            data.serverAmount (decimal string), data.submittedAmount, data.currency, data.packageId; show the \
+            corrected amount and resubmit. Packages priced with cents are refused (422 TV_PACKAGE_PRICE_INVALID, \
+            data.reason PRICE_NOT_WHOLE_SHILLINGS): M-Pesa STK only charges whole shillings. No ledger posting \
+            and no provisioning happen here; both run only after the committed M-Pesa confirmation. \
+            502 TV_STK_NOT_ACCEPTED: M-Pesa refused the push, no money taken, the key is spent (use a new key).""")
+    @ApiResponse(responseCode = "201", description = "STK push accepted",
             content = @Content(schema = @Schema(implementation = TvPaymentInitiateResponse.class)))
+    @ApiResponse(responseCode = "409", description = "AMOUNT_MISMATCH or IDEMPOTENCY_REQUEST_IN_PROGRESS",
+            content = @Content(examples = @ExampleObject(name = "AMOUNT_MISMATCH", value = """
+                    {"status":409,"success":false,"message":"AMOUNT_MISMATCH",
+                     "data":{"code":"AMOUNT_MISMATCH","detail":"The package price changed; confirm serverAmount and resubmit",
+                             "serverAmount":"1500.00","submittedAmount":"1400.00","currency":"KES","packageId":"42",
+                             "requestId":"3f0c..."},
+                     "timestamp":"2026-09-26T07:15:04Z"}""")))
+    @ApiResponse(responseCode = "422", description = "IDEMPOTENCY_KEY_REUSED, TV_PACKAGE_*, TV_INVALID_PHONE, TV_INVALID_MAC")
     public ResponseEntity<com.ikonex.ibs_api.common.response.ApiResponse<TvPaymentInitiateResponse>> initiatePayment(
-            @RequestHeader("Idempotency-Key") String idempotencyKey,
+            @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
+            @Parameter(in = ParameterIn.HEADER, name = TvPortalTokenService.HEADER)
+            @RequestHeader(value = TvPortalTokenService.HEADER, required = false) String portalToken,
             @Valid @RequestBody TvPaymentInitiateRequest request) {
-        return ResponseFactory.created("TV payment initiated", tvPrepaymentService.initiate(request, idempotencyKey));
+        TvCaller caller = callerResolver.resolve(portalToken, null, true);
+        TvPaymentInitiateResponse response = tvPrepaymentService.initiate(request, idempotencyKey, caller);
+        return ResponseFactory.created(Boolean.TRUE.equals(response.getReplayed())
+                ? "TV payment already initiated (idempotent replay)" : "TV payment initiated", response);
     }
 
     @GetMapping("/payments/{transactionRef}/status")
-    @Operation(summary = "Get TV payment and provisioning status")
+    @Operation(summary = "Get TV payment and provisioning status (read-only)", description = AUTH_DOC + """
+             Ownership: a portal token reads only payments for its company, MAC and phone; a customer JWT only \
+            payments for its own phone; staff only their company (SYSADMIN any, or the selected company). \
+            Anything else is 404 TV_TRANSACTION_NOT_FOUND (existence is not revealed). Polling has no side \
+            effects. state is the money state (SETTLED is terminal); provisioningState tracks the entitlement; \
+            supportReference is what to quote to support when provisioningState is RETRYING or PARKED.""")
     @ApiResponse(responseCode = "200", description = "TV payment and entitlement status",
             content = @Content(schema = @Schema(implementation = TvPaymentStatusResponse.class)))
     public ResponseEntity<com.ikonex.ibs_api.common.response.ApiResponse<TvPaymentStatusResponse>> getPaymentStatus(
+            @Parameter(in = ParameterIn.HEADER, name = TvPortalTokenService.HEADER)
+            @RequestHeader(value = TvPortalTokenService.HEADER, required = false) String portalToken,
             @PathVariable String transactionRef) {
-        return ResponseFactory.success("TV payment status loaded", tvPrepaymentService.status(transactionRef));
+        TvCaller caller = callerResolver.resolve(portalToken, null, false);
+        return ResponseFactory.success("TV payment status loaded", tvPrepaymentService.status(transactionRef, caller));
+    }
+
+    /** Stable-code envelope for TV errors: message = code, data = {code, detail, requestId, ...}. */
+    @ExceptionHandler(TvApiException.class)
+    public ResponseEntity<com.ikonex.ibs_api.common.response.ApiResponse<Map<String, String>>> handleTvError(TvApiException ex) {
+        Map<String, String> data = new LinkedHashMap<>(ex.getData());
+        String requestId = RequestIdFilter.currentRequestId();
+        if (requestId != null) {
+            data.put("requestId", requestId);
+        }
+        return ResponseFactory.error(ex.getStatus(), ex.getCode(), data);
     }
 }

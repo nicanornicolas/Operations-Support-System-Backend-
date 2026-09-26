@@ -1,7 +1,9 @@
 package com.ikonex.ibs_api.paymentintegration.repository;
 
 import com.ikonex.ibs_api.paymentintegration.entity.TriggerPayment;
+import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -22,6 +24,35 @@ public interface TriggerPaymentRepository extends JpaRepository<TriggerPayment, 
     Optional<TriggerPayment> findByTransactionReference(String transactionReference);
 
     Optional<TriggerPayment> findByMpesaReceipt(String mpesaReceipt);
+
+    /** TV initiation dedupe backstop: idempotency_key holds the scoped key fingerprint (unique partial index). */
+    Optional<TriggerPayment> findByIdempotencyKey(String idempotencyKey);
+
+    /** Row lock that serializes TV provisioning between the settlement listener and the retry sweep. */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT tp FROM TriggerPayment tp WHERE tp.id = :id")
+    Optional<TriggerPayment> findByIdForUpdate(@Param("id") UUID id);
+
+    /**
+     * Settled TV payments whose entitlement was never granted, settled inside the
+     * retry window and still under the attempt cap. Independent of session_id: the
+     * captive-portal TV flow has no hotspot session, only a MAC.
+     */
+    @Query(value = """
+            SELECT tp.* FROM trigger_payments tp
+            JOIN net_packages np ON np.idxno = tp.package_id
+            WHERE tp.issuccessfull = TRUE
+              AND tp.provisioned_at IS NULL
+              AND tp.mac_address IS NOT NULL
+              AND (UPPER(np.package_category) = 'TV' OR UPPER(np.service_type) = 'TV')
+              AND COALESCE(tp.settled_at, tp.datecreated) >= :startTime
+              AND COALESCE(tp.settled_at, tp.datecreated) <= :endTime
+              AND COALESCE(tp.provisioning_attempts, 0) < :maxAttempts
+            ORDER BY COALESCE(tp.settled_at, tp.datecreated) ASC
+            """, nativeQuery = true)
+    List<TriggerPayment> findTvPaymentsAwaitingProvisioning(@Param("startTime") LocalDateTime startTime,
+                                                           @Param("endTime") LocalDateTime endTime,
+                                                           @Param("maxAttempts") int maxAttempts);
 
     List<TriggerPayment> findByIssuccessfullTrueAndDatecreatedBetween(LocalDateTime start, LocalDateTime end);
 

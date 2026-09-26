@@ -14,6 +14,14 @@ import org.springframework.http.server.ServletServerHttpResponse;
 import org.springframework.web.bind.annotation.ControllerAdvice;
 import org.springframework.web.servlet.mvc.method.annotation.ResponseBodyAdvice;
 
+/**
+ * @deprecated Superseded by {@link IdempotencyCacheService#claim}, which binds the
+ * key to the canonical request body and claims it atomically before the side
+ * effect. No longer registered for any path (see StepUpWebMvcConfigurer); kept only
+ * until the file can be removed. Do not register it again: it hashes only
+ * key+principal+endpoint, so a reused key with a different body would replay.
+ */
+@Deprecated(forRemoval = true)
 @ControllerAdvice(basePackages = "com.ikonex.ibs_api")
 @RequiredArgsConstructor
 public class IdempotencyResponseAdvice implements ResponseBodyAdvice<Object> {
