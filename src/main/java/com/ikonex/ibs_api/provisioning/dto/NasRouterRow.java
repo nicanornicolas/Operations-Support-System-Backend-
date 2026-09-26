@@ -26,8 +26,8 @@ public class NasRouterRow {
     private String model;
     private String serialNumber;
     @Schema(description = "Authoritative operational status. NOT_PROVISIONED: no network_routers record (routerId null), "
-            + "a provisioning task, not a connectivity failure. OFFLINE: not reachable. DEGRADED: reachable but CPU >= 85%, "
-            + "memory >= 90% or node status DEGRADED/WARNING; still serving customers. ONLINE: reachable and healthy.",
+            + "a provisioning task, not a connectivity failure. OFFLINE: not reachable. DEGRADED: reachable but LIVE telemetry "
+            + "shows CPU >= 85% or memory >= 90%, or node status is DEGRADED/WARNING; still serving customers. ONLINE: reachable and healthy.",
             allowableValues = {"ONLINE", "DEGRADED", "OFFLINE", "NOT_PROVISIONED"})
     private String status;
     @Schema(description = "Raw reachability signal (device online flag or router node status). Informational; when it "

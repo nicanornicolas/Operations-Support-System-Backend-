@@ -35,11 +35,13 @@ public class LiveSessionService {
     private final LiveSessionRepository liveSessionRepository;
     private final ScopedQueryService scopedQueryService;
 
-    @Transactional(readOnly = true)
+    // REPEATABLE READ: rows, count and KPIs come from one snapshot, so
+    // kpis.currentlyConnected always equals sessions.totalElements.
+    @Transactional(readOnly = true, isolation = org.springframework.transaction.annotation.Isolation.REPEATABLE_READ)
     public LiveSessionListResponse listLiveSessions(Pageable pageable, String companyId, String stationId) {
         // Tenant boundary: a non-SYSADMIN caller is always pinned to their own
         // company (a different requested company is a 403); SYSADMIN may choose.
-        String effectiveCompanyId = scopedQueryService.resolveEffectiveCompanyScope(blankToNull(companyId));
+        String effectiveCompanyId = scopedQueryService.resolveRequestedCompanyScope(blankToNull(companyId));
         String effectiveStationId = blankToNull(stationId);
         Pageable page = clamp(pageable);
 

@@ -18,7 +18,8 @@ import java.util.List;
 @Schema(description = "Admin dashboard. Replaces the frontend's multi-call admin data source; the operations cockpit "
         + "(/dashboard/operations-cockpit) is unchanged and remains the operations page's source.\n\n"
         + "Unavailable vs zero: a metric the backend has no data source for is JSON null AND listed in "
-        + "unavailableMetrics with a reason. 0 / \"0.00\" is always a real measured zero. dataStatus is COMPLETE when "
+        + "unavailableMetrics with a reason. 0 / \"0.00\" is always a real measured zero. If one section's source fails "
+        + "at request time, that section object is null and listed with reason SOURCE_ERROR. dataStatus is COMPLETE when "
         + "unavailableMetrics is empty, otherwise PARTIAL. If the data source itself fails, the endpoint returns HTTP 503 "
         + "with message DASHBOARD_UNAVAILABLE and data.requestId instead of a zero-filled body.\n\n"
         + "Money: decimal strings, scale 2, in `currency` (KES). Revenue is general-ledger revenue (credits to 4xxx "
@@ -132,7 +133,8 @@ public class AdminDashboardResponse {
         @Schema(description = "Not available, same reason as active.", nullable = true)
         private BigDecimal inactive;
         @DecimalString
-        @Schema(description = "Invoice amounts with a due date in the monthly window (billed, expected to be collected).")
+        @Schema(description = "Invoice amounts due from the 1st of the month through today (month to date, the "
+                + "monthly window), not the whole calendar month.")
         private BigDecimal expected;
         @DecimalString
         @Schema(description = "Payments actually received in the monthly window (payment tables: PPPoE COMPLETED, "

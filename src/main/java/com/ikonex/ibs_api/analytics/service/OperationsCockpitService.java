@@ -74,7 +74,10 @@ public class OperationsCockpitService {
     private final AuditLogService auditLogService;
     private final RestTemplate restTemplate;
 
-    @Transactional(readOnly = true)
+    // Not readOnly: the view is audited (auditLogService.log INSERTs in this transaction),
+    // and PostgreSQL rejects writes in a read-only transaction, which made every
+    // cockpit request fail once the query-typing 500 was fixed.
+    @Transactional
     public OperationsCockpitResponse getOperationsCockpit(String companyId) {
         String effectiveScope = scopedQueryService.resolveEffectiveCompanyScope(companyId);
 
@@ -238,7 +241,7 @@ public class OperationsCockpitService {
         String triggerSql = """
                 SELECT COALESCE(SUM(tp.amount), 0)
                   FROM trigger_payments tp
-                 WHERE tp.status = 'COMPLETED'
+                 WHERE (tp.status = 'COMPLETED' OR tp.status LIKE 'PAID%')
                    AND tp.datecreated >= ? AND tp.datecreated < ?
                    AND (CAST(? AS varchar) IS NULL OR tp.company_id = CAST(? AS varchar))
                 """;

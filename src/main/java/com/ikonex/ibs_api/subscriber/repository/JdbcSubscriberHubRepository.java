@@ -193,6 +193,7 @@ public class JdbcSubscriberHubRepository implements SubscriberHubRepository {
                                GREATEST(hs.started_at, hs.ended_at) AS seen_at
                         FROM hotspot_session hs
                         WHERE hs.client_phone = u.phone_number
+                          AND hs.company_id IS NOT DISTINCT FROM u.company_id
                         ORDER BY hs.created_at DESC
                         LIMIT 1
                     ) latest_hotspot ON true

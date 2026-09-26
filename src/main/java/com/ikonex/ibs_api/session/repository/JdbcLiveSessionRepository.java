@@ -29,7 +29,7 @@ public class JdbcLiveSessionRepository implements LiveSessionRepository {
 
     @Override
     public List<LiveSessionRow> findLiveSessions(Pageable pageable, String companyId, String stationId) {
-        return jdbcTemplate.query(liveSessionsSql() + " ORDER BY connected_at DESC NULLS LAST, subscriber_code ASC LIMIT ? OFFSET ?",
+        return jdbcTemplate.query(liveSessionsSql() + " ORDER BY connected_at DESC NULLS LAST, session_key ASC LIMIT ? OFFSET ?",
                 (rs, rowNum) -> new LiveSessionRow(
                         rs.getString("subscriber_code"),
                         rs.getString("subscriber_name"),
@@ -130,6 +130,7 @@ public class JdbcLiveSessionRepository implements LiveSessionRepository {
                         CASE WHEN ra.acctinputoctets IS NULL THEN NULL
                              ELSE %s END AS upload_bytes,
                         ra.acctstarttime AS connected_at,
+                        'R' || ra.radacctid AS session_key,
                         ps.expiry_date AS expiry_date,
                         CAST(NULL AS timestamp) AS expires_at
                     FROM radacct ra
@@ -190,6 +191,7 @@ public class JdbcLiveSessionRepository implements LiveSessionRepository {
                         CASE WHEN hs_acct.never_reported THEN NULL ELSE hs.data_downloaded_bytes END AS download_bytes,
                         CASE WHEN hs_acct.never_reported THEN NULL ELSE hs.data_uploaded_bytes END AS upload_bytes,
                         hs.started_at AS connected_at,
+                        'H' || hs.id AS session_key,
                         CAST(NULL AS date) AS expiry_date,
                         hs.expires_at AS expires_at
                     FROM hotspot_session hs
@@ -207,6 +209,7 @@ public class JdbcLiveSessionRepository implements LiveSessionRepository {
                         SELECT c0.full_name
                         FROM customers c0
                         WHERE c0.phone_number = hs.client_phone
+                          AND c0.company_id IS NOT DISTINCT FROM hs.company_id
                         ORDER BY c0.full_name
                         LIMIT 1
                     ) c ON true

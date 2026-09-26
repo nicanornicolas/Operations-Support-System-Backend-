@@ -3,6 +3,7 @@ package com.ikonex.ibs_api.analytics.service;
 import com.ikonex.ibs_api.analytics.dto.AdminDashboardResponse;
 import com.ikonex.ibs_api.analytics.repository.DashboardMetricsRepository;
 import com.ikonex.ibs_api.common.util.BusinessTime;
+import com.ikonex.ibs_api.common.web.RequestIdFilter;
 import com.ikonex.ibs_api.provisioning.dto.NasRouterKpis;
 import com.ikonex.ibs_api.provisioning.dto.NasRouterListResponse;
 import com.ikonex.ibs_api.provisioning.dto.NasRouterRow;
@@ -13,8 +14,10 @@ import com.ikonex.ibs_api.session.repository.LiveSessionRepository;
 import com.ikonex.ibs_api.subscriber.repository.SubscriberHubKpiRow;
 import com.ikonex.ibs_api.subscriber.repository.SubscriberHubRepository;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.DataAccessException;
+import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -22,12 +25,20 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Supplier;
 
 /**
  * Builds GET /api/v1/dashboard/admin. Every section reuses the source that owns the
  * number (subscriber hub, NAS routers, live sessions, ledger), so the dashboard can
  * never disagree with the page it links to.
+ * <p>
+ * Sections are isolated: there is deliberately no surrounding transaction (in
+ * PostgreSQL one failed statement aborts the whole transaction), so each query runs
+ * on its own. A section whose source fails is returned as null and listed in
+ * unavailableMetrics with reason SOURCE_ERROR; the rest of the dashboard still loads.
+ * Only when every core section fails does the endpoint answer 503.
  */
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class AdminDashboardService {
@@ -38,6 +49,7 @@ public class AdminDashboardService {
     static final String NOT_ATTRIBUTABLE_TO_COMPANY = "NOT_ATTRIBUTABLE_TO_COMPANY";
     static final String NOT_DEFINED_BY_LEDGER = "NOT_DEFINED_BY_LEDGER";
     static final String REQUIRES_CATALOG_PRICES = "REQUIRES_CATALOG_PRICES";
+    static final String SOURCE_ERROR = "SOURCE_ERROR";
 
     private final ScopedQueryService scopedQueryService;
     private final DashboardMetricsRepository metrics;
@@ -45,9 +57,8 @@ public class AdminDashboardService {
     private final NasRouterService nasRouterService;
     private final LiveSessionRepository liveSessionRepository;
 
-    @Transactional(readOnly = true)
     public AdminDashboardResponse getAdminDashboard(String companyId) {
-        String scope = scopedQueryService.resolveEffectiveCompanyScope(blank(companyId));
+        String scope = scopedQueryService.resolveRequestedCompanyScope(blank(companyId));
         LocalDateTime now = BusinessTime.nowEat();
         LocalDate today = now.toLocalDate();
         LocalDate weekStart = today.minusDays(6);
@@ -55,17 +66,32 @@ public class AdminDashboardService {
         LocalDateTime tomorrow = today.plusDays(1).atStartOfDay();
         List<AdminDashboardResponse.UnavailableMetric> unavailable = new ArrayList<>();
 
-        SubscriberHubKpiRow subs = subscriberHubRepository.kpis(scope, null, today);
-        NasRouterListResponse routers = nasRouterService.listNasRoutersForScope(scope);
-        LiveSessionKpiRow sessions = liveSessionRepository.getLiveSessionKpis(scope, null);
-        DashboardMetricsRepository.LedgerTotals month = metrics.ledgerTotals(scope, monthStart.atStartOfDay(), tomorrow);
-        BigDecimal daily = metrics.ledgerTotals(scope, today.atStartOfDay(), tomorrow).revenue();
-        BigDecimal weekly = metrics.ledgerTotals(scope, weekStart.atStartOfDay(), tomorrow).revenue();
-        DashboardMetricsRepository.PaymentTotals payments = metrics.paymentTotals(scope, monthStart.atStartOfDay(), tomorrow);
-        BigDecimal[] invoices = metrics.invoiceExpectedAndOutstanding(scope, monthStart, today);
-        DashboardMetricsRepository.AlertCounts alertCounts =
-                metrics.alertCounts(scope, monthStart.atStartOfDay(), tomorrow, now);
-        long[] packageCounts = metrics.packageCounts(scope);
+        SubscriberHubKpiRow subs = section("customers", unavailable, () -> subscriberHubRepository.kpis(scope, null, today));
+        NasRouterListResponse routers = section("devices", unavailable, () -> nasRouterService.listNasRoutersForScope(scope));
+        LiveSessionKpiRow sessions = section("operations.activeSessions", unavailable,
+                () -> liveSessionRepository.getLiveSessionKpis(scope, null));
+        DashboardMetricsRepository.LedgerTotals month = section("revenue", unavailable,
+                () -> metrics.ledgerTotals(scope, monthStart.atStartOfDay(), tomorrow));
+        BigDecimal daily = month == null ? null
+                : section("revenue.daily", unavailable, () -> metrics.ledgerTotals(scope, today.atStartOfDay(), tomorrow).revenue());
+        BigDecimal weekly = month == null ? null
+                : section("revenue.weekly", unavailable, () -> metrics.ledgerTotals(scope, weekStart.atStartOfDay(), tomorrow).revenue());
+        DashboardMetricsRepository.PaymentTotals payments = section("revenue.collected", unavailable,
+                () -> metrics.paymentTotals(scope, monthStart.atStartOfDay(), tomorrow));
+        BigDecimal[] invoices = section("revenue.expected", unavailable,
+                () -> metrics.invoiceExpectedAndOutstanding(scope, monthStart, today));
+        DashboardMetricsRepository.AlertCounts alertCounts = section("alerts", unavailable,
+                () -> metrics.alertCounts(scope, monthStart.atStartOfDay(), tomorrow, now));
+        long[] packageCounts = section("packages", unavailable, () -> metrics.packageCounts(scope));
+        Long pppoeSubscribers = section("customers.pppoe", unavailable, () -> metrics.pppoeSubscriberCount(scope));
+        BigDecimal churn = section("operations.churnRate", unavailable,
+                () -> metrics.churnRatePercent(scope, today.minusDays(30), today));
+        List<DashboardMetricsRepository.MonthlyTrend> trend = section("revenueTrend", unavailable,
+                () -> metrics.monthlyTrend(scope, monthStart, 12));
+
+        if (subs == null && routers == null && month == null && payments == null) {
+            throw new DataAccessResourceFailureException("Every admin dashboard data source failed");
+        }
 
         unavailable(unavailable, "revenue.active", NOT_DEFINED_BY_LEDGER);
         unavailable(unavailable, "revenue.inactive", NOT_DEFINED_BY_LEDGER);
@@ -76,16 +102,14 @@ public class AdminDashboardService {
         unavailable(unavailable, "operations.currentBandwidthMbps", NO_DATA_SOURCE);
         unavailable(unavailable, "operations.peakBandwidthMbps", NO_DATA_SOURCE);
         unavailable(unavailable, "operations.uptimePercentage", NO_DATA_SOURCE);
-        if (alertCounts.failedPaymentCallbacks() == null) {
+        if (alertCounts != null && alertCounts.failedPaymentCallbacks() == null) {
             unavailable(unavailable, "alerts.failedPaymentCallbacks", NOT_ATTRIBUTABLE_TO_COMPANY);
         }
-        BigDecimal churn = metrics.churnRatePercent(scope, today.minusDays(30), today);
         if (churn == null) {
             unavailable(unavailable, "operations.churnRate", "NO_ACTIVE_ACCOUNTS_AT_WINDOW_START");
         }
 
-        NasRouterKpis routerKpis = routers.getKpis();
-        List<DashboardMetricsRepository.MonthlyTrend> trend = metrics.monthlyTrend(scope, monthStart, 12);
+        NasRouterKpis routerKpis = routers == null ? null : routers.getKpis();
 
         return AdminDashboardResponse.builder()
                 .dataStatus(unavailable.isEmpty() ? "COMPLETE" : "PARTIAL")
@@ -101,18 +125,18 @@ public class AdminDashboardService {
                         .weekly(window(weekStart, today))
                         .monthly(window(monthStart, today))
                         .build())
-                .customers(AdminDashboardResponse.Customers.builder()
+                .customers(subs == null ? null : AdminDashboardResponse.Customers.builder()
                         .total(subs.allUsers())
                         .active(subs.active() + subs.grace())
                         .inactive(subs.expired() + subs.suspended())
-                        .pppoe(metrics.pppoeSubscriberCount(scope))
+                        .pppoe(pppoeSubscribers == null ? 0 : pppoeSubscribers)
                         .build())
-                .packages(AdminDashboardResponse.Packages.builder()
+                .packages(packageCounts == null ? null : AdminDashboardResponse.Packages.builder()
                         .total(packageCounts[0])
                         .active(packageCounts[1])
                         .inactive(packageCounts[0] - packageCounts[1])
                         .build())
-                .devices(AdminDashboardResponse.Devices.builder()
+                .devices(routerKpis == null ? null : AdminDashboardResponse.Devices.builder()
                         .total(routerKpis.getTotalCount())
                         .online(routerKpis.getOnlineCount())
                         .offline(routerKpis.getOfflineCount())
@@ -120,25 +144,25 @@ public class AdminDashboardService {
                         .degraded(routerKpis.getDegradedCount())
                         .notProvisioned(routerKpis.getNotProvisionedCount())
                         .build())
-                .revenue(AdminDashboardResponse.Revenue.builder()
+                .revenue(month == null ? null : AdminDashboardResponse.Revenue.builder()
                         .daily(daily)
                         .weekly(weekly)
                         .monthly(month.revenue())
-                        .expected(invoices[0])
-                        .collected(payments.collectedAmount())
-                        .outstanding(invoices[1])
-                        .failedPayments(payments.failedCount())
+                        .expected(invoices == null ? null : invoices[0])
+                        .collected(payments == null ? null : payments.collectedAmount())
+                        .outstanding(invoices == null ? null : invoices[1])
+                        .failedPayments(payments == null ? 0 : payments.failedCount())
                         .hotspot(month.hotspot())
                         .pppoe(month.pppoe())
                         .tv(month.tv())
                         .currency(CURRENCY)
                         .build())
-                .alerts(AdminDashboardResponse.Alerts.builder()
-                        .offlineRouters(routerKpis.getOfflineCount())
-                        .highCpuRouters(countRouters(routers.getRows(), true))
-                        .highMemoryRouters(countRouters(routers.getRows(), false))
-                        .expiringCustomers(subs.expiringIn7Days())
-                        .expiredAccounts(subs.expired())
+                .alerts(alertCounts == null ? null : AdminDashboardResponse.Alerts.builder()
+                        .offlineRouters(routerKpis == null ? 0 : routerKpis.getOfflineCount())
+                        .highCpuRouters(routers == null ? 0 : countRouters(routers.getRows(), true))
+                        .highMemoryRouters(routers == null ? 0 : countRouters(routers.getRows(), false))
+                        .expiringCustomers(subs == null ? 0 : subs.expiringIn7Days())
+                        .expiredAccounts(subs == null ? 0 : subs.expired())
                         .failedPppoeSessions(alertCounts.failedPppoeSessions())
                         .failedHotspotSessions(alertCounts.failedHotspotSessions())
                         .slaBreaches(alertCounts.slaBreaches())
@@ -149,16 +173,16 @@ public class AdminDashboardService {
                         .activePppoeSessions(sessions == null ? 0 : sessions.pppoeCount())
                         .activeHotspotSessions(sessions == null ? 0 : sessions.hotspotCount())
                         .churnRate(churn)
-                        .supportTickets(alertCounts.openTickets())
+                        .supportTickets(alertCounts == null ? 0 : alertCounts.openTickets())
                         .build())
-                .revenueTrend(trend.stream()
+                .revenueTrend(trend == null ? null : trend.stream()
                         .map(point -> AdminDashboardResponse.RevenueTrendPoint.builder()
                                 .period(point.monthStart().toString().substring(0, 7))
                                 .revenue(point.revenue())
                                 .collected(point.collected())
                                 .build())
                         .toList())
-                .subscriberGrowth(trend.stream()
+                .subscriberGrowth(trend == null ? null : trend.stream()
                         .map(point -> AdminDashboardResponse.SubscriberGrowthPoint.builder()
                                 .period(point.monthStart().toString().substring(0, 7))
                                 .subscriberCount(point.subscribersAtMonthEnd())
@@ -167,10 +191,27 @@ public class AdminDashboardService {
                 .build();
     }
 
-    /** Routers whose latest telemetry crosses the CPU (>= 85%) or memory (>= 90%) threshold. */
+    /**
+     * Runs one section's query. On a data-source failure logs it with the request id,
+     * records {@code metric: SOURCE_ERROR} and returns null instead of failing the page.
+     */
+    private <T> T section(String metric, List<AdminDashboardResponse.UnavailableMetric> unavailable, Supplier<T> query) {
+        try {
+            return query.get();
+        } catch (DataAccessException ex) {
+            log.error("Admin dashboard section {} unavailable requestId={}", metric, RequestIdFilter.currentRequestId(), ex);
+            unavailable(unavailable, metric, SOURCE_ERROR);
+            return null;
+        }
+    }
+
+    /**
+     * Routers whose latest LIVE telemetry crosses the CPU (>= 85%) or memory (>= 90%)
+     * threshold. Stale snapshots are not current evidence and are not counted.
+     */
     static long countRouters(List<NasRouterRow> rows, boolean cpu) {
         return rows.stream()
-                .filter(row -> row.getSnapshotAt() != null)
+                .filter(row -> "LIVE".equals(row.getTelemetryStatus()))
                 .filter(row -> {
                     if (cpu) {
                         return row.getCpuUsage() != null && row.getCpuUsage() >= 85;

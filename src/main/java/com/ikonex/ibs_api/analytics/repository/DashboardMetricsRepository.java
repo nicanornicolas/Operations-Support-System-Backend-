@@ -291,15 +291,20 @@ public class DashboardMetricsRepository {
                 });
     }
 
-    /** Mean duration in minutes of RADIUS sessions that ended in [from, to); null when none ended. */
+    /**
+     * Mean duration in minutes of RADIUS sessions that ended in [from, to); null when none
+     * ended. Company-scoped callers see PPPoE sessions only (hotspot/TV RADIUS users carry
+     * no company); SYSADMIN's unscoped view includes every RADIUS session.
+     */
     public BigDecimal averageSessionMinutes(String scope, LocalDateTime from, LocalDateTime to) {
         String sql = """
                 SELECT AVG(ra.acctsessiontime) / 60.0 AS minutes
                 FROM radacct ra
-                LEFT JOIN pppoe_accounts pa ON pa.username = ra.username
                 WHERE ra.acctstoptime >= :from AND ra.acctstoptime < :to
                   AND ra.acctsessiontime IS NOT NULL
-                  AND (%s OR pa.company_id = CAST(:scope AS varchar))
+                  AND (%s OR EXISTS (SELECT 1 FROM pppoe_accounts pa
+                                     WHERE pa.username = ra.username
+                                       AND pa.company_id = CAST(:scope AS varchar)))
                 """.formatted(SCOPE);
         BigDecimal minutes = jdbc.queryForObject(sql, params(scope, from, to), BigDecimal.class);
         return minutes == null ? null : minutes.setScale(1, RoundingMode.HALF_UP);
@@ -314,11 +319,12 @@ public class DashboardMetricsRepository {
         String sql = """
                 SELECT
                     (SELECT COUNT(*) FROM radpostauth rp
-                      LEFT JOIN pppoe_accounts pa ON pa.username = rp.username
                      WHERE rp.reply = 'Access-Reject'
                        AND rp.authdate >= CAST(:from AS timestamp) AT TIME ZONE 'Africa/Nairobi'
                        AND rp.authdate < CAST(:to AS timestamp) AT TIME ZONE 'Africa/Nairobi'
-                       AND (%s OR pa.company_id = CAST(:scope AS varchar))) AS failed_pppoe,
+                       AND (%s OR EXISTS (SELECT 1 FROM pppoe_accounts pa
+                                          WHERE pa.username = rp.username
+                                            AND pa.company_id = CAST(:scope AS varchar)))) AS failed_pppoe,
                     (SELECT COUNT(*) FROM hotspot_session hs
                      WHERE hs.session_status = 'FAILED'
                        AND hs.created_at >= :from AND hs.created_at < :to

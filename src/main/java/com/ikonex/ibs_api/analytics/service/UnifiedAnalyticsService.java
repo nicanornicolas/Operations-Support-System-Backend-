@@ -9,9 +9,11 @@ import com.ikonex.ibs_api.common.util.BusinessTime;
 import com.ikonex.ibs_api.provisioning.dto.NasRouterRow;
 import com.ikonex.ibs_api.provisioning.service.NasRouterService;
 import com.ikonex.ibs_api.security.service.ScopedQueryService;
+import com.ikonex.ibs_api.common.web.RequestIdFilter;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.DataAccessException;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -21,11 +23,13 @@ import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Supplier;
 
 /**
  * GET /api/v1/analytics/unified (BACKEND_API_CONCERNS #5, #6, #21). Tenant-scoped;
  * every money value is ledger- or payment-sourced and returned as a decimal string.
  */
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class UnifiedAnalyticsService {
@@ -38,14 +42,17 @@ public class UnifiedAnalyticsService {
     private final UnifiedAnalyticsRepository repository;
     private final NasRouterService nasRouterService;
 
-    @Transactional(readOnly = true)
     public AnalyticsDashboardResponse getDashboard() {
         return getDashboard(null);
     }
 
-    @Transactional(readOnly = true)
+    /**
+     * No surrounding transaction on purpose: in PostgreSQL one failed statement aborts
+     * the transaction, so optional measures run independently and degrade to null +
+     * unavailableMetrics SOURCE_ERROR. A ledger/payment failure is fatal (503).
+     */
     public AnalyticsDashboardResponse getDashboard(String companyId) {
-        String scope = scopedQueryService.resolveEffectiveCompanyScope(companyId == null || companyId.isBlank() ? null : companyId);
+        String scope = scopedQueryService.resolveRequestedCompanyScope(companyId == null || companyId.isBlank() ? null : companyId);
         LocalDate today = BusinessTime.nowEat().toLocalDate();
         LocalDate start = today.minusDays(WINDOW_DAYS - 1L);
         LocalDate previousEnd = start.minusDays(1);
@@ -56,27 +63,29 @@ public class UnifiedAnalyticsService {
 
         DashboardMetricsRepository.LedgerTotals ledger = metrics.ledgerTotals(scope, from, to);
         DashboardMetricsRepository.PaymentTotals payments = metrics.paymentTotals(scope, from, to);
-        List<AnalyticsDashboardResponse.TopPackage> topPackages = repository.topPackages(scope, from, to);
+        List<AnalyticsDashboardResponse.TopPackage> topPackages =
+                optional("topPackages", unavailable, () -> repository.topPackages(scope, from, to), List.of());
         long subscribers = repository.countSubscribers(scope);
-        BigDecimal churn = metrics.churnRatePercent(scope, start, today);
-        BigDecimal avgDaysToPay = repository.averageDaysToPay(scope, from, to);
-        BigDecimal avgSession = metrics.averageSessionMinutes(scope, from, to);
-        if (churn == null) {
+        BigDecimal churn = optional("kpis.churnRate30d", unavailable, () -> metrics.churnRatePercent(scope, start, today), null);
+        BigDecimal avgDaysToPay = optional("kpis.avgDaysToPay", unavailable, () -> repository.averageDaysToPay(scope, from, to), null);
+        BigDecimal avgSession = optional("kpis.avgSessionDurationMinutes30d", unavailable,
+                () -> metrics.averageSessionMinutes(scope, from, to), null);
+        if (churn == null && notListed(unavailable, "kpis.churnRate30d")) {
             unavailable.add(metric("kpis.churnRate30d", "NO_ACTIVE_ACCOUNTS_AT_WINDOW_START"));
         }
-        if (avgDaysToPay == null) {
+        if (avgDaysToPay == null && notListed(unavailable, "kpis.avgDaysToPay")) {
             unavailable.add(metric("kpis.avgDaysToPay", "NO_PAID_INVOICES_IN_WINDOW"));
         }
-        if (avgSession == null) {
+        if (avgSession == null && notListed(unavailable, "kpis.avgSessionDurationMinutes30d")) {
             unavailable.add(metric("kpis.avgSessionDurationMinutes30d", "NO_SESSIONS_ENDED_IN_WINDOW"));
         }
 
         BigDecimal revenue = ledger.revenue();
         BigDecimal profit = revenue.subtract(ledger.expenses()).setScale(2, RoundingMode.HALF_UP);
-        List<NasRouterRow> routers = nasRouterService.listNasRoutersForScope(scope).getRows();
-        Map<Long, BigDecimal> revenueByDevice = repository.revenueByDevice(scope, from, to);
-        List<AnalyticsDashboardResponse.RouterPerformanceItem> routerPerformance =
-                routerPerformance(routers, revenueByDevice, repository.radiusBytesByNas(from, to), revenue);
+        List<AnalyticsDashboardResponse.RouterPerformanceItem> routerPerformance = optional("routerPerformance", unavailable,
+                () -> routerPerformance(nasRouterService.listNasRoutersForScope(scope).getRows(),
+                        repository.revenueByDevice(scope, from, to), repository.radiusBytesByNas(from, to), revenue),
+                List.of());
         BigDecimal attributed = routerPerformance.stream()
                 .map(AnalyticsDashboardResponse.RouterPerformanceItem::getRevenueAmount)
                 .filter(java.util.Objects::nonNull)
@@ -112,7 +121,7 @@ public class UnifiedAnalyticsService {
                         metrics.ledgerRevenueDaily(scope, previousStart, previousEnd)))
                 .paymentsVsExpenses(paymentsVsExpenses(scope, today))
                 .topPackages(topPackages)
-                .topCustomers(repository.topCustomers(scope, from, to))
+                .topCustomers(optional("topCustomers", unavailable, () -> repository.topCustomers(scope, from, to), List.of()))
                 .revenueMix(revenueMix(ledger))
                 .paymentMethodsMix(paymentMethods(payments))
                 .routerPerformance(routerPerformance)
@@ -242,6 +251,21 @@ public class UnifiedAnalyticsService {
                             .build();
                 })
                 .toList();
+    }
+
+    private static boolean notListed(List<AdminDashboardResponse.UnavailableMetric> unavailable, String metric) {
+        return unavailable.stream().noneMatch(m -> m.getMetric().equals(metric));
+    }
+
+    private static <T> T optional(String metric, List<AdminDashboardResponse.UnavailableMetric> unavailable,
+                                  Supplier<T> query, T fallback) {
+        try {
+            return query.get();
+        } catch (DataAccessException ex) {
+            log.error("Unified analytics section {} unavailable requestId={}", metric, RequestIdFilter.currentRequestId(), ex);
+            unavailable.add(metric(metric, AdminDashboardService.SOURCE_ERROR));
+            return fallback;
+        }
     }
 
     private static AdminDashboardResponse.UnavailableMetric metric(String metric, String reason) {

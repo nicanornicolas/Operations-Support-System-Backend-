@@ -10,8 +10,10 @@ import java.time.LocalDateTime;
 
 public final class JwtAuthResponseWriter {
 
+    // Match Spring Boot's mapper: ISO-8601 strings, not epoch numbers, for dates.
     private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper()
-            .registerModule(new JavaTimeModule());
+            .registerModule(new JavaTimeModule())
+            .disable(com.fasterxml.jackson.databind.SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
 
     private JwtAuthResponseWriter() {
     }

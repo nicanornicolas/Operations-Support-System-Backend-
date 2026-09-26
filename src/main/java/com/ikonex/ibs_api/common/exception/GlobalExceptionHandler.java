@@ -21,6 +21,7 @@ public class GlobalExceptionHandler {
     /** Stable error codes for failures whose details must never reach the browser. */
     public static final String DATA_SOURCE_UNAVAILABLE = "DATA_SOURCE_UNAVAILABLE";
     public static final String INTERNAL_ERROR = "INTERNAL_ERROR";
+    public static final String UPSTREAM_UNAVAILABLE = "UPSTREAM_UNAVAILABLE";
 
     @ExceptionHandler(MaxUploadSizeExceededException.class)
     public ResponseEntity<?> handleMaxUploadSizeExceeded(MaxUploadSizeExceededException ex) {
@@ -80,7 +81,11 @@ public class GlobalExceptionHandler {
                 || message.contains("MikroTik")
                 || message.contains("timeout")
                 || message.contains("Connection refused")) {
-            return ResponseFactory.error(HttpStatus.SERVICE_UNAVAILABLE, message);
+            // These come from I/O libraries and carry router hosts/ports; keep them in the log.
+            String requestId = RequestIdFilter.currentRequestId();
+            log.error("Upstream unavailable requestId={}", requestId, ex);
+            return ResponseFactory.error(HttpStatus.SERVICE_UNAVAILABLE, UPSTREAM_UNAVAILABLE,
+                    Map.of("requestId", requestId));
         }
 
         if (message.contains("not found") || message.contains("Not found")) {

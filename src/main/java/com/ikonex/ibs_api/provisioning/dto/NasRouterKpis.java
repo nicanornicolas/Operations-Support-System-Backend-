@@ -26,11 +26,11 @@ public class NasRouterKpis {
     private Long degradedCount;
     @Schema(description = "Rows with status NOT_PROVISIONED.")
     private Long notProvisionedCount;
-    @Schema(description = "Mean CPU % over rows that have telemetry; null when no row has telemetry.", nullable = true)
+    @Schema(description = "Mean CPU % over rows with LIVE telemetry; null when none.", nullable = true)
     private BigDecimal cpuAvg;
-    @Schema(description = "Mean memory-used % over rows that have telemetry; null when none.", nullable = true)
+    @Schema(description = "Mean memory-used % over rows with LIVE telemetry; null when none.", nullable = true)
     private BigDecimal memoryAvg;
-    @Schema(description = "Rows with LIVE or STALE telemetry, i.e. the denominator of cpuAvg and memoryAvg.")
+    @Schema(description = "Rows with LIVE telemetry, i.e. the denominator of cpuAvg and memoryAvg.")
     private Long rowsWithTelemetry;
     private Long activeSessionsTotal;
 }

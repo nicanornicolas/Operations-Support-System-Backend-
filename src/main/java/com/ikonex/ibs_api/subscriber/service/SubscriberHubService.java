@@ -35,11 +35,11 @@ public class SubscriberHubService {
     private final SubscriberHubRepository repository;
     private final ScopedQueryService scopedQueryService;
 
-    @Transactional(readOnly = true)
+    @Transactional(readOnly = true, isolation = org.springframework.transaction.annotation.Isolation.REPEATABLE_READ)
     public SubscriberHubResponse getHub(Pageable pageable, String statusFilter, String companyId, String search) {
         LocalDate today = BusinessTime.nowEat().toLocalDate();
         String status = normalizeStatus(statusFilter);
-        String company = scopedQueryService.resolveEffectiveCompanyScope(blank(companyId));
+        String company = scopedQueryService.resolveRequestedCompanyScope(blank(companyId));
         String term = blank(search) == null ? null : search.trim();
         Pageable page = clamp(pageable);
 

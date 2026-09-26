@@ -68,7 +68,7 @@ public class NasRouterService {
                 .name(raw.name())
                 .model(raw.model())
                 .serialNumber(raw.serialNumber())
-                .status(status(raw))
+                .status(status(raw, now))
                 .online(online(raw))
                 .managementIp(raw.managementIp())
                 .winboxTunnelAddress(raw.winboxTunnelAddress())
@@ -111,7 +111,7 @@ public class NasRouterService {
         long offline = count(rows, OFFLINE);
         long notProvisioned = count(rows, NOT_PROVISIONED);
         List<NasRouterRow> withTelemetry = rows.stream()
-                .filter(row -> row.getSnapshotAt() != null)
+                .filter(row -> "LIVE".equals(row.getTelemetryStatus()))
                 .toList();
         BigDecimal cpuAvg = withTelemetry.isEmpty() ? null
                 : BigDecimal.valueOf(withTelemetry.stream().mapToLong(row -> safeInt(row.getCpuUsage())).sum())
@@ -142,16 +142,16 @@ public class NasRouterService {
         return rows.stream().filter(row -> status.equals(row.getStatus())).count();
     }
 
-    static String status(NasRouterRawRow raw) {
+    static String status(NasRouterRawRow raw, Instant now) {
         if (raw.routerId() == null) {
             return NOT_PROVISIONED;
         }
         if (!online(raw)) {
             return OFFLINE;
         }
-        // Resource thresholds only apply when telemetry exists; missing telemetry is
-        // not evidence of health or of degradation.
-        if (raw.snapshotAt() != null) {
+        // Resource thresholds only apply to LIVE telemetry; missing or stale telemetry
+        // is not current evidence of health or of degradation.
+        if ("LIVE".equals(telemetryStatus(ApiTime.fromEat(raw.snapshotAt()), now))) {
             Double memoryUsed = memoryUsedPercent(raw.freeMemory(), raw.totalMemory());
             if (safeInt(raw.cpuUsage()) >= 85 || (memoryUsed != null && memoryUsed >= 90)) {
                 return DEGRADED;

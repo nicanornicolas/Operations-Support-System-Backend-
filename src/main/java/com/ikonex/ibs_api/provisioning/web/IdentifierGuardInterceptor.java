@@ -2,6 +2,8 @@ package com.ikonex.ibs_api.provisioning.web;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ikonex.ibs_api.common.response.ApiResponse;
+import com.ikonex.ibs_api.security.jwt.UserPrincipal;
+import com.ikonex.ibs_api.security.service.ScopedQueryService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.RequiredArgsConstructor;
@@ -57,6 +59,7 @@ public class IdentifierGuardInterceptor implements HandlerInterceptor {
 
     private final JdbcTemplate jdbcTemplate;
     private final ObjectMapper objectMapper;
+    private final ScopedQueryService scopedQueryService;
 
     @Override
     public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler) throws Exception {
@@ -65,7 +68,18 @@ public class IdentifierGuardInterceptor implements HandlerInterceptor {
         if (expected == null || id == null) {
             return true;
         }
-        if (exists(expected.table, expected.column, id) || !exists(expected.otherTable, expected.otherColumn, id)) {
+        // Existence is checked inside the caller's company only, so the guard cannot be
+        // used to learn whether another tenant's router/device id exists.
+        String company = null;
+        if (!scopedQueryService.isCurrentUserSuperAdmin()) {
+            UserPrincipal user = scopedQueryService.getCurrentUser();
+            company = user == null ? null : user.getCompanyScope();
+            if (company == null) {
+                return true; // no tenant to check against; the endpoint's own rules apply
+            }
+        }
+        if (exists(expected.table, expected.column, id, company)
+                || !exists(expected.otherTable, expected.otherColumn, id, company)) {
             return true; // correct id, or unknown everywhere (the endpoint's own 404 applies)
         }
         HttpStatus status = HttpStatus.BAD_REQUEST;
@@ -118,10 +132,12 @@ public class IdentifierGuardInterceptor implements HandlerInterceptor {
         }
     }
 
-    private boolean exists(String table, String column, long id) {
+    private boolean exists(String table, String column, long id, String company) {
         // table/column come from the Expected enum only, never from the request.
         Boolean found = jdbcTemplate.queryForObject(
-                "SELECT EXISTS (SELECT 1 FROM " + table + " WHERE " + column + " = ?)", Boolean.class, id);
+                "SELECT EXISTS (SELECT 1 FROM " + table + " WHERE " + column + " = ?"
+                        + " AND (CAST(? AS varchar) IS NULL OR company_id = CAST(? AS varchar)))",
+                Boolean.class, id, company, company);
         return Boolean.TRUE.equals(found);
     }
 }
