@@ -99,4 +99,41 @@ public interface HotspotSessionRepository extends JpaRepository<HotspotSession, 
             AND (:companyId IS NULL OR s.companyId = :companyId)
             """)
     long countDistinctVoucherBatchIds(@Param("stationId") String stationId, @Param("companyId") String companyId);
+
+    /**
+     * Distinct batches for voucher statistics. Window is [windowStart, windowEnd)
+     * on created_at (EAT wall clock); callers pass wide sentinels instead of null
+     * so no timestamp parameter is ever bound untyped. source: MINTED | PURCHASED | ALL,
+     * where MINTED means payer_phone = 'MANUAL'.
+     */
+    @Query("""
+            SELECT COUNT(DISTINCT s.voucherBatchId)
+            FROM HotspotSession s
+            WHERE s.voucherCode IS NOT NULL AND s.voucherCode <> ''
+            AND s.voucherBatchId IS NOT NULL AND s.voucherBatchId <> ''
+            AND (:stationId IS NULL OR s.stationId = :stationId)
+            AND (:companyId IS NULL OR s.companyId = :companyId)
+            AND s.createdAt >= :windowStart AND s.createdAt < :windowEnd
+            AND (:source = 'ALL'
+                 OR (:source = 'MINTED' AND s.payerPhone = 'MANUAL')
+                 OR (:source = 'PURCHASED' AND s.payerPhone <> 'MANUAL'))
+            """)
+    long countDistinctVoucherBatchIdsInWindow(@Param("stationId") String stationId,
+                                              @Param("companyId") String companyId,
+                                              @Param("windowStart") LocalDateTime windowStart,
+                                              @Param("windowEnd") LocalDateTime windowEnd,
+                                              @Param("source") String source);
+
+    boolean existsByVoucherBatchId(String voucherBatchId);
+
+    List<HotspotSession> findByVoucherBatchIdAndCompanyIdOrderByIdAsc(String voucherBatchId, String companyId);
+
+    /** Rows: [voucherBatchId, total, redeemed] for each requested batch id. */
+    @Query("""
+            SELECT s.voucherBatchId, COUNT(s), SUM(CASE WHEN s.redeemedAt IS NOT NULL THEN 1 ELSE 0 END)
+            FROM HotspotSession s
+            WHERE s.voucherBatchId IN :batchIds
+            GROUP BY s.voucherBatchId
+            """)
+    List<Object[]> countRedemptionsByVoucherBatchIds(@Param("batchIds") java.util.Collection<String> batchIds);
 }

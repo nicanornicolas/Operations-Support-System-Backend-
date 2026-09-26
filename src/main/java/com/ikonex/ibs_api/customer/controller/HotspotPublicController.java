@@ -5,8 +5,9 @@ import com.ikonex.ibs_api.common.response.ApiResponse;
 import com.ikonex.ibs_api.common.response.ResponseFactory;
 import com.ikonex.ibs_api.networkdevice.dto.NearbyDeviceResponse;
 import com.ikonex.ibs_api.networkdevice.service.HotspotSessionService;
-import com.ikonex.ibs_api.systemsetup.dto.NetPackageResponse;
-import com.ikonex.ibs_api.systemsetup.service.NetPackageService;
+import com.ikonex.ibs_api.networkdevice.service.HotspotPackageCatalogService;
+import com.ikonex.ibs_api.systemsetup.dto.PackageCatalogDocs;
+import com.ikonex.ibs_api.systemsetup.dto.PublicPackageResponse;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
@@ -35,16 +36,30 @@ public class HotspotPublicController {
     private static final long NEARBY_LIMIT_WINDOW_MS = 60_000L;
     private static final Map<String, Deque<Long>> NEARBY_CALLS = new ConcurrentHashMap<>();
 
-    private final NetPackageService netPackageService;
+    private final HotspotPackageCatalogService hotspotPackageCatalogService;
     private final HotspotSessionService hotspotSessionService;
 
     @GetMapping("/packages")
-    @Operation(summary = "Get active packages for public hotspot captive portal (No Auth Required)")
-    public ResponseEntity<ApiResponse<List<NetPackageResponse>>> getPublicHotspotPackages(
-            @RequestParam(required = false) String category) {
-        List<NetPackageResponse> activePackages = category == null || category.isBlank()
-                ? netPackageService.getAllActivePublic()
-                : netPackageService.getActiveByCategoryPublic(category);
+    @Operation(summary = "Get active packages for public hotspot captive portal (No Auth Required)",
+            description = """
+                    One tenant's active + approved packages. Tenant resolution, in order: routerIdentity (RouterOS
+                    identity, unique active MikroTik) -> clientIp (strict hotspot-subnet match) -> companyId.
+                    A router/companyId disagreement is 400 HOTSPOT_TENANT_MISMATCH; nothing resolvable is
+                    400 HOTSPOT_TENANT_UNRESOLVED. serviceType: HOTSPOT (default) | TV | ALL. category filters the
+                    duration bucket (Hourly, Daily, ...). Items keep the admin field names minus staff fields;
+                    `ip` is accepted as an alias of clientIp.
+
+                    """ + PackageCatalogDocs.SOURCE_OF_TRUTH)
+    public ResponseEntity<ApiResponse<List<PublicPackageResponse>>> getPublicHotspotPackages(
+            @RequestParam(required = false) String category,
+            @RequestParam(required = false) String routerIdentity,
+            @RequestParam(required = false) String clientIp,
+            @RequestParam(required = false) String ip,
+            @RequestParam(required = false) String companyId,
+            @RequestParam(required = false) String serviceType) {
+        String effectiveIp = clientIp != null && !clientIp.isBlank() ? clientIp : ip;
+        List<PublicPackageResponse> activePackages = hotspotPackageCatalogService.catalog(
+                routerIdentity, effectiveIp, companyId, category, serviceType);
         return ResponseFactory.success("Active packages retrieved successfully", activePackages);
     }
 

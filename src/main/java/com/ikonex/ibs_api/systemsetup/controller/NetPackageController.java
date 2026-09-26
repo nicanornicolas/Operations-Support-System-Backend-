@@ -4,7 +4,12 @@ import com.ikonex.ibs_api.common.response.ApiResponse;
 import com.ikonex.ibs_api.systemsetup.dto.NetPackagePatchRequest;
 import com.ikonex.ibs_api.systemsetup.dto.NetPackageRequest;
 import com.ikonex.ibs_api.systemsetup.dto.NetPackageResponse;
+import com.ikonex.ibs_api.systemsetup.dto.PackageCatalogDocs;
+import com.ikonex.ibs_api.systemsetup.dto.PublicPackageResponse;
 import com.ikonex.ibs_api.systemsetup.service.NetPackageService;
+import com.ikonex.ibs_api.common.response.ResponseFactory;
+import com.ikonex.ibs_api.networkdevice.service.HotspotPackageCatalogService;
+import com.ikonex.ibs_api.security.SecurityUtils;
 
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
@@ -26,6 +31,7 @@ import java.util.List;
 public class NetPackageController {
 
     private final NetPackageService netPackageService;
+    private final HotspotPackageCatalogService hotspotPackageCatalogService;
  
     @Operation(summary = "Create a new internet package", security = @SecurityRequirement(name = "bearerAuth"))
     @PostMapping
@@ -59,10 +65,27 @@ public class NetPackageController {
     }
 
     
-    @Operation(summary = "Get all active packages", security = @SecurityRequirement(name = "bearerAuth"))
-    @GetMapping("/active")
-    public ResponseEntity<ApiResponse<List<NetPackageResponse>>> getAllActive() {
+    @Operation(summary = "Get all active packages", security = @SecurityRequirement(name = "bearerAuth"),
+            description = """
+                    Authenticated: active packages in the caller's tenant (SYSADMIN: selected tenant or all),
+                    full NetPackageResponse. Anonymous (permitted for the captive portal): same behavior as
+                    GET /api/v1/hotspot/packages, i.e. one resolved tenant's active + approved packages as the slim
+                    public DTO; routerIdentity / clientIp / companyId / serviceType / category are accepted and an
+                    unresolvable tenant is 400 HOTSPOT_TENANT_UNRESOLVED. It no longer lists every tenant.
 
+                    """ + PackageCatalogDocs.SOURCE_OF_TRUTH)
+    @GetMapping("/active")
+    public ResponseEntity<? extends ApiResponse<?>> getAllActive(
+            @RequestParam(required = false) String routerIdentity,
+            @RequestParam(required = false) String clientIp,
+            @RequestParam(required = false) String companyId,
+            @RequestParam(required = false) String category,
+            @RequestParam(required = false) String serviceType) {
+        if (SecurityUtils.getCurrentUser() == null) {
+            List<PublicPackageResponse> publicList = hotspotPackageCatalogService.catalog(
+                    routerIdentity, clientIp, companyId, category, serviceType);
+            return ResponseFactory.success("Active packages loaded successfully", publicList);
+        }
         return ResponseEntity.ok(
                 ApiResponse.<List<NetPackageResponse>>builder()
                         .status(200)
@@ -74,18 +97,25 @@ public class NetPackageController {
         );
     }
 
-    
-    @Operation(summary = "Get packages by category", security = @SecurityRequirement(name = "bearerAuth"))
+
+    @Operation(summary = "Get packages by category", security = @SecurityRequirement(name = "bearerAuth"),
+            description = """
+                    Tenant-scoped packages of one category. Default: only active AND approved packages (what can
+                    be sold or minted now). includeInactive=true also returns inactive/unapproved rows for package
+                    management and needs SYSADMIN/ADMIN/01/02 (403 otherwise).
+
+                    """ + PackageCatalogDocs.SOURCE_OF_TRUTH)
     @GetMapping("/category/{category}")
     public ResponseEntity<ApiResponse<List<NetPackageResponse>>> getByCategory(
-            @PathVariable String category) {
+            @PathVariable String category,
+            @RequestParam(defaultValue = "false") boolean includeInactive) {
 
         return ResponseEntity.ok(
                 ApiResponse.<List<NetPackageResponse>>builder()
                         .status(200)
                         .success(true)
                         .message("Packages loaded for category: " + category)
-                        .data(netPackageService.getByCategory(category))
+                        .data(netPackageService.getByCategory(category, includeInactive))
                         .timestamp(LocalDateTime.now())
                         .build()
         );

@@ -1,6 +1,7 @@
 package com.ikonex.ibs_api.networkdevice.service;
 
 import com.ikonex.ibs_api.common.exception.ApiException;
+import com.ikonex.ibs_api.common.util.ApiTime;
 import com.ikonex.ibs_api.common.util.BusinessTime;
 import com.ikonex.ibs_api.common.util.MacUtils;
 import com.ikonex.ibs_api.common.util.PhoneUtil;
@@ -16,6 +17,12 @@ import com.ikonex.ibs_api.networkdevice.util.RouterCredentialService;
 import com.ikonex.ibs_api.paymentintegration.service.MpesaService;
 import com.ikonex.ibs_api.systemsetup.entity.NetPackage;
 import com.ikonex.ibs_api.systemsetup.repository.NetPackageRepository;
+import com.ikonex.ibs_api.systemsetup.service.NetPackageGuard;
+import com.ikonex.ibs_api.common.exception.CodedApiException;
+import com.ikonex.ibs_api.security.SecurityUtils;
+import com.ikonex.ibs_api.security.jwt.UserPrincipal;
+import com.ikonex.ibs_api.security.service.ScopedQueryService;
+import org.springframework.security.access.AccessDeniedException;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import jakarta.annotation.PreDestroy;
@@ -71,6 +78,9 @@ public class HotspotSessionService {
     private final HotspotRadiusService hotspotRadiusService;
 
     private final TriggerPaymentRepository triggerPaymentRepository;
+    private final NetPackageGuard netPackageGuard;
+    private final VoucherIdempotencyService voucherIdempotencyService;
+    private final ScopedQueryService scopedQueryService;
     private final ExecutorService mikrotikCleanupExecutor = Executors.newSingleThreadExecutor();
     private static final AtomicBoolean timezoneLogged = new AtomicBoolean(false);
 
@@ -127,13 +137,12 @@ public class HotspotSessionService {
     // ── STEP 1: Initiate payment — create PENDING session + linked payment ─
     @Transactional(propagation = Propagation.REQUIRES_NEW, noRollbackFor = ApiException.class)
     public PreparedHotspotPayment prepareHotspotPayment(HotspotPaymentRequest request) {
-        NetPackage pkg = netPackageRepository.findById(request.getPackageId())
-                .orElseThrow(() -> new ApiException(
-                        "Package not found: " + request.getPackageId(), HttpStatus.NOT_FOUND));
-
-        if (!Boolean.TRUE.equals(pkg.getActiveStatus())) {
-            throw new ApiException("Package is inactive", HttpStatus.BAD_REQUEST);
-        }
+        // #17: the captive portal sells hotspot AND TV packages through this path
+        // (TV settles via the TV plane in UnifiedPaymentCallbackService), so both
+        // products are allowed; anything else (e.g. PPPoE) is 422. Tenant is not
+        // known yet — it is re-checked below once the serving router resolves it.
+        NetPackage pkg = netPackageGuard.requireSellable(request.getPackageId(), null,
+                NetPackageGuard.Product.HOTSPOT, NetPackageGuard.Product.TV);
 
         // MAC resolution — with CNA safeguard. iOS/Android WebSheet strips the
         // router's `mac`/`ip` redirect params, so the frontend can legitimately
@@ -308,6 +317,8 @@ public class HotspotSessionService {
                     HttpStatus.SERVICE_UNAVAILABLE);
         }
         log.info("[Hotspot] Company resolved via {} → company_id={}", resolvedVia, sessionCompanyId);
+        // #17: a package from another tenant must never be sold on this router.
+        netPackageGuard.requireCompany(pkg, sessionCompanyId);
 
         session.setStationId(sessionStationId);
         session.setCompanyId(sessionCompanyId);
@@ -540,49 +551,107 @@ public class HotspotSessionService {
         }
     }
 
+    /** Largest batch one request may mint (same ceiling as the finance batch path). */
+    public static final int MAX_VOUCHERS_PER_BATCH = 500;
+
+    /** payer/client phone stamped on minted (not purchased) vouchers; the MINTED discriminator. */
+    public static final String MANUAL_PHONE = "MANUAL";
+
+    public static final String COMPANY_CONTEXT_REQUIRED = "COMPANY_CONTEXT_REQUIRED";
+    public static final String NO_ROUTER_IN_SCOPE = "NO_ROUTER_IN_SCOPE";
+
+    /**
+     * Result of {@link #createManualVouchers(ManualVoucherRequest, String)}.
+     * {@code replayed == true} means an Idempotency-Key matched an earlier request
+     * and {@code sessions} are the rows that request minted (nothing new was written).
+     */
+    public record VoucherMintResult(String voucherBatchId, List<HotspotSession> sessions, boolean replayed) {
+    }
+
+    /**
+     * POST /api/v1/hotspot/vouchers/create. Tenant comes from the caller's JWT
+     * (SYSADMIN: request companyId or selected tenant context), never trusted from
+     * the body for other roles. Optional Idempotency-Key replays the original batch.
+     */
     @Transactional
-    public List<HotspotSession> createManualVouchers(ManualVoucherRequest request) {
-        return mintVouchers(request, null);
+    public VoucherMintResult createManualVouchers(ManualVoucherRequest request, String idempotencyKey) {
+        validateMintRequest(request, null);
+        MintScope scope = resolveMintScope(request.getCompanyId(), request.getStationId());
+        String voucherType = normalizeVoucherType(request.getVoucherType());
+
+        Optional<String> key = voucherIdempotencyService.normalizeKey(idempotencyKey);
+        VoucherIdempotencyService.Claim claim = null;
+        if (key.isPresent()) {
+            String requestHash = VoucherIdempotencyService.hash(
+                    request.getPackageId(), request.getCount(), scope.companyId(), scope.stationId(), voucherType);
+            claim = voucherIdempotencyService.claim(scope.companyId(),
+                    VoucherIdempotencyService.ENDPOINT_HOTSPOT_CREATE, key.get(), requestHash);
+            if (claim.replay()) {
+                String batchId = claim.row().getSessionBatchId();
+                return new VoucherMintResult(batchId,
+                        sessionRepository.findByVoucherBatchIdAndCompanyIdOrderByIdAsc(batchId, scope.companyId()),
+                        true);
+            }
+        }
+
+        List<HotspotSession> created = mintVouchers(request, null, scope, voucherType);
+        String batchId = created.isEmpty() ? null : created.get(0).getVoucherBatchId();
+        if (claim != null) {
+            voucherIdempotencyService.complete(claim.row(), batchId, null);
+        }
+        return new VoucherMintResult(batchId, created, false);
     }
 
     /**
      * Mint vouchers from caller-supplied codes (finance voucher-batch path).
      * The codes flow through the exact same session + RADIUS sync loop as the
-     * legacy 1-arg generator — minted codes are real {@code hotspot_session}
+     * hotspot generator — minted codes are real {@code hotspot_session}
      * rows, so activation, statistics, export and print work unchanged.
-     * Count mismatch is rejected before any row is written.
+     * Count mismatch is rejected before any row is written. Runs inside the
+     * finance batch transaction, which owns idempotency for that endpoint.
      */
     public List<HotspotSession> createManualVouchers(ManualVoucherRequest request, List<String> codes) {
-        return mintVouchers(request, codes);
+        validateMintRequest(request, codes);
+        MintScope scope = resolveMintScope(request.getCompanyId(), request.getStationId());
+        return mintVouchers(request, codes, scope, normalizeVoucherType(request.getVoucherType()));
     }
 
-    private List<HotspotSession> mintVouchers(ManualVoucherRequest request, List<String> codes) {
+    private void validateMintRequest(ManualVoucherRequest request, List<String> codes) {
         if (request.getPackageId() == null) {
             throw new ApiException("Package ID is required", HttpStatus.BAD_REQUEST);
         }
         if (request.getCount() == null || request.getCount() < 1) {
             throw new ApiException("Voucher count must be at least 1", HttpStatus.BAD_REQUEST);
         }
+        if (request.getCount() > MAX_VOUCHERS_PER_BATCH) {
+            throw new ApiException("Voucher count must be at most " + MAX_VOUCHERS_PER_BATCH, HttpStatus.BAD_REQUEST);
+        }
         if (codes != null && codes.size() != request.getCount()) {
             throw new ApiException("Voucher code count does not match requested quantity", HttpStatus.BAD_REQUEST);
         }
+    }
 
-        NetPackage pkg = netPackageRepository.findById(request.getPackageId())
-                .orElseThrow(() -> new ApiException(
-                        "Package not found: " + request.getPackageId(), HttpStatus.NOT_FOUND));
-
-        if (!Boolean.TRUE.equals(pkg.getActiveStatus())) {
-            throw new ApiException("Package is inactive", HttpStatus.BAD_REQUEST);
-        }
+    /**
+     * Voucher expiry semantics (unchanged business rule, documented for #12):
+     * a minted voucher's clock starts at MINT time: startedAt = mint time,
+     * expiresAt = mint time + package duration. Shelf life therefore equals
+     * validity: a 1-day voucher printed today and first used tomorrow is already
+     * EXPIRED. Redemption sets redeemedAt but does not move expiresAt.
+     */
+    private List<HotspotSession> mintVouchers(ManualVoucherRequest request, List<String> codes,
+                                              MintScope scope, String voucherType) {
+        // #12/#17: HOTSPOT product only, owned by the caller's tenant, active + approved.
+        NetPackage pkg = netPackageGuard.requireSellable(request.getPackageId(), scope.companyId(),
+                NetPackageGuard.Product.HOTSPOT);
 
         long durationSeconds = resolveDurationSeconds(pkg);
         int durationHours = resolveDurationHoursFromSeconds(durationSeconds);
         String bandwidthProfile = resolveBandwidthProfile(pkg);
         Integer concurrentUserLimit = resolveConcurrentUserLimit(pkg);
-        NetworkDevice device = resolveManualVoucherDevice(request);
+        NetworkDevice device = resolveManualVoucherDevice(scope.companyId(), scope.stationId());
+        String stationId = scope.stationId() != null ? scope.stationId() : device.getStationId();
         LocalDateTime now = BusinessTime.nowEat();
         String batchId = generateVoucherBatchId();
-        String voucherType = normalizeVoucherType(request.getVoucherType());
 
         warnIfHotspotRadiusMissing(device);
 
@@ -592,8 +661,8 @@ public class HotspotSessionService {
             HotspotSession session = new HotspotSession();
             session.setDevice(device);
             session.setMacAddress(voucherCode);
-            session.setClientPhone("MANUAL");
-            session.setPayerPhone("MANUAL");
+            session.setClientPhone(MANUAL_PHONE);
+            session.setPayerPhone(MANUAL_PHONE);
             session.setPackageId(pkg.getIdxno());
             session.setPackageName(pkg.getPackageName());
             session.setBandwidthProfile(bandwidthProfile);
@@ -603,20 +672,21 @@ public class HotspotSessionService {
             session.setAmountPaid(pkg.getPrice());
             session.setSessionStatus("ACTIVE");
             session.setStartedAt(now);
+            session.setCreatedAt(now);
             session.setExpiresAt(now.plusSeconds(durationSeconds));
             session.setVoucherCode(voucherCode);
             session.setVoucherBatchId(batchId);
             session.setVoucherType(voucherType);
-            session.setStationId(resolveManualStationId(request, device));
-            session.setCompanyId(resolveManualCompanyId(request, device));
+            session.setStationId(stationId);
+            session.setCompanyId(scope.companyId());
 
             HotspotSession saved = sessionRepository.save(session);
             syncHotspotVoucherToRadius(saved);
             created.add(saved);
         }
 
-        log.info("[Hotspot] Created manual voucher batch — batchId: {}, count: {}, package: {}, voucherType: {}",
-                batchId, created.size(), pkg.getPackageName(), voucherType);
+        log.info("[Hotspot] Created manual voucher batch — batchId: {}, count: {}, package: {}, voucherType: {}, company: {}, router: {}",
+                batchId, created.size(), pkg.getPackageName(), voucherType, scope.companyId(), device.getName());
         return created;
     }
 
@@ -772,8 +842,27 @@ public class HotspotSessionService {
         return codes;
     }
 
-    private String generateVoucherBatchId() {
-        return LocalDateTime.now(EAT_ZONE).format(VOUCHER_BATCH_FORMAT);
+    private static final java.security.SecureRandom BATCH_ID_RANDOM = new java.security.SecureRandom();
+    private static final int BATCH_ID_SUFFIX_LENGTH = 6;
+
+    /**
+     * Stable voucher batch id: {@code VBH-yyyyMMdd-HHmmss-XXXXXX} (EAT wall clock +
+     * 6 chars of {@link #VOUCHER_ALPHABET}, ~1e9 combinations per second). The old
+     * second-resolution id collided when two admins minted in the same second,
+     * merging two batches for print/export/stats. Checked against existing rows too.
+     */
+    String generateVoucherBatchId() {
+        for (int attempt = 0; attempt < 10; attempt++) {
+            StringBuilder sb = new StringBuilder(LocalDateTime.now(EAT_ZONE).format(VOUCHER_BATCH_FORMAT)).append('-');
+            for (int i = 0; i < BATCH_ID_SUFFIX_LENGTH; i++) {
+                sb.append(VOUCHER_ALPHABET.charAt(BATCH_ID_RANDOM.nextInt(VOUCHER_ALPHABET.length())));
+            }
+            String candidate = sb.toString();
+            if (!sessionRepository.existsByVoucherBatchId(candidate)) {
+                return candidate;
+            }
+        }
+        throw new IllegalStateException("Could not allocate a unique voucher batch id");
     }
 
     private String normalizeVoucherType(String voucherType) {
@@ -1113,10 +1202,22 @@ public class HotspotSessionService {
                                                        String stationId,
                                                        String companyId,
                                                        Pageable pageable) {
+        return searchVouchers(search, voucherState, stationId, companyId, null, pageable);
+    }
+
+    /** Voucher list; {@code source} MINTED | PURCHASED | ALL (default ALL, the historical behavior). */
+    public Page<HotspotSessionResponse> searchVouchers(String search,
+                                                       String voucherState,
+                                                       String stationId,
+                                                       String companyId,
+                                                       String source,
+                                                       Pageable pageable) {
+        String normalizedSource = normalizeVoucherSource(source, SOURCE_ALL);
         TenantScope scope = resolveTenantScope(stationId, companyId);
         return sessionRepository.findAll(sessionSearchSpec(null, null, null, null, null,
                         scope.stationId(), scope.companyId(), null, null,
-                        normalizeVoucherState(voucherState), search, true), pageable)
+                        normalizeVoucherState(voucherState), search, true)
+                        .and(voucherSourceSpec(normalizedSource)), pageable)
                 .map(this::toSessionResponse);
     }
 
@@ -1149,20 +1250,68 @@ public class HotspotSessionService {
                 .toList();
     }
 
-    private TenantScope resolveTenantScope(String requestedStationId, String requestedCompanyId) {
+    /**
+     * Tenant scope for every voucher/session read and for minting.
+     * <ul>
+     *   <li>Company: {@link ScopedQueryService#resolveEffectiveCompanyScope} rules.
+     *       Non-SYSADMIN callers are locked to their JWT company; asking for another
+     *       company is 403. SYSADMIN gets the selected tenant context, else the
+     *       requested companyId, else null (= all tenants, reads only).</li>
+     *   <li>Station: roles below 02 (e.g. 03 staff) that carry a station in their
+     *       JWT are locked to it (another station is 403). SYSADMIN/ADMIN/01/02 may
+     *       filter by any station inside their company scope.</li>
+     * </ul>
+     */
+    TenantScope resolveTenantScope(String requestedStationId, String requestedCompanyId) {
+        UserPrincipal user = scopedQueryService.getCurrentUser();
+        String requestedCompany = blankToNull(requestedCompanyId);
+        String companyId = scopedQueryService.resolveEffectiveCompanyScope(requestedCompany);
+        if (companyId == null && isSuperAdmin(user)) {
+            companyId = requestedCompany;
+        }
+
         String stationId = blankToNull(requestedStationId);
-        String companyId = blankToNull(requestedCompanyId);
-        if (!com.ikonex.ibs_api.security.SecurityUtils.isSystemOrAdmin()) {
-            com.ikonex.ibs_api.security.jwt.UserPrincipal user = com.ikonex.ibs_api.security.SecurityUtils.getCurrentUser();
-            if (user != null) {
-                stationId = user.getStationId();
-                companyId = user.getCompanyId();
+        if (user != null && !isSystemOrAdmin(user) && user.getStationId() != null && !user.getStationId().isBlank()) {
+            if (stationId != null && !stationId.equals(user.getStationId())) {
+                log.warn("RLS Violation: User '{}' requested unauthorized station: {}", user.getUsername(), stationId);
+                throw new AccessDeniedException("Unauthorized station scope requested.");
             }
+            stationId = user.getStationId();
         }
         return new TenantScope(stationId, companyId);
     }
 
-    private record TenantScope(String stationId, String companyId) {}
+    /** Minting needs one concrete tenant: SYSADMIN without a tenant is 400 COMPANY_CONTEXT_REQUIRED. */
+    private MintScope resolveMintScope(String requestedCompanyId, String requestedStationId) {
+        TenantScope scope = resolveTenantScope(requestedStationId, requestedCompanyId);
+        if (scope.companyId() == null) {
+            throw new CodedApiException(COMPANY_CONTEXT_REQUIRED,
+                    "Select a company (companyId or tenant context) before minting vouchers",
+                    HttpStatus.BAD_REQUEST);
+        }
+        return new MintScope(scope.stationId(), scope.companyId());
+    }
+
+    private static boolean isSuperAdmin(UserPrincipal user) {
+        if (user == null || user.getRole() == null) {
+            return false;
+        }
+        String role = user.getRole().toUpperCase();
+        return role.equals("SYSADMIN") || role.equals("SUPER_ADMIN")
+                || role.equals("ROLE_SYSADMIN") || role.equals("ROLE_SUPER_ADMIN");
+    }
+
+    private static boolean isSystemOrAdmin(UserPrincipal user) {
+        if (user == null || user.getRole() == null) {
+            return false;
+        }
+        return java.util.Arrays.asList(SecurityUtils.SYSTEM_OR_ADMIN_ROLES).contains(user.getRole().toUpperCase())
+                || isSuperAdmin(user);
+    }
+
+    record TenantScope(String stationId, String companyId) {}
+
+    private record MintScope(String stationId, String companyId) {}
 
     public HotspotSessionStatsResponse getSessionStats(Long deviceId, String clientPhone) {
         long total = sessionRepository.count(sessionSearchSpec(clientPhone, deviceId, null, null, null, null, null));
@@ -1178,15 +1327,58 @@ public class HotspotSessionService {
                 .build();
     }
 
+    public static final String SOURCE_MINTED = "MINTED";
+    public static final String SOURCE_PURCHASED = "PURCHASED";
+    public static final String SOURCE_ALL = "ALL";
+    private static final LocalDateTime WINDOW_MIN = LocalDateTime.of(1970, 1, 1, 0, 0);
+    private static final LocalDateTime WINDOW_MAX = LocalDateTime.of(9999, 1, 1, 0, 0);
+
+    /** Backward-compatible overload: all time, MINTED vouchers only. */
     public HotspotVoucherStatsResponse getVoucherStats(String stationId, String companyId) {
+        return getVoucherStats(stationId, companyId, null, null, null);
+    }
+
+    /**
+     * Voucher KPIs (#12). Definitions, all computed over the same row set:
+     * <ul>
+     *   <li>row set = hotspot_session rows with a voucher code, inside the caller's
+     *       tenant scope ({@link #resolveTenantScope}), filtered by {@code source}
+     *       and by created_at within [from 00:00, to+1 00:00) Africa/Nairobi.</li>
+     *   <li>source MINTED (default) = admin/finance minted vouchers (payer_phone
+     *       'MANUAL'); PURCHASED = M-Pesa captive-portal purchases (batch HOT-*);
+     *       ALL = both.</li>
+     *   <li>usedCodes = redeemed_at IS NOT NULL (first activation happened), any status.</li>
+     *   <li>unusedCodes = redeemed_at IS NULL AND status ACTIVE (still redeemable).</li>
+     *   <li>expiredUnusedCodes = redeemed_at IS NULL AND status EXPIRED (shelf life ran out).</li>
+     *   <li>batches = distinct voucher_batch_id in the row set.</li>
+     *   <li>redemptionRatePercent = round(usedCodes * 100 / totalVoucherCodes), 0 when empty.</li>
+     * </ul>
+     */
+    public HotspotVoucherStatsResponse getVoucherStats(String stationId, String companyId,
+                                                       java.time.LocalDate from, java.time.LocalDate to,
+                                                       String source) {
+        if (from != null && to != null && to.isBefore(from)) {
+            throw new ApiException("to cannot be before from", HttpStatus.BAD_REQUEST);
+        }
+        String normalizedSource = normalizeVoucherSource(source, SOURCE_MINTED);
         TenantScope scope = resolveTenantScope(stationId, companyId);
-        long total = sessionRepository.count(sessionSearchSpec(null, null, null, null, null,
-                scope.stationId(), scope.companyId(), null, null, null, null, true));
-        long used = sessionRepository.count(sessionSearchSpec(null, null, null, null, null,
-                scope.stationId(), scope.companyId(), null, null, "USED", null, true));
-        long unused = sessionRepository.count(sessionSearchSpec(null, null, null, null, null,
-                scope.stationId(), scope.companyId(), null, null, "UNUSED", null, true));
-        long batches = sessionRepository.countDistinctVoucherBatchIds(scope.stationId(), scope.companyId());
+        LocalDateTime windowStart = from != null ? from.atStartOfDay() : WINDOW_MIN;
+        LocalDateTime windowEnd = to != null ? to.plusDays(1).atStartOfDay() : WINDOW_MAX;
+
+        Specification<HotspotSession> base = sessionSearchSpec(null, null, null, null, null,
+                scope.stationId(), scope.companyId(), null, null, null, null, true)
+                .and(createdWithin(windowStart, windowEnd))
+                .and(voucherSourceSpec(normalizedSource));
+        long total = sessionRepository.count(base);
+        long used = sessionRepository.count(base.and((root, q, cb) -> cb.isNotNull(root.get("redeemedAt"))));
+        long unused = sessionRepository.count(base
+                .and((root, q, cb) -> cb.isNull(root.get("redeemedAt")))
+                .and((root, q, cb) -> cb.equal(cb.upper(root.get("sessionStatus")), "ACTIVE")));
+        long expiredUnused = sessionRepository.count(base
+                .and((root, q, cb) -> cb.isNull(root.get("redeemedAt")))
+                .and((root, q, cb) -> cb.equal(cb.upper(root.get("sessionStatus")), "EXPIRED")));
+        long batches = sessionRepository.countDistinctVoucherBatchIdsInWindow(
+                scope.stationId(), scope.companyId(), windowStart, windowEnd, normalizedSource);
         long redemptionRate = total == 0 ? 0 : BigDecimal.valueOf(used)
                 .multiply(BigDecimal.valueOf(100))
                 .divide(BigDecimal.valueOf(total), 0, RoundingMode.HALF_UP)
@@ -1195,9 +1387,41 @@ public class HotspotSessionService {
                 .totalVoucherCodes(total)
                 .usedCodes(used)
                 .unusedCodes(unused)
+                .expiredUnusedCodes(expiredUnused)
                 .batches(batches)
                 .redemptionRatePercent(redemptionRate)
+                .source(normalizedSource)
+                .companyId(scope.companyId())
+                .stationId(scope.stationId())
+                .from(from)
+                .to(to)
                 .build();
+    }
+
+    String normalizeVoucherSource(String source, String defaultSource) {
+        if (source == null || source.isBlank()) {
+            return defaultSource;
+        }
+        String normalized = source.trim().toUpperCase();
+        if (!SOURCE_MINTED.equals(normalized) && !SOURCE_PURCHASED.equals(normalized) && !SOURCE_ALL.equals(normalized)) {
+            throw new ApiException("source must be MINTED, PURCHASED or ALL", HttpStatus.BAD_REQUEST);
+        }
+        return normalized;
+    }
+
+    private static Specification<HotspotSession> createdWithin(LocalDateTime startInclusive, LocalDateTime endExclusive) {
+        return (root, q, cb) -> cb.and(
+                cb.greaterThanOrEqualTo(root.get("createdAt"), startInclusive),
+                cb.lessThan(root.get("createdAt"), endExclusive));
+    }
+
+    /** MINTED = payer_phone 'MANUAL' (set only by the mint loop); PURCHASED = everything else. */
+    private static Specification<HotspotSession> voucherSourceSpec(String source) {
+        return (root, q, cb) -> switch (source) {
+            case SOURCE_MINTED -> cb.equal(root.get("payerPhone"), MANUAL_PHONE);
+            case SOURCE_PURCHASED -> cb.notEqual(root.get("payerPhone"), MANUAL_PHONE);
+            default -> cb.conjunction();
+        };
     }
 
     private Object[] normalizeUsageResult(Object[] usage) {
@@ -1767,22 +1991,27 @@ public class HotspotSessionService {
                 HttpStatus.SERVICE_UNAVAILABLE);
     }
 
-    private NetworkDevice resolveManualVoucherDevice(ManualVoucherRequest request) {
-        if (request.getStationId() != null && !request.getStationId().isBlank()
-                && request.getCompanyId() != null && !request.getCompanyId().isBlank()) {
-            Optional<NetworkDevice> tenantDevice = deviceRepository
-                    .findByActiveTrueAndStationIdAndCompanyId(request.getStationId(), request.getCompanyId())
-                    .stream()
-                    .filter(this::isMikrotikDevice)
-                    .findFirst();
-            if (tenantDevice.isPresent()) {
-                return tenantDevice.get();
-            }
-        }
-
-        return deviceRepository.findFirstByActiveTrueAndDeviceTypeIgnoreCaseOrderByIdAsc("MIKROTIK")
-                .orElseThrow(() -> new ApiException("No active MikroTik device found for manual vouchers",
-                        HttpStatus.NOT_FOUND));
+    /**
+     * Router a batch is minted on. Only routers of the caller's company (and
+     * station, when one is in scope) qualify; the lowest-id active MikroTik wins.
+     * No global fallback: before this fix a tenant without a matching router got
+     * vouchers stamped on another tenant's router (the first active MikroTik in
+     * the whole table).
+     */
+    private NetworkDevice resolveManualVoucherDevice(String companyId, String stationId) {
+        List<NetworkDevice> candidates = stationId != null
+                ? deviceRepository.findByActiveTrueAndStationIdAndCompanyId(stationId, companyId)
+                : deviceRepository.findByActiveTrueAndCompanyId(companyId);
+        return candidates.stream()
+                .filter(this::isMikrotikDevice)
+                .filter(d -> companyId.equalsIgnoreCase(d.getCompanyId()))
+                .min(java.util.Comparator.comparing(NetworkDevice::getId,
+                        java.util.Comparator.nullsLast(java.util.Comparator.naturalOrder())))
+                .orElseThrow(() -> new CodedApiException(NO_ROUTER_IN_SCOPE,
+                        "No active MikroTik router found for company " + companyId
+                                + (stationId != null ? " station " + stationId : "")
+                                + ". Add or activate a router before minting vouchers.",
+                        HttpStatus.BAD_REQUEST));
     }
 
     private boolean isMikrotikDevice(NetworkDevice device) {
@@ -1791,29 +2020,38 @@ public class HotspotSessionService {
                 && "MIKROTIK".equalsIgnoreCase(device.getDeviceType());
     }
 
-    private String resolveManualStationId(ManualVoucherRequest request, NetworkDevice device) {
-        if (request.getStationId() != null && !request.getStationId().isBlank()) {
-            return request.getStationId();
-        }
-        return device != null ? device.getStationId() : null;
-    }
+    public static final String HOTSPOT_TENANT_MISMATCH = "HOTSPOT_TENANT_MISMATCH";
 
-    private String resolveManualCompanyId(ManualVoucherRequest request, NetworkDevice device) {
-        String requested = request.getCompanyId() != null && !request.getCompanyId().isBlank()
-                ? request.getCompanyId().trim()
-                : null;
-        String deviceCompany = device != null ? device.getCompanyId() : null;
-        // Track 2 (P2): the terminating device's company is canonical. Never
-        // stamp a session with a request-supplied company that disagrees with it.
-        if (requested != null && deviceCompany != null && !requested.equalsIgnoreCase(deviceCompany)) {
-            log.warn("[Hotspot] Manual voucher company mismatch rejected — requested '{}', device '{}' ({})",
-                    requested, deviceCompany, device != null ? device.getName() : "?");
-            throw new ApiException("Company does not match the selected device", HttpStatus.BAD_REQUEST);
+    /**
+     * Tenant for the anonymous captive-portal package catalog (#17). Same sources
+     * the payment path trusts, in the same order: the RouterOS identity the portal
+     * sends ({@code routerIdentity}, unique active MikroTik by name) → the client's
+     * hotspot IP (strict subnet match, no fallback) → the portal-declared
+     * {@code companyId}. A router-derived company that disagrees with the declared
+     * one is 400 {@code HOTSPOT_TENANT_MISMATCH}. Empty when nothing resolves.
+     */
+    @Transactional(readOnly = true)
+    public Optional<String> resolvePortalCompanyId(String routerIdentity, String clientIp, String requestedCompanyId) {
+        String deviceCompany = null;
+        if (routerIdentity != null && !routerIdentity.isBlank()) {
+            List<NetworkDevice> byIdentity = deviceRepository
+                    .findByActiveTrueAndDeviceTypeIgnoreCaseAndNameIgnoreCase("MIKROTIK", routerIdentity.trim());
+            if (byIdentity.size() == 1) {
+                deviceCompany = blankToNull(byIdentity.get(0).getCompanyId());
+            }
         }
-        if (requested != null) {
-            return requested;
+        if (deviceCompany == null) {
+            deviceCompany = resolveDeviceStrictly(clientIp)
+                    .map(NetworkDevice::getCompanyId)
+                    .map(this::blankToNull)
+                    .orElse(null);
         }
-        return deviceCompany;
+        String requested = blankToNull(requestedCompanyId);
+        if (deviceCompany != null && requested != null && !deviceCompany.equalsIgnoreCase(requested)) {
+            throw new CodedApiException(HOTSPOT_TENANT_MISMATCH,
+                    "The captive portal company does not match the connected router", HttpStatus.BAD_REQUEST);
+        }
+        return Optional.ofNullable(deviceCompany != null ? deviceCompany : requested);
     }
 
     private String getDeviceName(HotspotSession session) {
@@ -2072,22 +2310,25 @@ public class HotspotSessionService {
         r.setPackageName(s.getPackageName());
         r.setAmountPaid(s.getAmountPaid());
         r.setSessionStatus(s.getSessionStatus());
-        r.setStartedAt(s.getStartedAt());
-        r.setExpiresAt(s.getExpiresAt());
+        r.setStartedAt(ApiTime.fromEat(s.getStartedAt()));
+        r.setExpiresAt(ApiTime.fromEat(s.getExpiresAt()));
+        r.setCreatedAt(ApiTime.fromEat(s.getCreatedAt()));
         r.setMpesaReference(s.getMpesaReference());
         r.setVoucherCode(s.getVoucherCode());
         r.setConcurrentUserLimit(s.getConcurrentUserLimit());
         r.setIpAddress(s.getIpAddress());
         r.setDataUploadedBytes(s.getDataUploadedBytes() != null ? s.getDataUploadedBytes() : 0L);
         r.setDataDownloadedBytes(s.getDataDownloadedBytes() != null ? s.getDataDownloadedBytes() : 0L);
-        r.setRedeemedAt(s.getRedeemedAt());
+        r.setRedeemedAt(ApiTime.fromEat(s.getRedeemedAt()));
         r.setVoucherBatchId(s.getVoucherBatchId());
         r.setVoucherType(s.getVoucherType() != null ? s.getVoucherType() : "PAID");
         r.setVoucherState(deriveVoucherState(s));
         r.setPackageSpeedLabel(resolvePackageSpeedLabel(s));
         r.setPackageValidityLabel(resolvePackageValidityLabel(s));
         r.setPackageCurrencyAmount(formatCurrencyAmount(s.getAmountPaid()));
-        LocalDateTime durationEnd = s.getEndedAt() != null ? s.getEndedAt() : LocalDateTime.now();
+        // DB timestamps are EAT wall clock, so "now" must be too (not the JVM zone).
+        LocalDateTime nowEat = BusinessTime.nowEat();
+        LocalDateTime durationEnd = s.getEndedAt() != null ? s.getEndedAt() : nowEat;
         if (s.getStartedAt() != null) {
             r.setDurationSeconds(Math.max(0, ChronoUnit.SECONDS.between(s.getStartedAt(), durationEnd)));
         }
@@ -2095,7 +2336,7 @@ public class HotspotSessionService {
         r.setCompanyId(s.getCompanyId());
         if (s.getExpiresAt() != null && "ACTIVE".equals(s.getSessionStatus())) {
             r.setMinutesRemaining(Math.max(0,
-                     ChronoUnit.MINUTES.between(LocalDateTime.now(), s.getExpiresAt())));
+                     ChronoUnit.MINUTES.between(nowEat, s.getExpiresAt())));
         }
         return r;
     }

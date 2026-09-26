@@ -19,4 +19,10 @@ public class GenerateVoucherBatchRequest {
     private String channel;
 
     private String stationId;
+
+    /**
+     * Optional. Only meaningful for SYSADMIN without a selected tenant context;
+     * every other role is locked to its JWT company (a different value is 403).
+     */
+    private String companyId;
 }

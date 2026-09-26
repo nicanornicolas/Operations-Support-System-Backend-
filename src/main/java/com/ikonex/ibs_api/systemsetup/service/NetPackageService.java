@@ -5,6 +5,8 @@ import com.ikonex.ibs_api.security.jwt.UserPrincipal;
 import com.ikonex.ibs_api.systemsetup.dto.NetPackagePatchRequest;
 import com.ikonex.ibs_api.systemsetup.dto.NetPackageRequest;
 import com.ikonex.ibs_api.systemsetup.dto.NetPackageResponse;
+import com.ikonex.ibs_api.systemsetup.dto.PublicPackageResponse;
+import com.ikonex.ibs_api.security.SecurityUtils;
 import com.ikonex.ibs_api.systemsetup.entity.NetPackage;
 import com.ikonex.ibs_api.systemsetup.repository.NetPackageRepository;
 import com.ikonex.ibs_api.security.service.ScopedQueryService;
@@ -76,36 +78,73 @@ public class NetPackageService {
     }
 
  
+    /** Product filter for the public catalog: HOTSPOT (default) | TV | ALL. */
+    public static final String PRODUCT_ALL = "ALL";
+
+    /**
+     * Anonymous captive-portal catalog (#17): one tenant's active + approved
+     * packages of the requested product, optionally one duration category, as the
+     * slim public DTO. {@code companyId == null} is only reached when the operator
+     * turned on the unscoped emergency fallback; it lists every tenant.
+     */
     @Transactional(readOnly = true)
-    public List<NetPackageResponse> getAllActivePublic() {
-        return netPackageRepository.findByActiveStatusTrueAndIsApprovedTrue()
-                .stream()
-                .map(this::toResponse)
+    public List<PublicPackageResponse> getPublicCatalog(String companyId, String category, String product) {
+        String normalizedProduct = normalizeProduct(product);
+        Specification<NetPackage> spec = activeSpec().and(approvedSpec());
+        if (companyId != null && !companyId.isBlank()) {
+            spec = spec.and(companySpec(companyId.trim()));
+        }
+        if (category != null && !category.isBlank()) {
+            spec = spec.and(categorySpec(category.trim()));
+        }
+        return netPackageRepository.findAll(spec).stream()
+                .filter(pkg -> PRODUCT_ALL.equals(normalizedProduct)
+                        || NetPackageGuard.productOf(pkg).name().equals(normalizedProduct))
+                .sorted(java.util.Comparator.comparing(NetPackage::getPrice,
+                        java.util.Comparator.nullsLast(java.util.Comparator.naturalOrder())))
+                .map(this::toPublicResponse)
                 .collect(Collectors.toList());
     }
 
+    /** Authenticated staff list of active packages, tenant-scoped (SYSADMIN: all, or the selected tenant). */
     @Transactional(readOnly = true)
     public List<NetPackageResponse> getAllActive() {
-        // Check if we have an authenticated principal
-        UserPrincipal currentUser = scopedQueryService.getCurrentUser();
-        if (currentUser == null) {
-            // Unauthenticated: return all active approved packages (public portal fallback)
-            return getAllActivePublic();
-        }
-        // Authenticated: apply RLS scoping
         return netPackageRepository.findAll(scopeSpec().and(activeSpec()))
                 .stream()
                 .map(this::toResponse)
                 .collect(Collectors.toList());
     }
 
-   
+    /**
+     * Tenant-scoped packages of one category. Default: active AND approved (what
+     * can be sold / minted right now). {@code includeInactive=true} also returns
+     * inactive and unapproved rows, for package management; it requires an
+     * admin role (SYSADMIN, ADMIN, 01, 02), anyone else gets 403.
+     */
     @Transactional(readOnly = true)
-    public List<NetPackageResponse> getByCategory(String category) {
-        return netPackageRepository.findAll(scopeSpec().and(categorySpec(category)))
+    public List<NetPackageResponse> getByCategory(String category, boolean includeInactive) {
+        if (includeInactive) {
+            UserPrincipal user = scopedQueryService.getCurrentUser();
+            String role = user == null || user.getRole() == null ? "" : user.getRole().toUpperCase();
+            if (!java.util.Arrays.asList(SecurityUtils.SYSTEM_OR_ADMIN_ROLES).contains(role)
+                    && !role.equals("SUPER_ADMIN")) {
+                throw new AccessDeniedException("includeInactive requires an admin role");
+            }
+        }
+        Specification<NetPackage> spec = scopeSpec().and(categorySpec(category));
+        if (!includeInactive) {
+            spec = spec.and(activeSpec()).and(approvedSpec());
+        }
+        return netPackageRepository.findAll(spec)
                 .stream()
                 .map(this::toResponse)
                 .collect(Collectors.toList());
+    }
+
+    /** Backward-compatible overload: active + approved only. */
+    @Transactional(readOnly = true)
+    public List<NetPackageResponse> getByCategory(String category) {
+        return getByCategory(category, false);
     }
 
     @Transactional(readOnly = true)
@@ -116,12 +155,36 @@ public class NetPackageService {
                 .collect(Collectors.toList());
     }
 
-    @Transactional(readOnly = true)
-    public List<NetPackageResponse> getActiveByCategoryPublic(String category) {
-        return netPackageRepository.findByPackageCategoryAndActiveStatusTrueAndIsApprovedTrue(category)
-                .stream()
-                .map(this::toResponse)
-                .collect(Collectors.toList());
+    private String normalizeProduct(String product) {
+        if (product == null || product.isBlank()) {
+            return NetPackageGuard.Product.HOTSPOT.name();
+        }
+        String normalized = product.trim().toUpperCase();
+        if (!PRODUCT_ALL.equals(normalized)
+                && !NetPackageGuard.Product.HOTSPOT.name().equals(normalized)
+                && !NetPackageGuard.Product.TV.name().equals(normalized)) {
+            throw new ApiException("serviceType must be HOTSPOT, TV or ALL", HttpStatus.BAD_REQUEST);
+        }
+        return normalized;
+    }
+
+    private PublicPackageResponse toPublicResponse(NetPackage pkg) {
+        return PublicPackageResponse.builder()
+                .idxno(pkg.getIdxno())
+                .packageName(pkg.getPackageName())
+                .companyId(pkg.getCompanyId())
+                .price(pkg.getPrice())
+                .packageCategory(pkg.getPackageCategory())
+                .serviceType(NetPackageGuard.productOf(pkg).name())
+                .validityType(pkg.getValidityType())
+                .validityValue(pkg.getValidityValue())
+                .bandwidthType(pkg.getBandwidthType())
+                .activeStatus(pkg.getActiveStatus())
+                .speedDownload(pkg.getSpeedDownload())
+                .speedUpload(pkg.getSpeedUpload())
+                .maxDevices(pkg.getMaxDevices() != null ? pkg.getMaxDevices() : 1)
+                .dataCapMb(pkg.getDataCapMb())
+                .build();
     }
 
    
@@ -204,6 +267,14 @@ public class NetPackageService {
 
     private Specification<NetPackage> activeSpec() {
         return (root, query, cb) -> cb.isTrue(root.get("activeStatus"));
+    }
+
+    private Specification<NetPackage> approvedSpec() {
+        return (root, query, cb) -> cb.isTrue(root.get("isApproved"));
+    }
+
+    private Specification<NetPackage> companySpec(String companyId) {
+        return (root, query, cb) -> cb.equal(root.get("companyId"), companyId);
     }
 
     private Specification<NetPackage> categorySpec(String category) {

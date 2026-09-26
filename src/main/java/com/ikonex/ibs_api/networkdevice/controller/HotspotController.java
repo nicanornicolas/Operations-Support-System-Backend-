@@ -9,6 +9,7 @@ import com.ikonex.ibs_api.networkdevice.service.HotspotPaymentOrchestrator;
 import com.ikonex.ibs_api.networkdevice.service.HotspotSessionService;
 import com.ikonex.ibs_api.paymentintegration.dto.MpesaCallbackDto;
 import com.ikonex.ibs_api.paymentintegration.service.UnifiedPaymentCallbackService;
+import com.ikonex.ibs_api.systemsetup.dto.PackageCatalogDocs;
 import com.ikonex.ibs_api.systemsetup.service.AuditLogService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -75,12 +76,50 @@ public class HotspotController {
         return ResponseFactory.success("MikroTik RADIUS fixup completed successfully", null);
     }
 
-    @Operation(summary = "Create manual hotspot vouchers in bulk")
+    public static final String IDEMPOTENT_REPLAY_HEADER = "Idempotent-Replayed";
+
+    @Operation(summary = "Create manual hotspot vouchers in bulk",
+            description = """
+                    Mints `count` (1..500) HOTSPOT vouchers for one package on one router of the caller's tenant.
+
+                    Tenant: from the JWT. Non-SYSADMIN callers may omit companyId; a different companyId is 403.
+                    SYSADMIN must pick a tenant (companyId in the body or the tenant-context header), else
+                    400 COMPANY_CONTEXT_REQUIRED. Station-bound roles (03) are locked to their station.
+                    Router: lowest-id active MikroTik of that company (and station when given); none is
+                    400 NO_ROUTER_IN_SCOPE. There is no cross-tenant fallback.
+
+                    Package guard: 404 PACKAGE_NOT_FOUND (missing or another tenant's), 422
+                    PACKAGE_NOT_SELLABLE_FOR_PRODUCT (not serviceType HOTSPOT), 409 PACKAGE_INACTIVE,
+                    409 PACKAGE_NOT_APPROVED. Errors carry the code in data.code.
+
+                    Idempotency: optional `Idempotency-Key` header (<=128 chars), scoped per company. A retry with
+                    the same key and body returns the original vouchers (201, header Idempotent-Replayed: true,
+                    nothing minted). Same key, different body: 422 IDEMPOTENCY_KEY_REUSED. Concurrent duplicate:
+                    409 IDEMPOTENCY_KEY_IN_PROGRESS (retry to get the result).
+
+                    Response: array of HotspotSessionResponse (same shape as GET /vouchers rows). All rows share
+                    voucherBatchId (stable, unique: VBH-yyyyMMdd-HHmmss-XXXXXX). Router credentials are never
+                    included. Expiry: expiresAt = mint time + package duration (the validity clock starts at
+                    mint, not at first use).
+
+                    """ + PackageCatalogDocs.SOURCE_OF_TRUTH)
     @PostMapping("/vouchers/create")
-    public ResponseEntity<ApiResponse<List<HotspotSession>>> createManualVouchers(
+    public ResponseEntity<ApiResponse<List<HotspotSessionResponse>>> createManualVouchers(
+            @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
             @Valid @RequestBody ManualVoucherRequest request) {
-        List<HotspotSession> sessions = sessionService.createManualVouchers(request);
-        return ResponseFactory.created("Manual vouchers created successfully", sessions);
+        HotspotSessionService.VoucherMintResult result = sessionService.createManualVouchers(request, idempotencyKey);
+        List<HotspotSessionResponse> body = result.sessions().stream().map(this::toResponse).toList();
+        ResponseEntity<ApiResponse<List<HotspotSessionResponse>>> response = ResponseFactory.created(
+                result.replayed()
+                        ? "Vouchers already created for this Idempotency-Key"
+                        : "Manual vouchers created successfully",
+                body);
+        if (!result.replayed()) {
+            return response;
+        }
+        return ResponseEntity.status(response.getStatusCode())
+                .header(IDEMPOTENT_REPLAY_HEADER, "true")
+                .body(response.getBody());
     }
 
     @Operation(summary = "Read voucher status from captive portal (public, read-only)")
@@ -108,25 +147,43 @@ public class HotspotController {
         return ResponseFactory.success("Voucher activated successfully. You are connected!", toResponse(session));
     }
 
-    @Operation(summary = "Get hotspot voucher KPI statistics")
+    @Operation(summary = "Get hotspot voucher KPI statistics",
+            description = """
+                    Scope: the caller's tenant (non-SYSADMIN locked to JWT company, 403 on another; SYSADMIN:
+                    tenant context, else companyId, else all tenants) and station (03 locked to its station).
+                    Row set: voucher rows created in [from, to] (Africa/Nairobi dates, inclusive, optional)
+                    matching source = MINTED (default; admin/finance minted) | PURCHASED (M-Pesa portal, HOT-*) | ALL.
+                    usedCodes = redeemed_at set (any status); unusedCodes = not redeemed and ACTIVE;
+                    expiredUnusedCodes = not redeemed and EXPIRED; batches = distinct voucherBatchId;
+                    redemptionRatePercent = round(used * 100 / total).
+                    Batch-ledger KPIs (money, GL) come from GET /api/v1/finance/voucher-batches instead.""")
     @GetMapping("/vouchers/statistics")
     public ResponseEntity<ApiResponse<HotspotVoucherStatsResponse>> getVoucherStatistics(
             @RequestParam(required = false) String stationId,
-            @RequestParam(required = false) String companyId) {
+            @RequestParam(required = false) String companyId,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
+            @RequestParam(required = false) String source) {
         return ResponseFactory.success("Voucher statistics loaded",
-                sessionService.getVoucherStats(stationId, companyId));
+                sessionService.getVoucherStats(stationId, companyId, from, to, source));
     }
 
-    @Operation(summary = "Search hotspot vouchers for finance dashboard")
+    @Operation(summary = "Search hotspot vouchers for finance dashboard",
+            description = """
+                    Spring Page of HotspotSessionResponse (content, totalElements, totalPages, number, size;
+                    ?page=0&size=20&sort=createdAt,desc). Same tenant/station scope as /vouchers/statistics.
+                    voucherState: UNUSED | USED | EXPIRED | VOID | PENDING | FAILED | ALL.
+                    source: MINTED | PURCHASED | ALL (default ALL, the historical list behavior).""")
     @GetMapping("/vouchers")
     public ResponseEntity<ApiResponse<Page<HotspotSessionResponse>>> getVouchers(
             @RequestParam(required = false) String search,
             @RequestParam(required = false) String voucherState,
             @RequestParam(required = false) String stationId,
             @RequestParam(required = false) String companyId,
+            @RequestParam(required = false) String source,
             Pageable pageable) {
         return ResponseFactory.success("Vouchers loaded",
-                sessionService.searchVouchers(search, voucherState, stationId, companyId, pageable));
+                sessionService.searchVouchers(search, voucherState, stationId, companyId, source, pageable));
     }
 
     @Operation(summary = "Export hotspot vouchers as CSV")

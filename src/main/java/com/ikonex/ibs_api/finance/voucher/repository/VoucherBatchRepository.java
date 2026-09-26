@@ -21,4 +21,14 @@ public interface VoucherBatchRepository extends JpaRepository<VoucherBatch, UUID
     BigDecimal sumTotalValueByCompanyId(@Param("companyId") String companyId);
 
     long countByCompanyId(String companyId);
+
+    boolean existsByBatchNumber(String batchNumber);
+
+    /** [batch count, voucher count, total value] of ACTIVE batches; companyId null = all tenants. */
+    @Query("""
+            SELECT COUNT(v), COALESCE(SUM(v.quantity), 0), COALESCE(SUM(v.totalValue), 0)
+            FROM VoucherBatch v
+            WHERE v.status = 'ACTIVE' AND (:companyId IS NULL OR v.companyId = :companyId)
+            """)
+    Object[] summarizeActive(@Param("companyId") String companyId);
 }
