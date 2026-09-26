@@ -2,19 +2,25 @@ package com.ikonex.ibs_api.common.exception;
 
 import java.util.Map;
 import java.util.stream.Collectors;
+import org.springframework.dao.DataAccessException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
-import org.springframework.security.authorization.AuthorizationDeniedException;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.multipart.MaxUploadSizeExceededException;
 import com.ikonex.ibs_api.common.response.ResponseFactory;
+import com.ikonex.ibs_api.common.web.RequestIdFilter;
 import lombok.extern.slf4j.Slf4j;
 
 @Slf4j
 @RestControllerAdvice(basePackages = "com.ikonex.ibs_api")
 public class GlobalExceptionHandler {
+
+    /** Stable error codes for failures whose details must never reach the browser. */
+    public static final String DATA_SOURCE_UNAVAILABLE = "DATA_SOURCE_UNAVAILABLE";
+    public static final String INTERNAL_ERROR = "INTERNAL_ERROR";
 
     @ExceptionHandler(MaxUploadSizeExceededException.class)
     public ResponseEntity<?> handleMaxUploadSizeExceeded(MaxUploadSizeExceededException ex) {
@@ -40,9 +46,27 @@ public class GlobalExceptionHandler {
         return ResponseFactory.error(ex.getStatus(), ex.getMessage());
     }
 
-    @ExceptionHandler(AuthorizationDeniedException.class)
-    public ResponseEntity<?> handleAuthorizationDeniedException(AuthorizationDeniedException ex) {
+    /**
+     * Covers both method-security denials (AuthorizationDeniedException is a
+     * subclass) and tenant-scope denials thrown by ScopedQueryService, which used
+     * to fall through to the RuntimeException handler and surface as HTTP 500.
+     */
+    @ExceptionHandler(AccessDeniedException.class)
+    public ResponseEntity<?> handleAccessDenied(AccessDeniedException ex) {
         return ResponseFactory.error(HttpStatus.FORBIDDEN, "Access Denied");
+    }
+
+    /**
+     * Database failures carry SQL text, table names and sometimes bound values in
+     * their message. Log everything server side under the request id, send the
+     * browser only a stable code and the id.
+     */
+    @ExceptionHandler(DataAccessException.class)
+    public ResponseEntity<?> handleDataAccess(DataAccessException ex) {
+        String requestId = RequestIdFilter.currentRequestId();
+        log.error("Data access failure requestId={}", requestId, ex);
+        return ResponseFactory.error(HttpStatus.SERVICE_UNAVAILABLE, DATA_SOURCE_UNAVAILABLE,
+                Map.of("requestId", requestId));
     }
 
     @ExceptionHandler(RuntimeException.class)
@@ -51,7 +75,7 @@ public class GlobalExceptionHandler {
 
         log.error("Runtime error: {}", message);
 
-      
+
         if (message.contains("Cannot reach MikroTik")
                 || message.contains("MikroTik")
                 || message.contains("timeout")
@@ -67,14 +91,17 @@ public class GlobalExceptionHandler {
             return ResponseFactory.error(HttpStatus.CONFLICT, message);
         }
 
-     
+
         if (message.contains("cannot be") || message.contains("invalid")
                 || message.contains("MAC address") || message.contains("Cannot determine")) {
             return ResponseFactory.error(HttpStatus.BAD_REQUEST, message);
         }
 
-
-        log.error("Unhandled runtime exception", ex);
-        return ResponseFactory.error(HttpStatus.INTERNAL_SERVER_ERROR, message);
+        // Unclassified: the message is not known to be safe for the browser (it can
+        // be a driver, JSON or NPE message). Log it in full, return only a code.
+        String requestId = RequestIdFilter.currentRequestId();
+        log.error("Unhandled runtime exception requestId={}", requestId, ex);
+        return ResponseFactory.error(HttpStatus.INTERNAL_SERVER_ERROR, INTERNAL_ERROR,
+                Map.of("requestId", requestId));
     }
 }
