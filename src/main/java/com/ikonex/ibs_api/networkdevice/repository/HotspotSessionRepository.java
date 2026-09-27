@@ -117,12 +117,25 @@ public interface HotspotSessionRepository extends JpaRepository<HotspotSession, 
             AND (:source = 'ALL'
                  OR (:source = 'MINTED' AND s.payerPhone = 'MANUAL')
                  OR (:source = 'PURCHASED' AND s.payerPhone <> 'MANUAL'))
+            AND (s.payerPhone = 'MANUAL' OR UPPER(s.sessionStatus) NOT IN ('PENDING', 'FAILED'))
             """)
     long countDistinctVoucherBatchIdsInWindow(@Param("stationId") String stationId,
                                               @Param("companyId") String companyId,
                                               @Param("windowStart") LocalDateTime windowStart,
                                               @Param("windowEnd") LocalDateTime windowEnd,
                                               @Param("source") String source);
+
+    /** Tenant-scoped usage totals; null company = all tenants (SYSADMIN only). */
+    @Query("""
+            SELECT COALESCE(SUM(s.dataUploadedBytes), 0), COALESCE(SUM(s.dataDownloadedBytes), 0)
+            FROM HotspotSession s
+            WHERE (:deviceId IS NULL OR s.device.id = :deviceId)
+            AND (:clientPhone IS NULL OR s.clientPhone = :clientPhone)
+            AND (:stationId IS NULL OR s.stationId = :stationId)
+            AND (:companyId IS NULL OR s.companyId = :companyId)
+            """)
+    Object[] sumUsageScoped(@Param("deviceId") Long deviceId, @Param("clientPhone") String clientPhone,
+                            @Param("stationId") String stationId, @Param("companyId") String companyId);
 
     boolean existsByVoucherBatchId(String voucherBatchId);
 

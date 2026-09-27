@@ -55,6 +55,9 @@ public class FinanceVoucherBatchController {
                     Optional Idempotency-Key header: a retry with the same key and body returns the original batch
                     (201 + Idempotent-Replayed: true), mints nothing and posts no GL; a different body is
                     422 IDEMPOTENCY_KEY_REUSED; a concurrent duplicate is 409 IDEMPOTENCY_KEY_IN_PROGRESS.
+                    Without an Idempotency-Key, an identical batch (company, package, quantity, unit price, operator)
+                    within 60 s is 409 POSSIBLE_DUPLICATE_BATCH; resend with an Idempotency-Key or confirmDuplicate=true.
+                    Optional expectedUnitPrice: a changed server price is 409 PACKAGE_CHANGED (data.serverUnitPrice).
                     Response carries codes and sessionBatchId (= voucherBatchId of the minted vouchers).
 
                     """ + PackageCatalogDocs.SOURCE_OF_TRUTH)
@@ -64,8 +67,7 @@ public class FinanceVoucherBatchController {
             @RequestBody GenerateVoucherBatchRequest request) {
         String operator = com.ikonex.ibs_api.security.SecurityUtils.getCurrentUsername();
         String companyScope = resolveCompanyScope(request.getCompanyId());
-        VoucherBatchService.GenerateResult result =
-                voucherBatchService.generateBatch(request, operator, companyScope, idempotencyKey);
+        VoucherBatchService.GenerateResult result = generateWithBatchNumberRetry(request, operator, companyScope, idempotencyKey);
         VoucherBatchResponse response = result.batch();
         if (result.replayed()) {
             return ResponseEntity.status(201)
@@ -107,6 +109,29 @@ public class FinanceVoucherBatchController {
     public ResponseEntity<ApiResponse<VoucherBatchResponse>> getBatch(@PathVariable UUID id) {
         return ResponseFactory.success("Voucher batch retrieved successfully",
                 voucherBatchService.getBatch(id, scopeSpec(null)));
+    }
+
+    static final int BATCH_NUMBER_ATTEMPTS = 3;
+
+    /**
+     * The batch number is pre-checked for uniqueness, but two concurrent mints can
+     * still pick the same one. The loser's transaction is rolled back entirely (no
+     * sessions, no GL, no idempotency claim), so re-running the whole request in a
+     * fresh transaction is safe. Bounded to {@link #BATCH_NUMBER_ATTEMPTS}.
+     */
+    VoucherBatchService.GenerateResult generateWithBatchNumberRetry(GenerateVoucherBatchRequest request, String operator,
+                                                                    String companyScope, String idempotencyKey) {
+        for (int attempt = 1; ; attempt++) {
+            try {
+                return voucherBatchService.generateBatch(request, operator, companyScope, idempotencyKey);
+            } catch (org.springframework.dao.DataIntegrityViolationException e) {
+                boolean batchNumberClash = String.valueOf(e.getMostSpecificCause().getMessage())
+                        .contains("voucher_batches_batch_number_key");
+                if (!batchNumberClash || attempt >= BATCH_NUMBER_ATTEMPTS) {
+                    throw e;
+                }
+            }
+        }
     }
 
     /** Mint scope: non-SYSADMIN → JWT company (403 on mismatch); SYSADMIN → context, else body companyId. */

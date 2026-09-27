@@ -1,5 +1,6 @@
 package com.ikonex.ibs_api.systemsetup.dto;
 
+import com.ikonex.ibs_api.common.json.DecimalString;
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Builder;
 import lombok.Data;
@@ -22,7 +23,9 @@ public class PublicPackageResponse {
     private String packageName;
     @Schema(description = "Owning tenant code; the portal sends it back as companyId on /hotspot/initiate.")
     private String companyId;
-    @Schema(description = "KES. The server re-reads this price at /hotspot/initiate; it is the STK amount.")
+    @DecimalString
+    @Schema(description = "KES decimal string, scale 2. The server re-reads this price at /hotspot/initiate; it is the STK amount.",
+            type = "string", example = "50.00")
     private BigDecimal price;
     @Schema(description = "Duration bucket used for grouping in the portal (Hourly, Daily, Weekly, Monthly, ...).")
     private String packageCategory;

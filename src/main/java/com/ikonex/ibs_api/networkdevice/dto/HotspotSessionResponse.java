@@ -1,5 +1,6 @@
 package com.ikonex.ibs_api.networkdevice.dto;
 
+import com.ikonex.ibs_api.common.json.DecimalString;
 import io.swagger.v3.oas.annotations.media.Schema;
 
 import java.math.BigDecimal;
@@ -20,6 +21,8 @@ public class HotspotSessionResponse {
     private String clientPhone;
     private String payerPhone;
     private String packageName;
+    @DecimalString
+    @Schema(description = "KES decimal string, scale 2.", type = "string", example = "50.00")
     private BigDecimal amountPaid;
     @Schema(description = "Raw lifecycle status: PENDING | ACTIVE | EXPIRED | DISCONNECTED | REVOKED | FAILED.")
     private String sessionStatus;
@@ -36,7 +39,11 @@ public class HotspotSessionResponse {
     private String voucherCode;
     private Integer concurrentUserLimit;
     private Long durationSeconds;
+    @DecimalString
+    @Schema(description = "Integer string (bytes).", type = "string", example = "1048576")
     private Long dataUploadedBytes;
+    @DecimalString
+    @Schema(description = "Integer string (bytes).", type = "string", example = "1048576")
     private Long dataDownloadedBytes;
     private String ipAddress;
     @Schema(description = "Instant of first activation; null until redeemed. Drives usedCodes in voucher statistics.")

@@ -1,6 +1,7 @@
 package com.ikonex.ibs_api.networkdevice.service;
 
 import com.ikonex.ibs_api.common.exception.CodedApiException;
+import com.ikonex.ibs_api.common.web.RequestIdFilter;
 import com.ikonex.ibs_api.systemsetup.dto.PublicPackageResponse;
 import com.ikonex.ibs_api.systemsetup.service.NetPackageService;
 import lombok.RequiredArgsConstructor;
@@ -20,9 +21,13 @@ import java.util.Optional;
  * (routerIdentity, clientIp, companyId) via
  * {@link HotspotSessionService#resolvePortalCompanyId}. Before this change both
  * endpoints returned every tenant's packages (and TV + staff fields) to anyone.
- * When nothing resolves the answer is 400 {@code HOTSPOT_TENANT_UNRESOLVED}, unless
- * {@code hotspot.public-packages.allow-unscoped=true} (emergency switch, logs a
- * warning, restores the old all-tenant list with the slim DTO).
+ * <p>
+ * Unresolved tenant: while {@code hotspot.public-packages.allow-unscoped=true}
+ * (the DEFAULT for this release, so the deployed portal keeps working) the old
+ * all-tenant list is served, as the slim DTO, and a WARN with the call site and
+ * request id is logged so the frontend can be migrated. Setting the property to
+ * {@code false} closes the cross-tenant listing: unresolved callers then get
+ * 400 {@code HOTSPOT_TENANT_UNRESOLVED}.
  */
 @Slf4j
 @Service
@@ -34,10 +39,15 @@ public class HotspotPackageCatalogService {
     private final HotspotSessionService hotspotSessionService;
     private final NetPackageService netPackageService;
 
-    @Value("${hotspot.public-packages.allow-unscoped:false}")
+    @Value("${hotspot.public-packages.allow-unscoped:true}")
     private boolean allowUnscoped;
 
     public List<PublicPackageResponse> catalog(String routerIdentity, String clientIp, String companyId,
+                                               String category, String serviceType) {
+        return catalog("GET /api/v1/hotspot/packages", routerIdentity, clientIp, companyId, category, serviceType);
+    }
+
+    public List<PublicPackageResponse> catalog(String callSite, String routerIdentity, String clientIp, String companyId,
                                                String category, String serviceType) {
         Optional<String> company = hotspotSessionService.resolvePortalCompanyId(routerIdentity, clientIp, companyId);
         if (company.isEmpty()) {
@@ -47,8 +57,9 @@ public class HotspotPackageCatalogService {
                                 + "clientIp, or companyId.",
                         HttpStatus.BAD_REQUEST);
             }
-            log.warn("[Hotspot] Public package catalog served UNSCOPED (hotspot.public-packages.allow-unscoped=true)"
-                    + " routerIdentity={} clientIp={}", routerIdentity, clientIp);
+            log.warn("[Hotspot] UNSCOPED public package catalog served at {} requestId={} (no routerIdentity/clientIp/"
+                            + "companyId resolved; set hotspot.public-packages.allow-unscoped=false once the portal sends them)",
+                    callSite, RequestIdFilter.currentRequestId());
         }
         return netPackageService.getPublicCatalog(company.orElse(null), category, serviceType);
     }

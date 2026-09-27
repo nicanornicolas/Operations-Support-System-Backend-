@@ -43,6 +43,7 @@ public class NetPackageGuard {
     public static final String PACKAGE_NOT_SELLABLE_FOR_PRODUCT = "PACKAGE_NOT_SELLABLE_FOR_PRODUCT";
     public static final String PACKAGE_INACTIVE = "PACKAGE_INACTIVE";
     public static final String PACKAGE_NOT_APPROVED = "PACKAGE_NOT_APPROVED";
+    public static final String PACKAGE_CHANGED = "PACKAGE_CHANGED";
 
     /** Products a package can be sold as. */
     public enum Product { HOTSPOT, TV, OTHER }
@@ -92,6 +93,30 @@ public class NetPackageGuard {
         if (scope != null && pkgCompany != null && !pkgCompany.equalsIgnoreCase(scope)) {
             throw notFound(pkg.getIdxno());
         }
+    }
+
+    /**
+     * Package-version check (#12 "validates ... current package version"): when the
+     * client says which unit price it showed the operator, the server price must
+     * still match, else 409 {@code PACKAGE_CHANGED} with {@code data.serverUnitPrice}
+     * (KES, scale 2). {@code expectedUnitPrice == null} skips the check.
+     */
+    public void requireUnitPrice(NetPackage pkg, java.math.BigDecimal expectedUnitPrice) {
+        if (expectedUnitPrice == null) {
+            return;
+        }
+        java.math.BigDecimal server = pkg.getPrice() == null ? java.math.BigDecimal.ZERO : pkg.getPrice();
+        if (server.compareTo(expectedUnitPrice) != 0) {
+            String serverText = server.setScale(2, java.math.RoundingMode.HALF_UP).toPlainString();
+            throw new CodedApiException(PACKAGE_CHANGED,
+                    "Package " + pkg.getIdxno() + " price changed to " + serverText + "; reload the package and retry",
+                    HttpStatus.CONFLICT, java.util.Map.of("serverUnitPrice", serverText));
+        }
+    }
+
+    /** Canonical text for hashing an optional price (50 == 50.00). */
+    public static String priceKey(java.math.BigDecimal price) {
+        return price == null ? "" : price.stripTrailingZeros().toPlainString();
     }
 
     /** HOTSPOT | TV | OTHER, from service_type with the prePersist fallback. */

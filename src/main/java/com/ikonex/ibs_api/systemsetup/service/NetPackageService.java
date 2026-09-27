@@ -116,23 +116,24 @@ public class NetPackageService {
     }
 
     /**
-     * Tenant-scoped packages of one category. Default: active AND approved (what
-     * can be sold / minted right now). {@code includeInactive=true} also returns
-     * inactive and unapproved rows, for package management; it requires an
-     * admin role (SYSADMIN, ADMIN, 01, 02), anyone else gets 403.
+     * Tenant-scoped packages of one category.
+     * <ul>
+     *   <li>Admin roles (SYSADMIN, ADMIN, 01, 02; ROLE_ prefix and SUPER_ADMIN
+     *       accepted): the historical default, all rows incl. inactive/unapproved
+     *       (package management). {@code includeInactive=false} narrows to sellable.</li>
+     *   <li>Everyone else (and anonymous): only active AND approved rows;
+     *       {@code includeInactive=true} is 403.</li>
+     * </ul>
      */
     @Transactional(readOnly = true)
-    public List<NetPackageResponse> getByCategory(String category, boolean includeInactive) {
-        if (includeInactive) {
-            UserPrincipal user = scopedQueryService.getCurrentUser();
-            String role = user == null || user.getRole() == null ? "" : user.getRole().toUpperCase();
-            if (!java.util.Arrays.asList(SecurityUtils.SYSTEM_OR_ADMIN_ROLES).contains(role)
-                    && !role.equals("SUPER_ADMIN")) {
-                throw new AccessDeniedException("includeInactive requires an admin role");
-            }
+    public List<NetPackageResponse> getByCategory(String category, Boolean includeInactive) {
+        boolean admin = isPackageAdmin(scopedQueryService.getCurrentUser());
+        if (Boolean.TRUE.equals(includeInactive) && !admin) {
+            throw new AccessDeniedException("includeInactive requires an admin role");
         }
+        boolean withInactive = includeInactive != null ? includeInactive : admin;
         Specification<NetPackage> spec = scopeSpec().and(categorySpec(category));
-        if (!includeInactive) {
+        if (!withInactive) {
             spec = spec.and(activeSpec()).and(approvedSpec());
         }
         return netPackageRepository.findAll(spec)
@@ -141,10 +142,22 @@ public class NetPackageService {
                 .collect(Collectors.toList());
     }
 
-    /** Backward-compatible overload: active + approved only. */
+    /** Backward-compatible overload: role-dependent default. */
     @Transactional(readOnly = true)
     public List<NetPackageResponse> getByCategory(String category) {
-        return getByCategory(category, false);
+        return getByCategory(category, null);
+    }
+
+    /** SYSADMIN / SUPER_ADMIN / ADMIN / 01 / 02, with or without the ROLE_ prefix. */
+    static boolean isPackageAdmin(UserPrincipal user) {
+        if (user == null || user.getRole() == null) {
+            return false;
+        }
+        String role = user.getRole().trim().toUpperCase();
+        if (role.startsWith("ROLE_")) {
+            role = role.substring("ROLE_".length());
+        }
+        return role.equals("SUPER_ADMIN") || java.util.Arrays.asList(SecurityUtils.SYSTEM_OR_ADMIN_ROLES).contains(role);
     }
 
     @Transactional(readOnly = true)
@@ -173,7 +186,7 @@ public class NetPackageService {
                 .idxno(pkg.getIdxno())
                 .packageName(pkg.getPackageName())
                 .companyId(pkg.getCompanyId())
-                .price(pkg.getPrice())
+                .price(pkg.getPrice() == null ? null : pkg.getPrice().setScale(2, java.math.RoundingMode.HALF_UP))
                 .packageCategory(pkg.getPackageCategory())
                 .serviceType(NetPackageGuard.productOf(pkg).name())
                 .validityType(pkg.getValidityType())
@@ -308,7 +321,7 @@ public class NetPackageService {
                 .burstLimit(pkg.getBurstLimit())
                 .burstThreshold(pkg.getBurstThreshold())
                 .burstTime(pkg.getBurstTime())
-                .dateCreated(pkg.getDateCreated())
+                .dateCreated(com.ikonex.ibs_api.common.util.ApiTime.fromEat(pkg.getDateCreated()))
                 .createdBy(pkg.getCreatedBy())
                 .approvedBy(pkg.getApprovedBy())
                 .isApproved(pkg.getIsApproved())

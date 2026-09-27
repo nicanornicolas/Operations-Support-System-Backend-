@@ -70,8 +70,9 @@ public class NetPackageController {
                     Authenticated: active packages in the caller's tenant (SYSADMIN: selected tenant or all),
                     full NetPackageResponse. Anonymous (permitted for the captive portal): same behavior as
                     GET /api/v1/hotspot/packages, i.e. one resolved tenant's active + approved packages as the slim
-                    public DTO; routerIdentity / clientIp / companyId / serviceType / category are accepted and an
-                    unresolvable tenant is 400 HOTSPOT_TENANT_UNRESOLVED. It no longer lists every tenant.
+                    public DTO; routerIdentity / clientIp / companyId / serviceType / category are accepted. An unresolvable
+                    tenant still gets every tenant's list while hotspot.public-packages.allow-unscoped=true (default
+                    for this release, logged as WARN); flipping it to false returns 400 HOTSPOT_TENANT_UNRESOLVED.
 
                     """ + PackageCatalogDocs.SOURCE_OF_TRUTH)
     @GetMapping("/active")
@@ -83,7 +84,7 @@ public class NetPackageController {
             @RequestParam(required = false) String serviceType) {
         if (SecurityUtils.getCurrentUser() == null) {
             List<PublicPackageResponse> publicList = hotspotPackageCatalogService.catalog(
-                    routerIdentity, clientIp, companyId, category, serviceType);
+                    "GET /api/v1/system/packages/active (anonymous)", routerIdentity, clientIp, companyId, category, serviceType);
             return ResponseFactory.success("Active packages loaded successfully", publicList);
         }
         return ResponseEntity.ok(
@@ -100,15 +101,15 @@ public class NetPackageController {
 
     @Operation(summary = "Get packages by category", security = @SecurityRequirement(name = "bearerAuth"),
             description = """
-                    Tenant-scoped packages of one category. Default: only active AND approved packages (what can
-                    be sold or minted now). includeInactive=true also returns inactive/unapproved rows for package
-                    management and needs SYSADMIN/ADMIN/01/02 (403 otherwise).
+                    Tenant-scoped packages of one category. Admin roles (SYSADMIN/ADMIN/01/02) keep the historical
+                    default: every row incl. inactive/unapproved (includeInactive=false narrows to sellable). Other
+                    callers get only active AND approved rows; includeInactive=true is 403 for them.
 
                     """ + PackageCatalogDocs.SOURCE_OF_TRUTH)
     @GetMapping("/category/{category}")
     public ResponseEntity<ApiResponse<List<NetPackageResponse>>> getByCategory(
             @PathVariable String category,
-            @RequestParam(defaultValue = "false") boolean includeInactive) {
+            @RequestParam(required = false) Boolean includeInactive) {
 
         return ResponseEntity.ok(
                 ApiResponse.<List<NetPackageResponse>>builder()

@@ -24,6 +24,10 @@ public interface VoucherBatchRepository extends JpaRepository<VoucherBatch, UUID
 
     boolean existsByBatchNumber(String batchNumber);
 
+    boolean existsByCompanyIdAndPackageIdAndQuantityAndUnitPriceAndCreatedByUsernameAndCreatedAtAfter(
+            String companyId, Long packageId, Integer quantity, BigDecimal unitPrice, String createdByUsername,
+            java.time.LocalDateTime createdAfter);
+
     /** [batch count, voucher count, total value] of ACTIVE batches; companyId null = all tenants. */
     @Query("""
             SELECT COUNT(v), COALESCE(SUM(v.quantity), 0), COALESCE(SUM(v.totalValue), 0)

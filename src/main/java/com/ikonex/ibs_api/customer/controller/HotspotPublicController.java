@@ -44,8 +44,10 @@ public class HotspotPublicController {
             description = """
                     One tenant's active + approved packages. Tenant resolution, in order: routerIdentity (RouterOS
                     identity, unique active MikroTik) -> clientIp (strict hotspot-subnet match) -> companyId.
-                    A router/companyId disagreement is 400 HOTSPOT_TENANT_MISMATCH; nothing resolvable is
-                    400 HOTSPOT_TENANT_UNRESOLVED. serviceType: HOTSPOT (default) | TV | ALL. category filters the
+                    A router/companyId disagreement is 400 HOTSPOT_TENANT_MISMATCH. Nothing resolvable: every
+                    tenant's list while hotspot.public-packages.allow-unscoped=true (default for this release, WARN
+                    logged per call with request id); false returns 400 HOTSPOT_TENANT_UNRESOLVED. Accepting a bare
+                    companyId is by design: price lists are public marketing data, not secrets. serviceType: HOTSPOT (default) | TV | ALL. category filters the
                     duration bucket (Hourly, Daily, ...). Items keep the admin field names minus staff fields;
                     `ip` is accepted as an alias of clientIp.
 

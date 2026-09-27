@@ -20,10 +20,21 @@ import org.springframework.http.HttpStatus;
 public class CodedApiException extends ApiException {
 
     private final String code;
+    private final java.util.Map<String, String> details;
 
     public CodedApiException(String code, String message, HttpStatus status) {
+        this(code, message, status, java.util.Map.of());
+    }
+
+    /** {@code details} are added next to {@code code} in {@code data} (e.g. serverUnitPrice). */
+    public CodedApiException(String code, String message, HttpStatus status, java.util.Map<String, String> details) {
         super(message, status);
         this.code = code;
+        this.details = details == null ? java.util.Map.of() : java.util.Map.copyOf(details);
+    }
+
+    public java.util.Map<String, String> getDetails() {
+        return details;
     }
 
     public String getCode() {

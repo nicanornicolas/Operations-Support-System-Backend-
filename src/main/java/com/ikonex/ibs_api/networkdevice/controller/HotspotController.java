@@ -7,6 +7,8 @@ import com.ikonex.ibs_api.networkdevice.dto.*;
 import com.ikonex.ibs_api.networkdevice.entity.HotspotSession;
 import com.ikonex.ibs_api.networkdevice.service.HotspotPaymentOrchestrator;
 import com.ikonex.ibs_api.networkdevice.service.HotspotSessionService;
+import com.ikonex.ibs_api.networkdevice.service.PublicVoucherRateLimiter;
+import jakarta.servlet.http.HttpServletRequest;
 import com.ikonex.ibs_api.paymentintegration.dto.MpesaCallbackDto;
 import com.ikonex.ibs_api.paymentintegration.service.UnifiedPaymentCallbackService;
 import com.ikonex.ibs_api.systemsetup.dto.PackageCatalogDocs;
@@ -45,6 +47,7 @@ public class HotspotController {
     private final HotspotPaymentOrchestrator hotspotPaymentOrchestrator;
     private final AuditLogService auditLogService;
     private final UnifiedPaymentCallbackService unifiedPaymentCallbackService;
+    private final PublicVoucherRateLimiter publicVoucherRateLimiter;
 
     @Operation(summary = "Initiate hotspot payment (public)")
     @PostMapping("/initiate")
@@ -81,6 +84,7 @@ public class HotspotController {
     @Operation(summary = "Create manual hotspot vouchers in bulk",
             description = """
                     Mints `count` (1..500) HOTSPOT vouchers for one package on one router of the caller's tenant.
+                    Roles: SYSADMIN, ADMIN, 01, 02 only (03 and below get 403).
 
                     Tenant: from the JWT. Non-SYSADMIN callers may omit companyId; a different companyId is 403.
                     SYSADMIN must pick a tenant (companyId in the body or the tenant-context header), else
@@ -104,6 +108,7 @@ public class HotspotController {
 
                     """ + PackageCatalogDocs.SOURCE_OF_TRUTH)
     @PostMapping("/vouchers/create")
+    @org.springframework.security.access.prepost.PreAuthorize("hasAnyRole('SYSADMIN','ADMIN','01','02')")
     public ResponseEntity<ApiResponse<List<HotspotSessionResponse>>> createManualVouchers(
             @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
             @Valid @RequestBody ManualVoucherRequest request) {
@@ -122,17 +127,26 @@ public class HotspotController {
                 .body(response.getBody());
     }
 
-    @Operation(summary = "Read voucher status from captive portal (public, read-only)")
+    @Operation(summary = "Read voucher status from captive portal (public, read-only)",
+            description = "Anonymous. Returns PublicVoucherResponse only (state, expiry, package, masked MAC); no "
+                    + "phone, receipt, IP, tenant or batch. Rate limited per source IP "
+                    + "(hotspot.public-voucher.rate-limit.*, default 20/min, shared with /vouchers/activate): "
+                    + "429 RATE_LIMITED.")
     @GetMapping("/vouchers/{code}")
-    public ResponseEntity<ApiResponse<HotspotSessionResponse>> getVoucherStatus(@PathVariable String code) {
+    public ResponseEntity<ApiResponse<PublicVoucherResponse>> getVoucherStatus(@PathVariable String code,
+                                                                               HttpServletRequest servletRequest) {
+        publicVoucherRateLimiter.check(servletRequest);
         return ResponseFactory.success("Voucher status loaded",
-                toResponse(sessionService.getVoucherStatus(code)));
+                sessionService.toPublicVoucherResponse(sessionService.getVoucherStatus(code)));
     }
 
-    @Operation(summary = "Manually activate a voucher code from the captive portal (public)")
+    @Operation(summary = "Manually activate a voucher code from the captive portal (public)",
+            description = "Anonymous. Response is PublicVoucherResponse (see GET /vouchers/{code}); same per-IP "
+                    + "rate limit, 429 RATE_LIMITED.")
     @PostMapping("/vouchers/activate")
-    public ResponseEntity<ApiResponse<HotspotSessionResponse>> activateVoucher(
-            @RequestBody VoucherActivationRequest request) {
+    public ResponseEntity<ApiResponse<PublicVoucherResponse>> activateVoucher(
+            @RequestBody VoucherActivationRequest request, HttpServletRequest servletRequest) {
+        publicVoucherRateLimiter.check(servletRequest);
         HotspotSession session = sessionService.activateVoucher(
                 request.getVoucherCode(), request.getMacAddress(), request.getClientIp());
         auditLogService.log(
@@ -144,7 +158,8 @@ public class HotspotController {
                 "/api/v1/hotspot/vouchers/activate",
                 true
         );
-        return ResponseFactory.success("Voucher activated successfully. You are connected!", toResponse(session));
+        return ResponseFactory.success("Voucher activated successfully. You are connected!",
+                sessionService.toPublicVoucherResponse(session));
     }
 
     @Operation(summary = "Get hotspot voucher KPI statistics",
@@ -152,9 +167,9 @@ public class HotspotController {
                     Scope: the caller's tenant (non-SYSADMIN locked to JWT company, 403 on another; SYSADMIN:
                     tenant context, else companyId, else all tenants) and station (03 locked to its station).
                     Row set: voucher rows created in [from, to] (Africa/Nairobi dates, inclusive, optional)
-                    matching source = MINTED (default; admin/finance minted) | PURCHASED (M-Pesa portal, HOT-*) | ALL.
-                    usedCodes = redeemed_at set (any status); unusedCodes = not redeemed and ACTIVE;
-                    expiredUnusedCodes = not redeemed and EXPIRED; batches = distinct voucherBatchId;
+                    matching source = ALL (default, same as GET /vouchers) | MINTED (admin/finance) | PURCHASED (paid M-Pesa, HOT-*); unpaid PENDING/FAILED purchase attempts are excluded.
+                    usedCodes = redeemed_at set, or a paid purchase (mpesa_reference set); unusedCodes = not used and ACTIVE;
+                    expiredUnusedCodes = not used and EXPIRED; batches = distinct voucherBatchId;
                     redemptionRatePercent = round(used * 100 / total).
                     Batch-ledger KPIs (money, GL) come from GET /api/v1/finance/voucher-batches instead.""")
     @GetMapping("/vouchers/statistics")
@@ -173,7 +188,8 @@ public class HotspotController {
                     Spring Page of HotspotSessionResponse (content, totalElements, totalPages, number, size;
                     ?page=0&size=20&sort=createdAt,desc). Same tenant/station scope as /vouchers/statistics.
                     voucherState: UNUSED | USED | EXPIRED | VOID | PENDING | FAILED | ALL.
-                    source: MINTED | PURCHASED | ALL (default ALL, the historical list behavior).""")
+                    source: MINTED | PURCHASED | ALL (default ALL, same default and row set as /vouchers/statistics:
+                    unpaid PENDING/FAILED purchase attempts are hidden unless voucherState=PENDING or FAILED).""")
     @GetMapping("/vouchers")
     public ResponseEntity<ApiResponse<Page<HotspotSessionResponse>>> getVouchers(
             @RequestParam(required = false) String search,

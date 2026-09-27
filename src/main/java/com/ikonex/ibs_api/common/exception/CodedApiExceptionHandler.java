@@ -26,6 +26,7 @@ public class CodedApiExceptionHandler {
     public ResponseEntity<?> handleCoded(CodedApiException ex) {
         Map<String, String> data = new LinkedHashMap<>();
         data.put("code", ex.getCode());
+        ex.getDetails().forEach(data::putIfAbsent);
         String requestId = RequestIdFilter.currentRequestId();
         if (requestId != null) {
             data.put("requestId", requestId);

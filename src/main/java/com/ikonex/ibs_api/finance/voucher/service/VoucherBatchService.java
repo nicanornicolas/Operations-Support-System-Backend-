@@ -46,6 +46,8 @@ public class VoucherBatchService {
     private static final DateTimeFormatter YEAR_FORMAT = DateTimeFormatter.ofPattern("yyyy");
     private static final Set<String> ALLOWED_CHANNELS = Set.of("CASH", "BANK_TRANSFER");
     private static final int MAX_QUANTITY = 500;
+    public static final long DUPLICATE_WINDOW_SECONDS = 60;
+    public static final String POSSIBLE_DUPLICATE_BATCH = "POSSIBLE_DUPLICATE_BATCH";
 
     private final VoucherBatchRepository voucherBatchRepository;
     private final HotspotSessionService hotspotSessionService;
@@ -88,7 +90,8 @@ public class VoucherBatchService {
         VoucherIdempotencyService.Claim claim = null;
         if (key.isPresent()) {
             String requestHash = VoucherIdempotencyService.hash(request.getPackageId(), quantity, codePrefix,
-                    codeLength, channel, request.getStationId(), companyScope);
+                    codeLength, channel, request.getStationId(), companyScope,
+                    NetPackageGuard.priceKey(request.getExpectedUnitPrice()));
             claim = voucherIdempotencyService.claim(companyScope,
                     VoucherIdempotencyService.ENDPOINT_FINANCE_BATCH, key.get(), requestHash);
             if (claim.replay()) {
@@ -103,6 +106,21 @@ public class VoucherBatchService {
         // #12/#17: HOTSPOT package of this tenant, active and approved.
         NetPackage pkg = netPackageGuard.requireSellable(request.getPackageId(), companyScope,
                 NetPackageGuard.Product.HOTSPOT);
+        netPackageGuard.requireUnitPrice(pkg, request.getExpectedUnitPrice());
+        BigDecimal serverUnitPrice = pkg.getPrice() != null && pkg.getPrice().signum() > 0 ? pkg.getPrice() : BigDecimal.ZERO;
+
+        // Critic #6: the UI does not send Idempotency-Key yet, and this endpoint posts GL.
+        // Without a key, an identical batch by the same operator in the last 60 s is
+        // treated as a double submit unless the client confirms it.
+        if (key.isEmpty() && !Boolean.TRUE.equals(request.getConfirmDuplicate())
+                && voucherBatchRepository.existsByCompanyIdAndPackageIdAndQuantityAndUnitPriceAndCreatedByUsernameAndCreatedAtAfter(
+                        companyScope, pkg.getIdxno(), quantity, serverUnitPrice, operatorUsername,
+                        BusinessTime.nowEat().minusSeconds(DUPLICATE_WINDOW_SECONDS))) {
+            throw new CodedApiException(POSSIBLE_DUPLICATE_BATCH,
+                    "An identical voucher batch was created less than " + DUPLICATE_WINDOW_SECONDS
+                            + " seconds ago. Retry with an Idempotency-Key, or set confirmDuplicate=true to mint another.",
+                    HttpStatus.CONFLICT);
+        }
 
         List<String> codes = hotspotSessionService.generateVoucherCodes(quantity, codePrefix, codeLength);
 
@@ -134,7 +152,9 @@ public class VoucherBatchService {
                 .status("ACTIVE")
                 .createdByUsername(operatorUsername)
                 .build();
-        VoucherBatch saved = voucherBatchRepository.save(batch);
+        // saveAndFlush: a batch_number unique-race surfaces here, rolls the whole mint
+        // back, and the controller retries the request in a fresh transaction.
+        VoucherBatch saved = voucherBatchRepository.saveAndFlush(batch);
 
         if (hasPrice && !sessions.isEmpty()) {
             Long routerId = sessions.get(0).getDevice() != null ? sessions.get(0).getDevice().getId() : null;
