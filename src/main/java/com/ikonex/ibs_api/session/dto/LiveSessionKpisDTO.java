@@ -6,21 +6,27 @@ import lombok.Data;
 
 @Data
 @Builder
-@Schema(description = "KPIs for currently connected subscriber sessions.")
+@Schema(description = "KPIs over every live session in the resolved scope (company and station filters), "
+        + "independent of pagination: they never describe only the returned page.")
 public class LiveSessionKpisDTO {
-    @Schema(description = "Total currently connected sessions in the full authorized query scope, not just the returned page.")
+    @Schema(description = "Total currently connected sessions in scope. Equals sessions.totalElements.")
     private long currentlyConnected;
-    @Schema(description = "Current PPPoE session count in the full authorized query scope.")
+    @Schema(description = "PPPoE sessions in scope.")
     private long pppoeCount;
-    @Schema(description = "Current Hotspot session count in the full authorized query scope.")
+    @Schema(description = "Hotspot sessions in scope.")
     private long hotspotCount;
-
-    @Schema(description = "Hotspot customers with a paid, unexpired session who are not online right now.")
+    @Schema(description = "TV MAB sessions in scope. pppoeCount + hotspotCount + tvCount = currentlyConnected.")
+    private long tvCount;
+    @Schema(description = "Hotspot customers with a paid, unexpired session who are not online right now. "
+            + "Not included in currentlyConnected.")
     private long paidNotConnected;
-    @Schema(description = "Lossless cumulative download bytes across the full authorized query scope. String encoded to avoid JavaScript precision loss.")
+    @Schema(description = "Sessions in scope whose byte counters have not been reported yet. They contribute nothing "
+            + "to the byte totals below, so a non-zero value means the totals are a lower bound.")
+    private long sessionsWithoutCounters;
+    @Schema(description = "Sum of reported download bytes in scope, decimal integer string.", example = "0")
     private String downloadBytesTotal;
-    @Schema(description = "Lossless cumulative upload bytes across the full authorized query scope. String encoded to avoid JavaScript precision loss.")
+    @Schema(description = "Sum of reported upload bytes in scope, decimal integer string.", example = "0")
     private String uploadBytesTotal;
-    @Schema(description = "Lossless cumulative upload plus download bytes across the full authorized query scope. String encoded to avoid JavaScript precision loss.")
+    @Schema(description = "downloadBytesTotal + uploadBytesTotal, decimal integer string.", example = "0")
     private String totalBytesTotal;
 }

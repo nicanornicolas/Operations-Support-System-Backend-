@@ -41,6 +41,8 @@ public class IpMappingController {
      * the hotspot session whose voucher code is its username, else to the latest
      * session for that MAC that started before it; PPPoE rows to their account.
      * The router is the NAS (radacct.nasipaddress) resolved against network_device.
+     * radacct IPs are inet (migrations) or varchar (dev DB); the inet-only host()
+     * function fails on varchar, so addresses are split_part(CAST(col AS varchar), '/', 1).
      */
     private static final String MAPPINGS_FROM = """
             FROM radacct ra
@@ -61,12 +63,12 @@ public class IpMappingController {
             LEFT JOIN LATERAL (
                 SELECT nd.name, nd.site, nd.company_id
                 FROM network_device nd
-                WHERE nd.ip_address = HOST(ra.nasipaddress) OR nd.vpn_ip = HOST(ra.nasipaddress)
+                WHERE nd.ip_address = split_part(CAST(ra.nasipaddress AS varchar), '/', 1) OR nd.vpn_ip = split_part(CAST(ra.nasipaddress AS varchar), '/', 1)
                 ORDER BY nd.active DESC, nd.id DESC
                 LIMIT 1
             ) nd ON TRUE
             WHERE ra.framedipaddress IS NOT NULL
-              AND (?::text IS NULL OR HOST(ra.framedipaddress) LIKE ?::text)
+              AND (?::text IS NULL OR split_part(CAST(ra.framedipaddress AS varchar), '/', 1) LIKE ?::text)
               AND (?::text IS NULL OR COALESCE(hs.company_id, pa.company_id, nd.company_id) = ?::text)
             """;
 
@@ -83,7 +85,7 @@ public class IpMappingController {
 
         String sql = """
             SELECT
-                HOST(ra.framedipaddress) AS ip,
+                split_part(CAST(ra.framedipaddress AS varchar), '/', 1) AS ip,
                 ra.callingstationid AS mac,
                 ra.username,
                 CASE WHEN pa.id IS NOT NULL THEN 'PPPOE'
@@ -91,7 +93,7 @@ public class IpMappingController {
                      ELSE COALESCE(ra.servicetype, 'UNKNOWN') END AS service,
                 COALESCE(nd.site, ra.calledstationid) AS station,
                 nd.name AS router_name,
-                HOST(ra.nasipaddress) AS nas_ip,
+                split_part(CAST(ra.nasipaddress AS varchar), '/', 1) AS nas_ip,
                 ra.acctstarttime AS last_seen,
                 CASE WHEN ra.acctstoptime IS NULL THEN 'ONLINE' ELSE 'EXPIRED' END AS status,
                 COALESCE(hs.payer_phone, hs.client_phone, c.phone_number) AS phone,
@@ -106,7 +108,6 @@ public class IpMappingController {
             ORDER BY ra.acctstoptime IS NULL DESC, ra.acctstarttime DESC
             LIMIT ? OFFSET ?
             """;
-
         List<IpMappingResponse> items = jdbcTemplate.query(sql, (rs, rowNum) -> IpMappingResponse.builder()
                 .ipAddress(rs.getString("ip"))
                 .macAddress(rs.getString("mac"))
