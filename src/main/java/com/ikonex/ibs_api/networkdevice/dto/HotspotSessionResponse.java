@@ -23,6 +23,7 @@ public class HotspotSessionResponse {
     private Long dataDownloadedBytes;
     private String ipAddress;
     private LocalDateTime redeemedAt;
+    private LocalDateTime createdAt;
     private String voucherBatchId;
     private String voucherType;
     private String voucherState;
@@ -83,6 +84,8 @@ public class HotspotSessionResponse {
 
     public LocalDateTime getRedeemedAt() { return redeemedAt; }
     public void setRedeemedAt(LocalDateTime redeemedAt) { this.redeemedAt = redeemedAt; }
+    public LocalDateTime getCreatedAt() { return createdAt; }
+    public void setCreatedAt(LocalDateTime createdAt) { this.createdAt = createdAt; }
 
     public String getVoucherBatchId() { return voucherBatchId; }
     public void setVoucherBatchId(String voucherBatchId) { this.voucherBatchId = voucherBatchId; }

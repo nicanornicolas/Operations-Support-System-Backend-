@@ -542,7 +542,13 @@ public class HotspotSessionService {
 
     @Transactional
     public List<HotspotSession> createManualVouchers(ManualVoucherRequest request) {
-        return mintVouchers(request, null);
+        boolean customCodes = (request.getPrefix() != null && !request.getPrefix().isBlank())
+                || request.getCodeLength() != null;
+        List<String> codes = customCodes && request.getCount() != null
+                ? generateVoucherCodes(request.getCount(), request.getPrefix(),
+                        request.getCodeLength() != null ? request.getCodeLength() : 8)
+                : null;
+        return mintVouchers(request, codes);
     }
 
     /**
@@ -580,7 +586,6 @@ public class HotspotSessionService {
         String bandwidthProfile = resolveBandwidthProfile(pkg);
         Integer concurrentUserLimit = resolveConcurrentUserLimit(pkg);
         NetworkDevice device = resolveManualVoucherDevice(request);
-        LocalDateTime now = BusinessTime.nowEat();
         String batchId = generateVoucherBatchId();
         String voucherType = normalizeVoucherType(request.getVoucherType());
 
@@ -601,18 +606,20 @@ public class HotspotSessionService {
             session.setSessionTimeout(durationSeconds);
             session.setConcurrentUserLimit(concurrentUserLimit);
             session.setAmountPaid(pkg.getPrice());
+            // Validity starts at first redemption, not at printing: an unsold voucher
+            // has no start/expiry (so the expiry sweep never kills stock on the shelf)
+            // and no RADIUS rows (so the code grants nothing until activateVoucher
+            // binds it to a device and writes time-bounded rows).
             session.setSessionStatus("ACTIVE");
-            session.setStartedAt(now);
-            session.setExpiresAt(now.plusSeconds(durationSeconds));
+            session.setStartedAt(null);
+            session.setExpiresAt(null);
             session.setVoucherCode(voucherCode);
             session.setVoucherBatchId(batchId);
             session.setVoucherType(voucherType);
             session.setStationId(resolveManualStationId(request, device));
             session.setCompanyId(resolveManualCompanyId(request, device));
 
-            HotspotSession saved = sessionRepository.save(session);
-            syncHotspotVoucherToRadius(saved);
-            created.add(saved);
+            created.add(sessionRepository.save(session));
         }
 
         log.info("[Hotspot] Created manual voucher batch — batchId: {}, count: {}, package: {}, voucherType: {}",
@@ -623,6 +630,12 @@ public class HotspotSessionService {
     // ── Activate a voucher from the captive portal ───────────────────────
     @Transactional
     public HotspotSession activateVoucher(String voucherCode, String macAddress, String clientIp) {
+        return activateVoucher(voucherCode, macAddress, clientIp, null);
+    }
+
+    @Transactional
+    public HotspotSession activateVoucher(String voucherCode, String macAddress, String clientIp,
+                                          String routerIdentity) {
         String code = voucherCode == null ? null : voucherCode.trim().toUpperCase();
         if (code == null || code.isBlank()) {
             throw new ApiException("Voucher code is required.", HttpStatus.BAD_REQUEST);
@@ -643,6 +656,13 @@ public class HotspotSessionService {
             throw new ApiException("This voucher has already expired.", HttpStatus.GONE);
         }
 
+        // The router the customer is standing on — not the one picked at minting —
+        // receives the auto-login, and it must belong to the voucher's company.
+        NetworkDevice servingDevice = resolveVoucherServingDevice(session, routerIdentity, clientIp);
+        if (servingDevice != null) {
+            session.setDevice(servingDevice);
+        }
+
         String macToBind = null;
         if (macAddress != null && !macAddress.isBlank() && !ZERO_MAC_ADDRESS.equals(macAddress.trim())) {
             try {
@@ -652,15 +672,7 @@ public class HotspotSessionService {
             }
         }
         if (macToBind == null && clientIp != null && !clientIp.isBlank()) {
-            NetworkDevice lookupDevice = session.getDevice();
-            if (lookupDevice == null) {
-                try {
-                    lookupDevice = resolveServingDevice(null, clientIp);
-                } catch (ApiException e) {
-                    lookupDevice = null; // no router to ask — falls through to the MAC-required error
-                }
-            }
-            macToBind = resolvePhysicalMacFromRouter(lookupDevice, clientIp).orElse(null);
+            macToBind = resolvePhysicalMacFromRouter(session.getDevice(), clientIp).orElse(null);
             if (macToBind != null) {
                 log.info("[Hotspot] Voucher activation recovered MAC {} from router for IP {}", macToBind, clientIp);
             }
@@ -690,6 +702,17 @@ public class HotspotSessionService {
             }
         }
 
+        // First redemption starts the validity clock; re-activation by the bound
+        // device (reconnect) keeps the original expiry.
+        if (session.getExpiresAt() == null) {
+            LocalDateTime now = BusinessTime.nowEat();
+            long durationSeconds = session.getSessionTimeout() != null && session.getSessionTimeout() > 0
+                    ? session.getSessionTimeout()
+                    : (long) (session.getDurationHours() != null ? session.getDurationHours() : 1) * 3600L;
+            session.setStartedAt(now);
+            session.setExpiresAt(now.plusSeconds(durationSeconds));
+        }
+
         warnIfHotspotRadiusMissing(session.getDevice());
         syncHotspotVoucherToRadius(session, macToBind);
 
@@ -705,6 +728,31 @@ public class HotspotSessionService {
 
         log.info("[Hotspot] Voucher activated — code: {}, MAC: {}", code, macToBind);
         return session;
+    }
+
+    /**
+     * Router serving a voucher redemption. Falls back to the minting device only
+     * when the serving router cannot be identified (e.g. no routerIdentity on a
+     * multi-router deployment). A router of another company is refused: it would
+     * hand out one tenant's paid voucher on another tenant's network.
+     */
+    private NetworkDevice resolveVoucherServingDevice(HotspotSession session, String routerIdentity, String clientIp) {
+        NetworkDevice serving;
+        try {
+            serving = resolveServingDevice(routerIdentity, clientIp);
+        } catch (ApiException e) {
+            log.warn("[Hotspot] Voucher {} redemption: serving router unresolved — keeping minting device {}",
+                    session.getVoucherCode(), getDeviceName(session));
+            return null;
+        }
+        String voucherCompany = session.getCompanyId();
+        if (voucherCompany != null && !voucherCompany.isBlank()
+                && serving.getCompanyId() != null && !voucherCompany.equalsIgnoreCase(serving.getCompanyId())) {
+            log.warn("[Hotspot] Cross-tenant voucher redemption refused — voucher {} (company {}) on router {} (company {})",
+                    session.getVoucherCode(), voucherCompany, serving.getName(), serving.getCompanyId());
+            throw new ApiException("This voucher is not valid on this Wi-Fi network.", HttpStatus.FORBIDDEN);
+        }
+        return serving;
     }
 
     @Transactional(readOnly = true)
@@ -732,7 +780,8 @@ public class HotspotSessionService {
     }
 
     /** Ambiguity-free alphabet (no 0/O, 1/I/L) for configurable-length finance codes. */
-    public static final String VOUCHER_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
+    public static final String VOUCHER_ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ";
+    private static final String AMBIGUOUS_CODE_CHARS = "[01ILO]";
 
     /**
      * Pre-generates {@code quantity} unique, collision-checked voucher codes using
@@ -744,7 +793,10 @@ public class HotspotSessionService {
         if (quantity < 1 || quantity > 500) {
             throw new ApiException("Voucher quantity must be between 1 and 500", HttpStatus.BAD_REQUEST);
         }
-        String effectivePrefix = prefix != null ? prefix.trim().toUpperCase() : "";
+        // The admin UI promises I, L, O, 0 and 1 never appear in codes — prefixes included.
+        String effectivePrefix = prefix != null
+                ? prefix.trim().toUpperCase().replaceAll(AMBIGUOUS_CODE_CHARS, "")
+                : "";
         if (!effectivePrefix.isEmpty() && (effectivePrefix.length() > 8 || !effectivePrefix.matches("[A-Z0-9]+"))) {
             throw new ApiException("Voucher code prefix must be <= 8 alphanumeric characters", HttpStatus.BAD_REQUEST);
         }
@@ -2036,9 +2088,10 @@ public class HotspotSessionService {
         if (ZERO_MAC_ADDRESS.equalsIgnoreCase(mac)) {
             return true;
         }
-        return voucherCode != null
-                && voucherCode.matches("(?i)^[0-9a-f]{8}$")
-                && mac.equalsIgnoreCase(voucherCode);
+        // Minting stores the voucher code as a MAC placeholder. Codes come from two
+        // generators (8-hex and the configurable VOUCHER_ALPHABET/prefix one), so
+        // equality alone identifies the sentinel; a real MAC never equals a code.
+        return voucherCode != null && mac.equalsIgnoreCase(voucherCode);
     }
 
     private long countStatus(Long deviceId, String clientPhone, String status) {
@@ -2081,6 +2134,7 @@ public class HotspotSessionService {
         r.setDataUploadedBytes(s.getDataUploadedBytes() != null ? s.getDataUploadedBytes() : 0L);
         r.setDataDownloadedBytes(s.getDataDownloadedBytes() != null ? s.getDataDownloadedBytes() : 0L);
         r.setRedeemedAt(s.getRedeemedAt());
+        r.setCreatedAt(s.getCreatedAt());
         r.setVoucherBatchId(s.getVoucherBatchId());
         r.setVoucherType(s.getVoucherType() != null ? s.getVoucherType() : "PAID");
         r.setVoucherState(deriveVoucherState(s));

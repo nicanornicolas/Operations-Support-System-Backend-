@@ -95,7 +95,8 @@ public class HotspotController {
     public ResponseEntity<ApiResponse<HotspotSessionResponse>> activateVoucher(
             @RequestBody VoucherActivationRequest request) {
         HotspotSession session = sessionService.activateVoucher(
-                request.getVoucherCode(), request.getMacAddress(), request.getClientIp());
+                request.getVoucherCode(), request.getMacAddress(), request.getClientIp(),
+                request.getRouterIdentity());
         auditLogService.log(
                 "VOUCHER",
                 AuditModules.PAYMENT_INTEGRATION,
