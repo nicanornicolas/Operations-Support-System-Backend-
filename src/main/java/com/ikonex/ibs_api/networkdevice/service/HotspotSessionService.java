@@ -1920,6 +1920,15 @@ public class HotspotSessionService {
     // dimension and where the auto-login is sent, so it must never be guessed.
     // Order: RouterOS identity from the portal → a UNIQUE client-IP match → the
     // only active MikroTik (single-router deployments) → fail closed.
+    /**
+     * Serving-router resolution for other captive-portal flows (TV device verify),
+     * with exactly the hotspot rules below. Throws 503 when the router cannot be
+     * identified unambiguously; callers decide whether to fall back.
+     */
+    public NetworkDevice resolveServingDeviceForPortal(String routerIdentity, String clientIp) {
+        return resolveServingDevice(routerIdentity, clientIp);
+    }
+
     private NetworkDevice resolveServingDevice(String routerIdentity, String clientIp) {
         if (routerIdentity != null && !routerIdentity.isBlank()) {
             List<NetworkDevice> byIdentity = deviceRepository

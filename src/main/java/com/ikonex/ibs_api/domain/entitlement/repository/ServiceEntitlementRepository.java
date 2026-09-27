@@ -20,6 +20,10 @@ public interface ServiceEntitlementRepository extends JpaRepository<ServiceEntit
     List<ServiceEntitlement> findByCustomerIdAndStatus(Long customerId, EntitlementStatus status);
     Optional<ServiceEntitlement> findByRouterIdAndMacAddressAndStatus(Long routerId, String macAddress, EntitlementStatus status);
     Optional<ServiceEntitlement> findByMacAddressAndServiceTypeAndStatus(String macAddress, ServiceType serviceType, EntitlementStatus status);
+
+    /** Tenant-scoped variant; a MAC may carry entitlements in several companies. */
+    List<ServiceEntitlement> findByMacAddressAndServiceTypeAndStatusAndCompanyIdOrderByCreatedAtAsc(
+            String macAddress, ServiceType serviceType, EntitlementStatus status, UUID companyId);
     long countByMacAddressAndStatus(String macAddress, EntitlementStatus status);
     List<ServiceEntitlement> findByStatusAndExpiresAtBefore(EntitlementStatus status, LocalDateTime cutoffTime);
 }

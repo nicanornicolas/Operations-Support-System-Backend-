@@ -345,6 +345,12 @@ public class SecurityConfig {
                 .requestMatchers(HttpMethod.GET, "/api/v1/subscribers/hub").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "03")
                 .requestMatchers(HttpMethod.GET, "/api/v1/provisioning/nas-routers").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "03")
                 .requestMatchers("/api/v1/equipment/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
+                // TV captive portal (BACKEND_API_CONCERNS #13): verify is public and issues a
+                // signed portal token; eligible/initiate/status accept that token OR a JWT and
+                // authenticate in TvCallerResolver, so they are permitted at URL level. Any
+                // other /api/v1/tv path stays role-gated.
+                .requestMatchers(HttpMethod.POST, "/api/v1/tv/devices/verify", "/api/v1/tv/payments/initiate").permitAll()
+                .requestMatchers(HttpMethod.GET, "/api/v1/tv/packages/eligible", "/api/v1/tv/payments/*/status").permitAll()
                 .requestMatchers("/api/v1/tv/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "03", "CUSTOMER", "05")
                 .requestMatchers("/api/v1/investor/**").hasAnyRole("SYSADMIN", "ADMIN", "04")
                 // Network monitor: role 03 can read (GET) but never write

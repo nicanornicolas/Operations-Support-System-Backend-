@@ -8,6 +8,7 @@ import com.ikonex.ibs_api.paymentintegration.repository.TriggerPaymentRepository
 import com.ikonex.ibs_api.paymentintegration.service.HotspotProvisioningEventListener;
 import com.ikonex.ibs_api.paymentintegration.service.MpesaService;
 import com.ikonex.ibs_api.paymentintegration.service.UnifiedPaymentCallbackService;
+import com.ikonex.ibs_api.tv.service.TvPaymentProvisioningService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
@@ -28,6 +29,10 @@ public class PaymentReconciliationScheduler {
     private final MpesaService mpesaService;
     private final UnifiedPaymentCallbackService callbackService;
     private final HotspotProvisioningEventListener hotspotProvisioningEventListener;
+    private final TvPaymentProvisioningService tvPaymentProvisioningService;
+
+    @Value("${tv.provisioning.retry-window-minutes:1440}")
+    private int tvProvisioningRetryWindowMinutes;
 
     @Value("${mpesa.reconciliation.time-window-minutes:30}")
     private int reconciliationTimeWindowMinutes;
@@ -37,7 +42,9 @@ public class PaymentReconciliationScheduler {
 
     @Scheduled(fixedDelayString = "${mpesa.reconciliation.fixed-delay-ms:120000}")
     public void reconcileStuckPayments() {
-        LocalDateTime endTime = LocalDateTime.now().minusMinutes(2);
+        // datecreated is Africa/Nairobi wall clock: the window must be too, or a UTC
+        // JVM shifts it by three hours and never sees fresh payments.
+        LocalDateTime endTime = BusinessTime.nowEat().minusMinutes(2);
         LocalDateTime startTime = endTime.minusMinutes(reconciliationTimeWindowMinutes);
 
         List<TriggerPayment> payments = triggerPaymentRepository.findPendingPaymentsInTimeWindow(
@@ -48,7 +55,10 @@ public class PaymentReconciliationScheduler {
                 continue; // no accepted request exists to query
             }
             try {
-                StkPushQueryResponseDto result = mpesaService.queryStkPush(payment.getCheckoutRequestId());
+                // The payment's own tenant: queryStkPush(id) alone passes a null company,
+                // which MpesaService rejects, so recovery never ran.
+                StkPushQueryResponseDto result = mpesaService.queryStkPush(
+                        payment.getCheckoutRequestId(), payment.getCompanyId());
                 Integer resultCode = result.getResultCode();
                 if (resultCode == null) {
                     log.debug("STK query for {} is not final yet: {}", payment.getCheckoutRequestId(), result.getResponseDescription());
@@ -56,9 +66,14 @@ public class PaymentReconciliationScheduler {
                     callbackService.processCallback(synthesizeCallback(payment.getCheckoutRequestId(), result));
                     log.warn("Recovered successful payment {} through STK reconciliation", payment.getCheckoutRequestId());
                 } else if (isTerminalFailure(resultCode)) {
-                    payment.setIssuccessfull(false);
-                    payment.setStatus("FAILED: " + result.getResultDesc());
-                    triggerPaymentRepository.save(payment);
+                    // Conditional update, never a save of this detached snapshot: a callback
+                    // may have settled the row since it was loaded, and SETTLED must not
+                    // regress to FAILED.
+                    int updated = triggerPaymentRepository.markFailedIfNotSettled(
+                            payment.getId(), failedStatus(result.getResultDesc()), BusinessTime.nowEat());
+                    if (updated == 0) {
+                        log.info("STK query failure for {} ignored: payment already settled", payment.getCheckoutRequestId());
+                    }
                 }
             } catch (Exception e) {
                 log.error("STK reconciliation failed for {}", payment.getCheckoutRequestId(), e);
@@ -89,6 +104,41 @@ public class PaymentReconciliationScheduler {
                 log.warn("Recovered unprovisioned hotspot payment {} (was {})", payment.getId(), payment.getStatus());
             }
         }
+    }
+
+    /**
+     * Paid-but-no-TV-entitlement recovery. Covers captive-portal TV purchases, which
+     * have a MAC but no hotspot session (the hotspot sweep above skips them). A row is
+     * retried while it settled inside {@code tv.provisioning.retry-window-minutes}
+     * (default 24h) and has fewer than {@code tv.provisioning.max-attempts} attempts;
+     * after that it stays parked for an operator. Each attempt is idempotent per
+     * payment (row lock + provisioned_at), so overlapping with the settlement
+     * listener cannot extend an entitlement twice.
+     */
+    @Scheduled(fixedDelayString = "${tv.provisioning.retry-delay-ms:120000}")
+    public void retryUnprovisionedTvPayments() {
+        LocalDateTime endTime = BusinessTime.nowEat().minusMinutes(2);
+        LocalDateTime startTime = endTime.minusMinutes(tvProvisioningRetryWindowMinutes);
+        List<TriggerPayment> payments;
+        try {
+            payments = triggerPaymentRepository.findTvPaymentsAwaitingProvisioning(
+                    startTime, endTime, tvPaymentProvisioningService.maxAttempts());
+        } catch (Exception e) {
+            log.error("[TV-PROVISION] Could not load unprovisioned TV payments", e);
+            return;
+        }
+        for (TriggerPayment payment : payments) {
+            TvPaymentProvisioningService.Outcome outcome = tvPaymentProvisioningService.provision(payment.getId());
+            if (outcome == TvPaymentProvisioningService.Outcome.PROVISIONED) {
+                log.warn("[TV-PROVISION] Recovered unprovisioned TV payment {} (was {})", payment.getId(), payment.getStatus());
+            }
+        }
+    }
+
+    /** status is varchar(50). */
+    static String failedStatus(String resultDesc) {
+        String s = "FAILED: " + (resultDesc == null ? "" : resultDesc);
+        return s.length() > 50 ? s.substring(0, 50) : s;
     }
 
     private boolean isTerminalFailure(int resultCode) {
