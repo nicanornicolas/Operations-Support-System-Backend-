@@ -43,6 +43,8 @@ public class IpMappingController {
      * The router is the NAS (radacct.nasipaddress) resolved against network_device.
      * Address columns are read as SPLIT_PART(text, '/', 1): production radacct has
      * varchar addresses while the V23 schema declares inet (whose text form ends "/32").
+     * radacct IPs are inet (migrations) or varchar (dev DB); the inet-only host()
+     * function fails on varchar, so addresses are split_part(CAST(col AS varchar), '/', 1).
      */
     private static final String MAPPINGS_FROM = """
             FROM radacct ra
@@ -64,11 +66,13 @@ public class IpMappingController {
                 SELECT nd.name, nd.site, nd.company_id
                 FROM network_device nd
                 WHERE nd.ip_address = SPLIT_PART(CAST(ra.nasipaddress AS text), '/', 1) OR nd.vpn_ip = SPLIT_PART(CAST(ra.nasipaddress AS text), '/', 1)
+                WHERE nd.ip_address = split_part(CAST(ra.nasipaddress AS varchar), '/', 1) OR nd.vpn_ip = split_part(CAST(ra.nasipaddress AS varchar), '/', 1)
                 ORDER BY nd.active DESC, nd.id DESC
                 LIMIT 1
             ) nd ON TRUE
             WHERE ra.framedipaddress IS NOT NULL
               AND (?::text IS NULL OR SPLIT_PART(CAST(ra.framedipaddress AS text), '/', 1) LIKE ?::text)
+              AND (?::text IS NULL OR split_part(CAST(ra.framedipaddress AS varchar), '/', 1) LIKE ?::text)
               AND (?::text IS NULL OR COALESCE(hs.company_id, pa.company_id, nd.company_id) = ?::text)
             """;
 
@@ -86,6 +90,7 @@ public class IpMappingController {
         String sql = """
             SELECT
                 SPLIT_PART(CAST(ra.framedipaddress AS text), '/', 1) AS ip,
+                split_part(CAST(ra.framedipaddress AS varchar), '/', 1) AS ip,
                 ra.callingstationid AS mac,
                 ra.username,
                 CASE WHEN pa.id IS NOT NULL THEN 'PPPOE'
@@ -101,6 +106,9 @@ public class IpMappingController {
                      WHEN COALESCE(ra.acctupdatetime, ra.acctstarttime)
                           > LOCALTIMESTAMP - MAKE_INTERVAL(secs => 3 * COALESCE(NULLIF(ra.acctinterval, 0), 300)) THEN 'ONLINE'
                      ELSE 'LOST' END AS status,
+                split_part(CAST(ra.nasipaddress AS varchar), '/', 1) AS nas_ip,
+                ra.acctstarttime AS last_seen,
+                CASE WHEN ra.acctstoptime IS NULL THEN 'ONLINE' ELSE 'EXPIRED' END AS status,
                 COALESCE(hs.payer_phone, hs.client_phone, c.phone_number) AS phone,
                 c.full_name AS subscriber_name,
                 hs.voucher_code, hs.mpesa_reference, hs.package_name, hs.expires_at, hs.id AS session_id,
@@ -113,7 +121,6 @@ public class IpMappingController {
             ORDER BY ra.acctstoptime IS NULL DESC, COALESCE(ra.acctupdatetime, ra.acctstarttime) DESC
             LIMIT ? OFFSET ?
             """;
-
         List<IpMappingResponse> items = jdbcTemplate.query(sql, (rs, rowNum) -> IpMappingResponse.builder()
                 .ipAddress(rs.getString("ip"))
                 .macAddress(rs.getString("mac"))
@@ -147,9 +154,16 @@ public class IpMappingController {
     }
 
     @GetMapping("/ip-pools")
-    @Operation(summary = "List configured IP pools and live utilization stats")
+    @Operation(summary = "List configured IP pools and live utilization stats",
+            description = "Tenant scoped: a pool belongs to COALESCE(pool.company_id, device.company_id); non-SYSADMIN "
+                    + "callers see only their company's pools, an unscoped SYSADMIN sees all (including unowned pools). "
+                    + "Usage counting, capacity, freshness and invariants are documented on IpPoolResponse. A pool whose "
+                    + "probe fails or whose subnet is invalid is still returned with probeStatus/stale/probeError; it "
+                    + "never fails the whole list.")
     @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "200",
-            description = "IP pools retrieved successfully")
+            description = "IP pools retrieved successfully",
+            content = @io.swagger.v3.oas.annotations.media.Content(array = @io.swagger.v3.oas.annotations.media.ArraySchema(
+                    schema = @io.swagger.v3.oas.annotations.media.Schema(implementation = IpPoolResponse.class))))
     public ResponseEntity<com.ikonex.ibs_api.common.response.ApiResponse<List<IpPoolResponse>>> getIpPools() {
         return ResponseFactory.success("IP pools retrieved successfully", ipPoolService.listAllPoolsAsDto());
     }

@@ -2,6 +2,7 @@ package com.ikonex.ibs_api.network.ipam.service;
 
 import com.ikonex.ibs_api.network.ipam.entity.NetworkIpPoolRow;
 
+/** Live DHCP lease sample from the pool's router. Must not throw: failures are a FAILED result. */
 public interface NetworkIpPoolLeaseProbe {
-    int countLeases(NetworkIpPoolRow pool);
+    PoolProbeResult probeLeases(NetworkIpPoolRow pool);
 }

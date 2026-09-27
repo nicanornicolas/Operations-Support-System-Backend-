@@ -11,9 +11,7 @@ public record SubscriberHubRawRow(
         String phone,
         String email,
         LocalDateTime createdAt,
-        Boolean userActive,
-        String accountStatus,
-        String subscriptionStatus,
+        String status,
         LocalDate expiryDate,
         String pppoePackageName,
         Long downloadSpeed,
@@ -25,7 +23,8 @@ public record SubscriberHubRawRow(
         String customerDeviceServiceType,
         String tvPackageCategory,
         String hotspotSessionStatus,
-        BigDecimal unpaidBalance,
-        LocalDateTime lastOnlineAt
+        boolean online,
+        String activeSessionId,
+        LocalDateTime lastSeenAt
 ) {
 }

@@ -9,6 +9,10 @@ public class HotspotAccountingRequest {
     private String acctSessionId;
     private Long acctInputOctets;
     private Long acctOutputOctets;
+    /** Acct-Input-Gigawords: times the 32-bit input octet counter wrapped. Optional. */
+    private Long acctInputGigawords;
+    /** Acct-Output-Gigawords: times the 32-bit output octet counter wrapped. Optional. */
+    private Long acctOutputGigawords;
 
     public String getUsername() { return username; }
     public void setUsername(String username) { this.username = username; }
@@ -30,4 +34,10 @@ public class HotspotAccountingRequest {
 
     public Long getAcctOutputOctets() { return acctOutputOctets; }
     public void setAcctOutputOctets(Long acctOutputOctets) { this.acctOutputOctets = acctOutputOctets; }
+
+    public Long getAcctInputGigawords() { return acctInputGigawords; }
+    public void setAcctInputGigawords(Long acctInputGigawords) { this.acctInputGigawords = acctInputGigawords; }
+
+    public Long getAcctOutputGigawords() { return acctOutputGigawords; }
+    public void setAcctOutputGigawords(Long acctOutputGigawords) { this.acctOutputGigawords = acctOutputGigawords; }
 }

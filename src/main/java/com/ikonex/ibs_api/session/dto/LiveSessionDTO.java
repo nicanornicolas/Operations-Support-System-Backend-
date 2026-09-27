@@ -5,6 +5,7 @@ import lombok.Builder;
 import lombok.Data;
 
 import java.time.Instant;
+import java.time.LocalDate;
 
 @Data
 @Builder
@@ -24,15 +25,26 @@ public class LiveSessionDTO {
     private String routerName;
     @Schema(description = "Serving router management IP.")
     private String routerManagementIp;
-    @Schema(description = "Lossless cumulative download bytes from RADIUS output octets/gigawords or hotspot session counters. String encoded to avoid JavaScript precision loss. Zero means an observed real counter value of zero, not backend unavailability.")
+    @Schema(description = "Cumulative download bytes for this session since it started (not an interval delta), as a "
+            + "decimal integer string of bytes. RADIUS values are 64-bit and rollover-corrected "
+            + "(gigawords * 2^32 + octets). \"0\" means the source reported zero traffic. null means the source has "
+            + "not reported a counter yet (RADIUS Start without an Interim-Update, or a hotspot session whose "
+            + "counters are both 0 with no RADIUS accounting record); see countersAvailable.", example = "8589934597", nullable = true)
     private String downloadBytes;
-    @Schema(description = "Lossless cumulative upload bytes from RADIUS input octets/gigawords or hotspot session counters. String encoded to avoid JavaScript precision loss. Zero means an observed real counter value of zero, not backend unavailability.")
+    @Schema(description = "Cumulative upload bytes; same rules as downloadBytes.", example = "1048576", nullable = true)
     private String uploadBytes;
+    @Schema(description = "false when either byte counter is null (not yet reported).")
+    private boolean countersAvailable;
     @Schema(description = "Online duration formatted as Xd Yh Zm.")
     private String onlineDurationFormatted;
-    @Schema(description = "Connection start time in ISO-8601 instant format.")
+    @Schema(description = "Connection start as a UTC ISO-8601 instant.", example = "2026-09-26T07:12:00Z", nullable = true)
     private Instant connectedAt;
-    @Schema(description = "Expiry relative text.")
+    @Schema(description = "Date-only business expiry (Africa/Nairobi calendar date). PPPoE: active subscription "
+            + "expiry. Hotspot: the calendar date of expiresAt in Nairobi.", example = "2026-10-01", nullable = true)
+    private LocalDate expiryDate;
+    @Schema(description = "Exact hotspot session expiry as a UTC ISO-8601 instant. null for PPPoE and TV.", nullable = true)
+    private Instant expiresAt;
+    @Schema(description = "Expiry relative text computed against today's Nairobi date.")
     private String expiryFormatted;
 
     // ── Hotspot identity chain (null for PPPoE / TV) ─────────────────────────
@@ -56,8 +68,6 @@ public class LiveSessionDTO {
 
     @Schema(description = "True when the router is accounting traffic for the session now; false = paid but not connected.")
     private boolean online;
-
-    private Instant expiresAt;
 
     private Long minutesRemaining;
 
