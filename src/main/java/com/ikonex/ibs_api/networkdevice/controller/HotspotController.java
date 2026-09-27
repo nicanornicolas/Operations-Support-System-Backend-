@@ -146,9 +146,10 @@ public class HotspotController {
             @RequestParam(required = false) String voucherState,
             @RequestParam(required = false) String stationId,
             @RequestParam(required = false) String companyId,
+            @RequestParam(defaultValue = "false") boolean issuedOnly,
             Pageable pageable) {
         return ResponseFactory.success("Vouchers loaded",
-                sessionService.searchVouchers(search, voucherState, stationId, companyId, pageable));
+                sessionService.searchVouchers(search, voucherState, stationId, companyId, issuedOnly, pageable));
     }
 
     @Operation(summary = "Export hotspot vouchers as CSV")

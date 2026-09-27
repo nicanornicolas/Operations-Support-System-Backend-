@@ -1295,11 +1295,33 @@ public class HotspotSessionService {
                                                        String stationId,
                                                        String companyId,
                                                        Pageable pageable) {
+        return searchVouchers(search, voucherState, stationId, companyId, false, pageable);
+    }
+
+    /**
+     * @param issuedOnly keep only issued vouchers (minted, migration, compensation —
+     *                   all carry a batch id) and drop raw M-Pesa purchase sessions,
+     *                   whose batch id is "HOT-&lt;paymentId&gt;" or unset while pending.
+     */
+    public Page<HotspotSessionResponse> searchVouchers(String search,
+                                                       String voucherState,
+                                                       String stationId,
+                                                       String companyId,
+                                                       boolean issuedOnly,
+                                                       Pageable pageable) {
         TenantScope scope = resolveTenantScope(stationId, companyId);
-        return sessionRepository.findAll(sessionSearchSpec(null, null, null, null, null,
-                        scope.stationId(), scope.companyId(), null, null,
-                        normalizeVoucherState(voucherState), search, true), pageable)
-                .map(this::toSessionResponse);
+        Specification<HotspotSession> spec = sessionSearchSpec(null, null, null, null, null,
+                scope.stationId(), scope.companyId(), null, null,
+                normalizeVoucherState(voucherState), search, true);
+        if (issuedOnly) {
+            spec = spec.and((root, query, cb) -> cb.and(
+                    cb.isNotNull(root.get("voucherBatchId")),
+                    cb.notLike(root.get("voucherBatchId"), "HOT-%")));
+        }
+        Pageable effective = pageable.getSort().isSorted() ? pageable
+                : org.springframework.data.domain.PageRequest.of(pageable.getPageNumber(), pageable.getPageSize(),
+                        org.springframework.data.domain.Sort.by(org.springframework.data.domain.Sort.Direction.DESC, "createdAt"));
+        return sessionRepository.findAll(spec, effective).map(this::toSessionResponse);
     }
 
     public List<HotspotSessionResponse> exportVouchers(String search,
