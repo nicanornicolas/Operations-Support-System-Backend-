@@ -30,7 +30,9 @@ import java.util.concurrent.ConcurrentHashMap;
 @Component
 public class TvRateLimiter {
 
-    private static final int MAX_BUCKETS = 100_000;
+    static final int MAX_BUCKETS = 100_000;
+    private static final long SWEEP_INTERVAL_MS = 10_000;
+    private volatile long lastSweepMs;
 
     private final Map<String, Bucket> buckets = new ConcurrentHashMap<>();
     private final Clock clock;
@@ -71,10 +73,10 @@ public class TvRateLimiter {
         if (capacity <= 0) {
             return;
         }
-        if (buckets.size() > MAX_BUCKETS) {
-            evictFull();
-        }
         long now = clock.millis();
+        if (buckets.size() > MAX_BUCKETS && now - lastSweepMs > SWEEP_INTERVAL_MS) {
+            evictFull(now);
+        }
         Bucket bucket = buckets.computeIfAbsent(key, k -> new Bucket(capacity, now));
         long waitMs = bucket.tryTake(capacity, period.toMillis(), now);
         if (waitMs > 0) {
@@ -85,9 +87,23 @@ public class TvRateLimiter {
         }
     }
 
-    private void evictFull() {
-        long now = clock.millis();
-        buckets.entrySet().removeIf(e -> e.getValue().idleSince(now) > Duration.ofHours(2).toMillis());
+    /**
+     * A bucket idle for longer than its period (at most 1 h) is full again, so dropping it
+     * is lossless. Sweeps are throttled so a flood of new keys does not make every request
+     * walk the map. If the map is still over the cap after a sweep (keys minted faster than
+     * they age out), it is cleared: memory stays bounded, and the money-relevant limits
+     * (open payments per MAC / payer) are enforced in the database, not here.
+     */
+    private synchronized void evictFull(long now) {
+        if (now - lastSweepMs <= SWEEP_INTERVAL_MS) {
+            return;
+        }
+        lastSweepMs = now;
+        buckets.entrySet().removeIf(e -> e.getValue().idleSince(now) > Duration.ofHours(1).toMillis());
+        if (buckets.size() > MAX_BUCKETS) {
+            log.warn("[TV-RATE-LIMIT] {} active buckets after eviction; clearing (key flood)", buckets.size());
+            buckets.clear();
+        }
     }
 
     /** Continuous-refill token bucket. */

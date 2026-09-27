@@ -490,9 +490,15 @@ public class TvPrepaymentService {
         RuntimeException last = null;
         for (int attempt = 1; attempt <= checkoutWriteAttempts; attempt++) {
             try {
-                triggerPaymentRepository.attachCheckoutRequestId(paymentId, stk.getCheckoutRequestID(),
+                int attached = triggerPaymentRepository.attachCheckoutRequestId(paymentId, stk.getCheckoutRequestID(),
                         stk.getMerchantRequestID(), "PENDING_USER_PIN", BusinessTime.nowEat());
-                return;
+                if (attached == 1) {
+                    return;
+                }
+                // 0 rows: the row is gone or already holds another checkout id. Retrying cannot help.
+                log.error("[TV-INITIATE] checkoutRequestId {} not stored on {}: row missing or already linked",
+                        stk.getCheckoutRequestID(), txRef);
+                break;
             } catch (RuntimeException e) {
                 last = e;
                 log.warn("[TV-INITIATE] Saving checkoutRequestId {} on {} failed (attempt {}/{})",
@@ -501,7 +507,15 @@ public class TvPrepaymentService {
             }
         }
         log.error("[TV-INITIATE] STK accepted (checkoutRequestId={}) but it could not be saved on {}; "
-                + "orphan matcher will link it", stk.getCheckoutRequestID(), txRef, last);
+                + "marking INITIATION_UNKNOWN so the orphan matcher can link it", stk.getCheckoutRequestID(), txRef, last);
+        // The explicit marker is what makes the row an orphan-match candidate; a bare
+        // PENDING_USER_PIN without checkout id is indistinguishable from a push in flight.
+        try {
+            triggerPaymentRepository.setInitiationOutcome(paymentId, STATUS_INITIATION_UNKNOWN, BusinessTime.nowEat());
+        } catch (RuntimeException e) {
+            log.error("[TV-INITIATE] Could not mark {} INITIATION_UNKNOWN; support must link {} by hand",
+                    txRef, stk.getCheckoutRequestID(), e);
+        }
     }
 
     private static void sleepQuietly(long ms) {

@@ -2,10 +2,12 @@ package com.ikonex.ibs_api.tv.service;
 
 import com.ikonex.ibs_api.common.util.BusinessTime;
 import com.ikonex.ibs_api.paymentintegration.dto.MpesaCallbackDto;
+import com.ikonex.ibs_api.paymentintegration.dto.StkPushQueryResponseDto;
 import com.ikonex.ibs_api.paymentintegration.entity.OrphanedMpesaCallback;
 import com.ikonex.ibs_api.paymentintegration.entity.TriggerPayment;
 import com.ikonex.ibs_api.paymentintegration.repository.OrphanedMpesaCallbackRepository;
 import com.ikonex.ibs_api.paymentintegration.repository.TriggerPaymentRepository;
+import com.ikonex.ibs_api.paymentintegration.service.MpesaService;
 import com.ikonex.ibs_api.paymentintegration.service.UnifiedPaymentCallbackService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -31,8 +33,13 @@ import java.util.List;
  *       within [payment.datecreated, datecreated + {@code tv.orphan-match.window-minutes}]
  *       (default 10; STK prompts expire in about 1-2 minutes);</li>
  *   <li>exactly one callback matches the payment AND exactly one open payment matches
- *       that callback.</li>
+ *       that callback;</li>
+ *   <li>no payment already owns the callback's checkout id, and an STK query with the
+ *       payment's company credentials confirms that checkout was paid (ResultCode 0).
+ *       The callback body alone is never trusted.</li>
  * </ol>
+ * Only {@code INITIATION_UNKNOWN} payments are candidates (see
+ * {@link TvPrepaymentService#attachCheckoutWithRetry}).
  * A unique match stores the checkout id on the payment and replays the callback
  * through {@link UnifiedPaymentCallbackService#processCallback}, i.e. the normal
  * settlement path (ledger, TV provisioning). Any other result marks the payment
@@ -52,6 +59,7 @@ public class TvOrphanCallbackMatcher {
     private final TriggerPaymentRepository triggerPaymentRepository;
     private final OrphanedMpesaCallbackRepository orphanRepository;
     private final UnifiedPaymentCallbackService callbackService;
+    private final MpesaService mpesaService;
 
     @Value("${tv.orphan-match.window-minutes:10}")
     long windowMinutes = 10;
@@ -71,11 +79,11 @@ public class TvOrphanCallbackMatcher {
     /** @return number of payments linked automatically */
     public int matchOnce() {
         LocalDateTime after = BusinessTime.nowEat().minusHours(lookbackHours);
-        List<TriggerPayment> open = new ArrayList<>();
-        open.addAll(triggerPaymentRepository.findByStatusAndCheckoutRequestIdIsNullAndDatecreatedAfter(
+        // Only INITIATION_UNKNOWN: set when the STK outcome was unknown AND when an accepted
+        // checkout id could not be saved. PENDING_USER_PIN without a checkout id is a push
+        // still in flight (or a hotspot row); linking one would steal another payment's callback.
+        List<TriggerPayment> open = new ArrayList<>(triggerPaymentRepository.findByStatusAndCheckoutRequestIdIsNullAndDatecreatedAfter(
                 TvPrepaymentService.STATUS_INITIATION_UNKNOWN, after));
-        open.addAll(triggerPaymentRepository.findByStatusAndCheckoutRequestIdIsNullAndDatecreatedAfter(
-                "PENDING_USER_PIN", after));
         open.removeIf(p -> Boolean.TRUE.equals(p.getIssuccessfull()) || p.getAmount() == null
                 || p.getCustomerNumber() == null || p.getDatecreated() == null);
 
@@ -114,6 +122,19 @@ public class TvOrphanCallbackMatcher {
     }
 
     private boolean link(TriggerPayment payment, OrphanedMpesaCallback callback) {
+        // Already owned (e.g. a previous sweep attached it but failed to mark the orphan):
+        // never give one checkout id to two payments.
+        if (triggerPaymentRepository.findByCheckoutRequestId(callback.getCheckoutRequestId()).isPresent()) {
+            log.error("[TV-ORPHAN] Callback {} already belongs to a payment; not linking it to {}",
+                    callback.getCheckoutRequestId(), payment.getTransactionReference());
+            return false;
+        }
+        // Orphans arrive on an endpoint whose origin cannot be proven here, so the callback
+        // body is only evidence. Safaricom must confirm, with this payment's company
+        // credentials (so its shortcode), that the checkout exists and was paid.
+        if (!confirmedBySafaricom(callback, payment)) {
+            return false;
+        }
         int attached = triggerPaymentRepository.attachCheckoutRequestId(payment.getId(), callback.getCheckoutRequestId(),
                 null, "PENDING_USER_PIN", BusinessTime.nowEat());
         if (attached != 1) {
@@ -129,6 +150,25 @@ public class TvOrphanCallbackMatcher {
         } catch (Exception e) {
             // The checkout id is stored now, so the STK-query sweep and support can finish it.
             log.error("[TV-ORPHAN] Settlement replay failed for payment {}", payment.getId(), e);
+        }
+        return true;
+    }
+
+    private boolean confirmedBySafaricom(OrphanedMpesaCallback callback, TriggerPayment payment) {
+        StkPushQueryResponseDto query;
+        try {
+            query = mpesaService.queryStkPush(callback.getCheckoutRequestId(), payment.getCompanyId());
+        } catch (Exception e) {
+            // Transient (Daraja down) or not ours: try again next sweep, never link unproven.
+            log.warn("[TV-ORPHAN] STK query for {} failed; not linking this sweep: {}",
+                    callback.getCheckoutRequestId(), e.getMessage());
+            return false;
+        }
+        if (query == null || query.getResultCode() == null || query.getResultCode() != 0) {
+            log.error("[TV-ORPHAN] Callback {} not confirmed paid by STK query (resultCode={}); not linking to {}",
+                    callback.getCheckoutRequestId(), query == null ? null : query.getResultCode(),
+                    payment.getTransactionReference());
+            return false;
         }
         return true;
     }

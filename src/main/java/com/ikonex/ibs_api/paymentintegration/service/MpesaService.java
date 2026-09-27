@@ -139,8 +139,14 @@ public class MpesaService {
         return initiateStkPush(phoneNumber, amount, accountRef, transactionDesc, null);
     }
 
+    /**
+     * Legacy callers (hotspot, PPPoE) treat any exception as "not sent" and mark the
+     * payment failed, so they keep the original unbounded wait: a timeout there would
+     * turn "prompt maybe on the phone" into a wrongly FAILED payment. Only the TV flow,
+     * which handles an unknown outcome, uses the bounded {@link #sendStkPush}.
+     */
     public StkPushResponseDto initiateStkPush(String phoneNumber, String amount, String accountRef, String transactionDesc, String companyCode) {
-        return sendStkPush(prepareStkPush(phoneNumber, amount, accountRef, transactionDesc, companyCode));
+        return send(prepareStkPush(phoneNumber, amount, accountRef, transactionDesc, companyCode), null);
     }
 
     /** A fully built STK request: credentials resolved, OAuth token obtained. Nothing sent yet. */
@@ -217,16 +223,21 @@ public class MpesaService {
      * reached the phone.
      */
     public StkPushResponseDto sendStkPush(PreparedStkPush prepared) {
+        return send(prepared, java.time.Duration.ofSeconds(stkPushTimeoutSeconds > 0 ? stkPushTimeoutSeconds : 30));
+    }
+
+    /** @param timeout null waits without bound (legacy behaviour) */
+    private StkPushResponseDto send(PreparedStkPush prepared, java.time.Duration timeout) {
         try {
-            StkPushResponseDto response = webClientBuilder.build()
+            reactor.core.publisher.Mono<StkPushResponseDto> call = webClientBuilder.build()
                     .post()
                     .uri(mpesaConfig.getStkPushUrl())
                     .header(HttpHeaders.AUTHORIZATION, "Bearer " + prepared.token())
                     .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
                     .bodyValue(prepared.body())
                     .retrieve()
-                    .bodyToMono(StkPushResponseDto.class)
-                    .block(java.time.Duration.ofSeconds(stkPushTimeoutSeconds > 0 ? stkPushTimeoutSeconds : 30));
+                    .bodyToMono(StkPushResponseDto.class);
+            StkPushResponseDto response = timeout == null ? call.block() : call.block(timeout);
 
             log.info("STK Push Response: {}", response);
             return response;
