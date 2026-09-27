@@ -41,6 +41,7 @@ public class PublicVoucherRateLimiter {
     private final long windowMillis;
     private final LongSupplier clock;
 
+    @org.springframework.beans.factory.annotation.Autowired
     public PublicVoucherRateLimiter(
             @Value("${hotspot.public-voucher.rate-limit.max-requests:20}") int maxRequests,
             @Value("${hotspot.public-voucher.rate-limit.window-seconds:60}") long windowSeconds,

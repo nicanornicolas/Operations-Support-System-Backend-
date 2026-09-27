@@ -20,7 +20,9 @@ public class GlobalExceptionHandler {
 
     /** Stable error codes for failures whose details must never reach the browser. */
     public static final String DATA_SOURCE_UNAVAILABLE = "DATA_SOURCE_UNAVAILABLE";
+    public static final String DATA_CONFLICT = "DATA_CONFLICT";
     public static final String INTERNAL_ERROR = "INTERNAL_ERROR";
+    public static final String UPSTREAM_UNAVAILABLE = "UPSTREAM_UNAVAILABLE";
 
     @ExceptionHandler(MaxUploadSizeExceededException.class)
     public ResponseEntity<?> handleMaxUploadSizeExceeded(MaxUploadSizeExceededException ex) {
@@ -57,12 +59,24 @@ public class GlobalExceptionHandler {
     }
 
     /**
+     * A write the data rejected (unique, foreign key, check, not null). The request is
+     * wrong or raced another one, so retrying the same request cannot succeed: 409,
+     * never the retryable 503 below. Constraint details stay in the server log.
+     */
+    @ExceptionHandler(org.springframework.dao.DataIntegrityViolationException.class)
+    public ResponseEntity<?> handleDataIntegrity(org.springframework.dao.DataIntegrityViolationException ex) {
+        String requestId = RequestIdFilter.currentRequestId();
+        log.warn("Data integrity violation requestId={}: {}", requestId, ex.getMostSpecificCause().getMessage());
+        return ResponseFactory.error(HttpStatus.CONFLICT, DATA_CONFLICT, Map.of("requestId", requestId));
+    }
+
+    /**
      * Database failures carry SQL text, table names and sometimes bound values in
      * their message. Log everything server side under the request id, send the
      * browser only a stable code and the id.
      */
-    @ExceptionHandler(DataAccessException.class)
-    public ResponseEntity<?> handleDataAccess(DataAccessException ex) {
+    @ExceptionHandler({DataAccessException.class, org.springframework.transaction.CannotCreateTransactionException.class})
+    public ResponseEntity<?> handleDataAccess(Exception ex) {
         String requestId = RequestIdFilter.currentRequestId();
         log.error("Data access failure requestId={}", requestId, ex);
         return ResponseFactory.error(HttpStatus.SERVICE_UNAVAILABLE, DATA_SOURCE_UNAVAILABLE,
@@ -80,7 +94,11 @@ public class GlobalExceptionHandler {
                 || message.contains("MikroTik")
                 || message.contains("timeout")
                 || message.contains("Connection refused")) {
-            return ResponseFactory.error(HttpStatus.SERVICE_UNAVAILABLE, message);
+            // These come from I/O libraries and carry router hosts/ports; keep them in the log.
+            String requestId = RequestIdFilter.currentRequestId();
+            log.error("Upstream unavailable requestId={}", requestId, ex);
+            return ResponseFactory.error(HttpStatus.SERVICE_UNAVAILABLE, UPSTREAM_UNAVAILABLE,
+                    Map.of("requestId", requestId));
         }
 
         if (message.contains("not found") || message.contains("Not found")) {

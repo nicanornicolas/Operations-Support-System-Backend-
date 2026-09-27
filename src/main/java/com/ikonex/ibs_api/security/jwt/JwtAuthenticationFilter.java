@@ -45,21 +45,19 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter
 
         String token = authHeader.substring(7).trim();
         if (token.isEmpty()) {
-            response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
-            response.getWriter().write("{\"error\": \"Invalid or expired JWT token.\"}");
+            JwtAuthResponseWriter.writeUnauthorized(response, "TOKEN_INVALID_OR_EXPIRED");
             return;
         }
 
         // Check if token is blacklisted
+        // Same ApiResponse envelope as the missing-token entry point, and never the token itself.
         if (jwtBlacklistService.isBlacklisted(token)) {
-            response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
-            response.getWriter().write("{\"error\": \"Token has been revoked/logged out\"}");
+            JwtAuthResponseWriter.writeUnauthorized(response, "TOKEN_REVOKED");
             return;
         }
 
         if (!jwtUtil.isTokenValid(token)) {
-            response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
-            response.getWriter().write("{\"error\": \"Invalid or expired JWT token.\"}");
+            JwtAuthResponseWriter.writeUnauthorized(response, "TOKEN_INVALID_OR_EXPIRED");
             return;
         }
 

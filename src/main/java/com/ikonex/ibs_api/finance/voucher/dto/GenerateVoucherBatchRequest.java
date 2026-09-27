@@ -38,4 +38,7 @@ public class GenerateVoucherBatchRequest {
      * otherwise that case is 409 POSSIBLE_DUPLICATE_BATCH.
      */
     private Boolean confirmDuplicate;
+
+    /** Router (network_device.id) the batch is minted for; its vouchers work only there. */
+    private Long deviceId;
 }

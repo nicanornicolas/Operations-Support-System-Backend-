@@ -91,7 +91,7 @@ public class VoucherBatchService {
         if (key.isPresent()) {
             String requestHash = VoucherIdempotencyService.hash(request.getPackageId(), quantity, codePrefix,
                     codeLength, channel, request.getStationId(), companyScope,
-                    NetPackageGuard.priceKey(request.getExpectedUnitPrice()));
+                    NetPackageGuard.priceKey(request.getExpectedUnitPrice()), request.getDeviceId());
             claim = voucherIdempotencyService.claim(companyScope,
                     VoucherIdempotencyService.ENDPOINT_FINANCE_BATCH, key.get(), requestHash);
             if (claim.replay()) {
@@ -136,6 +136,7 @@ public class VoucherBatchService {
         mintRequest.setCount(quantity);
         mintRequest.setStationId(request.getStationId());
         mintRequest.setCompanyId(companyScope);
+        mintRequest.setDeviceId(request.getDeviceId());
         mintRequest.setVoucherType("PAID");
         List<HotspotSession> sessions = hotspotSessionService.createManualVouchers(mintRequest, codes);
 

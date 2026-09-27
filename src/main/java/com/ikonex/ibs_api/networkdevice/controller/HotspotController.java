@@ -79,17 +79,41 @@ public class HotspotController {
         return ResponseFactory.success("MikroTik RADIUS fixup completed successfully", null);
     }
 
+    @Operation(summary = "Issue a compensation voucher for a settled hotspot payment",
+            description = "Re-instates a paid purchase that never connected. No GL posting (the sale was posted at "
+                    + "settlement); the original session is revoked. Idempotent per payment.")
+    @PostMapping("/vouchers/compensate")
+    public ResponseEntity<ApiResponse<HotspotSessionResponse>> compensatePayment(
+            @RequestBody CompensationVoucherRequest request) {
+        java.util.UUID paymentId = sessionService.resolveCompensablePaymentId(
+                request.getPaymentId(), request.getMpesaReceipt());
+        HotspotSession voucher = sessionService.issueCompensationVoucher(paymentId);
+        auditLogService.log(
+                com.ikonex.ibs_api.security.SecurityUtils.getCurrentUsername(),
+                AuditModules.PAYMENT_INTEGRATION,
+                "Hotspot Compensation Voucher",
+                AuditModules.Action.POST,
+                "Compensation voucher " + voucher.getVoucherCode() + " for payment " + paymentId
+                        + (request.getReason() != null ? " — " + request.getReason() : ""),
+                "/api/v1/hotspot/vouchers/compensate",
+                true);
+        return ResponseFactory.created("Compensation voucher issued", toResponse(voucher));
+    }
+
     public static final String IDEMPOTENT_REPLAY_HEADER = "Idempotent-Replayed";
 
     @Operation(summary = "Create manual hotspot vouchers in bulk",
             description = """
-                    Mints `count` (1..500) HOTSPOT vouchers for one package on one router of the caller's tenant.
-                    Roles: SYSADMIN, ADMIN, 01, 02 only (03 and below get 403).
+                    Mints `count` (1..500) non-revenue HOTSPOT vouchers (voucherType DEMO or MIGRATION) for one
+                    package of the caller's tenant. Roles: SYSADMIN, ADMIN, 01, 02 only (03 and below get 403).
+                    PAID stock is refused with 400: sold vouchers are minted as a finance voucher batch
+                    (POST /api/v1/finance/voucher-batches), which records the sale.
 
                     Tenant: from the JWT. Non-SYSADMIN callers may omit companyId; a different companyId is 403.
                     SYSADMIN must pick a tenant (companyId in the body or the tenant-context header), else
-                    400 COMPANY_CONTEXT_REQUIRED. Station-bound roles (03) are locked to their station.
-                    Router: lowest-id active MikroTik of that company (and station when given); none is
+                    400 COMPANY_CONTEXT_REQUIRED. Station-bound roles are locked to their station.
+                    Router: deviceId (an active MikroTik of that tenant) locks redemption to that router; without
+                    it, the lowest-id active MikroTik of the tenant (and station) is used. None is
                     400 NO_ROUTER_IN_SCOPE. There is no cross-tenant fallback.
 
                     Package guard: 404 PACKAGE_NOT_FOUND (missing or another tenant's), 422
@@ -103,8 +127,8 @@ public class HotspotController {
 
                     Response: array of HotspotSessionResponse (same shape as GET /vouchers rows). All rows share
                     voucherBatchId (stable, unique: VBH-yyyyMMdd-HHmmss-XXXXXX). Router credentials are never
-                    included. Expiry: expiresAt = mint time + package duration (the validity clock starts at
-                    mint, not at first use).
+                    included. Expiry: the validity clock starts at first use; startedAt and expiresAt are null
+                    until the voucher is redeemed.
 
                     """ + PackageCatalogDocs.SOURCE_OF_TRUTH)
     @PostMapping("/vouchers/create")
@@ -148,7 +172,8 @@ public class HotspotController {
             @RequestBody VoucherActivationRequest request, HttpServletRequest servletRequest) {
         publicVoucherRateLimiter.check(servletRequest);
         HotspotSession session = sessionService.activateVoucher(
-                request.getVoucherCode(), request.getMacAddress(), request.getClientIp());
+                request.getVoucherCode(), request.getMacAddress(), request.getClientIp(),
+                request.getRouterIdentity());
         auditLogService.log(
                 "VOUCHER",
                 AuditModules.PAYMENT_INTEGRATION,
@@ -197,9 +222,10 @@ public class HotspotController {
             @RequestParam(required = false) String stationId,
             @RequestParam(required = false) String companyId,
             @RequestParam(required = false) String source,
+            @RequestParam(defaultValue = "false") boolean issuedOnly,
             Pageable pageable) {
         return ResponseFactory.success("Vouchers loaded",
-                sessionService.searchVouchers(search, voucherState, stationId, companyId, source, pageable));
+                sessionService.searchVouchers(search, voucherState, stationId, companyId, source, issuedOnly, pageable));
     }
 
     @Operation(summary = "Export hotspot vouchers as CSV")
@@ -317,8 +343,17 @@ public class HotspotController {
 
     @Operation(summary = "Disconnect a session")
     @PostMapping("/sessions/{sessionId}/disconnect")
-    public ResponseEntity<ApiResponse<Void>> disconnectSession(@PathVariable Long sessionId) {
+    public ResponseEntity<ApiResponse<Void>> disconnectSession(@PathVariable Long sessionId,
+                                                               @RequestParam(required = false) String reason) {
         sessionService.disconnectSession(sessionId);
+        auditLogService.log(
+                com.ikonex.ibs_api.security.SecurityUtils.getCurrentUsername(),
+                AuditModules.PAYMENT_INTEGRATION,
+                "Hotspot Session Disconnected",
+                AuditModules.Action.POST,
+                "Disconnected hotspot session " + sessionId + (reason != null && !reason.isBlank() ? " — " + reason : ""),
+                "/api/v1/hotspot/sessions/" + sessionId + "/disconnect",
+                true);
         return ResponseFactory.success("Session disconnected successfully", null);
     }
 
