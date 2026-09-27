@@ -88,8 +88,13 @@ public class HotspotSession {
     @Column(name = "voucher_batch_id", length = 50)
     private String voucherBatchId;
 
-    @Column(name = "voucher_type", nullable = false, length = 10)
+    /** PAID | DEMO | MIGRATION | COMPENSATION (V2026092701). */
+    @Column(name = "voucher_type", nullable = false, length = 20)
     private String voucherType = "PAID";
+
+    /** Router-minted stock: redeemable only on {@link #device}. */
+    @Column(name = "device_locked", nullable = false)
+    private Boolean deviceLocked = false;
 
     public Long getId() { return id; }
     
@@ -99,6 +104,9 @@ public class HotspotSession {
     public Integer getConcurrentUserLimit() { return concurrentUserLimit; }
     public void setConcurrentUserLimit(Integer concurrentUserLimit) { this.concurrentUserLimit = concurrentUserLimit; }
     
+    public Boolean getDeviceLocked() { return deviceLocked; }
+    public void setDeviceLocked(Boolean deviceLocked) { this.deviceLocked = deviceLocked; }
+
     public UUID getPaymentId() { return paymentId; }
     public void setPaymentId(UUID paymentId) { this.paymentId = paymentId; }
 

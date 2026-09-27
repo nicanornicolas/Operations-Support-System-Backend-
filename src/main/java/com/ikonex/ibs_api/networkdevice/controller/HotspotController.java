@@ -75,6 +75,27 @@ public class HotspotController {
         return ResponseFactory.success("MikroTik RADIUS fixup completed successfully", null);
     }
 
+    @Operation(summary = "Issue a compensation voucher for a settled hotspot payment",
+            description = "Re-instates a paid purchase that never connected. No GL posting (the sale was posted at "
+                    + "settlement); the original session is revoked. Idempotent per payment.")
+    @PostMapping("/vouchers/compensate")
+    public ResponseEntity<ApiResponse<HotspotSessionResponse>> compensatePayment(
+            @RequestBody CompensationVoucherRequest request) {
+        java.util.UUID paymentId = sessionService.resolveCompensablePaymentId(
+                request.getPaymentId(), request.getMpesaReceipt());
+        HotspotSession voucher = sessionService.issueCompensationVoucher(paymentId);
+        auditLogService.log(
+                com.ikonex.ibs_api.security.SecurityUtils.getCurrentUsername(),
+                AuditModules.PAYMENT_INTEGRATION,
+                "Hotspot Compensation Voucher",
+                AuditModules.Action.POST,
+                "Compensation voucher " + voucher.getVoucherCode() + " for payment " + paymentId
+                        + (request.getReason() != null ? " — " + request.getReason() : ""),
+                "/api/v1/hotspot/vouchers/compensate",
+                true);
+        return ResponseFactory.created("Compensation voucher issued", toResponse(voucher));
+    }
+
     @Operation(summary = "Create manual hotspot vouchers in bulk")
     @PostMapping("/vouchers/create")
     public ResponseEntity<ApiResponse<List<HotspotSession>>> createManualVouchers(
