@@ -103,7 +103,9 @@ public class MpesaService {
                     .header(HttpHeaders.AUTHORIZATION, "Basic " + encodedCredentials)
                     .retrieve()
                     .bodyToMono(Map.class)
-                    .block();
+                    // Bounded: a hung OAuth call happens before any prompt is sent, and must not
+                    // stall request threads or the (single-threaded) scheduler.
+                    .block(java.time.Duration.ofSeconds(stkPushTimeoutSeconds > 0 ? stkPushTimeoutSeconds : 30));
 
             if (response == null || !response.containsKey("access_token")) {
                 throw new RuntimeException("Failed to get M-Pesa access token - empty response");
@@ -287,7 +289,9 @@ public class MpesaService {
                     .bodyValue(requestBody)
                     .retrieve()
                     .bodyToMono(StkPushQueryResponseDto.class)
-                    .block();
+                    // Bounded: a query moves no money, and callers (reconciliation, orphan matcher)
+                    // run on the scheduler thread.
+                    .block(java.time.Duration.ofSeconds(stkPushTimeoutSeconds > 0 ? stkPushTimeoutSeconds : 30));
             if (response == null) {
                 throw new RuntimeException("Empty STK query response");
             }

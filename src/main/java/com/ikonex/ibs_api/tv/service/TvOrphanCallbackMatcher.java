@@ -76,8 +76,39 @@ public class TvOrphanCallbackMatcher {
         }
     }
 
+    /**
+     * Linked earlier but not settled (the replay threw: DB blip, provisioning error).
+     * Retried by state, every sweep, for 3 x lookback: the reconciliation scheduler only
+     * looks at payments 2-32 minutes old, so nothing else would finish these.
+     *
+     * @return number of settlements replayed
+     */
+    int resumeLinkedSettlements() {
+        int replayed = 0;
+        for (OrphanedMpesaCallback c : orphanRepository.findByMatchStateAndReceivedAtAfter(
+                MATCH_AUTO, BusinessTime.nowEat().minusHours(lookbackHours * 3))) {
+            if (c.getMatchedPaymentId() == null) {
+                continue;
+            }
+            TriggerPayment payment = triggerPaymentRepository.findById(c.getMatchedPaymentId()).orElse(null);
+            if (payment == null || Boolean.TRUE.equals(payment.getIssuccessfull())
+                    || !c.getCheckoutRequestId().equals(payment.getCheckoutRequestId())) {
+                continue;
+            }
+            try {
+                callbackService.processCallback(synthesize(c));
+                replayed++;
+            } catch (Exception e) {
+                log.error("[TV-ORPHAN] Settlement replay for linked payment {} failed again",
+                        payment.getTransactionReference(), e);
+            }
+        }
+        return replayed;
+    }
+
     /** @return number of payments linked automatically */
     public int matchOnce() {
+        resumeLinkedSettlements();
         LocalDateTime after = BusinessTime.nowEat().minusHours(lookbackHours);
         // Only INITIATION_UNKNOWN: set when the STK outcome was unknown AND when an accepted
         // checkout id could not be saved. PENDING_USER_PIN without a checkout id is a push
