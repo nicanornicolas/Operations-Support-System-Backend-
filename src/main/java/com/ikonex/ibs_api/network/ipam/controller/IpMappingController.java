@@ -41,6 +41,8 @@ public class IpMappingController {
      * the hotspot session whose voucher code is its username, else to the latest
      * session for that MAC that started before it; PPPoE rows to their account.
      * The router is the NAS (radacct.nasipaddress) resolved against network_device.
+     * Address columns are read as SPLIT_PART(text, '/', 1): production radacct has
+     * varchar addresses while the V23 schema declares inet (whose text form ends "/32").
      */
     private static final String MAPPINGS_FROM = """
             FROM radacct ra
@@ -61,12 +63,12 @@ public class IpMappingController {
             LEFT JOIN LATERAL (
                 SELECT nd.name, nd.site, nd.company_id
                 FROM network_device nd
-                WHERE nd.ip_address = HOST(ra.nasipaddress) OR nd.vpn_ip = HOST(ra.nasipaddress)
+                WHERE nd.ip_address = SPLIT_PART(CAST(ra.nasipaddress AS text), '/', 1) OR nd.vpn_ip = SPLIT_PART(CAST(ra.nasipaddress AS text), '/', 1)
                 ORDER BY nd.active DESC, nd.id DESC
                 LIMIT 1
             ) nd ON TRUE
             WHERE ra.framedipaddress IS NOT NULL
-              AND (?::text IS NULL OR HOST(ra.framedipaddress) LIKE ?::text)
+              AND (?::text IS NULL OR SPLIT_PART(CAST(ra.framedipaddress AS text), '/', 1) LIKE ?::text)
               AND (?::text IS NULL OR COALESCE(hs.company_id, pa.company_id, nd.company_id) = ?::text)
             """;
 
@@ -83,7 +85,7 @@ public class IpMappingController {
 
         String sql = """
             SELECT
-                HOST(ra.framedipaddress) AS ip,
+                SPLIT_PART(CAST(ra.framedipaddress AS text), '/', 1) AS ip,
                 ra.callingstationid AS mac,
                 ra.username,
                 CASE WHEN pa.id IS NOT NULL THEN 'PPPOE'
@@ -91,9 +93,14 @@ public class IpMappingController {
                      ELSE COALESCE(ra.servicetype, 'UNKNOWN') END AS service,
                 COALESCE(nd.site, ra.calledstationid) AS station,
                 nd.name AS router_name,
-                HOST(ra.nasipaddress) AS nas_ip,
-                ra.acctstarttime AS last_seen,
-                CASE WHEN ra.acctstoptime IS NULL THEN 'ONLINE' ELSE 'EXPIRED' END AS status,
+                SPLIT_PART(CAST(ra.nasipaddress AS text), '/', 1) AS nas_ip,
+                COALESCE(ra.acctstoptime, ra.acctupdatetime, ra.acctstarttime) AS last_seen,
+                -- ONLINE: router still reporting. LOST: open but missed 3 interim updates —
+                -- router/CPE went down without sending a Stop. EXPIRED: ended.
+                CASE WHEN ra.acctstoptime IS NOT NULL THEN 'EXPIRED'
+                     WHEN COALESCE(ra.acctupdatetime, ra.acctstarttime)
+                          > LOCALTIMESTAMP - MAKE_INTERVAL(secs => 3 * COALESCE(NULLIF(ra.acctinterval, 0), 300)) THEN 'ONLINE'
+                     ELSE 'LOST' END AS status,
                 COALESCE(hs.payer_phone, hs.client_phone, c.phone_number) AS phone,
                 c.full_name AS subscriber_name,
                 hs.voucher_code, hs.mpesa_reference, hs.package_name, hs.expires_at, hs.id AS session_id,
@@ -103,7 +110,7 @@ public class IpMappingController {
             """.formatted(RadacctByteMath.INPUT_TOTAL_PG.replace("acct", "ra.acct"),
                           RadacctByteMath.OUTPUT_TOTAL_PG.replace("acct", "ra.acct"))
                 + MAPPINGS_FROM + """
-            ORDER BY ra.acctstoptime IS NULL DESC, ra.acctstarttime DESC
+            ORDER BY ra.acctstoptime IS NULL DESC, COALESCE(ra.acctupdatetime, ra.acctstarttime) DESC
             LIMIT ? OFFSET ?
             """;
 
