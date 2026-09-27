@@ -62,16 +62,20 @@ public class VoucherBatchService {
         mintRequest.setCount(quantity);
         mintRequest.setStationId(request.getStationId());
         mintRequest.setCompanyId(companyScope);
+        mintRequest.setDeviceId(request.getDeviceId());
         mintRequest.setVoucherType("PAID");
         List<HotspotSession> sessions = hotspotSessionService.createManualVouchers(mintRequest, codes);
+        // A platform admin minting without a company scope sells on behalf of the router's company.
+        String effectiveCompany = companyScope != null && !companyScope.isBlank() ? companyScope
+                : sessions.isEmpty() ? null : sessions.get(0).getCompanyId();
 
         boolean hasPrice = pkg.getPrice() != null && pkg.getPrice().signum() > 0;
         BigDecimal unitPrice = hasPrice ? pkg.getPrice() : BigDecimal.ZERO;
         BigDecimal totalValue = hasPrice ? unitPrice.multiply(BigDecimal.valueOf(quantity)) : BigDecimal.ZERO;
 
         VoucherBatch batch = VoucherBatch.builder()
-                .batchNumber(generateBatchNumber(companyScope))
-                .companyId(companyScope)
+                .batchNumber(generateBatchNumber(effectiveCompany))
+                .companyId(effectiveCompany)
                 .packageId(pkg.getIdxno())
                 .packageName(pkg.getPackageName())
                 .quantity(quantity)
@@ -89,7 +93,7 @@ public class VoucherBatchService {
             Long routerId = sessions.get(0).getDevice() != null ? sessions.get(0).getDevice().getId() : null;
             Long stationId = parseLong(sessions.get(0).getStationId());
             FinancialDimensions dimensions = FinancialDimensions.builder()
-                    .companyId(companyScope)
+                    .companyId(effectiveCompany)
                     .stationId(stationId)
                     .routerId(routerId)
                     .serviceType("HOTSPOT")
