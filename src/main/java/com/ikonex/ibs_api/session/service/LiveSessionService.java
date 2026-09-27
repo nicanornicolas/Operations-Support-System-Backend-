@@ -79,6 +79,7 @@ public class LiveSessionService {
                 .amountPaid(row.amountPaid())
                 .nasIp(row.nasIp())
                 .online(row.online())
+                .lastSeenAt(row.lastSeen() != null ? row.lastSeen().atZone(EAT_ZONE).toInstant() : null)
                 .expiresAt(row.expiresAt() != null ? row.expiresAt().atZone(EAT_ZONE).toInstant() : null)
                 .minutesRemaining(row.expiresAt() != null
                         ? Math.max(0L, Duration.between(now, row.expiresAt().atZone(EAT_ZONE).toInstant()).toMinutes())
@@ -92,6 +93,7 @@ public class LiveSessionService {
                 .pppoeCount(kpis != null ? kpis.pppoeCount() : 0L)
                 .hotspotCount(kpis != null ? kpis.hotspotCount() : 0L)
                 .paidNotConnected(kpis != null ? kpis.paidNotConnected() : 0L)
+                .lostContact(kpis != null ? kpis.lostContact() : 0L)
                 .downloadBytesTotal(kpis != null ? kpis.downloadBytesTotal() : "0")
                 .uploadBytesTotal(kpis != null ? kpis.uploadBytesTotal() : "0")
                 .totalBytesTotal(kpis != null ? kpis.totalBytesTotal() : "0")
