@@ -48,6 +48,8 @@ public interface NetworkDeviceRepository extends JpaRepository<NetworkDevice, Lo
     List<NetworkDevice> findByStationIdAndCompanyId(String stationId, String companyId);
     List<NetworkDevice> findByActiveTrueAndStationIdAndCompanyId(String stationId, String companyId);
 
+    List<NetworkDevice> findByActiveTrueAndCompanyId(String companyId);
+
     long countByActiveTrue();
     long countByOnlineTrue();
     long countByOnlineFalse();
