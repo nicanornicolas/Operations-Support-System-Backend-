@@ -140,6 +140,43 @@ public class MpesaService {
     }
 
     public StkPushResponseDto initiateStkPush(String phoneNumber, String amount, String accountRef, String transactionDesc, String companyCode) {
+        return sendStkPush(prepareStkPush(phoneNumber, amount, accountRef, transactionDesc, companyCode));
+    }
+
+    /** A fully built STK request: credentials resolved, OAuth token obtained. Nothing sent yet. */
+    public record PreparedStkPush(Map<String, Object> body, String token, String accountRef) {
+    }
+
+    /**
+     * Thrown when Daraja answered the STK push with an HTTP error. A 4xx means Daraja
+     * refused the request (no prompt reached the phone); a 5xx is ambiguous. The
+     * message is the same one callers saw before this type existed.
+     */
+    public static class StkPushHttpException extends RuntimeException {
+        private final int statusCode;
+
+        public StkPushHttpException(int statusCode, String message, Throwable cause) {
+            super(message, cause);
+            this.statusCode = statusCode;
+        }
+
+        public int getStatusCode() {
+            return statusCode;
+        }
+
+        public boolean isDefinitiveRejection() {
+            return statusCode >= 400 && statusCode < 500;
+        }
+    }
+
+    @org.springframework.beans.factory.annotation.Value("${mpesa.stk-push.timeout-seconds:30}")
+    private long stkPushTimeoutSeconds = 30;
+
+    /**
+     * Everything that happens before the request leaves this server. A failure here
+     * is proof that no STK prompt was sent.
+     */
+    public PreparedStkPush prepareStkPush(String phoneNumber, String amount, String accountRef, String transactionDesc, String companyCode) {
         // Resolve the account before OAuth: each company must authenticate with its
         // own Daraja consumer key and secret.
         MpesaCredentials credentials = resolvePaymentCredentials(companyCode);
@@ -169,19 +206,27 @@ public class MpesaService {
         requestBody.put("AccountReference", accountRef != null ? accountRef : "IBS_WIFI");
         requestBody.put("TransactionDesc", transactionDesc != null ? transactionDesc : "Payment");
 
-        log.info("Firing M-Pesa STK Push → type: {}, store: {}, PartyB: {}, phone: {}, accountRef: {}, desc: {}",
+        log.info("Prepared M-Pesa STK Push → type: {}, store: {}, PartyB: {}, phone: {}, accountRef: {}, desc: {}",
                 credentials.accountType(), credentials.shortCode(), credentials.partyB(), formattedPhone, accountRef, transactionDesc);
+        return new PreparedStkPush(requestBody, token, accountRef);
+    }
 
+    /**
+     * Sends a prepared STK push, bounded by {@code mpesa.stk-push.timeout-seconds}
+     * (default 30). A timeout or transport error is ambiguous: the prompt may have
+     * reached the phone.
+     */
+    public StkPushResponseDto sendStkPush(PreparedStkPush prepared) {
         try {
             StkPushResponseDto response = webClientBuilder.build()
                     .post()
                     .uri(mpesaConfig.getStkPushUrl())
-                    .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                    .header(HttpHeaders.AUTHORIZATION, "Bearer " + prepared.token())
                     .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
-                    .bodyValue(requestBody)
+                    .bodyValue(prepared.body())
                     .retrieve()
                     .bodyToMono(StkPushResponseDto.class)
-                    .block();
+                    .block(java.time.Duration.ofSeconds(stkPushTimeoutSeconds > 0 ? stkPushTimeoutSeconds : 30));
 
             log.info("STK Push Response: {}", response);
             return response;
@@ -190,7 +235,7 @@ public class MpesaService {
             log.error("STK Push failed - Status: {} Body: {}",
                     e.getStatusCode(),
                     e.getResponseBodyAsString());
-            throw new RuntimeException("STK Push failed: " + e.getResponseBodyAsString());
+            throw new StkPushHttpException(e.getStatusCode().value(), "STK Push failed: " + e.getResponseBodyAsString(), e);
         }
     }
 

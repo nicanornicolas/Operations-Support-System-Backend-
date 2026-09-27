@@ -52,7 +52,16 @@ public class TvPaymentStatusResponse {
     @Schema(description = "Why provisioning is RETRYING/PARKED: DEVICE_MAC_MISSING, PROVISIONING_ERROR, RETRIES_EXHAUSTED.")
     private String provisioningFailureCode;
 
-    @Schema(description = "Quote to support for SETTLED payments that are not PROVISIONED. Equals the transaction reference.")
+    @Schema(allowableValues = {"STK_OUTCOME_UNKNOWN", "UNDER_REVIEW"}, description = """
+            Set only while state=PENDING needs attention. STK_OUTCOME_UNKNOWN: M-Pesa did not confirm whether \
+            the prompt reached the phone (timeout / 5xx); the payment may still settle, so the client must NOT \
+            tell the user that no money was taken and must not start a second payment. The backend links a \
+            later M-Pesa confirmation automatically when it matches exactly one payment (same payer, same \
+            amount, within tv.orphan-match.window-minutes); UNDER_REVIEW: a confirmation matched ambiguously and \
+            support must resolve it. Quote supportReference in both cases.""")
+    private String pendingReason;
+
+    @Schema(description = "Quote to support for SETTLED payments that are not PROVISIONED, or PENDING payments with a pendingReason. Equals the transaction reference.")
     private String supportReference;
 
     @Schema(description = "M-Pesa receipt once settled.")

@@ -82,11 +82,17 @@ public class UnifiedPaymentCallbackService {
         }
 
         if (!orphanedCallbackRepository.existsByCheckoutRequestId(checkoutRequestId)) {
+            // Keep the payer, amount and receipt so TvOrphanCallbackMatcher can link a
+            // TV payment whose STK outcome was unknown (no checkout id stored).
+            java.math.BigDecimal orphanAmount = extractAmount(stkCallback);
             orphanedCallbackRepository.save(OrphanedMpesaCallback.builder()
                     .checkoutRequestId(checkoutRequestId)
                     .resultCode(stkCallback.getResultCode())
                     .resultDesc(stkCallback.getResultDesc())
-                    .receivedAt(LocalDateTime.now())
+                    .receivedAt(com.ikonex.ibs_api.common.util.BusinessTime.nowEat())
+                    .payerPhone(PhoneUtil.normalizeLenient(metadataValue(stkCallback, "PhoneNumber")))
+                    .amount(orphanAmount != null && orphanAmount.signum() > 0 ? orphanAmount.setScale(2, java.math.RoundingMode.HALF_UP) : null)
+                    .mpesaReceipt(metadataValue(stkCallback, "MpesaReceiptNumber"))
                     .build());
         }
         // Acknowledge M-Pesa after recording the evidence; retries cannot repair a missing local payment.
@@ -261,6 +267,23 @@ public class UnifiedPaymentCallbackService {
         } catch (Exception e) {
             return false;
         }
+    }
+
+    private static String metadataValue(MpesaCallbackDto.StkCallback stkCallback, String name) {
+        if (stkCallback.getCallbackMetadata() == null || stkCallback.getCallbackMetadata().getItem() == null) {
+            return null;
+        }
+        for (var item : stkCallback.getCallbackMetadata().getItem()) {
+            if (name.equals(item.getName()) && item.getValue() != null) {
+                Object v = item.getValue();
+                // Daraja sends PhoneNumber as a JSON number; avoid "2.547E11".
+                if (v instanceof Number n) {
+                    return new java.math.BigDecimal(n.toString()).toPlainString();
+                }
+                return String.valueOf(v);
+            }
+        }
+        return null;
     }
 
     private java.math.BigDecimal extractAmount(MpesaCallbackDto.StkCallback stkCallback) {

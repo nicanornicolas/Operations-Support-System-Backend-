@@ -34,5 +34,9 @@ public final class TvErrorCodes {
 
     // Payment
     public static final String STK_NOT_ACCEPTED = "TV_STK_NOT_ACCEPTED";
+    public static final String STK_OUTCOME_UNKNOWN = "TV_STK_OUTCOME_UNKNOWN";
+    public static final String PAYMENT_ALREADY_PENDING = "TV_PAYMENT_ALREADY_PENDING";
+    public static final String RATE_LIMITED = "TV_RATE_LIMITED";
+    public static final String OWNER_MISMATCH = "TV_OWNER_MISMATCH";
     public static final String TRANSACTION_NOT_FOUND = "TV_TRANSACTION_NOT_FOUND";
 }

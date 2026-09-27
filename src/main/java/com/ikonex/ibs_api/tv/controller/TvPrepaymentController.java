@@ -12,6 +12,8 @@ import com.ikonex.ibs_api.tv.dto.TvPaymentStatusResponse;
 import com.ikonex.ibs_api.tv.exception.TvApiException;
 import com.ikonex.ibs_api.tv.security.TvCaller;
 import com.ikonex.ibs_api.tv.security.TvCallerResolver;
+import com.ikonex.ibs_api.tv.security.TvClientIpResolver;
+import jakarta.servlet.http.HttpServletRequest;
 import com.ikonex.ibs_api.tv.security.TvPortalTokenService;
 import com.ikonex.ibs_api.tv.service.TvPrepaymentService;
 import io.swagger.v3.oas.annotations.Operation;
@@ -74,22 +76,27 @@ public class TvPrepaymentController {
 
     private final TvPrepaymentService tvPrepaymentService;
     private final TvCallerResolver callerResolver;
+    private final TvClientIpResolver clientIpResolver;
 
     @PostMapping("/devices/verify")
     @Operation(summary = "Verify a TV device and get a portal token (public)", description = """
-            Public (no JWT needed). Resolves the tenant from the router serving the portal, then a JWT if one \
-            is sent, then the portal-declared companyId; fails closed with 503 TV_TENANT_UNRESOLVED. Returns a \
-            30-minute HMAC-SHA256 portalToken binding companyCode, stationId, normalizedMac and normalizedPhone. \
-            Phone rules: customerPhone owns the customer record and the TV entitlement; the M-Pesa payer phone \
-            sent to initiate may differ. Errors: 422 TV_INVALID_PHONE / TV_INVALID_MAC, 400 TV_TENANT_MISMATCH, \
-            409 TV_CUSTOMER_PHONE_OTHER_TENANT (phone registered with another company), \
+            Public (no JWT needed). Anonymous callers: the tenant comes ONLY from the router serving the \
+            server-derived client IP (remote address; X-Forwarded-For only through server.trusted-proxy-count \
+            trusted proxies); body routerIdentity/companyId are cross-checks (400 TV_TENANT_MISMATCH) and never \
+            select a tenant; no router match is 503 TV_TENANT_UNRESOLVED. JWT callers may name the router and \
+            fall back to their own company. Returns a 30-minute HMAC-SHA256 portalToken binding companyCode, \
+            stationId, normalizedMac and normalizedPhone. existingCustomer is returned only to JWT callers; \
+            for anonymous callers the answer is identical whether the phone is unknown, a customer here, or a \
+            customer of another company (no enumeration). Rate limit: tv.rate-limit.verify-per-ip-per-minute \
+            (429 TV_RATE_LIMITED, data.retryAfterSeconds). Errors: 422 TV_INVALID_PHONE / TV_INVALID_MAC, \
             503 TV_PORTAL_TOKEN_NOT_CONFIGURED.""")
     @ApiResponse(responseCode = "200", description = "Verification result with portal token",
             content = @Content(schema = @Schema(implementation = TvDeviceVerifyResponse.class)))
     public ResponseEntity<com.ikonex.ibs_api.common.response.ApiResponse<TvDeviceVerifyResponse>> verifyDevice(
-            @Valid @RequestBody TvDeviceVerifyRequest request) {
+            @Valid @RequestBody TvDeviceVerifyRequest request, HttpServletRequest httpRequest) {
         boolean jwtCaller = SecurityUtils.getCurrentUser() != null;
-        return ResponseFactory.success("TV device verification completed", tvPrepaymentService.verify(request, jwtCaller));
+        return ResponseFactory.success("TV device verification completed",
+                tvPrepaymentService.verify(request, jwtCaller, clientIpResolver.clientIp(httpRequest)));
     }
 
     @GetMapping("/packages/eligible")
@@ -123,7 +130,16 @@ public class TvPrepaymentController {
             corrected amount and resubmit. Packages priced with cents are refused (422 TV_PACKAGE_PRICE_INVALID, \
             data.reason PRICE_NOT_WHOLE_SHILLINGS): M-Pesa STK only charges whole shillings. No ledger posting \
             and no provisioning happen here; both run only after the committed M-Pesa confirmation. \
-            502 TV_STK_NOT_ACCEPTED: M-Pesa refused the push, no money taken, the key is spent (use a new key).""")
+            502 TV_STK_NOT_ACCEPTED: M-Pesa provably refused the push (not sent, or Daraja 4xx / non-zero \
+            ResponseCode), no money taken, the key is spent (use a new key). 502 TV_STK_OUTCOME_UNKNOWN \
+            (timeout, 5xx, transport error): the prompt MAY have reached the phone; do not start another payment \
+            and do not say no money was taken; poll data.statusUrl (pendingReason STK_OUTCOME_UNKNOWN). \
+            Owner rules: portal token = the bound phone; CUSTOMER/05 JWT = the caller's own account (customerId \
+            ignored, a different customerPhone is 403 TV_OWNER_MISMATCH); staff may pass a customerId of their \
+            tenant. Abuse limits, charged only when a new STK push is sent (replays are free): per IP, MAC, payer \
+            phone and caller (429 TV_RATE_LIMITED), and at most tv.payment.max-pending-per-mac (1) / \
+            -per-payer (2) open payments (409 TV_PAYMENT_ALREADY_PENDING with data.transactionReference). \
+            A phone registered only with another company is 409 TV_CUSTOMER_PHONE_OTHER_TENANT here (not at verify).""")
     @ApiResponse(responseCode = "201", description = "STK push accepted",
             content = @Content(schema = @Schema(implementation = TvPaymentInitiateResponse.class)))
     @ApiResponse(responseCode = "409", description = "AMOUNT_MISMATCH or IDEMPOTENCY_REQUEST_IN_PROGRESS",
@@ -138,9 +154,10 @@ public class TvPrepaymentController {
             @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
             @Parameter(in = ParameterIn.HEADER, name = TvPortalTokenService.HEADER)
             @RequestHeader(value = TvPortalTokenService.HEADER, required = false) String portalToken,
-            @Valid @RequestBody TvPaymentInitiateRequest request) {
+            @Valid @RequestBody TvPaymentInitiateRequest request, HttpServletRequest httpRequest) {
         TvCaller caller = callerResolver.resolve(portalToken, null, true);
-        TvPaymentInitiateResponse response = tvPrepaymentService.initiate(request, idempotencyKey, caller);
+        TvPaymentInitiateResponse response = tvPrepaymentService.initiate(request, idempotencyKey, caller,
+                clientIpResolver.clientIp(httpRequest));
         return ResponseFactory.created(Boolean.TRUE.equals(response.getReplayed())
                 ? "TV payment already initiated (idempotent replay)" : "TV payment initiated", response);
     }

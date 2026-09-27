@@ -117,27 +117,30 @@ public class TvProvisioningService {
 
     /**
      * Customer user that owns {@code phone} and may be used in {@code companyCode}:
-     * same company, or a legacy row with no company. users.phone_number is globally
-     * unique, so the lookup is deterministic (never more than one row).
+     * same company, or a legacy row with no company. Matching ignores stored
+     * formatting (see CustomerUserRepository#findByNormalizedPhone); when several
+     * rows match, the oldest same-tenant row wins, so the choice is deterministic.
      */
     @Transactional(readOnly = true)
     public Optional<CustomerUser> findTenantCustomerUser(String phone, String companyCode) {
-        if (phone == null || phone.isBlank()) {
+        String msisdn = com.ikonex.ibs_api.common.util.PhoneUtil.normalizeLenient(phone);
+        if (msisdn == null || msisdn.isBlank()) {
             return Optional.empty();
         }
-        return customerUserRepository.findByPhoneNumber(phone.trim())
-                .filter(user -> sameTenant(user.getCompanyId(), companyCode));
+        return customerUserRepository.findByNormalizedPhone(msisdn).stream()
+                .filter(user -> sameTenant(user.getCompanyId(), companyCode))
+                .findFirst();
     }
 
-    /** True when the phone is already registered to a customer of a different company. */
+    /** True when the phone belongs only to customers of other companies. */
     @Transactional(readOnly = true)
     public boolean phoneOwnedByOtherTenant(String phone, String companyCode) {
-        if (phone == null || phone.isBlank()) {
+        String msisdn = com.ikonex.ibs_api.common.util.PhoneUtil.normalizeLenient(phone);
+        if (msisdn == null || msisdn.isBlank()) {
             return false;
         }
-        return customerUserRepository.findByPhoneNumber(phone.trim())
-                .map(user -> !sameTenant(user.getCompanyId(), companyCode))
-                .orElse(false);
+        java.util.List<CustomerUser> matches = customerUserRepository.findByNormalizedPhone(msisdn);
+        return !matches.isEmpty() && matches.stream().noneMatch(user -> sameTenant(user.getCompanyId(), companyCode));
     }
 
     static boolean sameTenant(String rowCompany, String companyCode) {
@@ -232,17 +235,17 @@ public class TvProvisioningService {
      * legacy PPPoE/MAB mappings (resolvePppoeCustomerIds) keep working.
      */
     private Long ensureCustomer(String phone, String companyCode, String stationId) {
-        String normalizedPhone = phone == null ? null : phone.trim();
+        String normalizedPhone = com.ikonex.ibs_api.common.util.PhoneUtil.normalizeLenient(phone);
         String username = (normalizedPhone == null || normalizedPhone.isBlank())
                 ? "tv_" + UUID.randomUUID().toString().substring(0, 8)
                 : "tv_" + normalizedPhone.replaceAll("\\D", "");
 
         Optional<CustomerUser> userOpt = (normalizedPhone == null || normalizedPhone.isBlank())
-                ? Optional.empty() : customerUserRepository.findByPhoneNumber(normalizedPhone);
+                ? Optional.empty() : findTenantCustomerUser(normalizedPhone, companyCode);
 
-        if (userOpt.isPresent() && !sameTenant(userOpt.get().getCompanyId(), companyCode)) {
-            // users.phone_number is globally unique: another tenant's customer owns this
-            // phone. Never attach this tenant's entitlement to it; fail deterministically.
+        if (userOpt.isEmpty() && phoneOwnedByOtherTenant(normalizedPhone, companyCode)) {
+            // Only another tenant's customer owns this phone. Never attach this tenant's
+            // entitlement to it; fail deterministically (the payment parks for support).
             throw new ApiException(PHONE_OTHER_TENANT, HttpStatus.CONFLICT);
         }
         if (userOpt.isPresent()) {

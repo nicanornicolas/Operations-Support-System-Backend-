@@ -33,6 +33,7 @@ import com.ikonex.ibs_api.tv.exception.TvApiException;
 import com.ikonex.ibs_api.tv.exception.TvErrorCodes;
 import com.ikonex.ibs_api.tv.security.TvCaller;
 import com.ikonex.ibs_api.tv.security.TvPortalTokenService;
+import com.ikonex.ibs_api.tv.security.TvRateLimiter;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
@@ -72,6 +73,8 @@ public class TvPrepaymentService {
     public static final String INITIATE_ENDPOINT = "POST /api/v1/tv/payments/initiate";
     public static final String CURRENCY = "KES";
     static final String STATUS_INITIATION_FAILED = "INITIATION_FAILED";
+    /** STK request may or may not have reached the phone; never reported as failed. */
+    public static final String STATUS_INITIATION_UNKNOWN = "INITIATION_UNKNOWN";
     private static final String PHONE_PATTERN = "254[17]\\d{8}";
     private static final DateTimeFormatter TX_REF_TIME = DateTimeFormatter.ofPattern("yyyyMMddHHmmss");
 
@@ -89,6 +92,7 @@ public class TvPrepaymentService {
     private final TvPortalTokenService portalTokenService;
     private final TvPortalTenantResolver tenantResolver;
     private final ObjectMapper objectMapper;
+    private final TvRateLimiter rateLimiter;
 
     /** A PENDING payment older than this reads as TIMED_OUT (reconciliation window 30 min + slack). */
     @Value("${tv.payment.pending-timeout-minutes:35}")
@@ -97,20 +101,37 @@ public class TvPrepaymentService {
     @Value("${tv.provisioning.retry-window-minutes:1440}")
     private long provisioningRetryWindowMinutes = 1440;
 
+    @Value("${tv.payment.max-pending-per-mac:1}")
+    int maxPendingPerMac = 1;
+
+    @Value("${tv.payment.max-pending-per-payer:2}")
+    int maxPendingPerPayer = 2;
+
+    @Value("${tv.payment.checkout-write-attempts:3}")
+    int checkoutWriteAttempts = 3;
+
     // ─────────────────────────────── verify ───────────────────────────────
 
-    public TvDeviceVerifyResponse verify(TvDeviceVerifyRequest request, boolean jwtCaller) {
+    /**
+     * @param jwtCaller     true when a staff/customer JWT is present; only then are
+     *                      customer details returned (anonymous callers could otherwise
+     *                      enumerate customers by phone)
+     * @param serverClientIp client IP derived server-side (never from the body)
+     */
+    public TvDeviceVerifyResponse verify(TvDeviceVerifyRequest request, boolean jwtCaller, String serverClientIp) {
+        rateLimiter.checkVerify(serverClientIp);
         String phone = normalizePhone(request.getCustomerPhone());
         String mac = normalizeMac(request.getMacAddress());
         TvPortalTenantResolver.Tenant tenant = tenantResolver.resolve(
-                request.getRouterIdentity(), request.getClientIp(), request.getCompanyId());
+                serverClientIp, request.getRouterIdentity(), request.getCompanyId());
         String company = tenant.companyCode();
 
-        if (tvProvisioningService.phoneOwnedByOtherTenant(phone, company)) {
-            throw phoneOtherTenant();
-        }
+        // No customer lookup and no other-tenant check for anonymous callers: the
+        // response must be identical for unknown, same-tenant and other-tenant phones.
+        // Ownership is enforced at initiate and again at provisioning.
         List<String> warnings = new ArrayList<>();
-        Optional<CustomerUser> existingUser = tvProvisioningService.findTenantCustomerUser(phone, company);
+        Optional<CustomerUser> existingUser = jwtCaller
+                ? tvProvisioningService.findTenantCustomerUser(phone, company) : Optional.empty();
         boolean knownDevice = customerDeviceRepository.findByMacAddress(mac).isPresent();
         if (!knownDevice && !seenInRecentRadacct(mac)) {
             warnings.add("DEVICE_NOT_YET_SEEN_ON_NETWORK");
@@ -134,7 +155,7 @@ public class TvPrepaymentService {
         }
         return TvDeviceVerifyResponse.builder()
                 .eligible(true)
-                .existingCustomer(existingUser.map(user -> existingCustomer(user, jwtCaller)).orElse(null))
+                .existingCustomer(existingUser.map(this::existingCustomer).orElse(null))
                 .nearestStationId(nearestStation)
                 .recommendedPackages(packageOptions(company, mac))
                 .softWarnings(warnings)
@@ -163,7 +184,8 @@ public class TvPrepaymentService {
 
     // ─────────────────────────────── initiate ─────────────────────────────
 
-    public TvPaymentInitiateResponse initiate(TvPaymentInitiateRequest request, String rawIdempotencyKey, TvCaller caller) {
+    public TvPaymentInitiateResponse initiate(TvPaymentInitiateRequest request, String rawIdempotencyKey, TvCaller caller,
+                                              String serverClientIp) {
         if (!IdempotencyHeaderFilter.isValidKey(rawIdempotencyKey)) {
             throw new TvApiException(HttpStatus.BAD_REQUEST,
                     rawIdempotencyKey == null || rawIdempotencyKey.isBlank()
@@ -172,11 +194,30 @@ public class TvPrepaymentService {
         }
         String key = rawIdempotencyKey.trim();
         String payerPhone = normalizePhone(request.getPhone());
-        String ownerPhone = request.getCustomerPhone() == null || request.getCustomerPhone().isBlank()
-                ? payerPhone : normalizePhone(request.getCustomerPhone());
         String mac = normalizeMac(request.getMacAddress());
-        requireBinding(caller, mac, ownerPhone);
         String company = caller.companyCode();
+
+        // Owner (entitlement holder). A customer JWT is always its own owner and may
+        // not name another customerId or phone; staff may name a customerId in their
+        // tenant; a portal token owner is the phone the token binds.
+        String ownerPhone;
+        Long customerIdxno = null;
+        if (caller.isCustomer()) {
+            CustomerUser self = customerUserRepository.findByUsername(caller.username())
+                    .orElseThrow(() -> new TvApiException(HttpStatus.FORBIDDEN, TvErrorCodes.OWNER_MISMATCH,
+                            "Customer account not found"));
+            ownerPhone = normalizePhone(self.getPhoneNumber() == null ? "" : PhoneUtil.normalizeLenient(self.getPhoneNumber()));
+            if (request.getCustomerPhone() != null && !request.getCustomerPhone().isBlank()
+                    && !normalizePhone(request.getCustomerPhone()).equals(ownerPhone)) {
+                throw new TvApiException(HttpStatus.FORBIDDEN, TvErrorCodes.OWNER_MISMATCH,
+                        "Customers can only buy for their own account");
+            }
+            customerIdxno = customerRepository.findByUsername(self.getUsername()).map(Customer::getIdxno).orElse(null);
+        } else {
+            ownerPhone = request.getCustomerPhone() == null || request.getCustomerPhone().isBlank()
+                    ? payerPhone : normalizePhone(request.getCustomerPhone());
+        }
+        requireBinding(caller, mac, ownerPhone);
 
         // Every check below runs BEFORE the key is claimed: a rejected request never
         // spends the key, so the client can fix the body (e.g. confirm serverAmount)
@@ -189,7 +230,8 @@ public class TvPrepaymentService {
         if (tvProvisioningService.phoneOwnedByOtherTenant(ownerPhone, company)) {
             throw phoneOtherTenant();
         }
-        Long staffCustomerId = caller.isPortal() ? null : request.getCustomerId();
+        // customerId is honoured only for staff JWTs (never portal, never CUSTOMER/05).
+        Long staffCustomerId = caller.isPortal() || caller.isCustomer() ? null : request.getCustomerId();
         if (staffCustomerId != null) {
             Customer customer = customerRepository.findById(staffCustomerId)
                     .orElseThrow(() -> new TvApiException(HttpStatus.UNPROCESSABLE_ENTITY, "TV_CUSTOMER_NOT_FOUND",
@@ -199,10 +241,11 @@ public class TvPrepaymentService {
                 throw new TvApiException(HttpStatus.FORBIDDEN, TvErrorCodes.TENANT_FORBIDDEN,
                         "customerId belongs to another company");
             }
+            customerIdxno = staffCustomerId;
         }
 
         String scope = caller.idempotencyScope();
-        String bodyHash = sha256(canonicalBody(company, pkg.getIdxno(), serverAmount, payerPhone, ownerPhone, mac, staffCustomerId));
+        String bodyHash = sha256(canonicalBody(company, pkg.getIdxno(), serverAmount, payerPhone, ownerPhone, mac, customerIdxno));
         String scopedKey = "tv1:" + sha256(scope + "\n" + INITIATE_ENDPOINT + "\n" + key);
 
         IdempotencyCacheService.Claim claim = idempotencyCacheService.claim(key, scope, INITIATE_ENDPOINT, bodyHash);
@@ -219,15 +262,25 @@ public class TvPrepaymentService {
         // row for this scoped key already exists, so answer from it, never re-push.
         Optional<TriggerPayment> prior = triggerPaymentRepository.findByIdempotencyKey(scopedKey);
         if (prior.isPresent()) {
-            return answerFromExistingPayment(prior.get(), key, scope, pkg, serverAmount, payerPhone, mac);
+            return answerFromExistingPayment(prior.get(), key, scope, bodyHash, pkg, serverAmount, payerPhone, mac);
+        }
+
+        // A new STK push is about to be sent: only now charge the rate limits and
+        // enforce the outstanding-payment caps (replays above are free).
+        try {
+            rateLimiter.checkInitiate(serverClientIp, mac, payerPhone, scope);
+            enforcePendingCaps(mac, payerPhone);
+        } catch (RuntimeException e) {
+            idempotencyCacheService.release(key, scope, INITIATE_ENDPOINT);
+            throw e;
         }
 
         TriggerPayment payment;
         String txRef = "TV-" + BusinessTime.nowEat().format(TX_REF_TIME)
                 + "-" + UUID.randomUUID().toString().substring(0, 8).toUpperCase(Locale.ROOT);
         try {
-            Long customerIdxno = staffCustomerId != null ? staffCustomerId
-                    : tvProvisioningService.ensurePortalCustomer(ownerPhone, company, caller.station());
+            // No guest customer is created here: portal owners are created (or matched)
+            // only after settlement, inside the provisioning transaction.
             payment = triggerPaymentRepository.save(TriggerPayment.builder()
                     .packageId(pkg.getIdxno().intValue())
                     .datecreated(BusinessTime.nowEat())
@@ -245,6 +298,7 @@ public class TvPrepaymentService {
                     .transactionReference(txRef)
                     .macAddress(mac)
                     .idempotencyKey(scopedKey)
+                    .idempotencyBodyHash(bodyHash)
                     .provisioningAttempts(0)
                     .build());
         } catch (DataIntegrityViolationException race) {
@@ -253,38 +307,20 @@ public class TvPrepaymentService {
         } catch (RuntimeException e) {
             // Nothing was sent to M-Pesa: free the key so the client can retry it.
             idempotencyCacheService.release(key, scope, INITIATE_ENDPOINT);
-            if (e instanceof ApiException api && TvProvisioningService.PHONE_OTHER_TENANT.equals(api.getMessage())) {
-                throw phoneOtherTenant();
-            }
             throw e;
         }
 
-        StkPushResponseDto stk = null;
-        try {
-            stk = mpesaService.initiateStkPush(payerPhone, serverAmount.toBigIntegerExact().toString(), txRef,
-                    "TV Package " + pkg.getPackageName(), company);
-        } catch (Exception e) {
-            log.error("[TV-INITIATE] STK push failed for {}: {}", txRef, e.getMessage());
-        }
-        if (stk == null || stk.getCheckoutRequestID() == null || stk.getCheckoutRequestID().isBlank()) {
-            payment.setStatus(STATUS_INITIATION_FAILED);
-            triggerPaymentRepository.save(payment);
-            TvApiException failure = stkNotAccepted(txRef);
+        StkOutcome outcome = pushStk(payerPhone, serverAmount, txRef, pkg, company);
+        if (outcome.kind() != StkOutcome.Kind.ACCEPTED) {
+            String status = outcome.kind() == StkOutcome.Kind.REJECTED ? STATUS_INITIATION_FAILED : STATUS_INITIATION_UNKNOWN;
+            triggerPaymentRepository.setInitiationOutcome(payment.getId(), status, BusinessTime.nowEat());
+            TvApiException failure = outcome.kind() == StkOutcome.Kind.REJECTED
+                    ? stkNotAccepted(txRef) : stkOutcomeUnknown(txRef);
             completeQuietly(key, scope, failure.getStatus().value(), failure.getData());
             throw failure;
         }
-
-        payment.setCheckoutRequestId(stk.getCheckoutRequestID());
-        payment.setMerchantRequestId(stk.getMerchantRequestID());
-        try {
-            triggerPaymentRepository.save(payment);
-        } catch (RuntimeException e) {
-            // The STK prompt is already on the phone. Keep the evidence in the log; the
-            // STK-query sweep cannot see this row without the checkout id.
-            log.error("[TV-INITIATE] STK accepted (checkoutRequestId={}) but saving it on {} failed; link manually",
-                    stk.getCheckoutRequestID(), txRef, e);
-            throw e;
-        }
+        StkPushResponseDto stk = outcome.response();
+        attachCheckoutWithRetry(payment.getId(), stk, txRef);
 
         TvPaymentInitiateResponse response = initiateResponse(txRef, stk.getCheckoutRequestID(), serverAmount, false);
         completeQuietly(key, scope, HttpStatus.CREATED.value(), response);
@@ -340,6 +376,7 @@ public class TvPrepaymentService {
                 .provisionedAt(ApiTime.fromEat(payment.getProvisionedAt()))
                 .provisioningAttempts(payment.getProvisioningAttempts() == null ? 0 : payment.getProvisioningAttempts())
                 .provisioningFailureCode(failureCode)
+                .pendingReason("PENDING".equals(state) ? pendingReason(payment) : null)
                 .supportReference(payment.getTransactionReference())
                 .mpesaReceipt(settled ? payment.getMpesaReceipt() : null)
                 .amount(payment.getAmount() == null ? null : payment.getAmount().setScale(2, RoundingMode.HALF_UP))
@@ -361,11 +398,25 @@ public class TvPrepaymentService {
         if (status != null && (status.startsWith("FAILED") || STATUS_INITIATION_FAILED.equals(status))) {
             return "FAILED";
         }
+        if (STATUS_INITIATION_UNKNOWN.equals(status)) {
+            // Money may have been taken: stays PENDING (never FAILED/TIMED_OUT) until the
+            // orphan matcher links a confirmation or support resolves it.
+            return "PENDING";
+        }
         LocalDateTime created = payment.getDatecreated();
         if (created != null && created.plusMinutes(pendingTimeoutMinutes).isBefore(nowEat)) {
             return "TIMED_OUT";
         }
         return "PENDING";
+    }
+
+    /** Why a PENDING payment needs attention, or null. */
+    static String pendingReason(TriggerPayment payment) {
+        if (Boolean.TRUE.equals(payment.getIssuccessfull()) || !STATUS_INITIATION_UNKNOWN.equals(payment.getStatus())) {
+            return null;
+        }
+        return TvOrphanCallbackMatcher.AMBIGUOUS.equals(payment.getProvisioningLastError())
+                ? "UNDER_REVIEW" : "STK_OUTCOME_UNKNOWN";
     }
 
     private boolean canRead(TriggerPayment payment, TvCaller caller) {
@@ -383,18 +434,113 @@ public class TvPrepaymentService {
         }
         if (caller.isCustomer()) {
             String phone = customerUserRepository.findByUsername(caller.username())
-                    .map(CustomerUser::getPhoneNumber).map(PhoneUtil::normalizePhone).orElse(null);
+                    .map(CustomerUser::getPhoneNumber).map(PhoneUtil::normalizeLenient).orElse(null);
             return phone != null && (phone.equals(payment.getVerifyPhone()) || phone.equals(payment.getCustomerNumber()));
         }
         return true;
     }
 
+    // ─────────────────────────────── STK ──────────────────────────────────
+
+    record StkOutcome(Kind kind, StkPushResponseDto response) {
+        enum Kind { ACCEPTED, REJECTED, UNKNOWN }
+    }
+
+    /**
+     * Classifies the STK push. Only proof that no prompt reached the phone is
+     * REJECTED: a failure before the request left this server (credentials, OAuth),
+     * a Daraja 4xx, or a Daraja answer with a non-zero ResponseCode and no checkout
+     * id. Timeouts, transport errors, 5xx and empty answers are UNKNOWN: the prompt
+     * may be on the phone and the customer may pay, so the payment is never reported
+     * as "no money taken".
+     */
+    StkOutcome pushStk(String payerPhone, BigDecimal amount, String txRef, NetPackage pkg, String company) {
+        MpesaService.PreparedStkPush prepared;
+        try {
+            prepared = mpesaService.prepareStkPush(payerPhone, amount.toBigIntegerExact().toString(), txRef,
+                    "TV Package " + pkg.getPackageName(), company);
+        } catch (Exception e) {
+            log.error("[TV-INITIATE] STK push not sent for {} (preparation failed): {}", txRef, e.getMessage());
+            return new StkOutcome(StkOutcome.Kind.REJECTED, null);
+        }
+        StkPushResponseDto stk;
+        try {
+            stk = mpesaService.sendStkPush(prepared);
+        } catch (MpesaService.StkPushHttpException e) {
+            log.error("[TV-INITIATE] Daraja HTTP {} for {}", e.getStatusCode(), txRef);
+            return new StkOutcome(e.isDefinitiveRejection() ? StkOutcome.Kind.REJECTED : StkOutcome.Kind.UNKNOWN, null);
+        } catch (Exception e) {
+            log.error("[TV-INITIATE] STK outcome unknown for {}: {}", txRef, e.toString());
+            return new StkOutcome(StkOutcome.Kind.UNKNOWN, null);
+        }
+        if (stk != null && stk.getCheckoutRequestID() != null && !stk.getCheckoutRequestID().isBlank()) {
+            return new StkOutcome(StkOutcome.Kind.ACCEPTED, stk);
+        }
+        boolean refused = stk != null && stk.getResponseCode() != null && !"0".equals(stk.getResponseCode().trim());
+        return new StkOutcome(refused ? StkOutcome.Kind.REJECTED : StkOutcome.Kind.UNKNOWN, null);
+    }
+
+    /**
+     * The prompt is on the phone: the checkout id MUST reach the row or the callback
+     * is orphaned. Retries a few times; if every write fails the row stays
+     * PENDING_USER_PIN without a checkout id and TvOrphanCallbackMatcher can still
+     * link the callback by payer phone, amount and time.
+     */
+    void attachCheckoutWithRetry(UUID paymentId, StkPushResponseDto stk, String txRef) {
+        RuntimeException last = null;
+        for (int attempt = 1; attempt <= checkoutWriteAttempts; attempt++) {
+            try {
+                triggerPaymentRepository.attachCheckoutRequestId(paymentId, stk.getCheckoutRequestID(),
+                        stk.getMerchantRequestID(), "PENDING_USER_PIN", BusinessTime.nowEat());
+                return;
+            } catch (RuntimeException e) {
+                last = e;
+                log.warn("[TV-INITIATE] Saving checkoutRequestId {} on {} failed (attempt {}/{})",
+                        stk.getCheckoutRequestID(), txRef, attempt, checkoutWriteAttempts);
+                sleepQuietly(200L * attempt);
+            }
+        }
+        log.error("[TV-INITIATE] STK accepted (checkoutRequestId={}) but it could not be saved on {}; "
+                + "orphan matcher will link it", stk.getCheckoutRequestID(), txRef, last);
+    }
+
+    private static void sleepQuietly(long ms) {
+        try {
+            Thread.sleep(ms);
+        } catch (InterruptedException ie) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    /** At most {@code tv.payment.max-pending-per-mac} / {@code -per-payer} open payments. */
+    void enforcePendingCaps(String mac, String payerPhone) {
+        LocalDateTime since = BusinessTime.nowEat().minusMinutes(pendingTimeoutMinutes);
+        List<String> byMac = triggerPaymentRepository.findOpenReferencesByMac(mac, since);
+        if (maxPendingPerMac > 0 && byMac.size() >= maxPendingPerMac) {
+            throw alreadyPending(byMac.get(0));
+        }
+        List<String> byPayer = triggerPaymentRepository.findOpenReferencesByPayer(payerPhone, since);
+        if (maxPendingPerPayer > 0 && byPayer.size() >= maxPendingPerPayer) {
+            throw alreadyPending(byPayer.get(0));
+        }
+    }
+
+    private static TvApiException alreadyPending(String txRef) {
+        return new TvApiException(HttpStatus.CONFLICT, TvErrorCodes.PAYMENT_ALREADY_PENDING,
+                "A payment for this device or phone is still pending; finish or wait for it before starting another",
+                Map.of("transactionReference", txRef == null ? "" : txRef));
+    }
+
     // ─────────────────────────────── helpers ──────────────────────────────
 
     private TvPaymentInitiateResponse answerFromExistingPayment(TriggerPayment payment, String key, String scope,
-                                                                NetPackage pkg, BigDecimal serverAmount,
+                                                                String bodyHash, NetPackage pkg, BigDecimal serverAmount,
                                                                 String payerPhone, String mac) {
-        boolean sameBody = payment.getPackageId() != null && payment.getPackageId().longValue() == pkg.getIdxno()
+        // The stored canonical body hash covers owner phone and customerId too; the
+        // field comparison is only for rows written before the hash column existed.
+        boolean sameBody = payment.getIdempotencyBodyHash() != null
+                ? payment.getIdempotencyBodyHash().equals(bodyHash)
+                : payment.getPackageId() != null && payment.getPackageId().longValue() == pkg.getIdxno()
                 && serverAmount.compareTo(payment.getAmount() == null ? BigDecimal.ZERO : payment.getAmount()) == 0
                 && payerPhone.equals(payment.getCustomerNumber())
                 && mac.equals(payment.getMacAddress());
@@ -402,8 +548,10 @@ public class TvPrepaymentService {
             idempotencyCacheService.release(key, scope, INITIATE_ENDPOINT);
             throw keyReused();
         }
-        if (STATUS_INITIATION_FAILED.equals(payment.getStatus())) {
-            TvApiException failure = stkNotAccepted(payment.getTransactionReference());
+        if (STATUS_INITIATION_FAILED.equals(payment.getStatus()) || STATUS_INITIATION_UNKNOWN.equals(payment.getStatus())) {
+            TvApiException failure = STATUS_INITIATION_FAILED.equals(payment.getStatus())
+                    ? stkNotAccepted(payment.getTransactionReference())
+                    : stkOutcomeUnknown(payment.getTransactionReference());
             completeQuietly(key, scope, failure.getStatus().value(), failure.getData());
             throw failure;
         }
@@ -524,12 +672,10 @@ public class TvPrepaymentService {
                 .build();
     }
 
-    private TvDeviceVerifyResponse.ExistingCustomer existingCustomer(CustomerUser user, boolean jwtCaller) {
+    /** JWT callers only (see verify). */
+    private TvDeviceVerifyResponse.ExistingCustomer existingCustomer(CustomerUser user) {
         Optional<Customer> customer = customerRepository.findByUsername(user.getUsername());
         String name = user.getFullName() != null && !user.getFullName().isBlank() ? user.getFullName().trim() : user.getFirstname();
-        if (!jwtCaller && name != null) {
-            name = name.split("\\s+")[0];
-        }
         return TvDeviceVerifyResponse.ExistingCustomer.builder()
                 .id(customer.map(Customer::getIdxno).orElse(user.getIdxno()))
                 .name(name)
@@ -578,7 +724,7 @@ public class TvPrepaymentService {
     }
 
     static String normalizePhone(String phone) {
-        String normalized = PhoneUtil.normalizePhone(phone);
+        String normalized = PhoneUtil.normalizeLenient(phone);
         if (normalized == null || !normalized.matches(PHONE_PATTERN)) {
             throw new TvApiException(HttpStatus.UNPROCESSABLE_ENTITY, TvErrorCodes.INVALID_PHONE,
                     "Phone must be a Kenyan mobile number: 07XXXXXXXX, 01XXXXXXXX or 2547/2541XXXXXXXX");
@@ -636,6 +782,13 @@ public class TvPrepaymentService {
         return new TvApiException(HttpStatus.BAD_GATEWAY, TvErrorCodes.STK_NOT_ACCEPTED,
                 "M-Pesa did not accept the payment request; no money was taken. Start a new purchase with a new Idempotency-Key",
                 Map.of("transactionReference", txRef));
+    }
+
+    private static TvApiException stkOutcomeUnknown(String txRef) {
+        return new TvApiException(HttpStatus.BAD_GATEWAY, TvErrorCodes.STK_OUTCOME_UNKNOWN,
+                "We could not confirm whether the M-Pesa prompt reached the phone. Do not pay again; "
+                        + "check the status or contact support with the transaction reference",
+                Map.of("transactionReference", txRef, "statusUrl", "/api/v1/tv/payments/" + txRef + "/status"));
     }
 
     private static TvApiException phoneOtherTenant() {

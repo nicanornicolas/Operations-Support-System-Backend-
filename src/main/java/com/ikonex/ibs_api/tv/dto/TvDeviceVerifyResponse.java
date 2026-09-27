@@ -21,7 +21,7 @@ public class TvDeviceVerifyResponse {
     @Schema(description = "True when the device may buy TV packages in this tenant.")
     private Boolean eligible;
 
-    @Schema(description = "Customer in THIS tenant that owns the verification phone, or null. Never a customer of another company.")
+    @Schema(description = "JWT callers only: customer in THIS tenant that owns the verification phone. Always null for anonymous portal callers (prevents customer enumeration).")
     private ExistingCustomer existingCustomer;
 
     @Schema(description = "Numeric station of the serving router or existing customer, when numeric.")
@@ -61,7 +61,7 @@ public class TvDeviceVerifyResponse {
     public static class ExistingCustomer {
         @Schema(description = "customers.idxno")
         private Long id;
-        @Schema(description = "Display name. For portal (unauthenticated) callers only the first name is returned.")
+        @Schema(description = "Display name.")
         private String name;
         @DecimalString
         @Schema(type = "string", description = "Pending TV credit, decimal string scale 2, KES.", example = "0.00")

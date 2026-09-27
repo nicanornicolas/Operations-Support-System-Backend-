@@ -14,18 +14,24 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 
 /**
- * Resolves the tenant a TV device verification belongs to, with the hotspot
- * portal's order of authority (HotspotSessionService#initiatePayment):
- * <ol>
- *   <li>{@code network_device.company_id} of the router serving the portal
- *       (routerIdentity, else unique client-IP subnet match, else the only router);</li>
- *   <li>the caller's JWT (SYSADMIN: selected X-Company-Context, else own company);</li>
- *   <li>the portal-declared {@code companyId};</li>
- *   <li>otherwise fail closed with 503 {@code TV_TENANT_UNRESOLVED}.</li>
- * </ol>
- * A declared company that contradicts the serving router is rejected (400
- * {@code TV_TENANT_MISMATCH}); a non-SYSADMIN JWT caller can only verify inside
- * its own company (403 {@code TV_TENANT_FORBIDDEN}).
+ * Resolves the tenant of a TV device verification. Nothing an anonymous caller
+ * types can choose the tenant:
+ * <ul>
+ *   <li><b>Anonymous (portal):</b> only the router that serves the SERVER-DERIVED
+ *       client IP (TvClientIpResolver: remote address, X-Forwarded-For only through
+ *       our trusted proxies), with the hotspot resolution rules (hotspot subnet /
+ *       router address prefix, or the single active router). No match: 503
+ *       {@code TV_TENANT_UNRESOLVED} (fail closed). A body {@code routerIdentity}
+ *       or {@code companyId} is only a cross-check: if it contradicts the resolved
+ *       router the call is 400 {@code TV_TENANT_MISMATCH}.</li>
+ *   <li><b>JWT:</b> the router named by {@code routerIdentity} (or found by IP), else
+ *       the principal's company (SYSADMIN: X-Company-Context, else body companyId).
+ *       Non-SYSADMIN callers only in their own company (403 {@code TV_TENANT_FORBIDDEN}).</li>
+ * </ul>
+ * Deployment note: the IP must be the captive client's address as seen through the
+ * trusted proxies. If the portal calls the API from a server (e.g. a Next.js server
+ * action), that server must be counted in {@code server.trusted-proxy-count} and
+ * forward the client address in X-Forwarded-For, or every anonymous verify fails closed.
  */
 @Slf4j
 @Component
@@ -37,31 +43,27 @@ public class TvPortalTenantResolver {
     public record Tenant(String companyCode, String station, Long routerId, String resolvedVia) {
     }
 
-    public Tenant resolve(String routerIdentity, String clientIp, String declaredCompany) {
+    public Tenant resolve(String serverClientIp, String routerIdentity, String declaredCompany) {
+        UserPrincipal principal = SecurityUtils.getCurrentUser();
+        String declared = blankToNull(declaredCompany);
+        String identity = blankToNull(routerIdentity);
+
         NetworkDevice device = null;
         try {
-            device = hotspotSessionService.resolveServingDeviceForPortal(routerIdentity, clientIp);
+            // Anonymous callers never get to name the router; staff may.
+            device = hotspotSessionService.resolveServingDeviceForPortal(principal != null ? identity : null, serverClientIp);
         } catch (ApiException e) {
-            log.info("[TV-VERIFY] Serving router not identified (routerIdentity={}, clientIp={}); trying JWT/declared tenant",
-                    routerIdentity, clientIp);
+            log.info("[TV-VERIFY] No serving router for clientIp={} (jwt={})", serverClientIp, principal != null);
+        }
+
+        if (device != null && identity != null && device.getName() != null && !identity.equalsIgnoreCase(device.getName())) {
+            throw mismatch("The portal router does not match the router serving this device");
         }
         String deviceCompany = device != null ? blankToNull(device.getCompanyId()) : null;
-        String declared = blankToNull(declaredCompany);
-
-        UserPrincipal principal = SecurityUtils.getCurrentUser();
-        boolean sysadmin = principal != null && SecurityUtils.ROLE_SYSADMIN.equalsIgnoreCase(principal.getRole());
-        String jwtCompany = null;
-        if (principal != null) {
-            jwtCompany = sysadmin && blankToNull(TenantContext.getCompanyCode()) != null
-                    ? TenantContext.getCompanyCode().trim()
-                    : blankToNull(principal.getCompanyId());
-        }
-
         if (declared != null && deviceCompany != null && !declared.equalsIgnoreCase(deviceCompany)) {
-            log.error("[TV-VERIFY] Tenant mismatch: portal declared {} but router {} belongs to {}",
-                    declared, device.getName(), deviceCompany);
-            throw new TvApiException(HttpStatus.BAD_REQUEST, TvErrorCodes.TENANT_MISMATCH,
-                    "The captive portal company does not match the connected router");
+            log.error("[TV-VERIFY] Tenant mismatch: declared {} but router {} belongs to {}", declared,
+                    device.getName(), deviceCompany);
+            throw mismatch("The captive portal company does not match the connected router");
         }
 
         String company;
@@ -69,18 +71,20 @@ public class TvPortalTenantResolver {
         if (deviceCompany != null) {
             company = deviceCompany;
             via = "network_device";
-        } else if (jwtCompany != null) {
-            company = jwtCompany;
+        } else if (principal != null) {
+            boolean sysadmin = SecurityUtils.ROLE_SYSADMIN.equalsIgnoreCase(principal.getRole());
+            String selected = sysadmin ? blankToNull(TenantContext.getCompanyCode()) : null;
+            company = sysadmin ? (selected != null ? selected : declared) : blankToNull(principal.getCompanyId());
             via = "jwt";
-        } else if (declared != null) {
-            company = declared;
-            via = "portal_declared";
+            if (company == null) {
+                throw unresolved();
+            }
         } else {
-            throw new TvApiException(HttpStatus.SERVICE_UNAVAILABLE, TvErrorCodes.TENANT_UNRESOLVED,
-                    "Could not identify the provider for this network; reconnect to the Wi-Fi and try again");
+            // Anonymous and no router: never trust the body-declared company.
+            throw unresolved();
         }
 
-        if (principal != null && !sysadmin) {
+        if (principal != null && !SecurityUtils.ROLE_SYSADMIN.equalsIgnoreCase(principal.getRole())) {
             String own = blankToNull(principal.getCompanyId());
             if (own == null || !own.equalsIgnoreCase(company)) {
                 throw new TvApiException(HttpStatus.FORBIDDEN, TvErrorCodes.TENANT_FORBIDDEN,
@@ -93,6 +97,15 @@ public class TvPortalTenantResolver {
             station = blankToNull(principal.getStationId());
         }
         return new Tenant(company, station, device != null ? device.getId() : null, via);
+    }
+
+    private static TvApiException mismatch(String detail) {
+        return new TvApiException(HttpStatus.BAD_REQUEST, TvErrorCodes.TENANT_MISMATCH, detail);
+    }
+
+    private static TvApiException unresolved() {
+        return new TvApiException(HttpStatus.SERVICE_UNAVAILABLE, TvErrorCodes.TENANT_UNRESOLVED,
+                "Could not identify the provider for this network; reconnect to the Wi-Fi and try again");
     }
 
     private static String blankToNull(String s) {

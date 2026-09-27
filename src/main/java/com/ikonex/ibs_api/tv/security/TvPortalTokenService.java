@@ -32,8 +32,9 @@ import java.util.Base64;
  * ({@code 2547XXXXXXXX}/{@code 2541XXXXXXXX}), {@code iat} and {@code exp} (epoch seconds).
  * <p>
  * Secret: {@code tv.portal-token.secret} (env {@code TV_PORTAL_TOKEN_SECRET}), at least
- * 32 characters. Under the {@code prod}/{@code production} profile a missing or short
- * secret fails application startup; elsewhere it fails closed per request with
+ * 32 characters, supplied by the environment in every profile (nothing is committed).
+ * Under {@code prod}/{@code production}/{@code uat} a missing or short secret fails
+ * application startup; elsewhere it fails closed per request with
  * 503 {@code TV_PORTAL_TOKEN_NOT_CONFIGURED}.
  */
 @Slf4j
@@ -71,9 +72,9 @@ public class TvPortalTokenService {
         if (secretUsable()) {
             return;
         }
-        if (environment != null && environment.acceptsProfiles(Profiles.of("prod", "production"))) {
+        if (environment != null && environment.acceptsProfiles(Profiles.of("prod", "production", "uat"))) {
             throw new IllegalStateException("tv.portal-token.secret (TV_PORTAL_TOKEN_SECRET) must be set to at least "
-                    + MIN_SECRET_LENGTH + " characters in production");
+                    + MIN_SECRET_LENGTH + " characters in prod/uat");
         }
         log.warn("[TV-PORTAL] tv.portal-token.secret is not configured; TV portal tokens are disabled (fail closed)");
     }

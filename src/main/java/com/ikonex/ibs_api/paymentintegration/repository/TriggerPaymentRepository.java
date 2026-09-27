@@ -4,6 +4,8 @@ import com.ikonex.ibs_api.paymentintegration.entity.TriggerPayment;
 import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Modifying;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -24,6 +26,77 @@ public interface TriggerPaymentRepository extends JpaRepository<TriggerPayment, 
     Optional<TriggerPayment> findByTransactionReference(String transactionReference);
 
     Optional<TriggerPayment> findByMpesaReceipt(String mpesaReceipt);
+
+    /**
+     * Marks a payment failed only if it has not settled. Returns 0 when a callback
+     * settled it first, so a stale reconciliation result can never regress SETTLED.
+     */
+    @Modifying
+    @Transactional
+    @Query("""
+            UPDATE TriggerPayment tp
+            SET tp.issuccessfull = false, tp.status = :status, tp.updatedAt = :now
+            WHERE tp.id = :id AND (tp.issuccessfull IS NULL OR tp.issuccessfull = false)
+            """)
+    int markFailedIfNotSettled(@Param("id") UUID id, @Param("status") String status, @Param("now") LocalDateTime now);
+
+    /** Sets the checkout ids once; 0 when the row already has one or does not exist. */
+    @Modifying
+    @Transactional
+    @Query("""
+            UPDATE TriggerPayment tp
+            SET tp.checkoutRequestId = :checkoutRequestId, tp.merchantRequestId = :merchantRequestId,
+                tp.status = :status, tp.updatedAt = :now
+            WHERE tp.id = :id AND tp.checkoutRequestId IS NULL
+            """)
+    int attachCheckoutRequestId(@Param("id") UUID id, @Param("checkoutRequestId") String checkoutRequestId,
+                                @Param("merchantRequestId") String merchantRequestId,
+                                @Param("status") String status, @Param("now") LocalDateTime now);
+
+    /** Updates status only while the payment is unsettled and has no checkout id (TV initiation outcome). */
+    @Modifying
+    @Transactional
+    @Query("""
+            UPDATE TriggerPayment tp SET tp.status = :status, tp.updatedAt = :now
+            WHERE tp.id = :id AND tp.checkoutRequestId IS NULL
+              AND (tp.issuccessfull IS NULL OR tp.issuccessfull = false)
+            """)
+    int setInitiationOutcome(@Param("id") UUID id, @Param("status") String status, @Param("now") LocalDateTime now);
+
+    /** Operator note on an unsettled payment without checkout id (orphan-match review). */
+    @Modifying
+    @Transactional
+    @Query("""
+            UPDATE TriggerPayment tp SET tp.provisioningLastError = :note
+            WHERE tp.id = :id AND tp.checkoutRequestId IS NULL
+              AND (tp.issuccessfull IS NULL OR tp.issuccessfull = false)
+            """)
+    int flagForReview(@Param("id") UUID id, @Param("note") String note);
+
+    /** Open (unsettled, not failed, recent) payment references for one device. */
+    @Query(value = """
+            SELECT transaction_reference FROM trigger_payments
+            WHERE mac_address = :mac
+              AND issuccessfull IS NOT TRUE
+              AND status IN ('INITIATING', 'PENDING', 'PENDING_USER_PIN', 'INITIATION_UNKNOWN')
+              AND datecreated >= :since
+            ORDER BY datecreated DESC
+            """, nativeQuery = true)
+    List<String> findOpenReferencesByMac(@Param("mac") String mac, @Param("since") LocalDateTime since);
+
+    /** Open payment references prompting one payer phone. */
+    @Query(value = """
+            SELECT transaction_reference FROM trigger_payments
+            WHERE customer_number = :phone
+              AND issuccessfull IS NOT TRUE
+              AND status IN ('INITIATING', 'PENDING', 'PENDING_USER_PIN', 'INITIATION_UNKNOWN')
+              AND datecreated >= :since
+            ORDER BY datecreated DESC
+            """, nativeQuery = true)
+    List<String> findOpenReferencesByPayer(@Param("phone") String phone, @Param("since") LocalDateTime since);
+
+    /** TV initiations whose STK outcome is unknown and that were never linked to a checkout id. */
+    List<TriggerPayment> findByStatusAndCheckoutRequestIdIsNullAndDatecreatedAfter(String status, LocalDateTime after);
 
     /** TV initiation dedupe backstop: idempotency_key holds the scoped key fingerprint (unique partial index). */
     Optional<TriggerPayment> findByIdempotencyKey(String idempotencyKey);

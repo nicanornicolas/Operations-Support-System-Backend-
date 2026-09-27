@@ -124,6 +124,10 @@ public class TriggerPayment {
     @Column(name = "verify_phone", length = 20)
     private String verifyPhone;
 
+    /** SHA-256 of the canonical TV initiate body bound to idempotency_key (V2026092612). */
+    @Column(name = "idempotency_body_hash", length = 64)
+    private String idempotencyBodyHash;
+
     /** Entitlement granted or extended by this payment. */
     @Column(name = "tv_entitlement_id")
     private UUID tvEntitlementId;

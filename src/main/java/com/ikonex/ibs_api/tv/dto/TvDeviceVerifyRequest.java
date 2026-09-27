@@ -6,10 +6,10 @@ import lombok.Data;
 
 @Data
 @Schema(description = """
-        TV device verification. Public endpoint (captive portal). The tenant is resolved from the \
-        router serving the portal (routerIdentity, else clientIp subnet), then the caller's JWT, then \
-        the portal-declared companyId; if none resolves the call fails closed with 503 TV_TENANT_UNRESOLVED. \
-        A companyId that contradicts the serving router is rejected with 400 TV_TENANT_MISMATCH.""")
+        TV device verification. Public endpoint (captive portal). For anonymous callers the tenant is \
+        resolved only from the router serving the server-derived client IP; routerIdentity and companyId \
+        are cross-checks (400 TV_TENANT_MISMATCH on contradiction) and never choose the tenant; no router \
+        match fails closed with 503 TV_TENANT_UNRESOLVED. clientIp in the body is ignored.""")
 public class TvDeviceVerifyRequest {
 
     @NotBlank
@@ -34,9 +34,10 @@ public class TvDeviceVerifyRequest {
     @Schema(description = "RouterOS identity of the router serving the portal (preferred tenant source).", example = "IBS-HQ-HOTSPOT")
     private String routerIdentity;
 
-    @Schema(description = "Client IP on the hotspot LAN, used to find the serving router by subnet.", example = "10.5.50.23")
+    @Deprecated
+    @Schema(deprecated = true, description = "Ignored. The client IP is taken from the connection (trusted proxies only).")
     private String clientIp;
 
-    @Schema(description = "Portal-declared company code. Used only when neither the router nor a JWT gives a tenant.", example = "IBS")
+    @Schema(description = "Portal-declared company code: cross-check only (mismatch = 400). SYSADMIN JWT callers may use it to pick the company.", example = "IBS")
     private String companyId;
 }
