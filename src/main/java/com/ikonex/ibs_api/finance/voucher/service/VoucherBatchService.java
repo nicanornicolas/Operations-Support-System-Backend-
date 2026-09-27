@@ -111,7 +111,14 @@ public class VoucherBatchService {
 
         // Critic #6: the UI does not send Idempotency-Key yet, and this endpoint posts GL.
         // Without a key, an identical batch by the same operator in the last 60 s is
-        // treated as a double submit unless the client confirms it.
+        // treated as a double submit unless the client confirms it. The advisory lock
+        // makes the check atomic: a concurrent double click waits here until the first
+        // mint commits, then sees its row and gets 409.
+        if (key.isEmpty() && !Boolean.TRUE.equals(request.getConfirmDuplicate())) {
+            voucherBatchRepository.lockMintShape(String.join("|", "voucher-mint", companyScope,
+                    String.valueOf(pkg.getIdxno()), String.valueOf(quantity), serverUnitPrice.toPlainString(),
+                    String.valueOf(operatorUsername)));
+        }
         if (key.isEmpty() && !Boolean.TRUE.equals(request.getConfirmDuplicate())
                 && voucherBatchRepository.existsByCompanyIdAndPackageIdAndQuantityAndUnitPriceAndCreatedByUsernameAndCreatedAtAfter(
                         companyScope, pkg.getIdxno(), quantity, serverUnitPrice, operatorUsername,

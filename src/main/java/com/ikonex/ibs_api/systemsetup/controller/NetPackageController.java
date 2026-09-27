@@ -71,8 +71,8 @@ public class NetPackageController {
                     full NetPackageResponse. Anonymous (permitted for the captive portal): same behavior as
                     GET /api/v1/hotspot/packages, i.e. one resolved tenant's active + approved packages as the slim
                     public DTO; routerIdentity / clientIp / companyId / serviceType / category are accepted. An unresolvable
-                    tenant still gets every tenant's list while hotspot.public-packages.allow-unscoped=true (default
-                    for this release, logged as WARN); flipping it to false returns 400 HOTSPOT_TENANT_UNRESOLVED.
+                    tenant is 400 HOTSPOT_TENANT_UNRESOLVED (hotspot.public-packages.allow-unscoped=true is an
+                    emergency switch that serves every tenant's list again, logged as WARN).
 
                     """ + PackageCatalogDocs.SOURCE_OF_TRUTH)
     @GetMapping("/active")
