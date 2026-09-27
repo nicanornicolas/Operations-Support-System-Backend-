@@ -27,6 +27,8 @@ public interface HotspotSessionRepository extends JpaRepository<HotspotSession, 
 
     Optional<HotspotSession> findByMpesaReference(String mpesaReference);
 
+    Optional<HotspotSession> findFirstByPaymentIdAndVoucherType(java.util.UUID paymentId, String voucherType);
+
     Optional<HotspotSession> findFirstByVoucherCodeOrderByCreatedAtDesc(String voucherCode);
 
     Optional<HotspotSession> findFirstByVoucherCodeIgnoreCaseOrderByCreatedAtDesc(String voucherCode);

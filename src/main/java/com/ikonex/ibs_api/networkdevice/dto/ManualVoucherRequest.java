@@ -11,6 +11,9 @@ public class ManualVoucherRequest {
     private String companyId;
     private String voucherType;
 
+    /** Router (network_device.id) the stock is minted for; locks redemption to it. */
+    private Long deviceId;
+
     /** Optional code prefix; ambiguous characters (I, L, O, 0, 1) are stripped. Max 8. */
     private String prefix;
 

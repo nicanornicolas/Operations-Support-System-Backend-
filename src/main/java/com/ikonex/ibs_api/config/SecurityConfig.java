@@ -246,6 +246,10 @@ public class SecurityConfig {
                 .requestMatchers(HttpMethod.GET, "/api/v1/hotspot/vouchers").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "03")
                 .requestMatchers(HttpMethod.GET, "/api/v1/hotspot/vouchers/{code}").permitAll()
                 .requestMatchers(HttpMethod.POST, "/api/v1/hotspot/vouchers/activate").permitAll()
+                // Minting and compensation are admin-only; these must precede the broad
+                // vouchers/** rule below (first match wins), which also admits role 03.
+                .requestMatchers(HttpMethod.POST, "/api/v1/hotspot/vouchers/create").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
+                .requestMatchers(HttpMethod.POST, "/api/v1/hotspot/vouchers/compensate").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
                 .requestMatchers("/api/v1/hotspot/vouchers/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "03")
                 .requestMatchers(HttpMethod.POST, "/api/v1/hotspot/initiate").permitAll()
                 .requestMatchers(HttpMethod.POST, "/api/v1/hotspot/reconnect").permitAll()
@@ -304,7 +308,6 @@ public class SecurityConfig {
                     )))
 
                 // Hotspot admin (role-gated)
-                .requestMatchers(HttpMethod.POST, "/api/v1/hotspot/vouchers/create").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
                 .requestMatchers(HttpMethod.GET, "/api/v1/hotspot/sessions/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "03")
                 .requestMatchers(HttpMethod.POST, "/api/v1/hotspot/sessions/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
                 .requestMatchers("/api/v1/hotspot/provision/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")

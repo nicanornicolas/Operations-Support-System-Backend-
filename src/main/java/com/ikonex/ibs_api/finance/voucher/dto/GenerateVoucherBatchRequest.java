@@ -19,4 +19,7 @@ public class GenerateVoucherBatchRequest {
     private String channel;
 
     private String stationId;
+
+    /** Router (network_device.id) the batch is minted for; its vouchers work only there. */
+    private Long deviceId;
 }

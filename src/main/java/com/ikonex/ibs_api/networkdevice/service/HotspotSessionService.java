@@ -475,6 +475,12 @@ public class HotspotSessionService {
         HotspotSession session = sessionRepository.findById(payment.getSessionId())
                 .orElseThrow(() -> new ApiException("Linked hotspot session not found: " + payment.getSessionId(),
                         HttpStatus.NOT_FOUND));
+        if ("REVOKED".equals(session.getSessionStatus())) {
+            // Replaced by a compensation voucher — provisioning it now would grant access twice.
+            log.info("[Hotspot-Provisioning] paymentId={} session {} was revoked (compensated) — skipping",
+                    paymentId, session.getId());
+            return;
+        }
         if (session.getVoucherCode() == null || session.getVoucherCode().isBlank()) {
             session.setVoucherCode(generateUniqueVoucherCode());
         }
@@ -540,8 +546,18 @@ public class HotspotSessionService {
         }
     }
 
+    /**
+     * Non-revenue stock only (DEMO, MIGRATION). Sold vouchers must be minted through
+     * /finance/voucher-batches, which posts the sale; minting PAID stock here would
+     * put vouchers in circulation with no revenue on the books.
+     */
     @Transactional
     public List<HotspotSession> createManualVouchers(ManualVoucherRequest request) {
+        if ("PAID".equals(normalizeVoucherType(request.getVoucherType()))) {
+            throw new ApiException("Sold vouchers must be minted as a finance voucher batch "
+                    + "(/api/v1/finance/voucher-batches) so the sale is recorded. "
+                    + "Use voucherType DEMO or MIGRATION here.", HttpStatus.BAD_REQUEST);
+        }
         boolean customCodes = (request.getPrefix() != null && !request.getPrefix().isBlank())
                 || request.getCodeLength() != null;
         List<String> codes = customCodes && request.getCount() != null
@@ -616,6 +632,7 @@ public class HotspotSessionService {
             session.setVoucherCode(voucherCode);
             session.setVoucherBatchId(batchId);
             session.setVoucherType(voucherType);
+            session.setDeviceLocked(request.getDeviceId() != null);
             session.setStationId(resolveManualStationId(request, device));
             session.setCompanyId(resolveManualCompanyId(request, device));
 
@@ -752,7 +769,120 @@ public class HotspotSessionService {
                     session.getVoucherCode(), voucherCompany, serving.getName(), serving.getCompanyId());
             throw new ApiException("This voucher is not valid on this Wi-Fi network.", HttpStatus.FORBIDDEN);
         }
+        if (Boolean.TRUE.equals(session.getDeviceLocked()) && session.getDevice() != null
+                && !session.getDevice().getId().equals(serving.getId())) {
+            log.warn("[Hotspot] Router-locked voucher {} (router {}) refused on router {}",
+                    session.getVoucherCode(), session.getDevice().getName(), serving.getName());
+            throw new ApiException("This voucher is only valid at the site where it was issued.", HttpStatus.FORBIDDEN);
+        }
         return serving;
+    }
+
+    /**
+     * Re-instates a settled M-Pesa purchase as a voucher — for a customer who paid
+     * but never got (or lost) connectivity. The sale was already posted to the GL
+     * at settlement, so nothing is posted here: the voucher is linked to the
+     * original payment through payment_id instead. The original session is revoked
+     * (RADIUS rows removed, device kicked) so the same payment never grants access
+     * twice, and the provisioning retry sweep skips it from now on. Idempotent: a
+     * second call returns the voucher already issued for the payment.
+     */
+    @Transactional
+    public HotspotSession issueCompensationVoucher(UUID paymentId) {
+        TriggerPayment payment = triggerPaymentRepository.findById(paymentId)
+                .orElseThrow(() -> new ApiException("Payment not found: " + paymentId, HttpStatus.NOT_FOUND));
+        if (!Boolean.TRUE.equals(payment.getIssuccessfull())) {
+            throw new ApiException("Only settled payments can be compensated (status " + payment.getStatus() + ")",
+                    HttpStatus.BAD_REQUEST);
+        }
+        assertOperatorOwnsCompany(payment.getCompanyId());
+
+        Optional<HotspotSession> existing = sessionRepository.findFirstByPaymentIdAndVoucherType(paymentId, "COMPENSATION");
+        if (existing.isPresent()) {
+            return existing.get();
+        }
+
+        NetPackage pkg = Optional.ofNullable(payment.getPackageId())
+                .flatMap(id -> netPackageRepository.findById(id.longValue()))
+                .orElseThrow(() -> new ApiException("Package of payment " + paymentId + " no longer exists",
+                        HttpStatus.CONFLICT));
+
+        HotspotSession original = payment.getSessionId() == null ? null
+                : sessionRepository.findById(payment.getSessionId()).orElse(null);
+        NetworkDevice device = original != null && original.getDevice() != null ? original.getDevice()
+                : Optional.ofNullable(payment.getRouterId()).flatMap(deviceRepository::findById)
+                        .orElseThrow(() -> new ApiException("Payment " + paymentId + " has no router to issue against",
+                                HttpStatus.CONFLICT));
+
+        if (original != null && !"REVOKED".equals(original.getSessionStatus())) {
+            original.setSessionStatus("REVOKED");
+            original.setEndedAt(BusinessTime.nowEat());
+            sessionRepository.save(original);
+            if (original.getVoucherCode() != null) {
+                hotspotRadiusService.deleteHotspotUser(original.getVoucherCode(), original.getMacAddress(),
+                        original.getClientPhone());
+            }
+            queueMikrotikUserRemoval(original);
+        }
+
+        long durationSeconds = resolveDurationSeconds(pkg);
+        String code = generateUniqueVoucherCode();
+        HotspotSession voucher = new HotspotSession();
+        voucher.setDevice(device);
+        voucher.setMacAddress(code); // unbound until redeemed
+        voucher.setClientPhone(payment.getCustomerNumber());
+        voucher.setPayerPhone(payment.getCustomerNumber());
+        voucher.setPackageId(pkg.getIdxno());
+        voucher.setPackageName(pkg.getPackageName());
+        voucher.setBandwidthProfile(resolveBandwidthProfile(pkg));
+        voucher.setDurationHours(resolveDurationHoursFromSeconds(durationSeconds));
+        voucher.setSessionTimeout(durationSeconds);
+        voucher.setConcurrentUserLimit(resolveConcurrentUserLimit(pkg));
+        voucher.setAmountPaid(payment.getAmount() != null ? payment.getAmount() : pkg.getPrice());
+        voucher.setMpesaReference(payment.getMpesaReceipt());
+        voucher.setSessionStatus("ACTIVE");
+        voucher.setStartedAt(null);
+        voucher.setExpiresAt(null);
+        voucher.setVoucherCode(code);
+        voucher.setVoucherType("COMPENSATION");
+        voucher.setVoucherBatchId("COMP-" + paymentId);
+        voucher.setPaymentId(paymentId);
+        voucher.setDeviceLocked(false);
+        voucher.setCompanyId(payment.getCompanyId());
+        voucher.setStationId(payment.getStationCode() != null ? payment.getStationCode()
+                : original != null ? original.getStationId() : device.getStationId());
+        HotspotSession saved = sessionRepository.save(voucher);
+
+        log.info("[Hotspot] Compensation voucher {} issued for payment {} (receipt {}, original session {})",
+                code, paymentId, payment.getMpesaReceipt(), original != null ? original.getId() : null);
+        return saved;
+    }
+
+    /** Operators identify the purchase by payment id or by the receipt on the customer's SMS. */
+    @Transactional(readOnly = true)
+    public UUID resolveCompensablePaymentId(UUID paymentId, String mpesaReceipt) {
+        if (paymentId != null) {
+            return paymentId;
+        }
+        if (mpesaReceipt == null || mpesaReceipt.isBlank()) {
+            throw new ApiException("paymentId or mpesaReceipt is required", HttpStatus.BAD_REQUEST);
+        }
+        return triggerPaymentRepository.findByTransactionIdentifiers(null, mpesaReceipt.trim().toUpperCase())
+                .map(TriggerPayment::getId)
+                .orElseThrow(() -> new ApiException("No hotspot payment with M-Pesa receipt "
+                        + mpesaReceipt.trim().toUpperCase(), HttpStatus.NOT_FOUND));
+    }
+
+    /** Platform admins act on any tenant; everyone else only on their own company. */
+    private void assertOperatorOwnsCompany(String companyId) {
+        com.ikonex.ibs_api.security.jwt.UserPrincipal user = com.ikonex.ibs_api.security.SecurityUtils.getCurrentUser();
+        if (user == null || com.ikonex.ibs_api.network.infrastructure.service.CompanyAssignmentCascade.isPlatformAdmin(user)) {
+            return;
+        }
+        String operatorCompany = user.getCompanyScope() != null ? user.getCompanyScope() : user.getCompanyId();
+        if (operatorCompany == null || companyId == null || !operatorCompany.equalsIgnoreCase(companyId)) {
+            throw new ApiException("This payment belongs to another company.", HttpStatus.FORBIDDEN);
+        }
     }
 
     @Transactional(readOnly = true)
@@ -833,8 +963,8 @@ public class HotspotSessionService {
             return "PAID";
         }
         String normalized = voucherType.trim().toUpperCase();
-        if (!"DEMO".equals(normalized) && !"PAID".equals(normalized)) {
-            throw new ApiException("voucherType must be DEMO or PAID", HttpStatus.BAD_REQUEST);
+        if (!"DEMO".equals(normalized) && !"PAID".equals(normalized) && !"MIGRATION".equals(normalized)) {
+            throw new ApiException("voucherType must be DEMO, PAID or MIGRATION", HttpStatus.BAD_REQUEST);
         }
         return normalized;
     }
@@ -1820,6 +1950,14 @@ public class HotspotSessionService {
     }
 
     private NetworkDevice resolveManualVoucherDevice(ManualVoucherRequest request) {
+        if (request.getDeviceId() != null) {
+            NetworkDevice device = deviceRepository.findById(request.getDeviceId())
+                    .filter(d -> Boolean.TRUE.equals(d.getActive()) && isMikrotikDevice(d))
+                    .orElseThrow(() -> new ApiException("Router " + request.getDeviceId()
+                            + " is not an active MikroTik", HttpStatus.BAD_REQUEST));
+            // Company/station follow the router; resolveManualCompanyId rejects a mismatch.
+            return device;
+        }
         if (request.getStationId() != null && !request.getStationId().isBlank()
                 && request.getCompanyId() != null && !request.getCompanyId().isBlank()) {
             Optional<NetworkDevice> tenantDevice = deviceRepository
