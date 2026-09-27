@@ -5,6 +5,8 @@ import com.ikonex.ibs_api.common.response.ResponseFactory;
 import com.ikonex.ibs_api.network.ipam.dto.IpMappingResponse;
 import com.ikonex.ibs_api.network.ipam.dto.IpPoolResponse;
 import com.ikonex.ibs_api.network.ipam.service.NetworkIpPoolService;
+import com.ikonex.ibs_api.radius.RadacctByteMath;
+import com.ikonex.ibs_api.security.service.ScopedQueryService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -32,47 +34,107 @@ public class IpMappingController {
 
     private final JdbcTemplate jdbcTemplate;
     private final NetworkIpPoolService ipPoolService;
+    private final ScopedQueryService scopedQueryService;
+
+    /**
+     * RADIUS accounting rows joined to who they belong to. A radacct row is tied to
+     * the hotspot session whose voucher code is its username, else to the latest
+     * session for that MAC that started before it; PPPoE rows to their account.
+     * The router is the NAS (radacct.nasipaddress) resolved against network_device.
+     * radacct IPs are inet (migrations) or varchar (dev DB); the inet-only host()
+     * function fails on varchar, so addresses are split_part(CAST(col AS varchar), '/', 1).
+     */
+    private static final String MAPPINGS_FROM = """
+            FROM radacct ra
+            LEFT JOIN LATERAL (
+                SELECT hs.id, hs.voucher_code, hs.payer_phone, hs.client_phone, hs.mpesa_reference,
+                       hs.package_name, hs.expires_at, hs.company_id
+                FROM hotspot_session hs
+                WHERE hs.voucher_code = ra.username
+                   OR UPPER(hs.mac_address) = UPPER(ra.username)
+                   OR UPPER(hs.mac_address) = UPPER(ra.callingstationid)
+                ORDER BY CASE WHEN hs.voucher_code = ra.username THEN 0 ELSE 1 END,
+                         CASE WHEN hs.started_at <= ra.acctstarttime THEN 0 ELSE 1 END,
+                         hs.started_at DESC NULLS LAST
+                LIMIT 1
+            ) hs ON TRUE
+            LEFT JOIN pppoe_accounts pa ON pa.username = ra.username
+            LEFT JOIN customers c ON c.customer_id = pa.customer_id
+            LEFT JOIN LATERAL (
+                SELECT nd.name, nd.site, nd.company_id
+                FROM network_device nd
+                WHERE nd.ip_address = split_part(CAST(ra.nasipaddress AS varchar), '/', 1) OR nd.vpn_ip = split_part(CAST(ra.nasipaddress AS varchar), '/', 1)
+                ORDER BY nd.active DESC, nd.id DESC
+                LIMIT 1
+            ) nd ON TRUE
+            WHERE ra.framedipaddress IS NOT NULL
+              AND (?::text IS NULL OR split_part(CAST(ra.framedipaddress AS varchar), '/', 1) LIKE ?::text)
+              AND (?::text IS NULL OR COALESCE(hs.company_id, pa.company_id, nd.company_id) = ?::text)
+            """;
 
     @GetMapping("/ip-mappings")
-    @Operation(summary = "List active IP-to-subscriber bindings from RADIUS and PPPoE sessions")
+    @Operation(summary = "List IP-to-subscriber bindings from RADIUS accounting, tied to sessions, payments and routers")
     public ResponseEntity<ApiResponse<Page<IpMappingResponse>>> getIpMappings(
             @RequestParam(required = false) String serviceType,
             @RequestParam(required = false) String searchIp,
             Pageable pageable) {
 
-        String sql = """
-            SELECT 
-                framedipaddress::text AS ip,
-                callingstationid AS mac,
-                username,
-                servicetype AS service,
-                calledstationid AS station,
-                acctstarttime AS last_seen,
-                CASE WHEN acctstoptime IS NULL THEN 'ONLINE' ELSE 'EXPIRED' END AS status
-            FROM radacct 
-            WHERE framedipaddress IS NOT NULL
-              AND (?::text IS NULL OR framedipaddress::text LIKE ?::text)
-            ORDER BY acctstarttime DESC
-            LIMIT ? OFFSET ?
-            """;
-
+        // Company admins see only their tenant; platform admins follow the tenant switcher.
+        String companyScope = scopedQueryService.resolveEffectiveCompanyScope(null);
         String searchPattern = (searchIp != null && !searchIp.isBlank()) ? "%" + searchIp.trim() + "%" : null;
 
+        String sql = """
+            SELECT
+                split_part(CAST(ra.framedipaddress AS varchar), '/', 1) AS ip,
+                ra.callingstationid AS mac,
+                ra.username,
+                CASE WHEN pa.id IS NOT NULL THEN 'PPPOE'
+                     WHEN hs.id IS NOT NULL THEN 'HOTSPOT'
+                     ELSE COALESCE(ra.servicetype, 'UNKNOWN') END AS service,
+                COALESCE(nd.site, ra.calledstationid) AS station,
+                nd.name AS router_name,
+                split_part(CAST(ra.nasipaddress AS varchar), '/', 1) AS nas_ip,
+                ra.acctstarttime AS last_seen,
+                CASE WHEN ra.acctstoptime IS NULL THEN 'ONLINE' ELSE 'EXPIRED' END AS status,
+                COALESCE(hs.payer_phone, hs.client_phone, c.phone_number) AS phone,
+                c.full_name AS subscriber_name,
+                hs.voucher_code, hs.mpesa_reference, hs.package_name, hs.expires_at, hs.id AS session_id,
+                COALESCE(hs.company_id, pa.company_id, nd.company_id) AS company_id,
+                %s AS bytes_in,
+                %s AS bytes_out
+            """.formatted(RadacctByteMath.INPUT_TOTAL_PG.replace("acct", "ra.acct"),
+                          RadacctByteMath.OUTPUT_TOTAL_PG.replace("acct", "ra.acct"))
+                + MAPPINGS_FROM + """
+            ORDER BY ra.acctstoptime IS NULL DESC, ra.acctstarttime DESC
+            LIMIT ? OFFSET ?
+            """;
         List<IpMappingResponse> items = jdbcTemplate.query(sql, (rs, rowNum) -> IpMappingResponse.builder()
                 .ipAddress(rs.getString("ip"))
                 .macAddress(rs.getString("mac"))
                 .username(rs.getString("username"))
-                .serviceType(rs.getString("service") != null ? rs.getString("service") : "PPPOE")
+                .serviceType(rs.getString("service"))
                 .stationName(rs.getString("station"))
+                .routerName(rs.getString("router_name"))
+                .nasIp(rs.getString("nas_ip"))
                 .status(rs.getString("status"))
-                .lastSeen(rs.getTimestamp("last_seen") != null ? rs.getTimestamp("last_seen").toLocalDateTime() : LocalDateTime.now())
+                .lastSeen(rs.getTimestamp("last_seen") != null ? rs.getTimestamp("last_seen").toLocalDateTime() : null)
+                .subscriberPhone(rs.getString("phone"))
+                .subscriberName(rs.getString("subscriber_name"))
+                .voucher(rs.getString("voucher_code"))
+                .mpesaReceipt(rs.getString("mpesa_reference"))
+                .packageName(rs.getString("package_name"))
+                .expiresAt(rs.getTimestamp("expires_at") != null ? rs.getTimestamp("expires_at").toLocalDateTime() : null)
+                .sessionId(rs.getObject("session_id") != null ? rs.getLong("session_id") : null)
+                .companyId(rs.getString("company_id"))
+                .bytesIn(rs.getLong("bytes_in"))
+                .bytesOut(rs.getLong("bytes_out"))
                 .build(),
-                searchPattern, searchPattern,
+                searchPattern, searchPattern, companyScope, companyScope,
                 pageable.getPageSize(), pageable.getOffset()
         );
 
-        Long totalCount = jdbcTemplate.queryForObject(
-                "SELECT count(*) FROM radacct WHERE framedipaddress IS NOT NULL", Long.class);
+        Long totalCount = jdbcTemplate.queryForObject("SELECT COUNT(*) " + MAPPINGS_FROM, Long.class,
+                searchPattern, searchPattern, companyScope, companyScope);
 
         Page<IpMappingResponse> page = new PageImpl<>(items, pageable, totalCount != null ? totalCount : items.size());
         return ResponseFactory.success("IP mappings retrieved successfully", page);

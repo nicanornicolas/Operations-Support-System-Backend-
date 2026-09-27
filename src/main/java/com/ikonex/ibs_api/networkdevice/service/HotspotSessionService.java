@@ -1,5 +1,6 @@
 package com.ikonex.ibs_api.networkdevice.service;
 
+import com.ikonex.ibs_api.radius.RadacctByteMath;
 import com.ikonex.ibs_api.common.exception.ApiException;
 import com.ikonex.ibs_api.common.util.BusinessTime;
 import com.ikonex.ibs_api.common.util.MacUtils;
@@ -1009,7 +1010,7 @@ public class HotspotSessionService {
                     .anyMatch(h -> "yes".equalsIgnoreCase(h.get("use-radius")));
 
             if (!hasRadiusService || !useRadiusYes) {
-                log.warn("[Hotspot-Radius-Provisioning-Missing] deviceId={} deviceName={} missingRadiusService={} missingUseRadius={} commands=\"/radius/add service=hotspot address=92.205.59.234 secret=IBS_AAA_Secure_Secret_2026! authentication-port=1812 accounting-port=1813 timeout=3s; /ip/hotspot/set [find] use-radius=yes accounting=yes\"",
+                log.warn("[Hotspot-Radius-Provisioning-Missing] deviceId={} deviceName={} missingRadiusService={} missingUseRadius={} commands=\"/radius/add service=hotspot address=92.205.59.234 secret=<RADIUS_SHARED_SECRET> authentication-port=1812 accounting-port=1813 timeout=3s; /ip/hotspot/set [find] use-radius=yes accounting=yes\"",
                         device.getId(), device.getName(), !hasRadiusService, !useRadiusYes);
             }
         } catch (Exception e) {
@@ -1530,7 +1531,8 @@ public class HotspotSessionService {
     @Transactional
     public void disconnectSession(Long sessionId) {
         HotspotSession session = sessionRepository.findById(sessionId)
-                .orElseThrow(() -> new RuntimeException("Session not found: " + sessionId));
+                .orElseThrow(() -> new ApiException("Session not found: " + sessionId, HttpStatus.NOT_FOUND));
+        assertOperatorOwnsCompany(session.getCompanyId());
         session.setSessionStatus("DISCONNECTED");
         session.setEndedAt(LocalDateTime.now());
         sessionRepository.save(session);
@@ -1579,11 +1581,14 @@ public class HotspotSessionService {
         if (request.getCallingStationId() != null && !request.getCallingStationId().isBlank()) {
             session.setMacAddress(MacUtils.normalize(request.getCallingStationId()));
         }
+        // Webhook senders may pass raw 32-bit octets plus gigawords; the radacct
+        // poller passes totals already combined (gigawords null). Either way the
+        // stored value is the full 64-bit cumulative byte count.
         if (request.getAcctInputOctets() != null) {
-            session.setDataUploadedBytes(request.getAcctInputOctets());
+            session.setDataUploadedBytes(RadacctByteMath.combine(request.getAcctInputGigawords(), request.getAcctInputOctets()));
         }
         if (request.getAcctOutputOctets() != null) {
-            session.setDataDownloadedBytes(request.getAcctOutputOctets());
+            session.setDataDownloadedBytes(RadacctByteMath.combine(request.getAcctOutputGigawords(), request.getAcctOutputOctets()));
         }
 
         String status = request.getAcctStatusType();
@@ -1915,6 +1920,15 @@ public class HotspotSessionService {
     // dimension and where the auto-login is sent, so it must never be guessed.
     // Order: RouterOS identity from the portal → a UNIQUE client-IP match → the
     // only active MikroTik (single-router deployments) → fail closed.
+    /**
+     * Serving-router resolution for other captive-portal flows (TV device verify),
+     * with exactly the hotspot rules below. Throws 503 when the router cannot be
+     * identified unambiguously; callers decide whether to fall back.
+     */
+    public NetworkDevice resolveServingDeviceForPortal(String routerIdentity, String clientIp) {
+        return resolveServingDevice(routerIdentity, clientIp);
+    }
+
     private NetworkDevice resolveServingDevice(String routerIdentity, String clientIp) {
         if (routerIdentity != null && !routerIdentity.isBlank()) {
             List<NetworkDevice> byIdentity = deviceRepository

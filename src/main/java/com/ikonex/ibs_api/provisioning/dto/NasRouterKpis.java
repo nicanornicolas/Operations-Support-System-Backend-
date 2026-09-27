@@ -12,13 +12,25 @@ import java.math.BigDecimal;
 @Builder
 @NoArgsConstructor
 @AllArgsConstructor
-@Schema(description = "NAS router list KPI totals")
+@Schema(description = "NAS router KPIs, derived from each row's status. Invariant: healthyCount + degradedCount + "
+        + "offlineCount + notProvisionedCount = totalCount, and onlineCount = healthyCount + degradedCount.")
 public class NasRouterKpis {
     private Long totalCount;
+    @Schema(description = "Rows with status ONLINE or DEGRADED: provisioned and serving traffic.")
     private Long onlineCount;
+    @Schema(description = "Rows with status OFFLINE. NOT_PROVISIONED rows are not counted here.")
     private Long offlineCount;
+    @Schema(description = "Rows with status ONLINE.")
     private Long healthyCount;
+    @Schema(description = "Rows with status DEGRADED.")
+    private Long degradedCount;
+    @Schema(description = "Rows with status NOT_PROVISIONED.")
+    private Long notProvisionedCount;
+    @Schema(description = "Mean CPU % over rows with LIVE telemetry; null when none.", nullable = true)
     private BigDecimal cpuAvg;
+    @Schema(description = "Mean memory-used % over rows with LIVE telemetry; null when none.", nullable = true)
     private BigDecimal memoryAvg;
+    @Schema(description = "Rows with LIVE telemetry, i.e. the denominator of cpuAvg and memoryAvg.")
+    private Long rowsWithTelemetry;
     private Long activeSessionsTotal;
 }

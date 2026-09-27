@@ -267,8 +267,17 @@ public class HotspotController {
 
     @Operation(summary = "Disconnect a session")
     @PostMapping("/sessions/{sessionId}/disconnect")
-    public ResponseEntity<ApiResponse<Void>> disconnectSession(@PathVariable Long sessionId) {
+    public ResponseEntity<ApiResponse<Void>> disconnectSession(@PathVariable Long sessionId,
+                                                               @RequestParam(required = false) String reason) {
         sessionService.disconnectSession(sessionId);
+        auditLogService.log(
+                com.ikonex.ibs_api.security.SecurityUtils.getCurrentUsername(),
+                AuditModules.PAYMENT_INTEGRATION,
+                "Hotspot Session Disconnected",
+                AuditModules.Action.POST,
+                "Disconnected hotspot session " + sessionId + (reason != null && !reason.isBlank() ? " — " + reason : ""),
+                "/api/v1/hotspot/sessions/" + sessionId + "/disconnect",
+                true);
         return ResponseFactory.success("Session disconnected successfully", null);
     }
 

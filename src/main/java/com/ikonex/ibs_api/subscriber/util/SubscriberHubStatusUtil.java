@@ -9,6 +9,11 @@ public final class SubscriberHubStatusUtil {
     private SubscriberHubStatusUtil() {
     }
 
+    /**
+     * Reference implementation of the lifecycle rule. The hub derives status in SQL
+     * (JdbcSubscriberHubRepository.hubSql) so filtering and counting happen in the
+     * database; the two must stay identical (covered by a parity test).
+     */
     public static String deriveStatus(Boolean userActive, String accountStatus, String subscriptionStatus,
                                       LocalDate expiryDate, BigDecimal unpaidBalance, LocalDate today) {
         if (Boolean.FALSE.equals(userActive) || "SUSPENDED".equalsIgnoreCase(accountStatus)
