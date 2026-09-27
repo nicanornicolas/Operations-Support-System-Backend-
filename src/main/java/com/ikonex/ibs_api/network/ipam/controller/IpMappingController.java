@@ -32,6 +32,23 @@ public class IpMappingController {
 
     private final JdbcTemplate jdbcTemplate;
     private final NetworkIpPoolService ipPoolService;
+    private final com.ikonex.ibs_api.security.service.ScopedQueryService scopedQueryService;
+
+    /**
+     * Rows visible to the caller: a tenant sees sessions whose NAS is one of its own
+     * devices (LAN or VPN address); SYSADMIN without a selected tenant sees all. radacct
+     * IPs are inet (migrations) or varchar (dev DB), so both sides are compared as text.
+     */
+    private static final String VISIBLE = """
+            FROM radacct
+            WHERE framedipaddress IS NOT NULL
+              AND (?::text IS NULL OR split_part(framedipaddress::text, '/', 1) LIKE ?::text)
+              AND (?::text IS NULL OR split_part(nasipaddress::text, '/', 1) IN (
+                    SELECT split_part(btrim(a.addr), '/', 1)
+                      FROM network_device nd
+                      CROSS JOIN LATERAL (VALUES (nd.ip_address), (nd.vpn_ip)) AS a(addr)
+                     WHERE a.addr IS NOT NULL AND nd.company_id = ?::text))
+            """;
 
     @GetMapping("/ip-mappings")
     @Operation(summary = "List active IP-to-subscriber bindings from RADIUS and PPPoE sessions")
@@ -41,7 +58,7 @@ public class IpMappingController {
             Pageable pageable) {
 
         String sql = """
-            SELECT 
+            SELECT
                 split_part(framedipaddress::text, '/', 1) AS ip,
                 callingstationid AS mac,
                 username,
@@ -49,12 +66,11 @@ public class IpMappingController {
                 calledstationid AS station,
                 acctstarttime AS last_seen,
                 CASE WHEN acctstoptime IS NULL THEN 'ONLINE' ELSE 'EXPIRED' END AS status
-            FROM radacct 
-            WHERE framedipaddress IS NOT NULL
-              AND (?::text IS NULL OR split_part(framedipaddress::text, '/', 1) LIKE ?::text)
+            """ + VISIBLE + """
             ORDER BY acctstarttime DESC
             LIMIT ? OFFSET ?
             """;
+        String scope = scopedQueryService.resolveEffectiveCompanyScope(null);
 
         String searchPattern = (searchIp != null && !searchIp.isBlank()) ? "%" + searchIp.trim() + "%" : null;
 
@@ -67,12 +83,13 @@ public class IpMappingController {
                 .status(rs.getString("status"))
                 .lastSeen(rs.getTimestamp("last_seen") != null ? rs.getTimestamp("last_seen").toLocalDateTime() : LocalDateTime.now())
                 .build(),
-                searchPattern, searchPattern,
+                searchPattern, searchPattern, scope, scope,
                 pageable.getPageSize(), pageable.getOffset()
         );
 
-        Long totalCount = jdbcTemplate.queryForObject(
-                "SELECT count(*) FROM radacct WHERE framedipaddress IS NOT NULL", Long.class);
+        // Same WHERE as the page: the total follows the search and the tenant scope.
+        Long totalCount = jdbcTemplate.queryForObject("SELECT count(*) " + VISIBLE, Long.class,
+                searchPattern, searchPattern, scope, scope);
 
         Page<IpMappingResponse> page = new PageImpl<>(items, pageable, totalCount != null ? totalCount : items.size());
         return ResponseFactory.success("IP mappings retrieved successfully", page);

@@ -20,6 +20,7 @@ public class GlobalExceptionHandler {
 
     /** Stable error codes for failures whose details must never reach the browser. */
     public static final String DATA_SOURCE_UNAVAILABLE = "DATA_SOURCE_UNAVAILABLE";
+    public static final String DATA_CONFLICT = "DATA_CONFLICT";
     public static final String INTERNAL_ERROR = "INTERNAL_ERROR";
     public static final String UPSTREAM_UNAVAILABLE = "UPSTREAM_UNAVAILABLE";
 
@@ -55,6 +56,18 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(AccessDeniedException.class)
     public ResponseEntity<?> handleAccessDenied(AccessDeniedException ex) {
         return ResponseFactory.error(HttpStatus.FORBIDDEN, "Access Denied");
+    }
+
+    /**
+     * A write the data rejected (unique, foreign key, check, not null). The request is
+     * wrong or raced another one, so retrying the same request cannot succeed: 409,
+     * never the retryable 503 below. Constraint details stay in the server log.
+     */
+    @ExceptionHandler(org.springframework.dao.DataIntegrityViolationException.class)
+    public ResponseEntity<?> handleDataIntegrity(org.springframework.dao.DataIntegrityViolationException ex) {
+        String requestId = RequestIdFilter.currentRequestId();
+        log.warn("Data integrity violation requestId={}: {}", requestId, ex.getMostSpecificCause().getMessage());
+        return ResponseFactory.error(HttpStatus.CONFLICT, DATA_CONFLICT, Map.of("requestId", requestId));
     }
 
     /**

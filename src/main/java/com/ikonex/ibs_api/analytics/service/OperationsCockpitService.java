@@ -523,25 +523,27 @@ public class OperationsCockpitService {
                     .build());
         }
 
-        LocalDateTime todayFrom = BusinessTime.nowEat().toLocalDate().atStartOfDay();
-        LocalDateTime todayTo = todayFrom.plusDays(1);
+        LocalDateTime now = BusinessTime.nowEat();
+        // Money received but work unfinished, or an STK outcome still unknown after the
+        // prompt must have expired. In-flight states (INITIATING, PENDING_USER_PIN) and
+        // settled/failed ones are not "unreconciled". 7-day window so yesterday's problems
+        // do not disappear at midnight.
         String sql = """
                 SELECT COUNT(*)
                   FROM trigger_payments tp
-                 WHERE tp.datecreated >= ? AND tp.datecreated < ?
-                   -- terminal states are settled; PAID_GL_PENDING / PAID_PROVISIONING_FAILED /
-                   -- PAID_TV_MAC_MISSING (money in, work unfinished) still need reconciling
-                   AND tp.status NOT IN ('COMPLETED', 'PAID_GL_POSTED', 'INITIATION_FAILED', 'EXPIRED')
-                   AND tp.status NOT LIKE 'FAILED%'
+                 WHERE tp.datecreated >= ?
+                   AND (tp.status IN ('PAID_GL_PENDING', 'PAID_PROVISIONING_FAILED', 'PAID_TV_MAC_MISSING')
+                        OR (tp.status = 'INITIATION_UNKNOWN' AND tp.datecreated < ?))
                    AND (CAST(? AS varchar) IS NULL OR tp.company_id = CAST(? AS varchar))
                 """;
-        Integer unreconciled = jdbcTemplate.queryForObject(sql, Integer.class, todayFrom, todayTo, effectiveScope, effectiveScope);
+        Integer unreconciled = jdbcTemplate.queryForObject(sql, Integer.class, now.minusDays(7), now.minusMinutes(15),
+                effectiveScope, effectiveScope);
         if (unreconciled != null && unreconciled > 0) {
             items.add(OperationsCockpitResponse.WhatsNextItem.builder()
                     .id("UNRECONCILED-1")
                     .type("UNRECONCILED_PAYMENT")
                     .title("Unreconciled payments")
-                    .description(unreconciled + " payment(s) pending reconciliation today")
+                    .description(unreconciled + " payment(s) paid but not finished, or with an unknown STK outcome (last 7 days)")
                     .isUrgent(false)
                     .actionUrl("/api/v1/payments/unreconciled")
                     .build());
