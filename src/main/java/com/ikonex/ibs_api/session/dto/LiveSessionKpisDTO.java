@@ -17,6 +17,9 @@ public class LiveSessionKpisDTO {
     private long hotspotCount;
     @Schema(description = "TV MAB sessions in scope. pppoeCount + hotspotCount + tvCount = currentlyConnected.")
     private long tvCount;
+    @Schema(description = "Hotspot customers with a paid, unexpired session who are not online right now. "
+            + "Not included in currentlyConnected.")
+    private long paidNotConnected;
     @Schema(description = "Sessions in scope whose byte counters have not been reported yet. They contribute nothing "
             + "to the byte totals below, so a non-zero value means the totals are a lower bound.")
     private long sessionsWithoutCounters;

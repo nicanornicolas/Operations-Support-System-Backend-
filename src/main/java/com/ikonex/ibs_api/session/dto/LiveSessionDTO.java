@@ -46,4 +46,28 @@ public class LiveSessionDTO {
     private Instant expiresAt;
     @Schema(description = "Expiry relative text computed against today's Nairobi date.")
     private String expiryFormatted;
+
+    // ── Hotspot identity chain (null for PPPoE / TV) ─────────────────────────
+    @Schema(description = "hotspot_session.id — target of POST /api/v1/hotspot/sessions/{id}/disconnect.")
+    private Long sessionId;
+
+    @Schema(description = "Payer phone (hotspot) or customer phone (PPPoE).", example = "254725134318")
+    private String phone;
+
+    private String packageName;
+
+    private String voucherCode;
+
+    @Schema(description = "M-Pesa receipt of the purchase (or of the compensated purchase).", example = "UIR4T8DKZG")
+    private String mpesaReceipt;
+
+    private String amountPaid;
+
+    @Schema(description = "RADIUS NAS address reporting the session.")
+    private String nasIp;
+
+    @Schema(description = "True when the router is accounting traffic for the session now; false = paid but not connected.")
+    private boolean online;
+
+    private Long minutesRemaining;
 }

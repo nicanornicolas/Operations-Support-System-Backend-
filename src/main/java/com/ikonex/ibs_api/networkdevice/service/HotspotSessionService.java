@@ -1531,7 +1531,8 @@ public class HotspotSessionService {
     @Transactional
     public void disconnectSession(Long sessionId) {
         HotspotSession session = sessionRepository.findById(sessionId)
-                .orElseThrow(() -> new RuntimeException("Session not found: " + sessionId));
+                .orElseThrow(() -> new ApiException("Session not found: " + sessionId, HttpStatus.NOT_FOUND));
+        assertOperatorOwnsCompany(session.getCompanyId());
         session.setSessionStatus("DISCONNECTED");
         session.setEndedAt(LocalDateTime.now());
         sessionRepository.save(session);

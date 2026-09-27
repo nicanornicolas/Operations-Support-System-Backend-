@@ -47,12 +47,15 @@ public class LiveSessionController {
             @RequestParam(required = false) String companyId,
             @RequestParam(required = false) String stationId) {
         try {
+            // Tenant scope is resolved once, in LiveSessionService: company users are pinned to
+            // their company (a foreign companyId is 403); a SYSADMIN's explicit companyId wins
+            // over the tenant switcher. Resolving here as well would drop that explicit choice.
             return ResponseFactory.success("Live sessions retrieved successfully",
                     liveSessionService.listLiveSessions(pageable, companyId, stationId));
         } catch (DataAccessException | org.springframework.transaction.CannotCreateTransactionException ex) {
-            // CannotCreateTransactionException: the DB is down when the transaction opens. Other TransactionExceptions (commit-time validation, unexpected rollback) are not retryable 503s.
-            // Only data-source failures map to the endpoint's stable code. Tenant
-            // denials (AccessDeniedException) propagate to the global 403 handler.
+            // Only data-source failures map to the endpoint's stable code (CannotCreateTransactionException:
+            // DB down when the transaction opens). Tenant denials (AccessDeniedException) propagate to the
+            // global 403 handler; other errors to the global 500 handler.
             String requestId = RequestIdFilter.currentRequestId();
             log.error("Live sessions unavailable requestId={}", requestId, ex);
             return ResponseFactory.error(HttpStatus.SERVICE_UNAVAILABLE,
