@@ -499,6 +499,10 @@ public class EquipmentService {
             return;
         }
         scope = owner;
+        if (before != null && !java.util.Objects.equals(before.companyId(), after.companyId())) {
+            // Company move: existing links point at the old tenant's rows, so every link is re-checked.
+            before = null;
+        }
         checkRef(scope, "assignedToUserIdxno", "users", "idxno",
                 before == null ? null : before.assignedToUserIdxno(), after.assignedToUserIdxno());
         checkRef(scope, "linkedNetworkDeviceId", "network_device", "id",
