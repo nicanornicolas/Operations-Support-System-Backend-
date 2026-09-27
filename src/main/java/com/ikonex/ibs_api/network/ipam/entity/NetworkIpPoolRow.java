@@ -16,6 +16,7 @@ public record NetworkIpPoolRow(
         String devicePassword,
         Integer storedTotalIps,
         Integer storedUsedIps,
-        OffsetDateTime lastProbedAt
+        OffsetDateTime lastProbedAt,
+        String companyId
 ) {
 }
