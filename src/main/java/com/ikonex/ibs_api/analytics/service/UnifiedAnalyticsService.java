@@ -65,7 +65,11 @@ public class UnifiedAnalyticsService {
         DashboardMetricsRepository.PaymentTotals payments = metrics.paymentTotals(scope, from, to);
         List<AnalyticsDashboardResponse.TopPackage> topPackages =
                 optional("topPackages", unavailable, () -> repository.topPackages(scope, from, to), List.of());
-        long subscribers = repository.countSubscribers(scope);
+        Long subscribers = optional("kpis.subscriberCount", unavailable, () -> repository.countSubscribers(scope), null);
+        Long activeSubscriptions = optional("kpis.activeSubscriptionCount", unavailable,
+                () -> repository.countActiveSubscriptions(scope), null);
+        BigDecimal uncollected = optional("kpis.uncollectedInvoices30d", unavailable,
+                () -> repository.uncollectedInvoices(scope, from, to), null);
         BigDecimal churn = optional("kpis.churnRate30d", unavailable, () -> metrics.churnRatePercent(scope, start, today), null);
         BigDecimal avgDaysToPay = optional("kpis.avgDaysToPay", unavailable, () -> repository.averageDaysToPay(scope, from, to), null);
         BigDecimal avgSession = optional("kpis.avgSessionDurationMinutes30d", unavailable,
@@ -92,7 +96,8 @@ public class UnifiedAnalyticsService {
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
 
         return AnalyticsDashboardResponse.builder()
-                .dataStatus(unavailable.isEmpty() ? "COMPLETE" : "PARTIAL")
+                .dataStatus(unavailable.stream().anyMatch(m -> AdminDashboardService.SOURCE_ERROR.equals(m.getReason()))
+                        ? "PARTIAL" : "COMPLETE")
                 .unavailableMetrics(unavailable)
                 .generatedAt(Instant.now())
                 .companyId(scope)
@@ -107,13 +112,13 @@ public class UnifiedAnalyticsService {
                         .profit30d(profit)
                         .marginPct(RevenueShareMath.sharePercent(profit, revenue))
                         .subscriberCount(subscribers)
-                        .activeSubscriptionCount(repository.countActiveSubscriptions(scope))
+                        .activeSubscriptionCount(activeSubscriptions)
                         .churnRate30d(churn)
                         .topPackageName(topPackages.isEmpty() ? null : topPackages.get(0).getPackageName())
-                        .arpu30d(subscribers == 0 ? null
+                        .arpu30d(subscribers == null || subscribers == 0 ? null
                                 : revenue.divide(BigDecimal.valueOf(subscribers), 2, RoundingMode.HALF_UP))
                         .avgDaysToPay(avgDaysToPay)
-                        .uncollectedInvoices30d(repository.uncollectedInvoices(scope, from, to))
+                        .uncollectedInvoices30d(uncollected)
                         .badDebtExpense30d(ledger.badDebt())
                         .avgSessionDurationMinutes30d(avgSession)
                         .build())
@@ -125,7 +130,8 @@ public class UnifiedAnalyticsService {
                 .revenueMix(revenueMix(ledger))
                 .paymentMethodsMix(paymentMethods(payments))
                 .routerPerformance(routerPerformance)
-                .unattributedRevenue(revenue.subtract(attributed).setScale(2, RoundingMode.HALF_UP))
+                .unattributedRevenue(notListed(unavailable, "routerPerformance")
+                        ? revenue.subtract(attributed).setScale(2, RoundingMode.HALF_UP) : null)
                 .build();
     }
 

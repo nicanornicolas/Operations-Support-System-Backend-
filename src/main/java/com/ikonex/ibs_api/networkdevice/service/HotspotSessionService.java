@@ -1010,7 +1010,7 @@ public class HotspotSessionService {
                     .anyMatch(h -> "yes".equalsIgnoreCase(h.get("use-radius")));
 
             if (!hasRadiusService || !useRadiusYes) {
-                log.warn("[Hotspot-Radius-Provisioning-Missing] deviceId={} deviceName={} missingRadiusService={} missingUseRadius={} commands=\"/radius/add service=hotspot address=92.205.59.234 secret=IBS_AAA_Secure_Secret_2026! authentication-port=1812 accounting-port=1813 timeout=3s; /ip/hotspot/set [find] use-radius=yes accounting=yes\"",
+                log.warn("[Hotspot-Radius-Provisioning-Missing] deviceId={} deviceName={} missingRadiusService={} missingUseRadius={} commands=\"/radius/add service=hotspot address=92.205.59.234 secret=<RADIUS_SHARED_SECRET> authentication-port=1812 accounting-port=1813 timeout=3s; /ip/hotspot/set [find] use-radius=yes accounting=yes\"",
                         device.getId(), device.getName(), !hasRadiusService, !useRadiusYes);
             }
         } catch (Exception e) {

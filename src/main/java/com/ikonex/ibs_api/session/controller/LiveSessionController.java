@@ -49,7 +49,8 @@ public class LiveSessionController {
         try {
             return ResponseFactory.success("Live sessions retrieved successfully",
                     liveSessionService.listLiveSessions(pageable, companyId, stationId));
-        } catch (DataAccessException ex) {
+        } catch (DataAccessException | org.springframework.transaction.CannotCreateTransactionException ex) {
+            // CannotCreateTransactionException: the DB is down when the transaction opens. Other TransactionExceptions (commit-time validation, unexpected rollback) are not retryable 503s.
             // Only data-source failures map to the endpoint's stable code. Tenant
             // denials (AccessDeniedException) propagate to the global 403 handler.
             String requestId = RequestIdFilter.currentRequestId();

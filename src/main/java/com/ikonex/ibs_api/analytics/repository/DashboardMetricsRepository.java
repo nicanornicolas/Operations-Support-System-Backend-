@@ -40,6 +40,8 @@ public class DashboardMetricsRepository {
     private static final String TRIGGER_PAID = "(tp.status = 'COMPLETED' OR tp.status LIKE 'PAID%')";
     private static final String TRIGGER_FAILED = "(tp.status LIKE 'FAILED%' OR tp.status = 'INITIATION_FAILED')";
     private static final String SCOPE = "CAST(:scope AS varchar) IS NULL";
+    /** Open (not yet paid) invoice statuses; the single definition of "outstanding" for both dashboards. */
+    public static final String OPEN_INVOICE = "UPPER(i.status) IN ('UNPAID', 'PENDING', 'OVERDUE')";
 
     private final NamedParameterJdbcTemplate jdbc;
 
@@ -246,10 +248,10 @@ public class DashboardMetricsRepository {
     public BigDecimal[] invoiceExpectedAndOutstanding(String scope, LocalDate fromDate, LocalDate toDate) {
         String sql = """
                 SELECT COALESCE(SUM(i.amount) FILTER (WHERE i.due_date BETWEEN :fromDate AND :toDate), 0) AS expected,
-                       COALESCE(SUM(i.amount) FILTER (WHERE UPPER(i.status) = 'UNPAID'), 0) AS outstanding
+                       COALESCE(SUM(i.amount) FILTER (WHERE %s), 0) AS outstanding
                 FROM invoices i
                 WHERE (%s OR i.company_id = CAST(:scope AS varchar))
-                """.formatted(SCOPE);
+                """.formatted(OPEN_INVOICE, SCOPE);
         return jdbc.queryForObject(sql, new MapSqlParameterSource()
                         .addValue("scope", scope)
                         .addValue("fromDate", Date.valueOf(fromDate))

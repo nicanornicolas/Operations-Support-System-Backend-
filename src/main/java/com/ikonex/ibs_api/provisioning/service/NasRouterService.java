@@ -73,7 +73,7 @@ public class NasRouterService {
                 .managementIp(raw.managementIp())
                 .winboxTunnelAddress(raw.winboxTunnelAddress())
                 .winboxTunnelPort(raw.winboxTunnelPort())
-                .activeSessions(activeSessions(raw))
+                .activeSessions(activeSessions(raw, now))
                 .cpuUsage(hasTelemetry ? raw.cpuUsage() : null)
                 .latencyMs(hasTelemetry ? raw.latencyMs() : null)
                 .freeMemory(hasTelemetry ? raw.freeMemory() : null)
@@ -172,8 +172,10 @@ public class NasRouterService {
         return nodeStatus.equals("ONLINE") || nodeStatus.equals("UP") || nodeStatus.equals("ACTIVE");
     }
 
-    private static int activeSessions(NasRouterRawRow raw) {
-        if (raw.snapshotPppoeSessions() != null || raw.snapshotHotspotSessions() != null) {
+    /** LIVE telemetry session counts when available, otherwise open RADIUS sessions on this NAS. */
+    private static int activeSessions(NasRouterRawRow raw, Instant now) {
+        boolean live = "LIVE".equals(telemetryStatus(ApiTime.fromEat(raw.snapshotAt()), now));
+        if (live && (raw.snapshotPppoeSessions() != null || raw.snapshotHotspotSessions() != null)) {
             return safeInt(raw.snapshotPppoeSessions()) + safeInt(raw.snapshotHotspotSessions());
         }
         return safeInt(raw.fallbackActiveSessions());

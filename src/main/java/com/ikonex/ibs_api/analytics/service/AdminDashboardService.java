@@ -105,14 +105,35 @@ public class AdminDashboardService {
         if (alertCounts != null && alertCounts.failedPaymentCallbacks() == null) {
             unavailable(unavailable, "alerts.failedPaymentCallbacks", NOT_ATTRIBUTABLE_TO_COMPANY);
         }
-        if (churn == null) {
+        if (churn == null && notListed(unavailable, "operations.churnRate")) {
             unavailable(unavailable, "operations.churnRate", "NO_ACTIVE_ACCOUNTS_AT_WINDOW_START");
         }
+        // Values derived from a failed source are null too, and listed under their own name.
+        if (routers == null) {
+            unavailable(unavailable, "alerts.offlineRouters", SOURCE_ERROR);
+            unavailable(unavailable, "alerts.highCpuRouters", SOURCE_ERROR);
+            unavailable(unavailable, "alerts.highMemoryRouters", SOURCE_ERROR);
+        }
+        if (subs == null) {
+            unavailable(unavailable, "alerts.expiringCustomers", SOURCE_ERROR);
+            unavailable(unavailable, "alerts.expiredAccounts", SOURCE_ERROR);
+        }
+        if (payments == null) {
+            unavailable(unavailable, "revenue.failedPayments", SOURCE_ERROR);
+        }
+        if (alertCounts == null) {
+            unavailable(unavailable, "operations.supportTickets", SOURCE_ERROR);
+        }
+        if (sessions == null) {
+            unavailable(unavailable, "operations.activePppoeSessions", SOURCE_ERROR);
+            unavailable(unavailable, "operations.activeHotspotSessions", SOURCE_ERROR);
+        }
+        boolean sourceFailed = unavailable.stream().anyMatch(m -> SOURCE_ERROR.equals(m.getReason()));
 
         NasRouterKpis routerKpis = routers == null ? null : routers.getKpis();
 
         return AdminDashboardResponse.builder()
-                .dataStatus(unavailable.isEmpty() ? "COMPLETE" : "PARTIAL")
+                .dataStatus(sourceFailed ? "PARTIAL" : "COMPLETE")
                 .unavailableMetrics(unavailable)
                 .generatedAt(Instant.now())
                 .companyId(scope)
@@ -129,7 +150,7 @@ public class AdminDashboardService {
                         .total(subs.allUsers())
                         .active(subs.active() + subs.grace())
                         .inactive(subs.expired() + subs.suspended())
-                        .pppoe(pppoeSubscribers == null ? 0 : pppoeSubscribers)
+                        .pppoe(pppoeSubscribers)
                         .build())
                 .packages(packageCounts == null ? null : AdminDashboardResponse.Packages.builder()
                         .total(packageCounts[0])
@@ -151,18 +172,18 @@ public class AdminDashboardService {
                         .expected(invoices == null ? null : invoices[0])
                         .collected(payments == null ? null : payments.collectedAmount())
                         .outstanding(invoices == null ? null : invoices[1])
-                        .failedPayments(payments == null ? 0 : payments.failedCount())
+                        .failedPayments(payments == null ? null : payments.failedCount())
                         .hotspot(month.hotspot())
                         .pppoe(month.pppoe())
                         .tv(month.tv())
                         .currency(CURRENCY)
                         .build())
                 .alerts(alertCounts == null ? null : AdminDashboardResponse.Alerts.builder()
-                        .offlineRouters(routerKpis == null ? 0 : routerKpis.getOfflineCount())
-                        .highCpuRouters(routers == null ? 0 : countRouters(routers.getRows(), true))
-                        .highMemoryRouters(routers == null ? 0 : countRouters(routers.getRows(), false))
-                        .expiringCustomers(subs == null ? 0 : subs.expiringIn7Days())
-                        .expiredAccounts(subs == null ? 0 : subs.expired())
+                        .offlineRouters(routerKpis == null ? null : routerKpis.getOfflineCount())
+                        .highCpuRouters(routers == null ? null : (Long) countRouters(routers.getRows(), true))
+                        .highMemoryRouters(routers == null ? null : (Long) countRouters(routers.getRows(), false))
+                        .expiringCustomers(subs == null ? null : (Long) subs.expiringIn7Days())
+                        .expiredAccounts(subs == null ? null : (Long) subs.expired())
                         .failedPppoeSessions(alertCounts.failedPppoeSessions())
                         .failedHotspotSessions(alertCounts.failedHotspotSessions())
                         .slaBreaches(alertCounts.slaBreaches())
@@ -170,10 +191,10 @@ public class AdminDashboardService {
                         .smsFailures(alertCounts.smsFailures())
                         .build())
                 .operations(AdminDashboardResponse.Operations.builder()
-                        .activePppoeSessions(sessions == null ? 0 : sessions.pppoeCount())
-                        .activeHotspotSessions(sessions == null ? 0 : sessions.hotspotCount())
+                        .activePppoeSessions(sessions == null ? null : (Long) sessions.pppoeCount())
+                        .activeHotspotSessions(sessions == null ? null : (Long) sessions.hotspotCount())
                         .churnRate(churn)
-                        .supportTickets(alertCounts == null ? 0 : alertCounts.openTickets())
+                        .supportTickets(alertCounts == null ? null : (Long) alertCounts.openTickets())
                         .build())
                 .revenueTrend(trend == null ? null : trend.stream()
                         .map(point -> AdminDashboardResponse.RevenueTrendPoint.builder()
@@ -222,6 +243,10 @@ public class AdminDashboardService {
                             && (total - Math.max(0L, free)) * 100.0 / total >= 90.0;
                 })
                 .count();
+    }
+
+    private static boolean notListed(List<AdminDashboardResponse.UnavailableMetric> list, String metric) {
+        return list.stream().noneMatch(m -> m.getMetric().equals(metric));
     }
 
     private static AdminDashboardResponse.Window window(LocalDate from, LocalDate to) {

@@ -79,7 +79,8 @@ public class OperationsCockpitService {
     // cockpit request fail once the query-typing 500 was fixed.
     @Transactional
     public OperationsCockpitResponse getOperationsCockpit(String companyId) {
-        String effectiveScope = scopedQueryService.resolveEffectiveCompanyScope(companyId);
+        String effectiveScope = scopedQueryService.resolveRequestedCompanyScope(
+                companyId == null || companyId.isBlank() ? null : companyId);
 
         String companyName = effectiveScope == null
                 ? "All Companies"
@@ -174,7 +175,7 @@ public class OperationsCockpitService {
                 SELECT COUNT(DISTINCT r.username)
                   FROM radacct r
                  WHERE r.acctstoptime IS NULL
-                   AND r.nasipaddress IN (
+                   AND split_part(CAST(r.nasipaddress AS varchar), '/', 1) IN (
                        SELECT nd.vpn_ip
                          FROM network_device nd
                         WHERE nd.vpn_ip IS NOT NULL
@@ -202,7 +203,7 @@ public class OperationsCockpitService {
                        , 1)
                   FROM radacct r
                  WHERE r.acctupdatetime >= NOW() - INTERVAL '1 hour'
-                   AND r.nasipaddress IN (
+                   AND split_part(CAST(r.nasipaddress AS varchar), '/', 1) IN (
                        SELECT nd.vpn_ip
                          FROM network_device nd
                         WHERE nd.vpn_ip IS NOT NULL
@@ -301,7 +302,7 @@ public class OperationsCockpitService {
                        COUNT(CASE WHEN r.acctstoptime IS NULL THEN 1 END) AS active_sessions,
                        SUM(%s) AS total_bytes
                   FROM radacct r
-                  JOIN network_device nd ON r.nasipaddress = nd.vpn_ip
+                  JOIN network_device nd ON split_part(CAST(r.nasipaddress AS varchar), '/', 1) = nd.vpn_ip
                  WHERE r.acctstarttime >= ?
                    AND nd.vpn_ip IS NOT NULL
                    AND (CAST(? AS varchar) IS NULL OR nd.company_id = CAST(? AS varchar))
@@ -345,7 +346,7 @@ public class OperationsCockpitService {
                   FROM radacct
                  WHERE acctstarttime >= ?
                    AND acctstarttime < ?
-                   AND nasipaddress IN (
+                   AND split_part(CAST(nasipaddress AS varchar), '/', 1) IN (
                        SELECT nd.vpn_ip
                          FROM network_device nd
                         WHERE nd.vpn_ip IS NOT NULL
@@ -528,8 +529,10 @@ public class OperationsCockpitService {
                 SELECT COUNT(*)
                   FROM trigger_payments tp
                  WHERE tp.datecreated >= ? AND tp.datecreated < ?
-                   AND tp.status <> 'COMPLETED'
-                   AND tp.status <> 'FAILED'
+                   -- terminal states are settled; PAID_GL_PENDING / PAID_PROVISIONING_FAILED /
+                   -- PAID_TV_MAC_MISSING (money in, work unfinished) still need reconciling
+                   AND tp.status NOT IN ('COMPLETED', 'PAID_GL_POSTED', 'INITIATION_FAILED', 'EXPIRED')
+                   AND tp.status NOT LIKE 'FAILED%'
                    AND (CAST(? AS varchar) IS NULL OR tp.company_id = CAST(? AS varchar))
                 """;
         Integer unreconciled = jdbcTemplate.queryForObject(sql, Integer.class, todayFrom, todayTo, effectiveScope, effectiveScope);

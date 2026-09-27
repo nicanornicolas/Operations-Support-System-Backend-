@@ -14,6 +14,7 @@ public final class RadacctByteMath {
     }
 
     public static final long GIGAWORD_FACTOR = 4_294_967_296L; // 2^32
+    private static final long MAX_UINT32 = GIGAWORD_FACTOR - 1;
 
     /** PostgreSQL/H2-compatible SQL for the 64-bit input (upload) byte total. */
     public static final String INPUT_TOTAL_PG =
@@ -34,6 +35,13 @@ public final class RadacctByteMath {
     public static Long combine(Long gigawords, Long octets) {
         if (octets == null) {
             return null;
+        }
+        // RADIUS octet and gigaword attributes are unsigned 32-bit. A caller passing an
+        // already-combined total leaves gigawords null; it must still be non-negative.
+        if (octets < 0 || (gigawords != null && (gigawords < 0 || gigawords > MAX_UINT32 || octets > MAX_UINT32))) {
+            throw new com.ikonex.ibs_api.common.exception.ApiException(
+                    "INVALID_ACCOUNTING_COUNTER: octets and gigawords must be unsigned 32-bit values",
+                    org.springframework.http.HttpStatus.BAD_REQUEST);
         }
         long wraps = gigawords == null ? 0L : gigawords;
         return Math.addExact(Math.multiplyExact(wraps, GIGAWORD_FACTOR), octets);

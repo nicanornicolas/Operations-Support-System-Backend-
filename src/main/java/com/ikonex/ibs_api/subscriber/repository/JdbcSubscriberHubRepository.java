@@ -165,10 +165,10 @@ public class JdbcSubscriberHubRepository implements SubscriberHubRepository {
                     LEFT JOIN pppoe_packages pp ON pp.id = ps.package_id
                     LEFT JOIN network_device nd ON nd.id = pa.network_device_id
                     LEFT JOIN LATERAL (
-                        SELECT CAST(ra.framedipaddress AS varchar) AS framedipaddress,
+                        SELECT split_part(CAST(ra.framedipaddress AS varchar), '/', 1) AS framedipaddress,
                                ra.acctsessionid
                         FROM radacct ra
-                        WHERE ra.username = u.username
+                        WHERE ra.username IN (u.username, pa.username)
                           AND ra.acctstoptime IS NULL
                         ORDER BY ra.acctstarttime DESC NULLS LAST
                         LIMIT 1
@@ -176,7 +176,7 @@ public class JdbcSubscriberHubRepository implements SubscriberHubRepository {
                     LEFT JOIN LATERAL (
                         SELECT MAX(GREATEST(ra.acctstarttime, ra.acctupdatetime, ra.acctstoptime)) AS seen_at
                         FROM radacct ra
-                        WHERE ra.username = u.username
+                        WHERE ra.username IN (u.username, pa.username)
                     ) last_ra ON true
                     LEFT JOIN LATERAL (
                         SELECT cd.*

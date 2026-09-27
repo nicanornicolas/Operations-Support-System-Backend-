@@ -122,7 +122,7 @@ public class JdbcLiveSessionRepository implements LiveSessionRepository {
                             ELSE 'PPPoE'
                         END AS protocol,
                         ra.callingstationid AS device_mac,
-                        CAST(ra.framedipaddress AS varchar) AS assigned_ip,
+                        split_part(CAST(ra.framedipaddress AS varchar), '/', 1) AS assigned_ip,
                         nd.name AS router_name,
                         COALESCE(nd.vpn_ip, nd.ip_address) AS router_management_ip,
                         CASE WHEN ra.acctoutputoctets IS NULL THEN NULL
@@ -151,8 +151,8 @@ public class JdbcLiveSessionRepository implements LiveSessionRepository {
                         SELECT nd0.*
                         FROM network_device nd0
                         WHERE nd0.id = pa.network_device_id
-                           OR CAST(ra.nasipaddress AS varchar) = nd0.vpn_ip
-                           OR CAST(ra.nasipaddress AS varchar) = nd0.ip_address
+                           OR split_part(CAST(ra.nasipaddress AS varchar), '/', 1) = nd0.vpn_ip
+                           OR split_part(CAST(ra.nasipaddress AS varchar), '/', 1) = nd0.ip_address
                         ORDER BY CASE WHEN nd0.id = pa.network_device_id THEN 0 ELSE 1 END, nd0.id
                         LIMIT 1
                     ) nd ON true
@@ -173,7 +173,7 @@ public class JdbcLiveSessionRepository implements LiveSessionRepository {
                           FROM hotspot_session hs_dup
                           WHERE hs_dup.session_status = 'ACTIVE'
                             AND (hs_dup.voucher_code = ra.username
-                                 OR UPPER(hs_dup.mac_address) = UPPER(ra.username))
+                                 OR UPPER(hs_dup.mac_address) = ra.username)
                       )
                       AND (CAST(? AS varchar) IS NULL OR COALESCE(pa.company_id, nd.company_id) = CAST(? AS varchar))
                       AND (CAST(? AS varchar) IS NULL OR COALESCE(CAST(pa.station_id AS varchar), nd.station_id) = CAST(? AS varchar))
@@ -199,11 +199,12 @@ public class JdbcLiveSessionRepository implements LiveSessionRepository {
                     CROSS JOIN LATERAL (
                         SELECT COALESCE(hs.data_downloaded_bytes, 0) = 0
                                AND COALESCE(hs.data_uploaded_bytes, 0) = 0
-                               AND NOT EXISTS (
-                                   SELECT 1 FROM radacct ra_hs
-                                   WHERE ra_hs.username = hs.voucher_code
-                                      OR UPPER(ra_hs.username) = UPPER(hs.mac_address)
-                               ) AS never_reported
+                               -- Two equality probes (each can use a radacct username index) instead of an
+                               -- OR over UPPER(username), which forced a scan of all of radacct per session.
+                               -- HotspotRadiusService writes MAC usernames upper-case.
+                               AND NOT EXISTS (SELECT 1 FROM radacct ra_hs WHERE ra_hs.username = hs.voucher_code)
+                               AND NOT EXISTS (SELECT 1 FROM radacct ra_hm WHERE ra_hm.username = UPPER(hs.mac_address))
+                               AS never_reported
                     ) hs_acct
                     LEFT JOIN LATERAL (
                         SELECT c0.full_name

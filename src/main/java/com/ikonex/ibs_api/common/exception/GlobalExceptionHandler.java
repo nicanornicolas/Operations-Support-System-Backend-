@@ -62,8 +62,8 @@ public class GlobalExceptionHandler {
      * their message. Log everything server side under the request id, send the
      * browser only a stable code and the id.
      */
-    @ExceptionHandler(DataAccessException.class)
-    public ResponseEntity<?> handleDataAccess(DataAccessException ex) {
+    @ExceptionHandler({DataAccessException.class, org.springframework.transaction.CannotCreateTransactionException.class})
+    public ResponseEntity<?> handleDataAccess(Exception ex) {
         String requestId = RequestIdFilter.currentRequestId();
         log.error("Data access failure requestId={}", requestId, ex);
         return ResponseFactory.error(HttpStatus.SERVICE_UNAVAILABLE, DATA_SOURCE_UNAVAILABLE,

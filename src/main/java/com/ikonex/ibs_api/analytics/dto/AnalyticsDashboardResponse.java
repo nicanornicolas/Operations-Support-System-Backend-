@@ -23,7 +23,9 @@ import java.util.List;
         + "Unavailable measures are JSON null and listed in unavailableMetrics; 0 is always a measured zero.")
 public class AnalyticsDashboardResponse {
 
-    @Schema(description = "COMPLETE when unavailableMetrics is empty, otherwise PARTIAL.", allowableValues = {"COMPLETE", "PARTIAL"})
+    @Schema(description = "PARTIAL when a data source failed during this request (unavailableMetrics entries with "
+            + "reason SOURCE_ERROR), otherwise COMPLETE. Measures that are undefined for the data (e.g. no paid "
+            + "invoices) are listed but do not make the status PARTIAL.", allowableValues = {"COMPLETE", "PARTIAL"})
     private String dataStatus;
 
     private List<AdminDashboardResponse.UnavailableMetric> unavailableMetrics;
@@ -62,7 +64,8 @@ public class AnalyticsDashboardResponse {
     private List<RouterPerformanceItem> routerPerformance;
 
     @Schema(description = "GL revenue in the window with no device attribution (postings without router_id). "
-            + "sum(routerPerformance.revenueAmount) + unattributedRevenue = kpis.revenue30d.")
+            + "sum(routerPerformance.revenueAmount) + unattributedRevenue = kpis.revenue30d. null when "
+            + "routerPerformance could not be computed.", nullable = true)
     @DecimalString
     private BigDecimal unattributedRevenue;
 
@@ -97,7 +100,7 @@ public class AnalyticsDashboardResponse {
         @DecimalString
         @Schema(description = "profit30d / revenue30d * 100; \"0.00\" when revenue is zero")
         private BigDecimal marginPct;
-        @Schema(description = "Subscribers in scope (customer accounts, staff excluded)")
+        @Schema(description = "Subscribers in scope (customer accounts, staff excluded); null on SOURCE_ERROR", nullable = true)
         private Long subscriberCount;
         @Schema(description = "ACTIVE PPPoE subscriptions in scope")
         private Long activeSubscriptionCount;

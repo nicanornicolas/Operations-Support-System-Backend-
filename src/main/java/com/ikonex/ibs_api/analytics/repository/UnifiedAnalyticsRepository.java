@@ -76,10 +76,10 @@ public class UnifiedAnalyticsRepository {
         return money(jdbc.queryForObject("""
                 SELECT COALESCE(SUM(i.amount), 0)
                 FROM invoices i
-                WHERE i.status IN ('UNPAID', 'PENDING', 'OVERDUE')
+                WHERE %s
                   AND i.created_at >= :from AND i.created_at < :to
                   AND (%s OR i.company_id = CAST(:scope AS varchar))
-                """.formatted(SCOPE), params(scope, from, to), BigDecimal.class));
+                """.formatted(DashboardMetricsRepository.OPEN_INVOICE, SCOPE), params(scope, from, to), BigDecimal.class));
     }
 
     /** Top PPPoE packages by GL revenue in the window (postings carry pppoe_package_id). */
@@ -173,10 +173,10 @@ public class UnifiedAnalyticsRepository {
     public Map<String, BigDecimal> radiusBytesByNas(LocalDateTime from, LocalDateTime to) {
         Map<String, BigDecimal> result = new HashMap<>();
         jdbc.query("""
-                SELECT CAST(ra.nasipaddress AS varchar) AS nas_ip, SUM(%s) AS bytes
+                SELECT split_part(CAST(ra.nasipaddress AS varchar), '/', 1) AS nas_ip, SUM(%s) AS bytes
                 FROM radacct ra
                 WHERE ra.acctstarttime >= :from AND ra.acctstarttime < :to
-                GROUP BY CAST(ra.nasipaddress AS varchar)
+                GROUP BY split_part(CAST(ra.nasipaddress AS varchar), '/', 1)
                 """.formatted(RadacctByteMath.GRAND_TOTAL_PG.replace("acct", "ra.acct")),
                 params(null, from, to),
                 rs -> {

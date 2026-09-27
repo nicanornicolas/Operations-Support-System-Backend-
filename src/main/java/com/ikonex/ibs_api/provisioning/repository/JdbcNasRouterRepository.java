@@ -95,10 +95,10 @@ public class JdbcNasRouterRepository implements NasRouterRepository {
                     ORDER BY router_id, created_at DESC
                 ),
                 active_radacct AS (
-                    SELECT CAST(nasipaddress AS varchar) AS nas_ip, COUNT(*)::int AS active_sessions
+                    SELECT split_part(CAST(nasipaddress AS varchar), '/', 1) AS nas_ip, COUNT(*)::int AS active_sessions
                     FROM radacct
                     WHERE acctstoptime IS NULL
-                    GROUP BY CAST(nasipaddress AS varchar)
+                    GROUP BY split_part(CAST(nasipaddress AS varchar), '/', 1)
                 )
                 SELECT c.router_id,
                        c.device_id,

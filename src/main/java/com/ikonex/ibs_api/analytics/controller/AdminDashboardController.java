@@ -42,7 +42,8 @@ public class AdminDashboardController {
     public ResponseEntity<? extends ApiResponse<?>> getAdminDashboard(@RequestParam(required = false) String companyId) {
         try {
             return ResponseFactory.success("Admin dashboard loaded", adminDashboardService.getAdminDashboard(companyId));
-        } catch (DataAccessException ex) {
+        } catch (DataAccessException | org.springframework.transaction.CannotCreateTransactionException ex) {
+            // CannotCreateTransactionException: the DB is down when the transaction opens. Other TransactionExceptions (commit-time validation, unexpected rollback) are not retryable 503s.
             String requestId = RequestIdFilter.currentRequestId();
             log.error("Admin dashboard unavailable requestId={}", requestId, ex);
             return ResponseFactory.error(HttpStatus.SERVICE_UNAVAILABLE, DASHBOARD_UNAVAILABLE,

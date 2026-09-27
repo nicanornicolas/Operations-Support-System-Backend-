@@ -19,14 +19,17 @@ import java.util.List;
         + "(/dashboard/operations-cockpit) is unchanged and remains the operations page's source.\n\n"
         + "Unavailable vs zero: a metric the backend has no data source for is JSON null AND listed in "
         + "unavailableMetrics with a reason. 0 / \"0.00\" is always a real measured zero. If one section's source fails "
-        + "at request time, that section object is null and listed with reason SOURCE_ERROR. dataStatus is COMPLETE when "
-        + "unavailableMetrics is empty, otherwise PARTIAL. If the data source itself fails, the endpoint returns HTTP 503 "
+        + "at request time, that section object (or each value derived from it) is null and listed with reason "
+        + "SOURCE_ERROR; dataStatus is then PARTIAL. If the data source itself fails, the endpoint returns HTTP 503 "
         + "with message DASHBOARD_UNAVAILABLE and data.requestId instead of a zero-filled body.\n\n"
         + "Money: decimal strings, scale 2, in `currency` (KES). Revenue is general-ledger revenue (credits to 4xxx "
         + "accounts, posted only after a committed payment callback), never package catalog prices.")
 public class AdminDashboardResponse {
 
-    @Schema(description = "COMPLETE or PARTIAL (see unavailableMetrics).", allowableValues = {"COMPLETE", "PARTIAL"})
+    @Schema(description = "PARTIAL when at least one data source failed during this request (entries with reason "
+            + "SOURCE_ERROR); COMPLETE when every source answered. Metrics that are structurally unavailable "
+            + "(NO_DATA_SOURCE, NOT_DEFINED_BY_LEDGER, ...) are always listed in unavailableMetrics but do not make "
+            + "the status PARTIAL.", allowableValues = {"COMPLETE", "PARTIAL"})
     private String dataStatus;
     private List<UnavailableMetric> unavailableMetrics;
     @Schema(description = "When the snapshot was computed, UTC instant.")
@@ -85,10 +88,10 @@ public class AdminDashboardResponse {
     @Schema(description = "Subscriber counts (customer accounts only, staff excluded). active = lifecycle ACTIVE or GRACE; "
             + "inactive = EXPIRED or SUSPENDED; pppoe = subscribers owning a PPPoE account.")
     public static class Customers {
-        private long total;
-        private long active;
-        private long inactive;
-        private long pppoe;
+        private Long total;
+        private Long active;
+        private Long inactive;
+        private Long pppoe;
     }
 
     @Data
@@ -96,9 +99,9 @@ public class AdminDashboardResponse {
     @Schema(description = "Catalog counts in scope: the company's net_packages plus PPPoE packages used by its accounts "
             + "(all PPPoE packages for SYSADMIN). active uses each catalog's active flag.")
     public static class Packages {
-        private long total;
-        private long active;
-        private long inactive;
+        private Long total;
+        private Long active;
+        private Long inactive;
     }
 
     @Data
@@ -106,12 +109,12 @@ public class AdminDashboardResponse {
     @Schema(description = "From the NAS router list (same rules as /provisioning/nas-routers). online = ONLINE + DEGRADED, "
             + "offline = OFFLINE, healthyRouters = ONLINE; NOT_PROVISIONED rows count only in total and notProvisioned.")
     public static class Devices {
-        private long total;
-        private long online;
-        private long offline;
-        private long healthyRouters;
-        private long degraded;
-        private long notProvisioned;
+        private Long total;
+        private Long online;
+        private Long offline;
+        private Long healthyRouters;
+        private Long degraded;
+        private Long notProvisioned;
     }
 
     @Data
@@ -141,10 +144,11 @@ public class AdminDashboardResponse {
                 + "hotspot/TV COMPLETED or PAID_*). Can differ from monthly GL revenue while postings are pending.")
         private BigDecimal collected;
         @DecimalString
-        @Schema(description = "All UNPAID invoice amounts in scope as of now (not windowed).")
+        @Schema(description = "Open invoice amounts (status UNPAID, PENDING or OVERDUE) in scope as of now, not windowed. "
+                + "Same open-invoice definition as analytics kpis.uncollectedInvoices30d, which is windowed by creation date.")
         private BigDecimal outstanding;
         @Schema(description = "Failed payment attempts in the monthly window (PPPoE FAILED/CANCELLED, hotspot/TV FAILED*/INITIATION_FAILED).")
-        private long failedPayments;
+        private Long failedPayments;
         @DecimalString
         @Schema(description = "GL hotspot revenue (4100), month to date.")
         private BigDecimal hotspot;
@@ -166,28 +170,28 @@ public class AdminDashboardResponse {
     @Schema(description = "Alert counters. Windowed counters use the monthly window unless stated.")
     public static class Alerts {
         @Schema(description = "Routers with status OFFLINE now.")
-        private long offlineRouters;
+        private Long offlineRouters;
         @Schema(description = "Routers whose latest telemetry shows CPU >= 85% now.")
-        private long highCpuRouters;
+        private Long highCpuRouters;
         @Schema(description = "Routers whose latest telemetry shows memory used >= 90% now.")
-        private long highMemoryRouters;
+        private Long highMemoryRouters;
         @Schema(description = "Subscribers whose expiry is within the next 7 Nairobi days.")
-        private long expiringCustomers;
+        private Long expiringCustomers;
         @Schema(description = "Subscribers currently EXPIRED.")
-        private long expiredAccounts;
+        private Long expiredAccounts;
         @Schema(description = "RADIUS Access-Reject records for PPPoE users in the monthly window.")
-        private long failedPppoeSessions;
+        private Long failedPppoeSessions;
         @Schema(description = "Hotspot sessions with status FAILED created in the monthly window.")
-        private long failedHotspotSessions;
+        private Long failedHotspotSessions;
         @Schema(description = "Not available: no congestion signal is collected.", nullable = true)
         private Long networkCongestion;
         @Schema(description = "Open tickets whose SLA deadline has passed, now.")
-        private long slaBreaches;
+        private Long slaBreaches;
         @Schema(description = "M-Pesa callbacks that matched no payment in the monthly window. Not attributable to a "
                 + "company, so null for company-scoped callers (listed in unavailableMetrics).", nullable = true)
         private Long failedPaymentCallbacks;
         @Schema(description = "SMS messages with a FAILED status sent in the monthly window.")
-        private long smsFailures;
+        private Long smsFailures;
         @Schema(description = "Not available: no fraud detection exists.", nullable = true)
         private Long fraudAlerts;
         @Schema(description = "Not available: no bandwidth alerting exists.", nullable = true)
@@ -198,9 +202,9 @@ public class AdminDashboardResponse {
     @Builder
     public static class Operations {
         @Schema(description = "Open PPPoE sessions now (same source as /sessions/live).")
-        private long activePppoeSessions;
+        private Long activePppoeSessions;
         @Schema(description = "Active hotspot sessions now.")
-        private long activeHotspotSessions;
+        private Long activeHotspotSessions;
         @Schema(description = "Not available: routers report no throughput telemetry.", nullable = true)
         private BigDecimal currentBandwidthMbps;
         @Schema(description = "Not available: routers report no throughput telemetry.", nullable = true)
@@ -211,7 +215,7 @@ public class AdminDashboardResponse {
                 + "over accounts active 30 days ago. null when none were active.", nullable = true)
         private BigDecimal churnRate;
         @Schema(description = "Open (not CLOSED/RESOLVED) support tickets now.")
-        private long supportTickets;
+        private Long supportTickets;
     }
 
     @Data

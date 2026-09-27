@@ -42,7 +42,7 @@ public class IpMappingController {
 
         String sql = """
             SELECT 
-                framedipaddress::text AS ip,
+                split_part(framedipaddress::text, '/', 1) AS ip,
                 callingstationid AS mac,
                 username,
                 servicetype AS service,
@@ -51,7 +51,7 @@ public class IpMappingController {
                 CASE WHEN acctstoptime IS NULL THEN 'ONLINE' ELSE 'EXPIRED' END AS status
             FROM radacct 
             WHERE framedipaddress IS NOT NULL
-              AND (?::text IS NULL OR framedipaddress::text LIKE ?::text)
+              AND (?::text IS NULL OR split_part(framedipaddress::text, '/', 1) LIKE ?::text)
             ORDER BY acctstarttime DESC
             LIMIT ? OFFSET ?
             """;
