@@ -324,13 +324,15 @@ public class MpesaService {
             return credentialsFor(account);
         }
 
-        // 2. Company-specific environment fallback (MPESA_<COMPANY>_*).
+        // 2. Company-specific environment fallback (MPESA_<COMPANY>_*), a migration
+        //    aid behind mpesa.legacy-env-fallback.enabled; every use is counted.
         Optional<CompanyMpesaCredentialsResolver.EnvMpesaCredentials> envCreds =
-                companyMpesaCredentialsResolver.forCompany(companyCode);
+                companyMpesaCredentialsResolver.isLegacyEnvFallbackEnabled()
+                        ? companyMpesaCredentialsResolver.forCompany(companyCode)
+                        : Optional.empty();
         if (envCreds.isPresent()) {
             CompanyMpesaCredentialsResolver.EnvMpesaCredentials c = envCreds.get();
-            log.warn("No DB payment account for company {} — using MPESA_* env credentials fallback.",
-                    companyCode);
+            companyMpesaCredentialsResolver.recordLegacyEnvFallbackUse(companyCode);
             return new MpesaCredentials(PaymentAccountType.PAYBILL, c.shortCode(), c.shortCode(),
                     c.consumerKey(), c.consumerSecret(), c.passkey());
         }

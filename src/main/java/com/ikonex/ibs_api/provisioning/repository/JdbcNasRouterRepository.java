@@ -95,10 +95,10 @@ public class JdbcNasRouterRepository implements NasRouterRepository {
                     ORDER BY router_id, created_at DESC
                 ),
                 active_radacct AS (
-                    SELECT CAST(nasipaddress AS varchar) AS nas_ip, COUNT(*)::int AS active_sessions
+                    SELECT split_part(CAST(nasipaddress AS varchar), '/', 1) AS nas_ip, COUNT(*)::int AS active_sessions
                     FROM radacct
                     WHERE acctstoptime IS NULL
-                    GROUP BY CAST(nasipaddress AS varchar)
+                    GROUP BY split_part(CAST(nasipaddress AS varchar), '/', 1)
                 )
                 SELECT c.router_id,
                        c.device_id,
@@ -113,15 +113,19 @@ public class JdbcNasRouterRepository implements NasRouterRepository {
                        s.active_pppoe_sessions AS snapshot_pppoe_sessions,
                        s.active_hotspot_sessions AS snapshot_hotspot_sessions,
                        COALESCE(ra_vpn.active_sessions, ra_ip.active_sessions, 0) AS fallback_active_sessions,
-                       COALESCE(s.cpu_usage, 0) AS cpu_usage,
-                       COALESCE(s.free_memory, 0) AS free_memory,
-                       COALESCE(s.total_memory, 0) AS total_memory,
+                       s.latency_ms AS latency_ms,
+                       s.cpu_usage AS cpu_usage,
+                       s.free_memory AS free_memory,
+                       s.total_memory AS total_memory,
                        COALESCE(s.uptime, c.device_uptime, c.router_uptime) AS uptime,
                        s.created_at AS snapshot_at,
                        COALESCE(co.code, c.device_company_id, c.router_company_id) AS company_code,
                        st.name AS station_name
                 FROM combined c
-                LEFT JOIN latest_snapshot s ON s.router_id = c.device_id
+                -- router_health_snapshots.router_id is network_routers.idxno (RouterTelemetryWorker
+                -- writes router.getIdxno()); joining it to the device id attached telemetry to
+                -- whichever device happened to share the number.
+                LEFT JOIN latest_snapshot s ON s.router_id = c.router_id
                 LEFT JOIN active_radacct ra_vpn ON ra_vpn.nas_ip = COALESCE(c.device_vpn_ip, c.router_vpn_ip)
                 LEFT JOIN active_radacct ra_ip ON ra_ip.nas_ip = COALESCE(c.device_ip, c.router_management_ip, c.router_ip)
                 LEFT JOIN companies co
@@ -150,6 +154,7 @@ public class JdbcNasRouterRepository implements NasRouterRepository {
                     getInteger(rs, "snapshot_hotspot_sessions"),
                     getInteger(rs, "fallback_active_sessions"),
                     getInteger(rs, "cpu_usage"),
+                    getInteger(rs, "latency_ms"),
                     getLong(rs, "free_memory"),
                     getLong(rs, "total_memory"),
                     rs.getString("uptime"),
