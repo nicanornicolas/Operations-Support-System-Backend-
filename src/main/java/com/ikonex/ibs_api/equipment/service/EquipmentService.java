@@ -487,13 +487,18 @@ public class EquipmentService {
     }
 
     /**
-     * A scoped caller may only link rows of its own company. Checked only for values
-     * this write changes, so legacy links do not block unrelated edits.
+     * Linked rows must belong to the asset's company: the caller's company when scoped,
+     * else (SYSADMIN) the company the asset is saved under, so an unscoped caller cannot
+     * link another tenant's user or device either. An asset with no company is not
+     * checked. Checked only for values this write changes, so legacy links do not block
+     * unrelated edits.
      */
     private void requireReferencesInScope(String scope, AssetState before, AssetState after) {
-        if (scope == null) {
+        String owner = scope != null ? scope : after.companyId();
+        if (owner == null || owner.isBlank()) {
             return;
         }
+        scope = owner;
         checkRef(scope, "assignedToUserIdxno", "users", "idxno",
                 before == null ? null : before.assignedToUserIdxno(), after.assignedToUserIdxno());
         checkRef(scope, "linkedNetworkDeviceId", "network_device", "id",
@@ -527,7 +532,7 @@ public class EquipmentService {
 
     /**
      * Maps a constraint violation by SQLSTATE: 23503 (foreign key) is a bad link, 23514
-     * (check) and 23502 (not null) are invalid values; anything else is rethrown so
+     * (check) and 23502 (not null) are invalid values, 23505 (unique) is a 409; anything else is rethrown so
      * the global handler reports it as the server error it is.
      */
     static RuntimeException invalidReference(DataIntegrityViolationException ex) {
@@ -540,6 +545,10 @@ public class EquipmentService {
         }
         if ("23514".equals(state) || "23502".equals(state)) {
             return new ApiException("The asset violates a data rule", HttpStatus.UNPROCESSABLE_ENTITY);
+        }
+        if ("23505".equals(state)) {
+            // A concurrent write won the race past requireUnique; same 409, holder not revealed.
+            return new ApiException("assetTag or serialNumber already exists", HttpStatus.CONFLICT);
         }
         return ex;
     }

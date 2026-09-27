@@ -18,8 +18,9 @@ import java.util.List;
 public class NetworkIpPoolRepository {
 
     /**
-     * Strict dotted-quad. radacct.framedipaddress is varchar in this schema, so the
-     * inet cast is only evaluated behind this guard (CASE keeps the planner from
+     * Strict dotted-quad. radacct.framedipaddress is varchar on the dev DB and inet when
+     * built from the migrations; the query normalizes both to a bare address text first,
+     * and the inet cast is only evaluated behind this guard (CASE keeps the planner from
      * casting a row the regex rejected).
      */
     static final String IPV4_REGEX =
@@ -109,13 +110,16 @@ public class NetworkIpPoolRepository {
         }
         String nasFilter = deviceId != null ? "nd.id = ?" : "nd.company_id = ?";
         return jdbcTemplate.queryForList("""
-                SELECT DISTINCT r.framedipaddress
-                  FROM radacct r
+                SELECT DISTINCT r.ip
+                  FROM (SELECT split_part(CAST(framedipaddress AS varchar), '/', 1) AS ip,
+                               split_part(CAST(nasipaddress AS varchar), '/', 1) AS nas_ip,
+                               acctstoptime, acctupdatetime, acctstarttime
+                          FROM radacct) r  -- radacct IPs are inet (migrations) or varchar (dev DB)
                  WHERE r.acctstoptime IS NULL
                    AND COALESCE(r.acctupdatetime, r.acctstarttime) >= ?
-                   AND r.framedipaddress ~ ?
-                   AND (CASE WHEN r.framedipaddress ~ ? THEN CAST(r.framedipaddress AS inet) END) <<= CAST(? AS cidr)
-                   AND r.nasipaddress IN (
+                   AND r.ip ~ ?
+                   AND (CASE WHEN r.ip ~ ? THEN CAST(r.ip AS inet) END) <<= CAST(? AS cidr)
+                   AND r.nas_ip IN (
                          SELECT split_part(btrim(a.addr), '/', 1)
                            FROM network_device nd
                            CROSS JOIN LATERAL (VALUES (nd.ip_address), (nd.vpn_ip)) AS a(addr)
