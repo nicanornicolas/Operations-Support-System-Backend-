@@ -71,6 +71,18 @@ public class LiveSessionService {
                 .onlineDurationFormatted(LiveSessionFormatters.formatDuration(onlineDuration))
                 .connectedAt(connectedAt)
                 .expiryFormatted(LiveSessionFormatters.formatExpiry(expiryDate, today))
+                .sessionId(row.sessionId())
+                .phone(row.phone())
+                .packageName(row.packageName())
+                .voucherCode(row.voucherCode())
+                .mpesaReceipt(row.mpesaReceipt())
+                .amountPaid(row.amountPaid())
+                .nasIp(row.nasIp())
+                .online(row.online())
+                .expiresAt(row.expiresAt() != null ? row.expiresAt().atZone(EAT_ZONE).toInstant() : null)
+                .minutesRemaining(row.expiresAt() != null
+                        ? Math.max(0L, Duration.between(now, row.expiresAt().atZone(EAT_ZONE).toInstant()).toMinutes())
+                        : null)
                 .build();
     }
 
@@ -79,6 +91,7 @@ public class LiveSessionService {
                 .currentlyConnected(kpis != null ? kpis.currentlyConnected() : 0L)
                 .pppoeCount(kpis != null ? kpis.pppoeCount() : 0L)
                 .hotspotCount(kpis != null ? kpis.hotspotCount() : 0L)
+                .paidNotConnected(kpis != null ? kpis.paidNotConnected() : 0L)
                 .downloadBytesTotal(kpis != null ? kpis.downloadBytesTotal() : "0")
                 .uploadBytesTotal(kpis != null ? kpis.uploadBytesTotal() : "0")
                 .totalBytesTotal(kpis != null ? kpis.totalBytesTotal() : "0")

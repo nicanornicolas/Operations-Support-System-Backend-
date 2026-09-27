@@ -14,6 +14,9 @@ public class LiveSessionKpisDTO {
     private long pppoeCount;
     @Schema(description = "Current Hotspot session count in the full authorized query scope.")
     private long hotspotCount;
+
+    @Schema(description = "Hotspot customers with a paid, unexpired session who are not online right now.")
+    private long paidNotConnected;
     @Schema(description = "Lossless cumulative download bytes across the full authorized query scope. String encoded to avoid JavaScript precision loss.")
     private String downloadBytesTotal;
     @Schema(description = "Lossless cumulative upload bytes across the full authorized query scope. String encoded to avoid JavaScript precision loss.")

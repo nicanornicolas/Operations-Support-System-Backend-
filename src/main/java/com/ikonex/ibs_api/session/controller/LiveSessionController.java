@@ -31,6 +31,7 @@ import java.util.UUID;
 public class LiveSessionController {
 
     private final LiveSessionService liveSessionService;
+    private final com.ikonex.ibs_api.security.service.ScopedQueryService scopedQueryService;
 
     @GetMapping("/live")
     @Operation(summary = "List live PPPoE, Hotspot, and TV sessions")
@@ -41,8 +42,13 @@ public class LiveSessionController {
             @RequestParam(required = false) String companyId,
             @RequestParam(required = false) String stationId) {
         try {
+            // Server-side tenant scope: company users are pinned to their company (a
+            // foreign companyId is refused); platform admins follow the tenant switcher.
+            String scopedCompany = scopedQueryService.resolveEffectiveCompanyScope(blankToNull(companyId));
             return ResponseFactory.success("Live sessions retrieved successfully",
-                    liveSessionService.listLiveSessions(pageable, companyId, stationId));
+                    liveSessionService.listLiveSessions(pageable, scopedCompany, stationId));
+        } catch (org.springframework.security.access.AccessDeniedException ex) {
+            throw ex;
         } catch (RuntimeException ex) {
             String requestId = UUID.randomUUID().toString();
             log.error("Live sessions unavailable requestId={}", requestId, ex);
@@ -50,5 +56,9 @@ public class LiveSessionController {
                     "LIVE_SESSIONS_UNAVAILABLE",
                     Map.of("requestId", requestId));
         }
+    }
+
+    private static String blankToNull(String value) {
+        return value == null || value.isBlank() ? null : value.trim();
     }
 }
