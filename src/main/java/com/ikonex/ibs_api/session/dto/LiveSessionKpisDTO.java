@@ -20,6 +20,10 @@ public class LiveSessionKpisDTO {
     @Schema(description = "Hotspot customers with a paid, unexpired session who are not online right now. "
             + "Not included in currentlyConnected.")
     private long paidNotConnected;
+
+    @Schema(description = "Sessions the router stopped reporting (missed 3 interim updates, no Stop) — router or CPE lost power/link.")
+    private long lostContact;
+    @Schema(description = "Lossless cumulative download bytes across the full authorized query scope. String encoded to avoid JavaScript precision loss.")
     @Schema(description = "Sessions in scope whose byte counters have not been reported yet. They contribute nothing "
             + "to the byte totals below, so a non-zero value means the totals are a lower bound.")
     private long sessionsWithoutCounters;

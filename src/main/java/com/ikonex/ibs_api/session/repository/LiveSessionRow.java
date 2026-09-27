@@ -23,6 +23,7 @@ public record LiveSessionRow(
         String mpesaReceipt,
         String amountPaid,
         String nasIp,
-        boolean online
+        boolean online,
+        LocalDateTime lastSeen
 ) {
 }
