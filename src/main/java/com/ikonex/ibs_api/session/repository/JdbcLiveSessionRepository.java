@@ -94,7 +94,6 @@ public class JdbcLiveSessionRepository implements LiveSessionRepository {
                     COUNT(*) FILTER (WHERE NOT online AND last_seen IS NULL) AS paid_not_connected,
                     COUNT(*) FILTER (WHERE NOT online AND last_seen IS NOT NULL) AS lost_contact,
                     COUNT(*) FILTER (WHERE online AND protocol = 'TV_MAB') AS tv_count,
-                    COUNT(*) FILTER (WHERE NOT online) AS paid_not_connected,
                     COUNT(*) FILTER (WHERE download_bytes IS NULL OR upload_bytes IS NULL) AS without_counters,
                     COALESCE(SUM(download_bytes), 0) AS download_bytes_total,
                     COALESCE(SUM(upload_bytes), 0) AS upload_bytes_total,
@@ -163,7 +162,6 @@ public class JdbcLiveSessionRepository implements LiveSessionRepository {
                             ELSE 'Hotspot'
                         END AS protocol,
                         ra.callingstationid AS device_mac,
-                        SPLIT_PART(CAST(ra.framedipaddress AS text), '/', 1) AS assigned_ip,
                         split_part(CAST(ra.framedipaddress AS varchar), '/', 1) AS assigned_ip,
                         nd.name AS router_name,
                         COALESCE(nd.vpn_ip, nd.ip_address) AS router_management_ip,
@@ -181,12 +179,12 @@ public class JdbcLiveSessionRepository implements LiveSessionRepository {
                         CAST(NULL AS varchar) AS voucher_code,
                         CAST(NULL AS varchar) AS mpesa_receipt,
                         CAST(NULL AS varchar) AS amount_paid,
-                        SPLIT_PART(CAST(ra.nasipaddress AS text), '/', 1) AS nas_ip,
+                        split_part(CAST(ra.nasipaddress AS varchar), '/', 1) AS nas_ip,
+                        -- Online only while the router keeps reporting: open rows that missed
+                        -- %5$s interim updates lost their router/CPE without a Stop ("lost contact").
                         (COALESCE(ra.acctupdatetime, ra.acctstarttime)
                             > LOCALTIMESTAMP - MAKE_INTERVAL(secs => %5$s * COALESCE(NULLIF(ra.acctinterval, 0), 300))) AS online,
                         COALESCE(ra.acctupdatetime, ra.acctstarttime) AS last_seen
-                        split_part(CAST(ra.nasipaddress AS varchar), '/', 1) AS nas_ip,
-                        TRUE AS online
                     FROM radacct ra
                     LEFT JOIN pppoe_accounts pa ON pa.username = ra.username
                     LEFT JOIN users u ON u.idxno = pa.customer_idxno
@@ -201,20 +199,6 @@ public class JdbcLiveSessionRepository implements LiveSessionRepository {
                               ORDER BY ps2.expiry_date DESC, ps2.created_at DESC
                               LIMIT 1
                           )
-                    LEFT JOIN network_device nd
-                           ON nd.id = pa.network_device_id
-                           OR SPLIT_PART(CAST(ra.nasipaddress AS text), '/', 1) = nd.vpn_ip
-                           OR SPLIT_PART(CAST(ra.nasipaddress AS text), '/', 1) = nd.ip_address
-                    LEFT JOIN customer_devices tvd
-                           ON LOWER(tvd.mac_address) = LOWER(ra.callingstationid)
-                          AND UPPER(COALESCE(tvd.service_type, '')) = 'TV'
-                    LEFT JOIN net_packages tvp
-                           ON tvp.idxno = tvd.package_id
-                          AND UPPER(COALESCE(tvp.package_category, '')) = 'TV'
-                    WHERE ra.acctstoptime IS NULL
-                      AND (?::text IS NULL OR COALESCE(pa.company_id, nd.company_id) = ?::text)
-                      AND (?::text IS NULL OR COALESCE(CAST(pa.station_id AS varchar), nd.station_id) = ?::text)
-                      AND (tvd.idxno IS NULL OR tvp.idxno IS NOT NULL)
                     LEFT JOIN LATERAL (
                         SELECT nd0.*
                         FROM network_device nd0
@@ -275,28 +259,16 @@ public class JdbcLiveSessionRepository implements LiveSessionRepository {
                         hs.mpesa_reference AS mpesa_receipt,
                         CAST(hs.amount_paid AS varchar) AS amount_paid,
                         ra.nas_ip AS nas_ip,
-                        (ra.last_seen > LOCALTIMESTAMP - MAKE_INTERVAL(secs => %5$s * ra.interval_secs)) AS online,
+                        -- No open accounting row -> last_seen NULL -> "paid, not connected";
+                        -- an open row the router stopped reporting -> "lost contact".
+                        COALESCE(ra.last_seen > LOCALTIMESTAMP - MAKE_INTERVAL(secs => %5$s * ra.interval_secs), FALSE) AS online,
                         ra.last_seen AS last_seen
                     FROM hotspot_session hs
                     LEFT JOIN network_device nd ON nd.id = hs.device_id
-                    -- Customers store 07XXXXXXXX, payments 2547XXXXXXXX: match on the last 9 digits.
-                    LEFT JOIN LATERAL (
-                        SELECT cx.full_name
-                        FROM customers cx
-                        WHERE RIGHT(REGEXP_REPLACE(cx.phone_number, '[^0-9]', '', 'g'), 9)
-                              = RIGHT(REGEXP_REPLACE(COALESCE(hs.payer_phone, hs.client_phone), '[^0-9]', '', 'g'), 9)
-                        LIMIT 1
-                    ) c ON TRUE
                     LEFT JOIN LATERAL (
                         SELECT r.acctstarttime,
                                COALESCE(r.acctupdatetime, r.acctstarttime) AS last_seen,
                                COALESCE(NULLIF(r.acctinterval, 0), 300) AS interval_secs,
-                               SPLIT_PART(CAST(r.framedipaddress AS text), '/', 1) AS assigned_ip,
-                               SPLIT_PART(CAST(r.nasipaddress AS text), '/', 1) AS nas_ip,
-                               %3$s AS download_bytes,
-                               %4$s AS upload_bytes
-                    LEFT JOIN LATERAL (
-                        SELECT r.acctstarttime,
                                split_part(CAST(r.framedipaddress AS varchar), '/', 1) AS assigned_ip,
                                split_part(CAST(r.nasipaddress AS varchar), '/', 1) AS nas_ip,
                                CASE WHEN r.acctoutputoctets IS NULL THEN NULL ELSE %3$s END AS download_bytes,
@@ -318,10 +290,13 @@ public class JdbcLiveSessionRepository implements LiveSessionRepository {
                                AND NOT EXISTS (SELECT 1 FROM radacct ra_hm WHERE ra_hm.username = UPPER(hs.mac_address))
                                AS never_reported
                     ) hs_acct
+                    -- Same-company customer only. Customers store 07XXXXXXXX, payments
+                    -- 2547XXXXXXXX, so phones are matched on their last 9 digits.
                     LEFT JOIN LATERAL (
                         SELECT c0.full_name
                         FROM customers c0
-                        WHERE c0.phone_number = hs.client_phone
+                        WHERE RIGHT(REGEXP_REPLACE(c0.phone_number, '[^0-9]', '', 'g'), 9)
+                              = RIGHT(REGEXP_REPLACE(COALESCE(hs.payer_phone, hs.client_phone), '[^0-9]', '', 'g'), 9)
                           AND c0.company_id IS NOT DISTINCT FROM hs.company_id
                         ORDER BY c0.full_name
                         LIMIT 1
@@ -329,21 +304,14 @@ public class JdbcLiveSessionRepository implements LiveSessionRepository {
                     WHERE hs.session_status = 'ACTIVE'
                       AND hs.redeemed_at IS NOT NULL
                       AND (hs.expires_at IS NULL OR hs.expires_at > LOCALTIMESTAMP)
-                      AND (?::text IS NULL OR COALESCE(hs.company_id, nd.company_id) = ?::text)
-                      AND (?::text IS NULL OR COALESCE(hs.station_id, nd.station_id) = ?::text)
-                ) live
-                """.formatted(RadacctByteMath.OUTPUT_TOTAL_PG.replace("acct", "ra.acct"),
-                              RadacctByteMath.INPUT_TOTAL_PG.replace("acct", "ra.acct"),
-                              RadacctByteMath.OUTPUT_TOTAL_PG.replace("acct", "r.acct"),
-                              RadacctByteMath.INPUT_TOTAL_PG.replace("acct", "r.acct"),
-                              STALE_AFTER_MISSED_INTERIMS);
                       AND (CAST(? AS varchar) IS NULL OR COALESCE(hs.company_id, nd.company_id) = CAST(? AS varchar))
                       AND (CAST(? AS varchar) IS NULL OR COALESCE(hs.station_id, nd.station_id) = CAST(? AS varchar))
                 ) live
                 """.formatted(RadacctByteMath.OUTPUT_TOTAL_PG.replace("acct", "ra.acct"),
                 RadacctByteMath.INPUT_TOTAL_PG.replace("acct", "ra.acct"),
                 RadacctByteMath.OUTPUT_TOTAL_PG.replace("acct", "r.acct"),
-                RadacctByteMath.INPUT_TOTAL_PG.replace("acct", "r.acct"));
+                RadacctByteMath.INPUT_TOTAL_PG.replace("acct", "r.acct"),
+                STALE_AFTER_MISSED_INTERIMS);
     }
 
     private static LocalDateTime toLocalDateTime(Timestamp timestamp) {

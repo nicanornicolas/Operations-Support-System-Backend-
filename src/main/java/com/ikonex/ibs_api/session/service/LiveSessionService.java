@@ -36,7 +36,7 @@ public class LiveSessionService {
     private final ScopedQueryService scopedQueryService;
 
     // REPEATABLE READ: rows, count and KPIs come from one snapshot, so
-    // kpis.currentlyConnected always equals sessions.totalElements.
+    // sessions.totalElements = currentlyConnected + paidNotConnected + lostContact.
     @Transactional(readOnly = true, isolation = org.springframework.transaction.annotation.Isolation.REPEATABLE_READ)
     public LiveSessionListResponse listLiveSessions(Pageable pageable, String companyId, String stationId) {
         // Tenant boundary: a non-SYSADMIN caller is always pinned to their own
@@ -109,8 +109,7 @@ public class LiveSessionService {
                 .amountPaid(row.amountPaid())
                 .nasIp(row.nasIp())
                 .online(row.online())
-                .lastSeenAt(row.lastSeen() != null ? row.lastSeen().atZone(EAT_ZONE).toInstant() : null)
-                .expiresAt(row.expiresAt() != null ? row.expiresAt().atZone(EAT_ZONE).toInstant() : null)
+                .lastSeenAt(ApiTime.fromEat(row.lastSeen()))
                 .minutesRemaining(row.expiresAt() != null
                         ? Math.max(0L, Duration.between(now, ApiTime.fromEat(row.expiresAt())).toMinutes())
                         : null)
