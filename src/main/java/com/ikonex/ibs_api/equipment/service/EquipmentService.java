@@ -127,7 +127,7 @@ public class EquipmentService {
                 serial, cost, paid, status, request.getAcquiredAt(), companyId, trimToNull(request.getStationId()),
                 request.getAssignedToUserIdxno(), request.getLinkedNetworkDeviceId(),
                 request.getLinkedNetworkRouterIdxno(), request.getLinkedCustomerDeviceId(),
-                EquipmentDataQuality.resolve(serial, assetTag, request.getDataQuality(), null, true),
+                EquipmentDataQuality.resolve(serial, request.getDataQuality(), reason(request.getReason()), null, true),
                 "INSTALLED".equals(status) ? now : null);
 
         requireReferencesInScope(scope, null, state);
@@ -153,7 +153,8 @@ public class EquipmentService {
             throw invalidReference(ex);
         }
         Map<String, Map<String, Object>> changes = EquipmentAudit.diff(null, state);
-        insertHistory(assetId, EquipmentAudit.CREATE, List.of(EquipmentAudit.CREATE), changes, operator);
+        insertHistory(assetId, EquipmentAudit.CREATE, List.of(EquipmentAudit.CREATE), changes, operator,
+                reason(request.getReason()));
         log.info("Equipment asset {} created by {} (company {})", assetId, operator, companyId);
         return getScoped(assetId, scope);
     }
@@ -182,7 +183,8 @@ public class EquipmentService {
             requirePaidWithinCost(cost, paid);
         }
         String status = request.getStatus() == null ? before.status() : normalizeStatus(request.getStatus());
-        boolean identityChanged = !Objects.equals(assetTag, before.assetTag()) || !Objects.equals(serial, before.serialNumber());
+        boolean serialChanged = !Objects.equals(serial, before.serialNumber());
+        String reason = reason(request.getReason());
         LocalDateTime now = BusinessTime.nowEat();
 
         AssetState after = new AssetState(
@@ -200,7 +202,7 @@ public class EquipmentService {
                 clear.contains("linkedNetworkDeviceId") ? null : pick(request.getLinkedNetworkDeviceId(), before.linkedNetworkDeviceId()),
                 clear.contains("linkedNetworkRouterIdxno") ? null : pick(request.getLinkedNetworkRouterIdxno(), before.linkedNetworkRouterIdxno()),
                 clear.contains("linkedCustomerDeviceId") ? null : pick(request.getLinkedCustomerDeviceId(), before.linkedCustomerDeviceId()),
-                EquipmentDataQuality.resolve(serial, assetTag, request.getDataQuality(), before.dataQuality(), identityChanged),
+                EquipmentDataQuality.resolve(serial, request.getDataQuality(), reason, before.dataQuality(), serialChanged),
                 "INSTALLED".equals(status) && !"INSTALLED".equals(before.status()) ? now : before.installedAt());
 
         Map<String, Map<String, Object>> changes = EquipmentAudit.diff(before, after);
@@ -234,7 +236,7 @@ public class EquipmentService {
             throw invalidReference(ex);
         }
         List<String> types = EquipmentAudit.changeTypes(changes);
-        insertHistory(assetId, EquipmentAudit.primaryAction(types), types, changes, operator);
+        insertHistory(assetId, EquipmentAudit.primaryAction(types), types, changes, operator, reason);
         log.info("Equipment asset {} patched by {}: {}", assetId, operator, types);
         return getScoped(assetId, scope);
     }
@@ -250,7 +252,7 @@ public class EquipmentService {
         getScoped(assetId, scope); // 404 when outside the caller's scope
         return jdbcTemplate.query("""
                 SELECT history_id, asset_id, action, status::text AS status, snapshot::text AS snapshot,
-                       operator_username, change_types, changes::text AS changes, created_at
+                       operator_username, change_types, changes::text AS changes, reason, created_at
                 FROM asset_item_history
                 WHERE asset_id = ?
                 ORDER BY created_at ASC, history_id ASC
@@ -261,6 +263,7 @@ public class EquipmentService {
                 .status(rs.getString("status"))
                 .snapshot(rs.getString("snapshot"))
                 .operator(rs.getString("operator_username"))
+                .reason(rs.getString("reason"))
                 .changeTypes(textArray(rs.getArray("change_types")))
                 .changes(parseJson(rs.getString("changes")))
                 .createdAt(ApiTime.fromEat(rs.getTimestamp("created_at")))
@@ -445,7 +448,7 @@ public class EquipmentService {
     }
 
     private void insertHistory(Long assetId, String action, List<String> changeTypes,
-                               Map<String, Map<String, Object>> changes, String operator) {
+                               Map<String, Map<String, Object>> changes, String operator, String reason) {
         String changesJson;
         try {
             changesJson = objectMapper.writeValueAsString(changes);
@@ -454,15 +457,21 @@ public class EquipmentService {
         }
         jdbcTemplate.update("""
                 INSERT INTO asset_item_history (asset_id, action, status, snapshot, operator_username,
-                                                change_types, changes, created_at)
-                SELECT asset_id, ?, status, to_jsonb(asset_item), ?, string_to_array(?, ','), CAST(? AS jsonb), ?
+                                                change_types, changes, reason, created_at)
+                SELECT asset_id, ?, status, to_jsonb(asset_item), ?, string_to_array(?, ','), CAST(? AS jsonb), ?, ?
                 FROM asset_item
                 WHERE asset_id = ?
-                """, action, operator, String.join(",", changeTypes), changesJson,
+                """, action, operator, String.join(",", changeTypes), changesJson, reason,
                 Timestamp.valueOf(BusinessTime.nowEat()), assetId);
     }
 
-    /** Case-insensitive, whitespace-insensitive uniqueness, matching the uq_*_ci indexes. */
+    /**
+     * Case-insensitive, whitespace-insensitive uniqueness, matching the uq_*_ci indexes.
+     * Deliberately GLOBAL, not per tenant: a physical serial identifies one device
+     * worldwide, and asset tags share one register. A scoped caller can therefore get
+     * a 409 for a value held by another company; the message never reveals which
+     * asset or company holds it.
+     */
     private void requireUnique(String column, String field, String value, Long exceptAssetId) {
         if (value == null) {
             return;
@@ -491,6 +500,18 @@ public class EquipmentService {
                 before == null ? null : before.linkedNetworkDeviceId(), after.linkedNetworkDeviceId());
         checkRef(scope, "linkedNetworkRouterIdxno", "network_routers", "idxno",
                 before == null ? null : before.linkedNetworkRouterIdxno(), after.linkedNetworkRouterIdxno());
+        Long cd = after.linkedCustomerDeviceId();
+        if (cd != null && !cd.equals(before == null ? null : before.linkedCustomerDeviceId())) {
+            // customer_devices has no company column: ownership is the owning customer's company.
+            Long count = jdbcTemplate.queryForObject("""
+                    SELECT COUNT(*) FROM customer_devices cd
+                    JOIN customers c ON c.idxno = cd.customer_idxno
+                    WHERE cd.idxno = ? AND c.company_id = ?""", Long.class, cd, scope);
+            if (count == null || count == 0) {
+                throw new ApiException("linkedCustomerDeviceId does not reference a record in your company",
+                        HttpStatus.UNPROCESSABLE_ENTITY);
+            }
+        }
     }
 
     private void checkRef(String scope, String field, String table, String idColumn, Long before, Long after) {
@@ -504,10 +525,27 @@ public class EquipmentService {
         }
     }
 
-    private ApiException invalidReference(DataIntegrityViolationException ex) {
-        log.warn("Equipment write rejected by a database constraint: {}", ex.getMostSpecificCause().getMessage());
-        return new ApiException("A linked record (user, device, router or customer device) does not exist",
-                HttpStatus.UNPROCESSABLE_ENTITY);
+    /**
+     * Maps a constraint violation by SQLSTATE: 23503 (foreign key) is a bad link, 23514
+     * (check) and 23502 (not null) are invalid values; anything else is rethrown so
+     * the global handler reports it as the server error it is.
+     */
+    static RuntimeException invalidReference(DataIntegrityViolationException ex) {
+        String state = ex.getMostSpecificCause() instanceof SQLException sql ? sql.getSQLState() : null;
+        log.warn("Equipment write rejected by a database constraint (SQLSTATE {}): {}", state,
+                ex.getMostSpecificCause().getMessage());
+        if ("23503".equals(state)) {
+            return new ApiException("A linked record (user, device, router or customer device) does not exist",
+                    HttpStatus.UNPROCESSABLE_ENTITY);
+        }
+        if ("23514".equals(state) || "23502".equals(state)) {
+            return new ApiException("The asset violates a data rule", HttpStatus.UNPROCESSABLE_ENTITY);
+        }
+        return ex;
+    }
+
+    private static String reason(String value) {
+        return trimToNull(value);
     }
 
     // ---------------------------------------------------------------- helpers

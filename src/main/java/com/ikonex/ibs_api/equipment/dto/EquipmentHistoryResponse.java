@@ -47,6 +47,10 @@ public class EquipmentHistoryResponse {
             example = "{\"paidSoFar\":{\"from\":\"1500.00\",\"to\":\"3000.00\"}}")
     private JsonNode changes;
 
+    @Schema(description = "Operator's reason for the change, if given. Always present on a VERIFIED override of a "
+            + "placeholder-looking serial.", nullable = true)
+    private String reason;
+
     @Schema(description = "When the change was written. UTC instant.")
     private Instant createdAt;
 }

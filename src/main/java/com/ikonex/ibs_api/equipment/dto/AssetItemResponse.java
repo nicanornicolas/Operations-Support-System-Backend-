@@ -77,8 +77,11 @@ public class AssetItemResponse {
             example = "CPE-0042")
     private String assetTag;
 
-    @Schema(description = "Identity data quality. MISSING: no serial recorded. PLACEHOLDER: serial or asset tag is a "
-            + "stand-in (matches the documented placeholder pattern or was flagged by an operator). VERIFIED: otherwise.",
+    @Schema(description = "Serial-number data quality (the asset tag is not judged). MISSING: no serial recorded. "
+            + "PLACEHOLDER: the serial is a stand-in (matches the placeholder pattern: N/A, NONE, NULL, NIL, UNKNOWN, "
+            + "TBD, TBA, PENDING, PLACEHOLDER, NO SERIAL, NOT AVAILABLE, runs of 0/X/?/-, or a PLACEHOLDER-/TEMP-/TMP-/"
+            + "NOSERIAL-/UNKNOWN- prefix; or an operator flagged it). VERIFIED: a real serial, or an operator confirmed "
+            + "it with an audited reason. Re-derived only when the serial changes.",
             allowableValues = {"VERIFIED", "PLACEHOLDER", "MISSING"})
     private String dataQuality;
 

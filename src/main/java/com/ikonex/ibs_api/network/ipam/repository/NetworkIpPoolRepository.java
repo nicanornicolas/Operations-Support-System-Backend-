@@ -5,7 +5,9 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 
+import java.sql.Timestamp;
 import java.time.Instant;
+import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
@@ -87,17 +89,40 @@ public class NetworkIpPoolRepository {
     }
 
     /**
-     * Framed IPv4 addresses of open RADIUS accounting sessions (acctstoptime IS NULL)
-     * inside {@code subnet}. Closed sessions and malformed addresses never count.
+     * Framed IPv4 addresses of live RADIUS sessions inside {@code subnet} (inclusive,
+     * {@code <<=}, so a /32 pool counts its one address). A session is live when:
+     * <ul>
+     *   <li>acctstoptime IS NULL (not closed), and</li>
+     *   <li>COALESCE(acctupdatetime, acctstarttime) &gt;= {@code freshSince}: an open row
+     *       with no interim update inside the window is a stale leftover (NAS reboot,
+     *       lost Stop) and does not count, and</li>
+     *   <li>its nasipaddress is one of the NAS addresses in scope: the pool's linked
+     *       router ({@code deviceId}, its ip_address or vpn_ip), or when the pool has
+     *       no router, every router of the pool's company ({@code companyId}).</li>
+     * </ul>
+     * Exactly one of deviceId / companyId must be non-null.
      */
-    public List<String> findActiveRadiusFramedIps(String subnet) {
+    public List<String> findActiveRadiusFramedIps(String subnet, Long deviceId, String companyId,
+                                                  LocalDateTime freshSince) {
+        if ((deviceId == null) == (companyId == null)) {
+            throw new IllegalArgumentException("exactly one of deviceId / companyId is required");
+        }
+        String nasFilter = deviceId != null ? "nd.id = ?" : "nd.company_id = ?";
         return jdbcTemplate.queryForList("""
-                SELECT DISTINCT framedipaddress
-                  FROM radacct
-                 WHERE acctstoptime IS NULL
-                   AND framedipaddress ~ ?
-                   AND (CASE WHEN framedipaddress ~ ? THEN CAST(framedipaddress AS inet) END) << CAST(? AS cidr)
-                """, String.class, IPV4_REGEX, IPV4_REGEX, subnet);
+                SELECT DISTINCT r.framedipaddress
+                  FROM radacct r
+                 WHERE r.acctstoptime IS NULL
+                   AND COALESCE(r.acctupdatetime, r.acctstarttime) >= ?
+                   AND r.framedipaddress ~ ?
+                   AND (CASE WHEN r.framedipaddress ~ ? THEN CAST(r.framedipaddress AS inet) END) <<= CAST(? AS cidr)
+                   AND r.nasipaddress IN (
+                         SELECT split_part(btrim(a.addr), '/', 1)
+                           FROM network_device nd
+                           CROSS JOIN LATERAL (VALUES (nd.ip_address), (nd.vpn_ip)) AS a(addr)
+                          WHERE a.addr IS NOT NULL AND %s)
+                """.formatted(nasFilter), String.class,
+                Timestamp.valueOf(freshSince), IPV4_REGEX, IPV4_REGEX, subnet,
+                deviceId != null ? deviceId : companyId);
     }
 
     /**

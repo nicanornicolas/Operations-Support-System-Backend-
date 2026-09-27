@@ -63,7 +63,13 @@ public class CreateEquipmentRequest {
     private Long linkedCustomerDeviceId;
 
     @Schema(description = "Optional override. PLACEHOLDER flags a stand-in serial; VERIFIED is rejected (422) when the "
-            + "serial or tag matches the placeholder pattern; MISSING requires an empty serial. Omit to derive.",
+            + "serial matches the placeholder pattern unless a reason is given (audited override); MISSING requires an "
+            + "empty serial. Omit to derive.",
             allowableValues = {"VERIFIED", "PLACEHOLDER", "MISSING"}, nullable = true)
     private String dataQuality;
+
+    @Size(max = 500)
+    @Schema(description = "Operator's note, stored on the history row. Required when setting dataQuality VERIFIED on a "
+            + "serial that matches the placeholder pattern (an audited override).", nullable = true)
+    private String reason;
 }

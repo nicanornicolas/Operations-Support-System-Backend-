@@ -39,6 +39,25 @@ public class MikrotikClientManager {
         }
     }
 
+    /**
+     * Opens and logs in with an explicit connect/read timeout. Unlike
+     * {@link #openConnection}, the IOException is not wrapped, so callers can tell a
+     * timeout or refused connection from an authentication failure. The connection is
+     * closed when login fails.
+     */
+    public MikrotikConnection openConnectionWithTimeout(String ipAddress, int port, String username,
+                                                        String encryptedPassword, int timeoutMs) throws IOException {
+        String decryptedPassword = encryptionUtil.decrypt(encryptedPassword);
+        MikrotikConnection connection = new MikrotikConnection(ipAddress, port, timeoutMs);
+        try {
+            connection.login(username, decryptedPassword);
+            return connection;
+        } catch (IOException | RuntimeException e) {
+            connection.close();
+            throw e;
+        }
+    }
+
     public boolean isVpnEnabled() {
         return wireguardServerIp != null && !"disabled".equals(wireguardServerIp);
     }

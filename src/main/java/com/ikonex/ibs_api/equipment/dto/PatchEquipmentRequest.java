@@ -70,4 +70,9 @@ public class PatchEquipmentRequest {
                     + "Unknown or non-clearable names are rejected (400). companyId can only be cleared by an "
                     + "unscoped SYSADMIN."))
     private List<String> clearFields;
+
+    @Size(max = 500)
+    @Schema(description = "Operator's note, stored on the history row. Required when setting dataQuality VERIFIED on a "
+            + "serial that matches the placeholder pattern (an audited override).", nullable = true)
+    private String reason;
 }

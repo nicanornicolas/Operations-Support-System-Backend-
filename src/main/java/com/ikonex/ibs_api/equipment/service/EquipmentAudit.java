@@ -105,7 +105,7 @@ public final class EquipmentAudit {
         boolean status = diff.containsKey("status");
         boolean other = diff.keySet().stream().anyMatch(f -> !FINANCIAL_FIELDS.contains(f)
                 && !ASSIGNMENT_FIELDS.contains(f) && !"status".equals(f)
-                && !(correction && ("dataQuality".equals(f) || "serialNumber".equals(f) || "assetTag".equals(f))));
+                && !(correction && ("dataQuality".equals(f) || "serialNumber".equals(f))));
         if (correction) types.add(DATA_QUALITY_CORRECTION);
         if (financial) types.add(FINANCIAL_CHANGE);
         if (assignment) types.add(ASSIGNMENT_CHANGE);
