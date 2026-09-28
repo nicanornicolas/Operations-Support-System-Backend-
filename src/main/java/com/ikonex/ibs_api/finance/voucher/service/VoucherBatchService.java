@@ -55,6 +55,7 @@ public class VoucherBatchService {
     private final AccountingService accountingService;
     private final NetPackageGuard netPackageGuard;
     private final VoucherIdempotencyService voucherIdempotencyService;
+    private final com.ikonex.ibs_api.networkdevice.repository.NetworkDeviceRepository networkDeviceRepository;
 
     /** {@code replayed == true}: an Idempotency-Key matched; nothing was minted or posted. */
     public record GenerateResult(VoucherBatchResponse batch, boolean replayed) {
@@ -74,7 +75,9 @@ public class VoucherBatchService {
      */
     @Transactional
     public GenerateResult generateBatch(GenerateVoucherBatchRequest request, String operatorUsername,
-                                        String companyScope, String idempotencyKey) {
+                                        String requestedCompanyScope, String idempotencyKey) {
+        // SYSADMIN in the all-companies view: the chosen router names the tenant.
+        String companyScope = companyFromRouterIfUnscoped(requestedCompanyScope, request.getDeviceId());
         if (companyScope == null || companyScope.isBlank()) {
             throw new CodedApiException(HotspotSessionService.COMPANY_CONTEXT_REQUIRED,
                     "Select a company (companyId or tenant context) before minting a voucher batch",
@@ -221,6 +224,22 @@ public class VoucherBatchService {
 
     /** Ledger totals for ACTIVE batches in a company scope (null = all tenants, SYSADMIN only). */
     @Transactional(readOnly = true)
+    /**
+     * A platform admin with no tenant selected mints for the chosen router's company.
+     * Company users arrive here already scoped, so this never widens their access; a
+     * router of another company is still refused when the sessions are minted.
+     */
+    private String companyFromRouterIfUnscoped(String companyScope, Long deviceId) {
+        if ((companyScope != null && !companyScope.isBlank()) || deviceId == null) {
+            return companyScope;
+        }
+        return networkDeviceRepository.findById(deviceId)
+                .filter(d -> Boolean.TRUE.equals(d.getActive()))
+                .map(com.ikonex.ibs_api.networkdevice.entity.NetworkDevice::getCompanyId)
+                .filter(c -> !c.isBlank())
+                .orElse(companyScope);
+    }
+
     public VoucherBatchSummaryResponse summarize(String companyScope) {
         Object[] row = normalizeRow(voucherBatchRepository.summarizeActive(companyScope));
         return VoucherBatchSummaryResponse.builder()
