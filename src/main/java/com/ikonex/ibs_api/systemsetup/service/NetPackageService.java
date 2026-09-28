@@ -270,8 +270,31 @@ public class NetPackageService {
                 .orElseThrow(() -> new ApiException("Package not found with id: " + idxno, HttpStatus.NOT_FOUND));
     }
 
+    /**
+     * Net-package-aware row-level scope. Same ownership rule as
+     * {@link NetPackageGuard#requireCompany}: when the caller has an effective company
+     * scope (non-SYSADMIN, or SYSADMIN with a tenant context selected), rows are
+     * visible if their {@code company_id} matches OR if it is NULL/blank (legacy
+     * platform-wide packages). Without this override, the generic
+     * {@link ScopedQueryService} exact-match hides every pre-multi-tenancy package
+     * from tenant staff, creating an inconsistency: NetPackageGuard would accept a
+     * package for sale but {@link #findOrThrow} couldn't load it.
+     */
     private Specification<NetPackage> scopeSpec() {
-        return scopedQueryService.buildScopeSpecification(null);
+        UserPrincipal user = scopedQueryService.getCurrentUser();
+        if (user == null) {
+            return (root, query, cb) -> cb.disjunction();
+        }
+        String effective;
+        try {
+            effective = scopedQueryService.resolveEffectiveCompanyScope(null);
+        } catch (AccessDeniedException ex) {
+            return (root, query, cb) -> cb.disjunction();
+        }
+        if (effective == null) {
+            return (root, query, cb) -> cb.conjunction();
+        }
+        return companySpec(effective);
     }
 
     private Specification<NetPackage> idSpec(Long idxno) {
@@ -287,11 +310,22 @@ public class NetPackageService {
     }
 
     private Specification<NetPackage> companySpec(String companyId) {
-        return (root, query, cb) -> cb.equal(root.get("companyId"), companyId);
+        String normalized = companyId == null ? null : companyId.trim();
+        return (root, query, cb) -> cb.or(
+                cb.isNull(root.get("companyId")),
+                cb.equal(cb.trim(root.get("companyId")), cb.literal("")),
+                cb.equal(
+                        cb.upper(cb.trim(root.get("companyId"))),
+                        cb.upper(cb.literal(normalized))
+                )
+        );
     }
 
     private Specification<NetPackage> categorySpec(String category) {
-        return (root, query, cb) -> cb.equal(root.get("packageCategory"), category);
+        return (root, query, cb) -> cb.equal(
+                cb.upper(cb.trim(root.get("packageCategory"))),
+                cb.upper(cb.literal(category.trim()))
+        );
     }
 
     private String resolvePackageCompanyId() {
