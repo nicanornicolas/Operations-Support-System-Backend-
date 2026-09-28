@@ -1,0 +1,214 @@
+package com.ikonex.ibs_api.finance.payment.service;
+
+import com.ikonex.ibs_api.common.util.ApiTime;
+import com.ikonex.ibs_api.finance.payment.dto.PaymentReceivedDTO;
+import com.ikonex.ibs_api.finance.payment.dto.PaymentsReceivedResponse;
+import com.ikonex.ibs_api.security.service.ScopedQueryService;
+import lombok.RequiredArgsConstructor;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.time.Instant;
+import java.util.List;
+import java.util.Set;
+import java.util.UUID;
+
+/**
+ * M-Pesa receipts (ledger debits to 1110) traced back to the payer and the outcome.
+ * <p>
+ * A posting's source_id is the payment id: trigger_payments for MPESA_HOTSPOT /
+ * MPESA_TV / MPESA_RECEIPT, pppoe_payments for MPESA_PPPOE. From the payment the
+ * row reaches the payer phone, receipt, package, router and hotspot session.
+ * <p>
+ * "Connected" is evidence-based: the router accounted traffic (radacct) for this
+ * purchase's voucher or device, starting after the payment and before the
+ * session's validity ended. A later purchase by the same device does not count.
+ */
+@Service
+@RequiredArgsConstructor
+public class PaymentsReceivedService {
+
+    public static final int MAX_PAGE_SIZE = 200;
+    static final Set<String> CONNECTIONS = Set.of(
+            "CONNECTED", "CONNECTING", "NOT_CONNECTED", "COMPENSATED", "NO_DEVICE", "NOT_APPLICABLE", "UNLINKED");
+
+    private final JdbcTemplate jdbcTemplate;
+    private final ScopedQueryService scopedQueryService;
+
+    /** One row per 1110 debit; params: company, search, connection (all nullable). */
+    public static final String PAYMENTS_CTE = """
+            WITH params AS (
+                SELECT CAST(? AS varchar) AS company,
+                       NULLIF(LOWER(REGEXP_REPLACE(COALESCE(CAST(? AS varchar), ''), '\\s', '', 'g')), '') AS search,
+                       CAST(? AS varchar) AS connection
+            ),
+            payments AS (
+                SELECT
+                    ap.id AS posting_id,
+                    COALESCE(tp.id, pp.id) AS payment_id,
+                    ap.occurred_at,
+                    ap.amount,
+                    ap.currency,
+                    ap.company_id,
+                    CASE WHEN ap.source_type = 'MPESA_PPPOE' OR pp.id IS NOT NULL THEN 'PPPOE'
+                         WHEN ap.source_type = 'MPESA_TV' OR UPPER(COALESCE(np.package_category, '')) = 'TV' THEN 'TV'
+                         WHEN tp.id IS NOT NULL THEN 'HOTSPOT'
+                         ELSE COALESCE(NULLIF(ap.service_type, 'GENERIC'), 'OTHER') END AS service,
+                    COALESCE(tp.customer_number, pp.phone_number) AS phone,
+                    COALESCE(cp.full_name, cust.full_name) AS customer_name,
+                    COALESCE(tp.mpesa_receipt, pp.mpesa_receipt) AS mpesa_receipt,
+                    np.package_name,
+                    nd.name AS router_name,
+                    hs.voucher_code,
+                    hs.id AS session_id,
+                    comp.voucher_code AS compensation_voucher,
+                    CASE
+                        WHEN tp.id IS NULL AND pp.id IS NULL THEN 'UNLINKED'
+                        WHEN pp.id IS NOT NULL THEN 'NOT_APPLICABLE'
+                        WHEN comp.id IS NOT NULL THEN 'COMPENSATED'
+                        WHEN seen.connected THEN 'CONNECTED'
+                        WHEN hs.id IS NULL THEN 'NO_DEVICE'
+                        WHEN COALESCE(tp.updated_at, tp.datecreated) > LOCALTIMESTAMP - INTERVAL '5 minutes' THEN 'CONNECTING'
+                        ELSE 'NOT_CONNECTED' END AS connection
+                FROM account_postings ap
+                CROSS JOIN params p
+                LEFT JOIN trigger_payments tp ON tp.id = ap.source_id AND ap.source_type <> 'MPESA_PPPOE'
+                LEFT JOIN pppoe_payments pp ON pp.id = ap.source_id AND ap.source_type = 'MPESA_PPPOE'
+                LEFT JOIN net_packages np ON np.idxno = tp.package_id
+                LEFT JOIN hotspot_session hs ON hs.id = tp.session_id
+                LEFT JOIN network_device nd ON nd.id = COALESCE(tp.router_id, hs.device_id)
+                LEFT JOIN customers cp ON cp.customer_id = pp.customer_id
+                -- Same-company customer; customers store 07XXXXXXXX, M-Pesa 2547XXXXXXXX.
+                LEFT JOIN LATERAL (
+                    SELECT c0.full_name FROM customers c0
+                    WHERE tp.customer_number IS NOT NULL
+                      AND RIGHT(REGEXP_REPLACE(c0.phone_number, '[^0-9]', '', 'g'), 9)
+                          = RIGHT(REGEXP_REPLACE(tp.customer_number, '[^0-9]', '', 'g'), 9)
+                      AND c0.company_id IS NOT DISTINCT FROM ap.company_id
+                    ORDER BY c0.full_name LIMIT 1
+                ) cust ON TRUE
+                LEFT JOIN LATERAL (
+                    SELECT cv.id, cv.voucher_code FROM hotspot_session cv
+                    WHERE cv.payment_id = tp.id AND cv.voucher_type = 'COMPENSATION'
+                    LIMIT 1
+                ) comp ON TRUE
+                LEFT JOIN LATERAL (
+                    SELECT EXISTS (
+                        SELECT 1 FROM radacct r
+                        WHERE (r.username = hs.voucher_code
+                               OR r.username = UPPER(hs.mac_address)
+                               OR UPPER(r.callingstationid) = UPPER(hs.mac_address))
+                          AND r.acctstarttime >= tp.datecreated
+                          AND r.acctstarttime <= COALESCE(hs.expires_at, hs.ended_at,
+                              tp.datecreated + MAKE_INTERVAL(secs => COALESCE(hs.session_timeout, 86400)))
+                    ) AS connected
+                ) seen ON TRUE
+                WHERE ap.account_code = '1110'
+                  AND ap.amount > 0
+                  AND (p.company IS NULL OR ap.company_id = p.company)
+            ),
+            filtered AS (
+                SELECT pm.* FROM payments pm CROSS JOIN params p
+                WHERE (p.connection IS NULL OR pm.connection = p.connection)
+                  AND (p.search IS NULL OR LOWER(CONCAT_WS(' ',
+                          pm.phone,
+                          '0' || RIGHT(REGEXP_REPLACE(pm.phone, '[^0-9]', '', 'g'), 9),
+                          pm.mpesa_receipt, pm.voucher_code, pm.compensation_voucher,
+                          REPLACE(pm.customer_name, ' ', ''), REPLACE(pm.package_name, ' ', ''), pm.router_name))
+                       LIKE '%' || p.search || '%')
+            )
+            """;
+
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public PaymentsReceivedResponse list(Pageable pageable, String companyId, String search, String connection) {
+        String company = scopedQueryService.resolveRequestedCompanyScope(blankToNull(companyId));
+        String conn = normalizeConnection(connection);
+        String term = blankToNull(search);
+        Pageable page = clamp(pageable);
+
+        List<PaymentReceivedDTO> rows = jdbcTemplate.query(PAYMENTS_CTE + """
+                SELECT * FROM filtered
+                ORDER BY occurred_at DESC, posting_id
+                LIMIT ? OFFSET ?
+                """, (rs, i) -> PaymentReceivedDTO.builder()
+                        .postingId(rs.getObject("posting_id", UUID.class))
+                        .paymentId(rs.getObject("payment_id", UUID.class))
+                        .occurredAt(ApiTime.fromEat(rs.getTimestamp("occurred_at")))
+                        .amount(rs.getBigDecimal("amount"))
+                        .currency(rs.getString("currency") != null ? rs.getString("currency") : "KES")
+                        .service(rs.getString("service"))
+                        .phone(rs.getString("phone"))
+                        .customerName(rs.getString("customer_name"))
+                        .mpesaReceipt(rs.getString("mpesa_receipt"))
+                        .packageName(rs.getString("package_name"))
+                        .routerName(rs.getString("router_name"))
+                        .voucherCode(rs.getString("voucher_code"))
+                        .sessionId(rs.getObject("session_id") != null ? rs.getLong("session_id") : null)
+                        .connection(rs.getString("connection"))
+                        .compensationVoucher(rs.getString("compensation_voucher"))
+                        .companyId(rs.getString("company_id"))
+                        .build(),
+                company, term, conn, page.getPageSize(), page.getOffset());
+
+        Long total = jdbcTemplate.queryForObject(PAYMENTS_CTE + "SELECT COUNT(*) FROM filtered",
+                Long.class, company, term, conn);
+
+        PaymentsReceivedResponse.Kpis kpis = jdbcTemplate.queryForObject(PAYMENTS_CTE + """
+                SELECT
+                    COALESCE(SUM(amount) FILTER (WHERE occurred_at >= DATE_TRUNC('day', LOCALTIMESTAMP)), 0) AS today,
+                    COALESCE(SUM(amount) FILTER (WHERE occurred_at >= DATE_TRUNC('week', LOCALTIMESTAMP)), 0) AS this_week,
+                    COALESCE(SUM(amount) FILTER (WHERE occurred_at >= DATE_TRUNC('month', LOCALTIMESTAMP)), 0) AS this_month,
+                    COALESCE(SUM(amount), 0) AS total,
+                    COUNT(*) AS payment_count,
+                    COUNT(*) FILTER (WHERE connection = 'NOT_CONNECTED') AS not_connected,
+                    COUNT(*) FILTER (WHERE connection = 'COMPENSATED') AS compensated
+                FROM payments
+                """, (rs, i) -> PaymentsReceivedResponse.Kpis.builder()
+                        .today(rs.getBigDecimal("today"))
+                        .thisWeek(rs.getBigDecimal("this_week"))
+                        .thisMonth(rs.getBigDecimal("this_month"))
+                        .total(rs.getBigDecimal("total"))
+                        .paymentCount(rs.getLong("payment_count"))
+                        .notConnectedCount(rs.getLong("not_connected"))
+                        .compensatedCount(rs.getLong("compensated"))
+                        .currency("KES")
+                        .build(),
+                company, null, null);
+
+        return PaymentsReceivedResponse.builder()
+                .kpis(kpis)
+                .payments(new PageImpl<>(rows, page, total != null ? total : rows.size()))
+                .companyId(company)
+                .generatedAt(Instant.now())
+                .build();
+    }
+
+    static String normalizeConnection(String connection) {
+        if (connection == null || connection.isBlank()) {
+            return null;
+        }
+        String c = connection.trim().toUpperCase();
+        if (!CONNECTIONS.contains(c)) {
+            throw new com.ikonex.ibs_api.common.exception.ApiException(
+                    "connection must be one of " + CONNECTIONS, org.springframework.http.HttpStatus.BAD_REQUEST);
+        }
+        return c;
+    }
+
+    static Pageable clamp(Pageable pageable) {
+        if (pageable == null || pageable.isUnpaged()) {
+            return PageRequest.of(0, 50);
+        }
+        return PageRequest.of(Math.max(0, pageable.getPageNumber()),
+                Math.max(1, Math.min(pageable.getPageSize(), MAX_PAGE_SIZE)));
+    }
+
+    private static String blankToNull(String value) {
+        return value == null || value.isBlank() ? null : value.trim();
+    }
+}
