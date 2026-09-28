@@ -606,7 +606,7 @@ public class HotspotSessionService {
                     + "(/api/v1/finance/voucher-batches) so the sale is recorded. "
                     + "Use voucherType DEMO or MIGRATION here.", HttpStatus.BAD_REQUEST);
         }
-        MintScope scope = resolveMintScope(request.getCompanyId(), request.getStationId());
+        MintScope scope = resolveMintScope(request.getCompanyId(), request.getStationId(), request.getDeviceId());
 
         Optional<String> key = voucherIdempotencyService.normalizeKey(idempotencyKey);
         VoucherIdempotencyService.Claim claim = null;
@@ -649,7 +649,7 @@ public class HotspotSessionService {
      */
     public List<HotspotSession> createManualVouchers(ManualVoucherRequest request, List<String> codes) {
         validateMintRequest(request, codes);
-        MintScope scope = resolveMintScope(request.getCompanyId(), request.getStationId());
+        MintScope scope = resolveMintScope(request.getCompanyId(), request.getStationId(), request.getDeviceId());
         return mintVouchers(request, codes, scope, normalizeVoucherType(request.getVoucherType()));
     }
 
@@ -1494,9 +1494,28 @@ public class HotspotSessionService {
         return new TenantScope(stationId, companyId);
     }
 
-    /** Minting needs one concrete tenant: SYSADMIN without a tenant is 400 COMPANY_CONTEXT_REQUIRED. */
-    private MintScope resolveMintScope(String requestedCompanyId, String requestedStationId) {
+    /**
+     * Minting needs one concrete tenant. A SYSADMIN in the all-companies view who
+     * chose a router mints for that router's company (and station): the router
+     * already names exactly one tenant. Without a company or a router it is
+     * 400 COMPANY_CONTEXT_REQUIRED. Company users stay pinned to their JWT company;
+     * a router of another company is refused later by resolveManualCompanyId.
+     */
+    private MintScope resolveMintScope(String requestedCompanyId, String requestedStationId, Long deviceId) {
         TenantScope scope = resolveTenantScope(requestedStationId, requestedCompanyId);
+        if (scope.companyId() == null && deviceId != null) {
+            NetworkDevice router = deviceRepository.findById(deviceId)
+                    .filter(d -> Boolean.TRUE.equals(d.getActive()) && isMikrotikDevice(d))
+                    .orElseThrow(() -> new ApiException("Router " + deviceId + " is not an active MikroTik",
+                            HttpStatus.BAD_REQUEST));
+            if (router.getCompanyId() == null || router.getCompanyId().isBlank()) {
+                throw new CodedApiException(COMPANY_CONTEXT_REQUIRED,
+                        "Router " + router.getName() + " has no company. Assign it to a company before minting.",
+                        HttpStatus.BAD_REQUEST);
+            }
+            return new MintScope(scope.stationId() != null ? scope.stationId() : router.getStationId(),
+                    router.getCompanyId());
+        }
         if (scope.companyId() == null) {
             throw new CodedApiException(COMPANY_CONTEXT_REQUIRED,
                     "Select a company (companyId or tenant context) before minting vouchers",
