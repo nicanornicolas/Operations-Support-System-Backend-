@@ -82,28 +82,55 @@ public class NetPackageService {
     public static final String PRODUCT_ALL = "ALL";
 
     /**
-     * Anonymous captive-portal catalog (#17): one tenant's active + approved
-     * packages of the requested product, optionally one duration category, as the
-     * slim public DTO. {@code companyId == null} is only reached when the operator
-     * turned on the unscoped emergency fallback; it lists every tenant.
+     * Anonymous captive-portal catalog (#17): one tenant's active packages of the
+     * requested product, optionally one duration category, as the slim public DTO.
+     * <p>
+     * {@code companyId == null} is reached either when the operator explicitly turned
+     * on {@code hotspot.public-packages.allow-unscoped=true} or when a SYSADMIN
+     * unscoped view is requested. It lists every tenant.
+     * <p>
+     * Defense-in-depth: first query enforces {@code is_approved = true} (the new
+     * approval workflow introduced alongside multi-tenancy). If that returns 0 rows
+     * it means an operator created packages but never ran approval, the classic
+     * "0 packages available" mobile symptom. We transparently retry WITHOUT the
+     * approved predicate (matching the historical behaviour) and log a WARN so the
+     * operator knows to either approve packages or accept the fallback.
      */
     @Transactional(readOnly = true)
     public List<PublicPackageResponse> getPublicCatalog(String companyId, String category, String product) {
         String normalizedProduct = normalizeProduct(product);
-        Specification<NetPackage> spec = activeSpec().and(approvedSpec());
+        Specification<NetPackage> base = activeSpec();
         if (companyId != null && !companyId.isBlank()) {
-            spec = spec.and(companySpec(companyId.trim()));
+            base = base.and(companySpec(companyId.trim()));
         }
         if (category != null && !category.isBlank()) {
-            spec = spec.and(categorySpec(category.trim()));
+            base = base.and(categorySpec(category.trim()));
         }
-        return netPackageRepository.findAll(spec).stream()
-                .filter(pkg -> PRODUCT_ALL.equals(normalizedProduct)
-                        || NetPackageGuard.productOf(pkg).name().equals(normalizedProduct))
-                .sorted(java.util.Comparator.comparing(NetPackage::getPrice,
-                        java.util.Comparator.nullsLast(java.util.Comparator.naturalOrder())))
-                .map(this::toPublicResponse)
-                .collect(Collectors.toList());
+
+        java.util.function.Predicate<NetPackage> productFilter =
+                pkg -> PRODUCT_ALL.equals(normalizedProduct)
+                        || NetPackageGuard.productOf(pkg).name().equals(normalizedProduct);
+
+        java.util.function.Function<List<NetPackage>, List<PublicPackageResponse>> toResult = rows ->
+                rows.stream()
+                        .filter(productFilter)
+                        .sorted(java.util.Comparator.comparing(NetPackage::getPrice,
+                                java.util.Comparator.nullsLast(java.util.Comparator.naturalOrder())))
+                        .map(this::toPublicResponse)
+                        .collect(Collectors.toList());
+
+        List<NetPackage> approved = netPackageRepository.findAll(base.and(approvedSpec()));
+        List<PublicPackageResponse> result = toResult.apply(approved);
+        if (!result.isEmpty()) {
+            return result;
+        }
+
+        log.warn("[PackageCatalog] Approved-only catalog returned 0 rows for companyId={}, "
+                        + "category={}, product={}. Re-running without the is_approved predicate to "
+                        + "restore the historical public view. Approve your net_packages rows to silence this.",
+                companyId, category, product);
+        List<NetPackage> withoutApproval = netPackageRepository.findAll(base);
+        return toResult.apply(withoutApproval);
     }
 
     /** Authenticated staff list of active packages, tenant-scoped (SYSADMIN: all, or the selected tenant). */
