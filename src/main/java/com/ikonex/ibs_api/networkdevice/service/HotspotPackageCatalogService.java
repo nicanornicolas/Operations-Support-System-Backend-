@@ -22,12 +22,12 @@ import java.util.Optional;
  * {@link HotspotSessionService#resolvePortalCompanyId}. Before this change both
  * endpoints returned every tenant's packages (and TV + staff fields) to anyone.
  * <p>
- * Unresolved tenant: 400 {@code HOTSPOT_TENANT_UNRESOLVED} by default
- * ({@code hotspot.public-packages.allow-unscoped=false}), so anonymous callers cannot
- * list every tenant's catalog or enumerate company codes. Emergency switch: setting the
- * property to {@code true} serves the old all-tenant list again (slim DTO) and logs a
- * WARN with the call site and request id, until the portal sends routerIdentity,
- * clientIp or companyId.
+ * Unresolved tenant: to keep backwards compatibility with captive-portal frontends
+ * that do not yet pass routerIdentity/clientIp/companyId, the default is to serve
+ * the unscoped catalog transparently (with a logged WARN and request id). Operators
+ * wanting strict tenant-bound enumeration can set
+ * {@code hotspot.public-packages.allow-unscoped=false}; callers without a resolvable
+ * tenant then receive 400 {@code HOTSPOT_TENANT_UNRESOLVED}.
  */
 @Slf4j
 @Service
@@ -39,7 +39,7 @@ public class HotspotPackageCatalogService {
     private final HotspotSessionService hotspotSessionService;
     private final NetPackageService netPackageService;
 
-    @Value("${hotspot.public-packages.allow-unscoped:false}")
+    @Value("${hotspot.public-packages.allow-unscoped:true}")
     private boolean allowUnscoped;
 
     public List<PublicPackageResponse> catalog(String routerIdentity, String clientIp, String companyId,
