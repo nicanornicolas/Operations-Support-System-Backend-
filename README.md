@@ -302,7 +302,7 @@ See [.env](.env) file for complete list of environment variables.
 | `JWT_SECRET` | JWT signing secret | (required) |
 | `WIREGUARD_MOCK` | Enable WireGuard mock mode | `false` |
 | `MPESA_CONSUMER_KEY` | M-Pesa API key | (required) |
-| `RADIUS_SHARED_SECRET` | RADIUS shared secret | `IBS_AAA_Secure_Secret_2026!` |
+| `RADIUS_SHARED_SECRET` | RADIUS shared secret (FreeRADIUS and the API, via `RADIUS_NAS_SECRET`) | (required, generate with `openssl rand -hex 24`) |
 
 ### Application Properties
 
@@ -333,7 +333,7 @@ Configure FreeRADIUS in `radius/clients.conf`:
 ```
 client mikrotik_vpn {
     ipaddr = 10.8.0.0/16  # WireGuard subnet
-    secret = IBS_AAA_Secure_Secret_2026!
+    secret = ${env:RADIUS_CLIENT_SECRET}
 }
 ```
 

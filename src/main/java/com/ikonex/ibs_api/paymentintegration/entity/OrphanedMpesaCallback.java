@@ -28,4 +28,24 @@ public class OrphanedMpesaCallback {
 
     @Column(name = "received_at", nullable = false)
     private LocalDateTime receivedAt;
+
+    // V2026092612: evidence needed to match the callback to a TV payment whose STK
+    // outcome was unknown (no checkout id was ever stored).
+
+    /** Normalized payer MSISDN from CallbackMetadata.PhoneNumber. */
+    @Column(name = "payer_phone", length = 20)
+    private String payerPhone;
+
+    @Column(name = "amount", precision = 19, scale = 2)
+    private java.math.BigDecimal amount;
+
+    @Column(name = "mpesa_receipt", length = 100)
+    private String mpesaReceipt;
+
+    /** NULL = unmatched, AUTO_LINKED, AMBIGUOUS (needs support). */
+    @Column(name = "match_state", length = 20)
+    private String matchState;
+
+    @Column(name = "matched_payment_id")
+    private java.util.UUID matchedPaymentId;
 }

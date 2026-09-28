@@ -1,9 +1,11 @@
 package com.ikonex.ibs_api.paymentintegration.config;
 
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * Resolves company-specific M-Pesa credentials from environment variables
@@ -18,6 +20,7 @@ import java.util.Optional;
  * Placeholder values (blank, too short, or matching your/place/xxx) are
  * treated as absent so unconfigured companies are never seeded with garbage.
  */
+@Slf4j
 @Component
 public class CompanyMpesaCredentialsResolver {
 
@@ -61,6 +64,35 @@ public class CompanyMpesaCredentialsResolver {
         this.adrinoldPasskey = adrinoldPasskey;
         this.adrinoldConsumerKey = adrinoldConsumerKey;
         this.adrinoldConsumerSecret = adrinoldConsumerSecret;
+    }
+
+    /**
+     * Blueprint 13.12: the env tier is a migration aid only. When disabled,
+     * payment flows use DB payment accounts exclusively (fail closed otherwise).
+     * Seeding ({@link CompanyPaymentAccountSeeder}) is unaffected by this flag.
+     */
+    @Value("${mpesa.legacy-env-fallback.enabled:true}")
+    private boolean legacyEnvFallbackEnabled = true;
+
+    private final AtomicLong legacyEnvFallbackUses = new AtomicLong();
+
+    public boolean isLegacyEnvFallbackEnabled() {
+        return legacyEnvFallbackEnabled;
+    }
+
+    /**
+     * Record that a live payment flow was served from env credentials. Removal of
+     * the env tier is gated on this staying at zero in production.
+     */
+    public long recordLegacyEnvFallbackUse(String companyCode) {
+        long total = legacyEnvFallbackUses.incrementAndGet();
+        log.warn("LEGACY_ENV_FALLBACK_USED company={} totalSinceStartup={} — add a payment_accounts row "
+                + "for this company; the MPESA_<COMPANY>_* env tier is scheduled for removal.", companyCode, total);
+        return total;
+    }
+
+    public long getLegacyEnvFallbackUses() {
+        return legacyEnvFallbackUses.get();
     }
 
     /** Immutable, validated per-company credential set (account type PAYBILL). */

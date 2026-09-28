@@ -5,6 +5,8 @@ public class VoucherActivationRequest {
     private String voucherCode;
     private String macAddress;
     private String clientIp;
+    /** RouterOS $(identity) of the serving router — see HotspotPaymentRequest.routerIdentity. */
+    private String routerIdentity;
 
     public String getVoucherCode() { return voucherCode; }
     public void setVoucherCode(String voucherCode) { this.voucherCode = voucherCode; }
@@ -14,4 +16,7 @@ public class VoucherActivationRequest {
 
     public String getClientIp() { return clientIp; }
     public void setClientIp(String clientIp) { this.clientIp = clientIp; }
+
+    public String getRouterIdentity() { return routerIdentity; }
+    public void setRouterIdentity(String routerIdentity) { this.routerIdentity = routerIdentity; }
 }

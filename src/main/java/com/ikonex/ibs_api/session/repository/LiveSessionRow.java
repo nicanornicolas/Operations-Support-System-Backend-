@@ -15,6 +15,14 @@ public record LiveSessionRow(
         String uploadBytes,
         LocalDateTime connectedAt,
         LocalDate expiryDate,
-        LocalDateTime expiresAt
+        LocalDateTime expiresAt,
+        Long sessionId,
+        String phone,
+        String packageName,
+        String voucherCode,
+        String mpesaReceipt,
+        String amountPaid,
+        String nasIp,
+        boolean online
 ) {
 }

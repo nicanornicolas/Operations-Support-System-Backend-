@@ -1,14 +1,43 @@
 package com.ikonex.ibs_api.tv.dto;
 
+import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.NotBlank;
 import lombok.Data;
 
 @Data
+@Schema(description = """
+        TV device verification. Public endpoint (captive portal). For anonymous callers the tenant is \
+        resolved only from the router serving the server-derived client IP; routerIdentity and companyId \
+        are cross-checks (400 TV_TENANT_MISMATCH on contradiction) and never choose the tenant; no router \
+        match fails closed with 503 TV_TENANT_UNRESOLVED. clientIp in the body is ignored.""")
 public class TvDeviceVerifyRequest {
+
     @NotBlank
+    @Schema(description = """
+            Customer (account owner) phone. Accepted: 07XXXXXXXX, 01XXXXXXXX, 2547XXXXXXXX, 2541XXXXXXXX, \
+            +254..., with optional spaces, dashes, dots or parentheses. Normalized to 254XXXXXXXXX. \
+            This phone owns the TV entitlement and the customer record; it is bound into the portal token.""",
+            example = "0712 345 678")
     private String customerPhone;
+
     @NotBlank
+    @Schema(description = "TV device MAC; any of AA:BB:CC:DD:EE:FF, AA-BB-..., AABB.CCDD.EEFF. Normalized to upper-case colon form.",
+            example = "AA:BB:CC:DD:EE:FF")
     private String macAddress;
+
+    @Schema(description = "Optional postal address (informational, not stored by verification).")
     private String postalAddress;
+
+    @Schema(description = "Optional package the user already picked; adds PACKAGE_* soft warnings if it is not purchasable.")
     private Long selectedPackageId;
+
+    @Schema(description = "RouterOS identity of the router serving the portal (preferred tenant source).", example = "IBS-HQ-HOTSPOT")
+    private String routerIdentity;
+
+    @Deprecated
+    @Schema(deprecated = true, description = "Ignored. The client IP is taken from the connection (trusted proxies only).")
+    private String clientIp;
+
+    @Schema(description = "Portal-declared company code: cross-check only (mismatch = 400). SYSADMIN JWT callers may use it to pick the company.", example = "IBS")
+    private String companyId;
 }

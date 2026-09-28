@@ -3,7 +3,7 @@ package com.ikonex.ibs_api.systemsetup.dto;
 import lombok.Builder;
 import lombok.Data;
 import java.math.BigDecimal;
-import java.time.LocalDateTime;
+import java.time.Instant;
 
 @Data
 @Builder
@@ -25,7 +25,8 @@ public class NetPackageResponse {
     private String burstLimit;
     private String burstThreshold;
     private String burstTime;
-    private LocalDateTime dateCreated;
+    /** UTC instant (date_created is stored as Africa/Nairobi wall clock). */
+    private Instant dateCreated;
     private String createdBy;
     private String approvedBy;
     private Boolean isApproved;

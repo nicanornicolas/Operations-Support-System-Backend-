@@ -1,5 +1,6 @@
 package com.ikonex.ibs_api.networkdevice.entity;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import jakarta.persistence.*;
 import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
@@ -30,10 +31,14 @@ public class NetworkDevice {
     @Column(length = 100)
     private String username;
 
+    // Router secrets: never serialized to JSON (defense in depth; the entity is not
+    // a request body anywhere, so ignoring both directions is safe).
+    @JsonIgnore
     @Column(columnDefinition = "TEXT")
     private String password;
 
    
+    @JsonIgnore
     @Column(name = "snmp_community", length = 100)
     private String snmpCommunity;
 
@@ -105,6 +110,7 @@ public class NetworkDevice {
     @Column(name = "hotspot_subnet", length = 20)
     private String hotspotSubnet;
 
+    @JsonIgnore
     @Column(name = "coa_secret", length = 255)
     private String coaSecret;
 

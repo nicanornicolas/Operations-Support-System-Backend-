@@ -92,6 +92,45 @@ public class TriggerPayment {
 
     @Column(name = "updated_at")
     private LocalDateTime updatedAt;
+
+    // ── TV payment safety (V2026092610) ────────────────────────────────────
+    // All wall-clock values are Africa/Nairobi LocalDateTime like the rest of the
+    // table; the API converts them with ApiTime.fromEat.
+
+    /** Moment the money was confirmed (callback or STK-query recovery). Written once, never moved. */
+    @Column(name = "settled_at")
+    private LocalDateTime settledAt;
+
+    /** Moment THIS payment's TV entitlement was granted. Null until provisioning succeeds. */
+    @Column(name = "provisioned_at")
+    private LocalDateTime provisionedAt;
+
+    /** Cumulative provisioning attempts for this payment (listener + every retry sweep). */
+    @Column(name = "provisioning_attempts")
+    private Integer provisioningAttempts;
+
+    @Column(name = "provisioning_last_attempt_at")
+    private LocalDateTime provisioningLastAttemptAt;
+
+    /** Operator-facing reason of the last failed attempt. Never sent to the browser. */
+    @Column(name = "provisioning_last_error", length = 500)
+    private String provisioningLastError;
+
+    /** Customer (customers.idxno) that owns the entitlement; resolved at initiation. */
+    @Column(name = "customer_idxno")
+    private Long customerIdxno;
+
+    /** Normalized verification phone (entitlement owner); customer_number stays the M-Pesa payer. */
+    @Column(name = "verify_phone", length = 20)
+    private String verifyPhone;
+
+    /** SHA-256 of the canonical TV initiate body bound to idempotency_key (V2026092612). */
+    @Column(name = "idempotency_body_hash", length = 64)
+    private String idempotencyBodyHash;
+
+    /** Entitlement granted or extended by this payment. */
+    @Column(name = "tv_entitlement_id")
+    private UUID tvEntitlementId;
     @Column(name = "status", length = 50)
     private String status;
     @PrePersist
