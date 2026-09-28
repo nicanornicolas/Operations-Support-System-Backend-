@@ -414,17 +414,39 @@ public class DarajaReconciliationService {
             throw new ApiException("No payment found for receipt " + receiptNo, HttpStatus.NOT_FOUND);
         }
 
-        boolean alreadyPosted =
-                postingRepository.existsBySourceTypeAndSourceIdAndAccountCode("MPESA_HOTSPOT", paymentId, "1110")
-                || postingRepository.existsBySourceTypeAndSourceIdAndAccountCode("MPESA_RECEIPT", paymentId, "1110")
-                || postingRepository.existsBySourceTypeAndSourceIdAndAccountCode("MPESA_PPPOE", paymentId, "1110");
-        if (alreadyPosted) {
+        if (!postToLedger(hotspot, pppoe, receiptNo)) {
             log.info("[FORCE-POST] Receipt {} already exists in the ledger — no-op", receiptNo);
             entry.setResolved(true);
             entry.setResolutionNotes("Already posted to the general ledger (no-op). " + entry.getResolutionNotes());
             reconciliationRepository.save(entry);
             return Map.of("entry", ReconciliationEntryDto.from(entry),
                     "summary", summaryCounts(day), "posted", false);
+        }
+
+        String actorName = (actor == null || actor.isBlank()) ? "USER" : actor;
+        entry.setResolved(true);
+        entry.setResolutionNotes("Force-posted to GL by " + actorName + " on " + BusinessTime.nowEat()
+                + ". " + entry.getResolutionNotes());
+        reconciliationRepository.save(entry);
+
+        return Map.of("entry", ReconciliationEntryDto.from(entry),
+                "summary", summaryCounts(day), "posted", true);
+    }
+
+    /**
+     * Books a confirmed M-Pesa payment's revenue (Dr 1110 / Cr 4100 hotspot, 4200 PPPoE)
+     * when the settlement never reached the ledger. Idempotent: returns false when a
+     * 1110 row already exists under any callback source type.
+     */
+    private boolean postToLedger(TriggerPayment hotspot, PppoePayment pppoe, String label) {
+        UUID paymentId = hotspot != null ? hotspot.getId() : pppoe.getId();
+        boolean alreadyPosted =
+                postingRepository.existsBySourceTypeAndSourceIdAndAccountCode("MPESA_HOTSPOT", paymentId, "1110")
+                || postingRepository.existsBySourceTypeAndSourceIdAndAccountCode("MPESA_TV", paymentId, "1110")
+                || postingRepository.existsBySourceTypeAndSourceIdAndAccountCode("MPESA_RECEIPT", paymentId, "1110")
+                || postingRepository.existsBySourceTypeAndSourceIdAndAccountCode("MPESA_PPPOE", paymentId, "1110");
+        if (alreadyPosted) {
+            return false;
         }
 
         BigDecimal amount = hotspot != null ? hotspot.getAmount() : pppoe.getAmount();
@@ -437,7 +459,7 @@ public class DarajaReconciliationService {
                     .orElse(null);
         }
         if (amount == null || amount.signum() <= 0) {
-            throw new ApiException("No amount available for receipt " + receiptNo + " — cannot force-post",
+            throw new ApiException("No amount available for " + label + " — cannot post to the ledger",
                     HttpStatus.UNPROCESSABLE_ENTITY);
         }
 
@@ -448,17 +470,49 @@ public class DarajaReconciliationService {
             accountingService.postPaymentSettlement(pppoe.getId(), "MPESA_PPPOE", amount,
                     pppoeDimensions(pppoe), "4200");
         }
-
-        String actorName = (actor == null || actor.isBlank()) ? "USER" : actor;
-        entry.setResolved(true);
-        entry.setResolutionNotes("Force-posted to GL by " + actorName + " on " + BusinessTime.nowEat()
-                + ". " + entry.getResolutionNotes());
-        reconciliationRepository.save(entry);
-
-        log.info("[FORCE-POST] Receipt {} posted to GL (amount={}, sourceType={})", receiptNo, amount,
+        log.info("[FORCE-POST] {} posted to GL (amount={}, sourceType={})", label, amount,
                 hotspot != null ? "MPESA_HOTSPOT" : "MPESA_PPPOE");
-        return Map.of("entry", ReconciliationEntryDto.from(entry),
-                "summary", summaryCounts(day), "posted", true);
+        return true;
+    }
+
+    /**
+     * Posts a confirmed payment to the ledger by payment id, for the reconciliation
+     * "Needs attention" list: it does not depend on a Safaricom sweep entry, which
+     * never exists while the Pull API is unregistered. Hotspot status PAID_GL_PENDING
+     * moves to PAID_GL_POSTED once booked.
+     *
+     * @param requiredCompany caller's company scope; null = all companies (SYSADMIN)
+     */
+    @Transactional
+    public Map<String, Object> postPaymentToLedger(UUID paymentId, String requiredCompany, String actor) {
+        TriggerPayment hotspot = triggerPaymentRepository.findById(paymentId).orElse(null);
+        PppoePayment pppoe = hotspot == null ? pppoePaymentRepository.findById(paymentId).orElse(null) : null;
+        if (hotspot == null && pppoe == null) {
+            throw new ApiException("Payment not found: " + paymentId, HttpStatus.NOT_FOUND);
+        }
+        if (hotspot != null) {
+            if (!Boolean.TRUE.equals(hotspot.getIssuccessfull())) {
+                throw new ApiException("Payment " + paymentId + " is not confirmed by M-Pesa", HttpStatus.CONFLICT);
+            }
+            if (requiredCompany != null && !requiredCompany.equals(hotspot.getCompanyId())) {
+                throw new ApiException("This payment belongs to another company.", HttpStatus.FORBIDDEN);
+            }
+        } else if (requiredCompany != null) {
+            // PPPoE payments carry no company column; only the all-companies scope may post them here.
+            throw new ApiException("PPPoE payments can only be posted from the all-companies view.",
+                    HttpStatus.FORBIDDEN);
+        }
+
+        String label = "payment " + paymentId;
+        boolean posted = postToLedger(hotspot, pppoe, label);
+        if (posted && hotspot != null && "PAID_GL_PENDING".equals(hotspot.getStatus())) {
+            hotspot.setStatus("PAID_GL_POSTED");
+            triggerPaymentRepository.save(hotspot);
+        }
+        log.info("[FORCE-POST] {} by {} — posted={}", label,
+                (actor == null || actor.isBlank()) ? "USER" : actor, posted);
+        return Map.of("paymentId", paymentId, "posted", posted,
+                "message", posted ? "Revenue booked in the ledger." : "Already in the ledger — nothing to do.");
     }
 
     private Map<String, Long> summaryCounts(LocalDate day) {
