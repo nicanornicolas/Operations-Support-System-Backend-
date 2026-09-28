@@ -70,4 +70,7 @@ public class LiveSessionDTO {
     private boolean online;
 
     private Long minutesRemaining;
+
+    @Schema(description = "Last time the router reported this session (accounting start/interim). Null = never connected.")
+    private Instant lastSeenAt;
 }
