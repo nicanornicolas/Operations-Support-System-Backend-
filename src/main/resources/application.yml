@@ -18,6 +18,7 @@ spring:
   flyway:
     enabled: true
     baseline-on-migrate: true
+    baseline-version: 2026092900
     locations: classpath:db/migration
 
 server:

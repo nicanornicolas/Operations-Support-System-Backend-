@@ -1,0 +1,24 @@
+# Container variant; needs every variable the base compose file requires (incl. RADIUS_SQL_*).
+# Simpler: scripts/dev/run-prodcopy.sh (no Docker).
+# Run ibs-api locally against the COPY OF PRODUCTION DATA (ibsdb_rehearsal), with no
+# effect on real routers, customers or Daraja. Layer it last so it wins over the override:
+#
+#   docker compose -f docker-compose.yml -f docker-compose.override.yml -f docker-compose.prodcopy.yml \
+#     up -d --build --no-deps ibs-api
+#
+# Environment variables beat application-*.properties, so every safety setting is repeated here.
+services:
+  ibs-api:
+    environment:
+      SPRING_PROFILES_ACTIVE: dev,prodcopy
+      SPRING_DATASOURCE_URL: jdbc:postgresql://127.0.0.1:5433/ibsdb_rehearsal
+      SPRING_FLYWAY_ENABLED: "false"
+      # the override file sets "update"; Hibernate must never alter the production copy's schema
+      SPRING_JPA_HIBERNATE_DDL_AUTO: none
+      IBS_SCHEDULING_ENABLED: "false"
+      INVOICE_SCHEDULER_ENABLED: "false"
+      MPESA_SEED_COMPANIES_ON_STARTUP: "false"
+      MPESA_LEGACY_ENV_FALLBACK_ENABLED: "false"
+      WIREGUARD_MOCK: "true"
+      TUNNEL_ENABLED: "false"
+      TUNNEL_WEBFIG_ENABLED: "false"
