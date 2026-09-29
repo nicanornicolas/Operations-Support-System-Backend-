@@ -354,11 +354,17 @@ public class InfrastructureServiceImpl implements InfrastructureService {
                 .build();
     }
 
-    /** Company scope for non-platform users; null for platform admins (see everything). */
+    /**
+     * Company scope for non-platform users. Platform admins get the company selected
+     * in the dashboard switcher, or null (see everything) while "All companies" is selected.
+     */
     private String currentCompanyScopeOrNull() {
         UserPrincipal principal = SecurityUtils.getCurrentUser();
-        if (principal == null || CompanyAssignmentCascade.isPlatformAdmin(principal)) {
+        if (principal == null) {
             return null;
+        }
+        if (CompanyAssignmentCascade.isPlatformAdmin(principal)) {
+            return com.ikonex.ibs_api.security.context.TenantContext.getCompanyCode();
         }
         return principal.getCompanyScope();
     }

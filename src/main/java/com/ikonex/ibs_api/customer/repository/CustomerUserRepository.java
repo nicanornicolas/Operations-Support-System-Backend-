@@ -17,6 +17,10 @@ public interface CustomerUserRepository extends JpaRepository<CustomerUser, Long
     boolean existsByPhoneNumberAndIdxnoNot(String phoneNumber, Long idxno);
     Page<CustomerUser> findAll(Pageable pageable);
     Page<CustomerUser> findByStationIdAndCompanyId(String stationId, String companyId, Pageable pageable);
+    // The users table also holds staff (01-03) and investors; customer listings filter on role.
+    Page<CustomerUser> findByRole(String role, Pageable pageable);
+    Page<CustomerUser> findByRoleAndCompanyId(String role, String companyId, Pageable pageable);
+    Page<CustomerUser> findByRoleAndStationIdAndCompanyId(String role, String stationId, String companyId, Pageable pageable);
     java.util.List<CustomerUser> findByStationIdAndCompanyId(String stationId, String companyId);
     java.util.Optional<CustomerUser> findByUserid(String userid);
     java.util.Optional<CustomerUser> findByUsername(String username);
