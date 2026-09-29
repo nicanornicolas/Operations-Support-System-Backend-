@@ -134,7 +134,8 @@ public class CustomerService {
         if (!SecurityUtils.isSystemOrAdmin()) {
             UserPrincipal user = SecurityUtils.getCurrentUser();
             if (user != null && user.getStationId() != null && user.getCompanyId() != null) {
-                usersPage = customerUserRepository.findByStationIdAndCompanyId(user.getStationId(), user.getCompanyId(), pageable);
+                usersPage = customerUserRepository.findByRoleAndStationIdAndCompanyId(
+                        AppConstants.CUSTOMER_ROLE_CODE, user.getStationId(), user.getCompanyId(), pageable);
             } else {
                 // Fail-closed (Track 2 L1): a non-sysadmin without complete
                 // scope claims must never see every company's customers.
@@ -143,7 +144,12 @@ public class CustomerService {
                 usersPage = Page.empty(pageable);
             }
         } else {
-            usersPage = customerUserRepository.findAll(pageable);
+            // Customers only (staff and investors share the users table). A SYSADMIN who
+            // selected a company in the dashboard sees that company; otherwise all companies.
+            String selectedCompany = TenantContext.getCompanyCode();
+            usersPage = selectedCompany != null
+                    ? customerUserRepository.findByRoleAndCompanyId(AppConstants.CUSTOMER_ROLE_CODE, selectedCompany, pageable)
+                    : customerUserRepository.findByRole(AppConstants.CUSTOMER_ROLE_CODE, pageable);
         }
         return usersPage.map(u ->
                 toResponse(u, subscriberRepository.findByUserIdxno(u.getIdxno()).orElse(null))
@@ -159,8 +165,20 @@ public class CustomerService {
    
     @Transactional
     public void delete(Long id) {
-        subscriberRepository.findByUserIdxno(id).ifPresent(subscriberRepository::delete);
-        customerUserRepository.deleteById(id);
+        CustomerUser user = findUserOrThrow(id);
+        if (!AppConstants.CUSTOMER_ROLE_CODE.equals(user.getRole())) {
+            throw new ApiException("Only customer accounts can be deleted here. Staff and investor accounts are "
+                    + "managed under System Users.", HttpStatus.CONFLICT);
+        }
+        try {
+            subscriberRepository.findByUserIdxno(id).ifPresent(subscriberRepository::delete);
+            customerUserRepository.delete(user);
+            customerUserRepository.flush();
+        } catch (org.springframework.dao.DataIntegrityViolationException e) {
+            log.warn("Customer {} not deleted, still referenced: {}", id, e.getMostSpecificCause().getMessage());
+            throw new ApiException("This customer has linked records (tickets, expenses, equipment or history) "
+                    + "and cannot be deleted. Deactivate the customer instead.", HttpStatus.CONFLICT);
+        }
     }
 
     
