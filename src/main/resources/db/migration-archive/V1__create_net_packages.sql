@@ -1,0 +1,2 @@
+-- V1: create net packages
+-- This migration was applied directly to the database

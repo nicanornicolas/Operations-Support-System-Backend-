@@ -1,0 +1,2 @@
+-- V3: alter notification providers
+-- This migration was applied directly to the database

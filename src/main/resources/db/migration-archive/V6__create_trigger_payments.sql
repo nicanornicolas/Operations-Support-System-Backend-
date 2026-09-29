@@ -1,0 +1,2 @@
+-- V6: create trigger payments
+-- This migration was applied directly to the database

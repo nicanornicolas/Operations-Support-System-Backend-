@@ -1,0 +1,2 @@
+-- V6_1: create network routers
+-- This migration was applied directly to the database
