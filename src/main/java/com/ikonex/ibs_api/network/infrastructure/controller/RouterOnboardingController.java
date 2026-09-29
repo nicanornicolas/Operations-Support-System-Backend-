@@ -43,6 +43,7 @@ public class RouterOnboardingController {
     private final TunnelIpAllocator tunnelIpAllocator;
     private final ServicePlaneOrchestrator servicePlaneOrchestrator;
     private final CompanyAssignmentCascade companyAssignmentCascade;
+    private final com.ikonex.ibs_api.networkdiscovery.service.RouterScopeGuard routerScopeGuard;
 
     @Operation(summary = "Validate router connectivity and extract hardware info", security = @SecurityRequirement(name = "bearerAuth"))
     @PostMapping("/validate-connectivity")
@@ -114,14 +115,7 @@ public class RouterOnboardingController {
     @Operation(summary = "Retrieve all onboarded routers from inventory", security = @SecurityRequirement(name = "bearerAuth"))
     @GetMapping
     public ResponseEntity<ApiResponse<List<NetworkRouter>>> getAllRouters() {
-        UserPrincipal principal = SecurityUtils.getCurrentUser();
-        List<NetworkRouter> routers;
-        if (principal != null && !CompanyAssignmentCascade.isPlatformAdmin(principal)
-                && principal.getCompanyScope() != null) {
-            routers = networkRouterRepository.findByCompanyId(principal.getCompanyScope());
-        } else {
-            routers = networkRouterRepository.findAll();
-        }
+        List<NetworkRouter> routers = routerScopeGuard.visibleRouters();
 
         auditLogService.log("anonymous", AuditModules.SYSTEM_SETUP, "Get All Routers",
                 AuditModules.Action.GET, "Retrieved router inventory (" + routers.size() + " routers)",
