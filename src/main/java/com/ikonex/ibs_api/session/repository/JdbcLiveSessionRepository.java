@@ -183,7 +183,9 @@ public class JdbcLiveSessionRepository implements LiveSessionRepository {
                         -- Online only while the router keeps reporting: open rows that missed
                         -- %5$s interim updates lost their router/CPE without a Stop ("lost contact").
                         (COALESCE(ra.acctupdatetime, ra.acctstarttime)
-                            > LOCALTIMESTAMP - MAKE_INTERVAL(secs => %5$s * COALESCE(NULLIF(ra.acctinterval, 0), 300))) AS online,
+                            > LOCALTIMESTAMP - MAKE_INTERVAL(secs => %5$s * COALESCE(NULLIF(
+                                CASE WHEN COALESCE(ra.acctinterval, 0) <= 0 THEN NULL ELSE ra.acctinterval END,
+                                0), 300))) AS online,
                         COALESCE(ra.acctupdatetime, ra.acctstarttime) AS last_seen
                     FROM radacct ra
                     LEFT JOIN pppoe_accounts pa ON pa.username = ra.username
@@ -268,7 +270,7 @@ public class JdbcLiveSessionRepository implements LiveSessionRepository {
                     LEFT JOIN LATERAL (
                         SELECT r.acctstarttime,
                                COALESCE(r.acctupdatetime, r.acctstarttime) AS last_seen,
-                               COALESCE(NULLIF(r.acctinterval, 0), 300) AS interval_secs,
+                               CASE WHEN COALESCE(r.acctinterval, 0) <= 0 THEN 300 ELSE r.acctinterval END AS interval_secs,
                                split_part(CAST(r.framedipaddress AS varchar), '/', 1) AS assigned_ip,
                                split_part(CAST(r.nasipaddress AS varchar), '/', 1) AS nas_ip,
                                CASE WHEN r.acctoutputoctets IS NULL THEN NULL ELSE %3$s END AS download_bytes,
