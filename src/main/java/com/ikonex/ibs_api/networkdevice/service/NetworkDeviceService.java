@@ -305,18 +305,23 @@ public class NetworkDeviceService {
     }
 
     public DeviceHealthSummary getHealthSummary() {
-        long total = deviceRepository.count();
-        long online = deviceRepository.countByOnlineTrue();
+        List<NetworkDevice> devices = scopedDevices(false);
+        long total = devices.size();
+        long online = devices.stream().filter(d -> Boolean.TRUE.equals(d.getOnline())).count();
         return DeviceHealthSummary.builder()
                 .totalDevices(total)
-                .activeDevices(deviceRepository.countByActiveTrue())
+                .activeDevices(devices.stream().filter(d -> Boolean.TRUE.equals(d.getActive())).count())
                 .onlineDevices(online)
                 .offlineDevices(total - online)
-                .mikrotikDevices(deviceRepository.countByDeviceTypeIgnoreCase(DeviceType.MIKROTIK.name()))
-                .ciscoDevices(deviceRepository.countByDeviceTypeIgnoreCase(DeviceType.CISCO.name()))
-                .ubiquitiDevices(deviceRepository.countByDeviceTypeIgnoreCase(DeviceType.UBIQUITI.name()))
-                .otherDevices(deviceRepository.countByDeviceTypeIgnoreCase(DeviceType.OTHER.name()))
+                .mikrotikDevices(countByType(devices, DeviceType.MIKROTIK))
+                .ciscoDevices(countByType(devices, DeviceType.CISCO))
+                .ubiquitiDevices(countByType(devices, DeviceType.UBIQUITI))
+                .otherDevices(countByType(devices, DeviceType.OTHER))
                 .build();
+    }
+
+    private static long countByType(List<NetworkDevice> devices, DeviceType type) {
+        return devices.stream().filter(d -> type.name().equalsIgnoreCase(d.getDeviceType())).count();
     }
 
     public List<DeviceActivityItem> getDeviceActivityTimeline(Long deviceId) {
@@ -350,45 +355,41 @@ public class NetworkDeviceService {
 
  
     public List<DeviceResponse> getAllDevices() {
-        List<NetworkDevice> devices;
-        if (!com.ikonex.ibs_api.security.SecurityUtils.isSystemOrAdmin()) {
-            com.ikonex.ibs_api.security.jwt.UserPrincipal user = com.ikonex.ibs_api.security.SecurityUtils.getCurrentUser();
-            if (user != null && user.getStationId() != null && user.getCompanyId() != null) {
-                devices = deviceRepository.findByStationIdAndCompanyId(user.getStationId(), user.getCompanyId());
-            } else {
-                // Fail-closed (Track 2 L3): non-sysadmin without complete claims
-                // must never see every company's device inventory.
-                log.warn("[SECURITY] Device list denied for user '{}' — incomplete station/company claims.",
-                        user != null ? user.getUsername() : "anonymous");
-                devices = List.of();
-            }
-        } else {
-            devices = deviceRepository.findAll();
-        }
-        return devices.stream()
+        return scopedDevices(false).stream()
                 .map(this::toResponse)
                 .collect(Collectors.toList());
     }
 
     public List<DeviceResponse> getActiveDevices() {
-        List<NetworkDevice> devices;
-        if (!com.ikonex.ibs_api.security.SecurityUtils.isSystemOrAdmin()) {
-            com.ikonex.ibs_api.security.jwt.UserPrincipal user = com.ikonex.ibs_api.security.SecurityUtils.getCurrentUser();
-            if (user != null && user.getStationId() != null && user.getCompanyId() != null) {
-                devices = deviceRepository.findByActiveTrueAndStationIdAndCompanyId(user.getStationId(), user.getCompanyId());
-            } else {
-                // Fail-closed (Track 2 L3): non-sysadmin without complete claims
-                // must never see the active device inventory either.
-                log.warn("[SECURITY] Active device list denied for user '{}' — incomplete station/company claims.",
-                        user != null ? user.getUsername() : "anonymous");
-                devices = List.of();
-            }
-        } else {
-            devices = deviceRepository.findByActiveTrue();
-        }
-        return devices.stream()
+        return scopedDevices(true).stream()
                 .map(this::toResponse)
                 .collect(Collectors.toList());
+    }
+
+    /**
+     * Device inventory visible to the caller.
+     * Scoped by SecurityUtils.currentDataScope(): SYSADMIN/ADMIN see the company
+     * selected in the dashboard switcher or every company; company admins (01/02)
+     * their company; other staff their station (else company); no company -> nothing.
+     */
+    private List<NetworkDevice> scopedDevices(boolean activeOnly) {
+        com.ikonex.ibs_api.security.SecurityUtils.DataScope scope =
+                com.ikonex.ibs_api.security.SecurityUtils.currentDataScope();
+        return switch (scope.level()) {
+            case ALL -> activeOnly ? deviceRepository.findByActiveTrue() : deviceRepository.findAll();
+            case COMPANY -> activeOnly
+                    ? deviceRepository.findByActiveTrueAndCompanyIdIgnoreCase(scope.companyId())
+                    : deviceRepository.findByCompanyIdIgnoreCase(scope.companyId());
+            case STATION -> activeOnly
+                    ? deviceRepository.findByActiveTrueAndStationIdAndCompanyId(scope.stationId(), scope.companyId())
+                    : deviceRepository.findByStationIdAndCompanyId(scope.stationId(), scope.companyId());
+            case NONE -> {
+                // Fail closed: an account without a company never sees device inventory.
+                log.warn("[SECURITY] Device list denied for user '{}' — no company scope.",
+                        com.ikonex.ibs_api.security.SecurityUtils.getCurrentUsername());
+                yield List.of();
+            }
+        };
     }
 
     public DeviceStatusResponse getDeviceStatus(Long deviceId)
@@ -508,7 +509,12 @@ public class NetworkDeviceService {
      * and the station claim when present.
      */
     private void assertDeviceScopeAccess(NetworkDevice device) {
-        if (com.ikonex.ibs_api.security.SecurityUtils.isSystemOrAdmin()) {
+        if (com.ikonex.ibs_api.security.SecurityUtils.isPlatformAdmin()) {
+            // Admins act across companies only while "All companies" is selected.
+            String selectedCompany = com.ikonex.ibs_api.security.context.TenantContext.getCompanyCode();
+            if (selectedCompany != null && !selectedCompany.equalsIgnoreCase(device.getCompanyId())) {
+                throw new ApiException("Device not found", HttpStatus.NOT_FOUND);
+            }
             return;
         }
         com.ikonex.ibs_api.security.jwt.UserPrincipal user =
@@ -525,7 +531,8 @@ public class NetworkDeviceService {
                     device.getId(), user.getUsername());
             throw new ApiException("Access denied: device is not in your company scope", HttpStatus.FORBIDDEN);
         }
-        if (user.getStationId() != null
+        if (com.ikonex.ibs_api.security.SecurityUtils.currentDataScope().level()
+                    == com.ikonex.ibs_api.security.SecurityUtils.ScopeLevel.STATION
                 && device.getStationId() != null
                 && !user.getStationId().equalsIgnoreCase(String.valueOf(device.getStationId()))) {
             log.warn("[SECURITY] Cross-station device access attempt on device {} by user '{}'.",

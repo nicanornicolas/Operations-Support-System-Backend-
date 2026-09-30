@@ -4,6 +4,7 @@ import com.ikonex.ibs_api.network.monitoring.entity.RouterHealthSnapshot;
 import com.ikonex.ibs_api.network.monitoring.repository.RouterHealthSnapshotRepository;
 import com.ikonex.ibs_api.networkdevice.client.MikrotikClientManager;
 import com.ikonex.ibs_api.networkdevice.client.MikrotikConnection;
+import com.ikonex.ibs_api.networkdevice.client.RouterOsReplies;
 import com.ikonex.ibs_api.networkdiscovery.entity.NetworkRouter;
 import com.ikonex.ibs_api.networkdiscovery.repository.NetworkRouterRepository;
 import lombok.RequiredArgsConstructor;
@@ -49,24 +50,23 @@ public class RouterTelemetryWorker {
 
             int pppoeActive = 0;
             try {
-                List<Map<String, String>> pppoeResult = conn.executeCommand("/ppp/active/print", "=count-only=");
-                if (!pppoeResult.isEmpty()) {
-                    String countStr = pppoeResult.get(0).get("=ret");
-                    if (countStr != null) pppoeActive = Integer.parseInt(countStr);
-                }
+                pppoeActive = RouterOsReplies.countOnly(conn.executeCommand("/ppp/active/print", "=count-only="));
             } catch (Exception e) {
                 log.debug("Could not get PPPoE active count from {}: {}", router.getName(), e.getMessage());
             }
 
             int hotspotActive = 0;
             try {
-                List<Map<String, String>> hotspotResult = conn.executeCommand("/ip/hotspot/active/print", "=count-only=");
-                if (!hotspotResult.isEmpty()) {
-                    String countStr = hotspotResult.get(0).get("=ret");
-                    if (countStr != null) hotspotActive = Integer.parseInt(countStr);
-                }
+                hotspotActive = RouterOsReplies.countOnly(conn.executeCommand("/ip/hotspot/active/print", "=count-only="));
             } catch (Exception e) {
                 log.debug("Could not get Hotspot active count from {}: {}", router.getName(), e.getMessage());
+            }
+
+            BigDecimal temperature = null;
+            try {
+                temperature = RouterOsReplies.temperature(conn.executeCommand("/system/health/print"));
+            } catch (Exception e) {
+                log.debug("Could not read board health from {}: {}", router.getName(), e.getMessage());
             }
 
             RouterHealthSnapshot snapshot = RouterHealthSnapshot.builder()
@@ -74,7 +74,7 @@ public class RouterTelemetryWorker {
                     .cpuUsage(parseIntOrDefault(resources.get("cpu-load"), 0))
                     .totalMemory(parseLongOrDefault(resources.get("total-memory"), 0L))
                     .freeMemory(parseLongOrDefault(resources.get("free-memory"), 0L))
-                    .temperature(BigDecimal.ZERO)
+                    .temperature(temperature)
                     .activePppoeSessions(pppoeActive)
                     .activeHotspotSessions(hotspotActive)
                     .uptime(uptime)

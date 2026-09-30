@@ -85,11 +85,11 @@ public class MikrotikConnection implements AutoCloseable {
         for (Map<String, String> sentence : loginResponse) {
             if ("!trap".equals(sentence.get("type"))) {
                 throw new IOException("Authentication failed for " + ipAddress + ": "
-                        + sentence.getOrDefault("=message", "Invalid credentials"));
+                        + sentence.getOrDefault("message", "Invalid credentials"));
             }
             if ("!fatal".equals(sentence.get("type"))) {
                 throw new IOException("Fatal error during login to " + ipAddress + ": "
-                        + sentence.getOrDefault("=message", "Unknown fatal error"));
+                        + sentence.getOrDefault("message", "Unknown fatal error"));
             }
         }
     }
@@ -98,11 +98,11 @@ public class MikrotikConnection implements AutoCloseable {
         for (Map<String, String> sentence : response) {
             if ("!trap".equals(sentence.get("type"))) {
                 throw new IOException("Authentication failed for " + ipAddress + ": "
-                        + sentence.getOrDefault("=message", "Invalid credentials"));
+                        + sentence.getOrDefault("message", "Invalid credentials"));
             }
             if ("!fatal".equals(sentence.get("type"))) {
                 throw new IOException("Fatal error during login to " + ipAddress + ": "
-                        + sentence.getOrDefault("=message", "Unknown fatal error"));
+                        + sentence.getOrDefault("message", "Unknown fatal error"));
             }
         }
         return true;

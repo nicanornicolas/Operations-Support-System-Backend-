@@ -1,0 +1,2 @@
+-- V5: create customers table
+-- This migration was applied directly to the database

@@ -1,0 +1,3 @@
+ALTER TABLE network_device
+    ADD COLUMN IF NOT EXISTS api_authenticated BOOLEAN NOT NULL DEFAULT FALSE,
+    ADD COLUMN IF NOT EXISTS health_detail VARCHAR(255);

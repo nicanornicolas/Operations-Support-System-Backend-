@@ -6,6 +6,7 @@ import java.util.Map;
 
 import org.springframework.stereotype.Service;
 
+import com.ikonex.ibs_api.network.monitoring.service.RouterTelemetryWorker;
 import com.ikonex.ibs_api.networkdevice.client.MikrotikClient;
 import com.ikonex.ibs_api.networkdevice.entity.NetworkDevice;
 import com.ikonex.ibs_api.networkdevice.repository.NetworkDeviceRepository;
@@ -37,9 +38,15 @@ public class NetworkRouterService {
     private final MikrotikClient mikrotikClient;
     private final MikrotikMaintenanceActionService maintenanceActionService;
     private final StepUpTokenVerifier stepUpTokenVerifier;
+    private final RouterScopeGuard routerScopeGuard;
+    private final RouterTelemetryWorker routerTelemetryWorker;
+    private final RouterApiLoginResolver routerApiLoginResolver;
 
     public List<NetworkRouter> getPendingRouters() {
-        return networkRouterRepository .findByDiscoveryStatus("DISCOVERED");
+        String company = routerScopeGuard.scopeCompany();
+        return networkRouterRepository.findByDiscoveryStatus("DISCOVERED").stream()
+                .filter(r -> company == null || company.equalsIgnoreCase(r.getCompanyId()))
+                .toList();
     }
 
     public NetworkRouter finalizeRouter(
@@ -47,13 +54,7 @@ public class NetworkRouterService {
             FinalizeRouterRequest request
     ) {
 
-        NetworkRouter router =
-                networkRouterRepository
-                        .findById(id)
-                        .orElseThrow(() ->
-                                new RuntimeException(
-                                        "Router not found"
-                                ));
+        NetworkRouter router = routerScopeGuard.require(id);
 
         router.setName(request.getRouterName());
 
@@ -139,13 +140,15 @@ public class NetworkRouterService {
     
     public NetworkRouter getRouterDetails(Long id) {
 
-        return networkRouterRepository .findById(id).orElseThrow(() ->
-                        new RuntimeException("Router not found"));
+        return routerScopeGuard.require(id);
     }
 
     public List<MikrotikTopologyDto> getTopologyTree() {
 
-        List<NetworkDevice> mikrotiks = networkDeviceRepository.findAll();
+        String company = routerScopeGuard.scopeCompany();
+        List<NetworkDevice> mikrotiks = networkDeviceRepository.findAll().stream()
+                .filter(d -> company == null || company.equalsIgnoreCase(d.getCompanyId()))
+                .toList();
 
         return mikrotiks.stream() .map(this::buildMikrotikTree).toList();
     }
@@ -196,19 +199,15 @@ public class NetworkRouterService {
             FinalizeRouterRequest request
     ) {
 
-        NetworkRouter router =
-                networkRouterRepository
-                        .findById(id)
-                        .orElseThrow(() ->
-                                new RuntimeException(
-                                        "Router not found"
-                                ));
+        NetworkRouter router = routerScopeGuard.require(id);
 
-        if(request.getRouterName() != null) {
-            router.setName(request.getRouterName());
+        if(request.getRouterName() != null && !request.getRouterName().isBlank()) {
+            String newName = request.getRouterName().trim();
+            router.setName(newName);
+            renameLinkedDevice(router, newName);
         }
 
-        if(request.getServiceMode() != null) {
+        if(request.getServiceMode() != null && !request.getServiceMode().isBlank()) {
             router.setConnectionType(
                     request.getServiceMode()
             );
@@ -277,20 +276,32 @@ public class NetworkRouterService {
 
         return networkRouterRepository.save(router);
     }
-    
+
+    /**
+     * The NAS & Routers table lists network_device rows (joined to network_routers
+     * by IP), so a rename must reach the device row too or it never shows up.
+     */
+    private void renameLinkedDevice(NetworkRouter router, String newName) {
+        if (router.getIpAddress() == null || router.getIpAddress().isBlank()) {
+            return;
+        }
+        List<NetworkDevice> linked = networkDeviceRepository.findByIpAddressIn(List.of(router.getIpAddress())).stream()
+                .filter(d -> router.getCompanyId() == null || router.getCompanyId().equalsIgnoreCase(d.getCompanyId()))
+                .toList();
+        if (linked.size() == 1) {
+            NetworkDevice device = linked.get(0);
+            device.setName(newName);
+            networkDeviceRepository.save(device);
+        }
+    }
+
     public RouterActionResponse executeAction(
             Long id,
             RouterActionRequest request,
             String stepUpToken
     ) {
 
-        NetworkRouter router =
-                networkRouterRepository
-                        .findById(id)
-                        .orElseThrow(() ->
-                                new RuntimeException(
-                                        "Router not found"
-                                ));
+        NetworkRouter router = routerScopeGuard.require(id);
 
         RouterActionType action =
                 request.getAction();
@@ -340,7 +351,14 @@ public class NetworkRouterService {
 
                     networkRouterRepository.save(router);
 
-                    message = "Router status refreshed";
+                    // Collect a fresh snapshot now instead of waiting for the
+                    // next scheduler tick; the drawer/table pick it up on poll.
+                    if (routerApiLoginResolver.hasLogin(router)) {
+                        routerTelemetryWorker.collectTelemetryForRouter(router);
+                        message = "Telemetry refresh started — new readings arrive within a few seconds";
+                    } else {
+                        message = "Router status refreshed (no API login stored, telemetry not collected)";
+                    }
 
                     break;
 
@@ -371,7 +389,9 @@ public class NetworkRouterService {
          * MANAGEMENT OPERATIONS
          * REQUIRE ROUTER CREDENTIALS
          */
-        if(router.getCredentialId() == null) {
+        RouterApiLoginResolver.ApiLogin login = routerApiLoginResolver.resolve(router).orElse(null);
+
+        if(login == null) {
 
             return RouterActionResponse.builder()
                     .routerId(router.getIdxno())
@@ -381,26 +401,11 @@ public class NetworkRouterService {
                     .nodeStatus("UNMANAGED")
                     .executionStatus("FAILED")
                     .message(
-                            "Router does not support direct management"
+                            "No RouterOS API login is stored for this router — re-run onboarding or add credentials"
                     )
                     .timestamp(LocalDateTime.now())
                     .build();
         }
-
-        NetworkCredential credential =
-                networkCredentialRepository
-                        .findById(
-                                router.getCredentialId()
-                        )
-                        .orElseThrow(() ->
-                                new RuntimeException(
-                                        "Router credential not found"
-                                ));
-
-        String password =
-                aesEncryptionUtil.decrypt(
-                        credential.getPasswordEncrypted()
-                );
 
         try {
 
@@ -411,10 +416,10 @@ public class NetworkRouterService {
              * falling back to ipAddress for legacy rows without a tunnel IP.
              */
             mikrotikClient.connect(
-                    connectHost(router),
-                    credential.getApiPort(),
-                    credential.getUsername(),
-                    password
+                    login.host(),
+                    login.port(),
+                    login.username(),
+                    login.password()
             );
 
             String message;
@@ -585,8 +590,6 @@ public class NetworkRouterService {
 
             networkRouterRepository.save(router);
 
-            mikrotikClient.disconnect();
-
             return RouterActionResponse.builder()
                     .routerId(router.getIdxno())
                     .routerName(router.getName())
@@ -608,21 +611,12 @@ public class NetworkRouterService {
                     .action(action.name())
                     .nodeStatus("ERROR")
                     .executionStatus("FAILED")
-                    .message("Router action failed")
+                    .message("Router action failed: " + e.getMessage())
                     .error(e.getMessage())
                     .timestamp(LocalDateTime.now())
                     .build();
+        } finally {
+            mikrotikClient.disconnect();
         }
-    }
-
-    private String connectHost(NetworkRouter router) {
-        String vpnIp = router.getVpnIp();
-        if (vpnIp != null) {
-            String trimmed = vpnIp.trim();
-            int slash = trimmed.indexOf('/');
-            String host = slash > 0 ? trimmed.substring(0, slash) : trimmed;
-            if (!host.isBlank()) return host;
-        }
-        return router.getIpAddress();
     }
 }

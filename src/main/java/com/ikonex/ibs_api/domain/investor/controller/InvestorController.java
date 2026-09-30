@@ -34,7 +34,7 @@ public class InvestorController {
     private UUID resolveInvestorId(UUID requested) {
         UserPrincipal user = SecurityUtils.getCurrentUser();
         UUID scope = user != null ? user.getInvestorScope() : null;
-        if (SecurityUtils.isSystemOrAdmin()) {
+        if (SecurityUtils.isPlatformAdmin()) {
             return requested != null ? requested : scope;
         }
         return scope;

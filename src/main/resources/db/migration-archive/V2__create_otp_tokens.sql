@@ -1,0 +1,2 @@
+-- V2: create otp tokens
+-- This migration was applied directly to the database
