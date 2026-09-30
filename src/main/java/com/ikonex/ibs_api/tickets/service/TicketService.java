@@ -187,17 +187,15 @@ public class TicketService {
     }
 
     public List<TicketResponse> getAllTickets() {
-        List<Ticket> tickets;
-        if (!com.ikonex.ibs_api.security.SecurityUtils.isSystemOrAdmin()) {
-            com.ikonex.ibs_api.security.jwt.UserPrincipal user = com.ikonex.ibs_api.security.SecurityUtils.getCurrentUser();
-            if (user != null && user.getStationId() != null && user.getCompanyId() != null) {
-                tickets = ticketRepository.findByStationIdAndCompanyId(user.getStationId(), user.getCompanyId());
-            } else {
-                tickets = ticketRepository.findAll();
-            }
-        } else {
-            tickets = ticketRepository.findAll();
-        }
+        // Previously a caller without a station got every company's tickets (fail open).
+        com.ikonex.ibs_api.security.SecurityUtils.DataScope scope =
+                com.ikonex.ibs_api.security.SecurityUtils.currentDataScope();
+        List<Ticket> tickets = switch (scope.level()) {
+            case ALL -> ticketRepository.findAll();
+            case COMPANY -> ticketRepository.findByCompanyId(scope.companyId());
+            case STATION -> ticketRepository.findByStationIdAndCompanyId(scope.stationId(), scope.companyId());
+            case NONE -> List.of();
+        };
         return tickets.stream()
                 .map(this::mapToResponse)
                 .collect(Collectors.toList());
@@ -214,15 +212,13 @@ public class TicketService {
         if (startDate != null && endDate != null && endDate.isBefore(startDate)) {
             throw new ApiException("endDate cannot be before startDate", HttpStatus.BAD_REQUEST);
         }
-        String stationId = null;
-        String companyId = null;
-        if (!com.ikonex.ibs_api.security.SecurityUtils.isSystemOrAdmin()) {
-            com.ikonex.ibs_api.security.jwt.UserPrincipal user = com.ikonex.ibs_api.security.SecurityUtils.getCurrentUser();
-            if (user != null) {
-                stationId = user.getStationId();
-                companyId = user.getCompanyId();
-            }
+        com.ikonex.ibs_api.security.SecurityUtils.DataScope scope =
+                com.ikonex.ibs_api.security.SecurityUtils.currentDataScope();
+        if (scope.isNone()) {
+            return Page.empty(pageable);
         }
+        String stationId = scope.stationId();   // null unless station-scoped
+        String companyId = scope.companyId();   // null only for platform admins viewing all companies
         return ticketRepository.findAll(ticketSearchSpec(status, priority, assignedAgentId, customerId, routerId,
                         startDate, endDate, stationId, companyId), pageable)
                 .map(this::mapToResponse);

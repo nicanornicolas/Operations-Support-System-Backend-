@@ -133,26 +133,22 @@ public class CustomerService {
     public Page<CustomerResponse> getAll(int page, int size) {
         Pageable pageable = PageRequest.of(page, size);
         Page<CustomerUser> usersPage;
-        if (!SecurityUtils.isSystemOrAdmin()) {
-            UserPrincipal user = SecurityUtils.getCurrentUser();
-            if (user != null && user.getStationId() != null && user.getCompanyId() != null) {
-                usersPage = customerUserRepository.findByRoleAndStationIdAndCompanyId(
-                        AppConstants.CUSTOMER_ROLE_CODE, user.getStationId(), user.getCompanyId(), pageable);
-            } else {
-                // Fail-closed (Track 2 L1): a non-sysadmin without complete
-                // scope claims must never see every company's customers.
-                log.warn("[SECURITY] Customer list denied for user '{}' — incomplete station/company claims.",
-                        user != null ? user.getUsername() : "anonymous");
-                usersPage = Page.empty(pageable);
+        // Customers only (staff and investors share the users table), scoped by the single
+        // data-scope rule: platform admin -> all or the selected company; company admin -> company;
+        // station staff -> station; no company -> nothing.
+        String customer = AppConstants.CUSTOMER_ROLE_CODE;
+        SecurityUtils.DataScope scope = SecurityUtils.currentDataScope();
+        usersPage = switch (scope.level()) {
+            case ALL -> customerUserRepository.findByRole(customer, pageable);
+            case COMPANY -> customerUserRepository.findByRoleAndCompanyId(customer, scope.companyId(), pageable);
+            case STATION -> customerUserRepository.findByRoleAndStationIdAndCompanyId(
+                    customer, scope.stationId(), scope.companyId(), pageable);
+            case NONE -> {
+                log.warn("[SECURITY] Customer list denied for user '{}' — no company scope.",
+                        SecurityUtils.getCurrentUsername());
+                yield Page.empty(pageable);
             }
-        } else {
-            // Customers only (staff and investors share the users table). A SYSADMIN who
-            // selected a company in the dashboard sees that company; otherwise all companies.
-            String selectedCompany = TenantContext.getCompanyCode();
-            usersPage = selectedCompany != null
-                    ? customerUserRepository.findByRoleAndCompanyId(AppConstants.CUSTOMER_ROLE_CODE, selectedCompany, pageable)
-                    : customerUserRepository.findByRole(AppConstants.CUSTOMER_ROLE_CODE, pageable);
-        }
+        };
         return usersPage.map(u ->
                 toResponse(u, subscriberRepository.findByUserIdxno(u.getIdxno()).orElse(null))
         );
@@ -201,7 +197,7 @@ public class CustomerService {
      * if a station claim exists it must match too.
      */
     private void assertCustomerScopeAccess(CustomerUser customer) {
-        if (SecurityUtils.isSystemOrAdmin()) {
+        if (SecurityUtils.isPlatformAdmin()) {
             return;
         }
         UserPrincipal principal = SecurityUtils.getCurrentUser();
@@ -217,7 +213,7 @@ public class CustomerService {
                     customer.getIdxno(), principal.getUsername());
             throw new ApiException("Access denied: customer is not in your company scope", HttpStatus.FORBIDDEN);
         }
-        if (principal.getStationId() != null
+        if (SecurityUtils.currentDataScope().level() == SecurityUtils.ScopeLevel.STATION
                 && customer.getStationId() != null
                 && !principal.getStationId().equalsIgnoreCase(customer.getStationId())) {
             log.warn("[SECURITY] Cross-station access attempt on customer {} by user '{}'.",

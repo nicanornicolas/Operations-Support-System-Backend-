@@ -368,32 +368,28 @@ public class NetworkDeviceService {
 
     /**
      * Device inventory visible to the caller.
-     * Roles 03–05: their own station + company (fail-closed without both claims).
-     * SYSADMIN/ADMIN/01/02: the company selected in the dashboard switcher
-     * (TenantContext), or every company when "All companies" is selected —
-     * the same rule the customer list uses.
+     * Scoped by SecurityUtils.currentDataScope(): SYSADMIN/ADMIN see the company
+     * selected in the dashboard switcher or every company; company admins (01/02)
+     * their company; other staff their station (else company); no company -> nothing.
      */
     private List<NetworkDevice> scopedDevices(boolean activeOnly) {
-        if (!com.ikonex.ibs_api.security.SecurityUtils.isSystemOrAdmin()) {
-            com.ikonex.ibs_api.security.jwt.UserPrincipal user = com.ikonex.ibs_api.security.SecurityUtils.getCurrentUser();
-            if (user != null && user.getStationId() != null && user.getCompanyId() != null) {
-                return activeOnly
-                        ? deviceRepository.findByActiveTrueAndStationIdAndCompanyId(user.getStationId(), user.getCompanyId())
-                        : deviceRepository.findByStationIdAndCompanyId(user.getStationId(), user.getCompanyId());
+        com.ikonex.ibs_api.security.SecurityUtils.DataScope scope =
+                com.ikonex.ibs_api.security.SecurityUtils.currentDataScope();
+        return switch (scope.level()) {
+            case ALL -> activeOnly ? deviceRepository.findByActiveTrue() : deviceRepository.findAll();
+            case COMPANY -> activeOnly
+                    ? deviceRepository.findByActiveTrueAndCompanyIdIgnoreCase(scope.companyId())
+                    : deviceRepository.findByCompanyIdIgnoreCase(scope.companyId());
+            case STATION -> activeOnly
+                    ? deviceRepository.findByActiveTrueAndStationIdAndCompanyId(scope.stationId(), scope.companyId())
+                    : deviceRepository.findByStationIdAndCompanyId(scope.stationId(), scope.companyId());
+            case NONE -> {
+                // Fail closed: an account without a company never sees device inventory.
+                log.warn("[SECURITY] Device list denied for user '{}' — no company scope.",
+                        com.ikonex.ibs_api.security.SecurityUtils.getCurrentUsername());
+                yield List.of();
             }
-            // Fail-closed (Track 2 L3): non-sysadmin without complete claims
-            // must never see every company's device inventory.
-            log.warn("[SECURITY] Device list denied for user '{}' — incomplete station/company claims.",
-                    user != null ? user.getUsername() : "anonymous");
-            return List.of();
-        }
-        String selectedCompany = com.ikonex.ibs_api.security.context.TenantContext.getCompanyCode();
-        if (selectedCompany != null) {
-            return activeOnly
-                    ? deviceRepository.findByActiveTrueAndCompanyIdIgnoreCase(selectedCompany)
-                    : deviceRepository.findByCompanyIdIgnoreCase(selectedCompany);
-        }
-        return activeOnly ? deviceRepository.findByActiveTrue() : deviceRepository.findAll();
+        };
     }
 
     public DeviceStatusResponse getDeviceStatus(Long deviceId)
@@ -513,7 +509,7 @@ public class NetworkDeviceService {
      * and the station claim when present.
      */
     private void assertDeviceScopeAccess(NetworkDevice device) {
-        if (com.ikonex.ibs_api.security.SecurityUtils.isSystemOrAdmin()) {
+        if (com.ikonex.ibs_api.security.SecurityUtils.isPlatformAdmin()) {
             // Admins act across companies only while "All companies" is selected.
             String selectedCompany = com.ikonex.ibs_api.security.context.TenantContext.getCompanyCode();
             if (selectedCompany != null && !selectedCompany.equalsIgnoreCase(device.getCompanyId())) {
@@ -535,7 +531,8 @@ public class NetworkDeviceService {
                     device.getId(), user.getUsername());
             throw new ApiException("Access denied: device is not in your company scope", HttpStatus.FORBIDDEN);
         }
-        if (user.getStationId() != null
+        if (com.ikonex.ibs_api.security.SecurityUtils.currentDataScope().level()
+                    == com.ikonex.ibs_api.security.SecurityUtils.ScopeLevel.STATION
                 && device.getStationId() != null
                 && !user.getStationId().equalsIgnoreCase(String.valueOf(device.getStationId()))) {
             log.warn("[SECURITY] Cross-station device access attempt on device {} by user '{}'.",
