@@ -14,13 +14,12 @@
 --      silently corrupting the liveness check.
 -- ============================================================================
 
--- 1. Repair existing bad data — only touch open sessions so we don't corrupt
---    historical accounting rows. NULLing the column is safe because the app
---    guard already defaults to 300s when acctinterval is NULL or <= 0.
+-- 1. Repair existing bad data — the constraint below applies table-wide, so
+--    every existing row must satisfy it. NULLing the column is safe because
+--    the app guard already defaults to 300s when acctinterval is NULL or <= 0.
 UPDATE radacct
 SET    acctinterval = NULL
-WHERE  acctstoptime IS NULL
-  AND  acctinterval IS NOT NULL
+WHERE  acctinterval IS NOT NULL
   AND  acctinterval <= 0;
 
 -- 2. Prevent future bad writes. If the upstream write-side bug is still active,
