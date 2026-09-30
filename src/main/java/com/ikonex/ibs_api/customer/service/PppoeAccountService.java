@@ -36,8 +36,31 @@ public class PppoeAccountService {
     private final RadiusUserService radiusUserService;
     private final AesEncryptionUtil aesEncryptionUtil;
     private final PasswordEncoder passwordEncoder;
+    private final com.ikonex.ibs_api.platform.tenancy.CompanyAssignment companyAssignment;
     private static final String PASSWORD_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789";
     private static final SecureRandom SECURE_RANDOM = new SecureRandom();
+
+    /**
+     * Tenancy R1: a PPPoE account belongs to its customer's company (inherited, never taken
+     * from the request), the caller must be allowed to act for that company, and the serving
+     * router must belong to the same company.
+     */
+    private String resolveAccountCompany(CustomerUser customer, RouterMapping routerMapping) {
+        if (customer.getCompanyId() == null || customer.getCompanyId().isBlank()) {
+            throw new ApiException("This customer is not linked to a company; fix the customer first.",
+                    HttpStatus.BAD_REQUEST);
+        }
+        String companyId = companyAssignment.resolveForNewRecord(customer.getCompanyId());
+        if (routerMapping.networkDeviceId() != null) {
+            networkDeviceRepository.findById(routerMapping.networkDeviceId()).ifPresent(device -> {
+                if (device.getCompanyId() != null && !device.getCompanyId().isBlank()
+                        && !companyId.equals(companyAssignment.canonicalCode(device.getCompanyId()))) {
+                    throw new ApiException("The selected router belongs to another company.", HttpStatus.BAD_REQUEST);
+                }
+            });
+        }
+        return companyId;
+    }
 
     @Transactional
     public PppoeAccountResponse createAccount(PppoeAccountRequest request) {
@@ -71,7 +94,7 @@ public class PppoeAccountService {
             log.info("Creating PPPoE account for customer {} with router {} (attempt {})", request.getCustomerId(), routerMapping.routerIp(), attempt);
 
             String stationId = request.getStationId() != null ? request.getStationId() : (com.ikonex.ibs_api.security.SecurityUtils.getCurrentUser() != null ? com.ikonex.ibs_api.security.SecurityUtils.getCurrentUser().getStationId() : null);
-            String companyId = request.getCompanyId() != null ? request.getCompanyId() : (com.ikonex.ibs_api.security.SecurityUtils.getCurrentUser() != null ? com.ikonex.ibs_api.security.SecurityUtils.getCurrentUser().getCompanyId() : null);
+            String companyId = resolveAccountCompany(customer, routerMapping);
 
             PppoeAccount account = PppoeAccount.builder()
                     .customerId(request.getCustomerId())

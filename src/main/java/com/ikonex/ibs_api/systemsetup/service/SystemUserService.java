@@ -25,6 +25,7 @@ public class SystemUserService {
 
     private final UsersRepository systemUserRepository;
     private final RoleRepository roleRepository;
+    private final com.ikonex.ibs_api.platform.tenancy.CompanyAssignment companyAssignment;
 
     public List<SystemUserResponse> getUsersExcludingRole(String excludeRoleCode) {
         Map<String, Role> rolesMap = roleRepository.findAll()
@@ -83,8 +84,9 @@ public class SystemUserService {
         if (request.getStationId() != null) {
             user.setStationId(request.getStationId());
         }
-        if (request.getCompanyId() != null) {
-            user.setCompanyId(request.getCompanyId());
+        if (request.getCompanyId() != null && !request.getCompanyId().isBlank()) {
+            // Must be an existing company; non-sysadmins can only keep users in their own.
+            user.setCompanyId(companyAssignment.resolveForNewRecord(request.getCompanyId()));
         }
 
         CustomerUser savedUser = systemUserRepository.save(user);

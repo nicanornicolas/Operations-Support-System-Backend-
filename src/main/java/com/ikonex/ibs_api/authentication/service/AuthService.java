@@ -40,6 +40,7 @@ public class AuthService {
     private final JwtUtil jwtUtil; 
     private final CustomerRepository customerRepository;
     private final CompanyRepository companyRepository;
+    private final com.ikonex.ibs_api.platform.tenancy.CompanyAssignment companyAssignment;
     private static final int MAX_FAILED_LOGIN_ATTEMPTS = 5;
 
     public AuthResponse register(RegisterRequest request) {
@@ -67,19 +68,21 @@ public class AuthService {
                 throw new ApiException("Cannot register a user with an equal or higher role", HttpStatus.FORBIDDEN);
             }
         }
-        // R-17: never allow creating a user outside the caller's tenant. Force the
-        // caller's own company/station onto the new user for non-sysadmin callers.
-        if (!SecurityUtils.ROLE_SYSADMIN.equalsIgnoreCase(caller.getRole())) {
-            if (request.getCompanyId() != null && caller.getCompanyScope() != null
-                    && !request.getCompanyId().equalsIgnoreCase(caller.getCompanyScope())) {
-                throw new ApiException("Cannot register a user in another company", HttpStatus.FORBIDDEN);
+        // R-17 + tenancy R1: every staff/customer account belongs to exactly one existing
+        // company. Non-sysadmins always create in their own company; a SYSADMIN must choose
+        // one. Investors are global parties: the company link is optional for a SYSADMIN.
+        boolean sysadminCaller = SecurityUtils.ROLE_SYSADMIN.equalsIgnoreCase(caller.getRole());
+        boolean investorRole = "INVESTOR".equalsIgnoreCase(request.getRole())
+                || SecurityUtils.ROLE_INVESTOR.equals(request.getRole());
+        if (investorRole && sysadminCaller) {
+            if (request.getCompanyId() != null && !request.getCompanyId().isBlank()) {
+                request.setCompanyId(companyAssignment.canonicalCode(request.getCompanyId()));
             }
-            if (request.getCompanyId() == null) {
-                request.setCompanyId(caller.getCompanyScope());
-            }
-            if (request.getStationId() == null) {
-                request.setStationId(caller.getStationId());
-            }
+        } else {
+            request.setCompanyId(companyAssignment.resolveForNewRecord(request.getCompanyId()));
+        }
+        if (!sysadminCaller && request.getStationId() == null) {
+            request.setStationId(caller.getStationId());
         }
 
         if (!roleRepository.existsByRoleCode(request.getRole())) {

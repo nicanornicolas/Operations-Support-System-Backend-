@@ -34,6 +34,7 @@ public class CustomerService {
     private final SubscriberRepository subscriberRepository;
     private final PasswordEncoder passwordEncoder;
     private final RadiusUserService radiusUserService;
+    private final com.ikonex.ibs_api.platform.tenancy.CompanyAssignment companyAssignment;
 
  
     @Transactional
@@ -43,7 +44,8 @@ public class CustomerService {
             throw new ApiException("Username already exists", HttpStatus.CONFLICT);
 
         String stationId = request.getStationId() != null ? request.getStationId() : (com.ikonex.ibs_api.security.SecurityUtils.getCurrentUser() != null ? com.ikonex.ibs_api.security.SecurityUtils.getCurrentUser().getStationId() : null);
-        String companyId = request.getCompanyId() != null ? request.getCompanyId() : (com.ikonex.ibs_api.security.SecurityUtils.getCurrentUser() != null ? com.ikonex.ibs_api.security.SecurityUtils.getCurrentUser().getCompanyId() : null);
+        // Tenancy R1: a customer always belongs to one existing company (see CompanyAssignment).
+        String companyId = companyAssignment.resolveForNewRecord(request.getCompanyId());
 
         CustomerUser user = CustomerUser.builder()
                 .username(request.getUsername())
