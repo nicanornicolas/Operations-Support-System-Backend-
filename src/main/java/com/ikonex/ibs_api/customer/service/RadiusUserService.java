@@ -30,6 +30,10 @@ public class RadiusUserService {
     @Value("${radius.acct-interim-interval-seconds:300}")
     private int acctInterimIntervalSeconds = 300;
 
+    /** Acct-Interim-Interval must be positive and within sane bounds. */
+    private static final int MIN_ACCT_INTERIM_SECONDS = 60;   // 1 minute
+    private static final int MAX_ACCT_INTERIM_SECONDS = 86400; // 24 hours
+
     public record RadiusUserBatchRequest(
             String username,
             String password,
@@ -282,10 +286,10 @@ public class RadiusUserService {
      * non-null and positive, otherwise fall back to the global {@code radius.acct-interim-interval-seconds}.
      */
     private int resolveAcctInterim(Integer packageAcctInterimSeconds) {
-        if (packageAcctInterimSeconds != null && packageAcctInterimSeconds > 0) {
-            return packageAcctInterimSeconds;
-        }
-        return acctInterimIntervalSeconds;
+        int raw = (packageAcctInterimSeconds != null && packageAcctInterimSeconds > 0)
+                ? packageAcctInterimSeconds
+                : acctInterimIntervalSeconds;
+        return Math.max(MIN_ACCT_INTERIM_SECONDS, Math.min(raw, MAX_ACCT_INTERIM_SECONDS));
     }
 
     private String normalizeNullableMac(String macAddress) {

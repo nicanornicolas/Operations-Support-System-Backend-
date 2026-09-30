@@ -98,7 +98,9 @@ public class IpMappingController {
                 -- router/CPE went down without sending a Stop. EXPIRED: ended.
                 CASE WHEN ra.acctstoptime IS NOT NULL THEN 'EXPIRED'
                      WHEN COALESCE(ra.acctupdatetime, ra.acctstarttime)
-                          > LOCALTIMESTAMP - MAKE_INTERVAL(secs => 3 * COALESCE(NULLIF(ra.acctinterval, 0), 300)) THEN 'ONLINE'
+                           > LOCALTIMESTAMP - MAKE_INTERVAL(secs => 3 * COALESCE(NULLIF(
+                               CASE WHEN COALESCE(ra.acctinterval, 0) <= 0 THEN NULL ELSE ra.acctinterval END,
+                               0), 300)) THEN 'ONLINE'
                      ELSE 'LOST' END AS status,
                 split_part(CAST(ra.nasipaddress AS varchar), '/', 1) AS nas_ip,
                 COALESCE(hs.payer_phone, hs.client_phone, c.phone_number) AS phone,
