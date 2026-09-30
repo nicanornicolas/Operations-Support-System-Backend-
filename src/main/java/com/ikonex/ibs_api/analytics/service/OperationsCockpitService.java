@@ -20,6 +20,7 @@ import com.ikonex.ibs_api.paymentintegration.entity.TriggerPayment;
 import com.ikonex.ibs_api.paymentintegration.repository.TriggerPaymentRepository;
 import com.ikonex.ibs_api.radius.RadacctByteMath;
 import com.ikonex.ibs_api.security.service.ScopedQueryService;
+import com.ikonex.ibs_api.subscriber.repository.SubscriberHubRepository;
 import com.ikonex.ibs_api.settings.entity.SystemSetting;
 import com.ikonex.ibs_api.settings.repository.SystemSettingRepository;
 import com.ikonex.ibs_api.systemsetup.service.AuditLogService;
@@ -73,6 +74,7 @@ public class OperationsCockpitService {
     private final SystemSettingRepository systemSettingRepository;
     private final AuditLogService auditLogService;
     private final RestTemplate restTemplate;
+    private final SubscriberHubRepository subscriberHubRepository;
 
     // Not readOnly: the view is audited (auditLogService.log INSERTs in this transaction),
     // and PostgreSQL rejects writes in a read-only transaction, which made every
@@ -186,14 +188,8 @@ public class OperationsCockpitService {
     }
 
     private long countActiveSubscriptions(String effectiveScope) {
-        String sql = """
-                SELECT COUNT(*)
-                  FROM pppoe_subscriptions ps
-                  JOIN pppoe_accounts pa ON ps.account_id = pa.id
-                 WHERE ps.status = 'ACTIVE'
-                   AND (CAST(? AS varchar) IS NULL OR pa.company_id = CAST(? AS varchar))
-                """;
-        return jdbcTemplate.queryForObject(sql, Long.class, effectiveScope, effectiveScope);
+        return subscriberHubRepository.countActiveSubscribers(
+                effectiveScope, BusinessTime.nowEat().toLocalDate());
     }
 
     private double computeLastHourTrafficGb(String effectiveScope) {

@@ -9,4 +9,5 @@ public interface SubscriberHubRepository {
     List<SubscriberHubRawRow> findRows(Pageable pageable, String statusFilter, String companyId, String search, LocalDate today);
     long countRows(String statusFilter, String companyId, String search, LocalDate today);
     SubscriberHubKpiRow kpis(String companyId, String search, LocalDate today);
+    long countActiveSubscribers(String companyId, LocalDate today);
 }
