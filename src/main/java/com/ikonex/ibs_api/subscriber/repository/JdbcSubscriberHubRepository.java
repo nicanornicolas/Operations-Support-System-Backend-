@@ -107,6 +107,15 @@ public class JdbcSubscriberHubRepository implements SubscriberHubRepository {
                 today, companyId, searchPattern(search));
     }
 
+    @Override
+    public long countActiveSubscribers(String companyId, LocalDate today) {
+        Long count = jdbcTemplate.queryForObject(hubSql() + """
+                        SELECT COUNT(*) FROM hub WHERE status = 'ACTIVE'
+                        """,
+                Long.class, today, companyId, null);
+        return count != null ? count : 0L;
+    }
+
     /**
      * WITH params, hub AS (...). Binds, in order: today (date), companyId, search pattern.
      * <p>
