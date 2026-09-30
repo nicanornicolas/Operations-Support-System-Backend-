@@ -32,17 +32,16 @@ public class SystemUserService {
                 .stream()
                 .collect(Collectors.toMap(Role::getRoleCode, r -> r));
 
-        List<CustomerUser> users;
-        if (!com.ikonex.ibs_api.security.SecurityUtils.isSystemOrAdmin()) {
-            com.ikonex.ibs_api.security.jwt.UserPrincipal user = com.ikonex.ibs_api.security.SecurityUtils.getCurrentUser();
-            if (user != null && user.getStationId() != null && user.getCompanyId() != null && !user.getCompanyId().isBlank()) {
-                users = systemUserRepository.findAllExcludingRoleCodeAndStationIdAndCompanyId(excludeRoleCode, user.getStationId(), user.getCompanyId());
-            } else {
-                users = java.util.Collections.emptyList();
-            }
-        } else {
-            users = systemUserRepository.findAllExcludingRoleCode(excludeRoleCode);
-        }
+        // Company admins see their company's users; platform admins all (or the selected company).
+        com.ikonex.ibs_api.security.SecurityUtils.DataScope scope =
+                com.ikonex.ibs_api.security.SecurityUtils.currentDataScope();
+        List<CustomerUser> users = switch (scope.level()) {
+            case ALL -> systemUserRepository.findAllExcludingRoleCode(excludeRoleCode);
+            case COMPANY -> systemUserRepository.findAllExcludingRoleCodeAndCompanyId(excludeRoleCode, scope.companyId());
+            case STATION -> systemUserRepository.findAllExcludingRoleCodeAndStationIdAndCompanyId(
+                    excludeRoleCode, scope.stationId(), scope.companyId());
+            case NONE -> java.util.Collections.emptyList();
+        };
 
         return users.stream()
                 .map(user -> {

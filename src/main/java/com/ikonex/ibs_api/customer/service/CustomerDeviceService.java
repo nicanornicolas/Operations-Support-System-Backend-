@@ -217,7 +217,7 @@ public class CustomerDeviceService {
      * effective company scope (SYSADMIN-selected TenantContext, else JWT claims).
      */
     private void requireDeviceScope(CustomerDevice device) {
-        if (com.ikonex.ibs_api.security.SecurityUtils.isSystemOrAdmin()) {
+        if (com.ikonex.ibs_api.security.SecurityUtils.isPlatformAdmin()) {
             return;
         }
         com.ikonex.ibs_api.security.jwt.UserPrincipal user =

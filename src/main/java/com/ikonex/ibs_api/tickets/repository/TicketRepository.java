@@ -43,6 +43,7 @@ public interface TicketRepository extends JpaRepository<Ticket, Long>, JpaSpecif
 
     @EntityGraph(attributePaths = {"customer", "assignedAgent", "creatorUser", "creatorCustomer"})
     List<Ticket> findByStationIdAndCompanyId(String stationId, String companyId);
+    List<Ticket> findByCompanyId(String companyId);
 
     @Query("""
             SELECT t FROM Ticket t

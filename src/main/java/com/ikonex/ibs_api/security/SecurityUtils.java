@@ -121,6 +121,66 @@ public class SecurityUtils {
         return user != null ? user.getUsername() : "Anonymous";
     }
 
+    /**
+     * Platform-wide data access: SYSADMIN / ADMIN / SUPER_ADMIN (ROLE_ prefix accepted).
+     * Company admins (01) and management (02) are NOT platform admins: they see their own
+     * company. Use this, not {@link #isSystemOrAdmin()}, to decide what data is visible;
+     * isSystemOrAdmin() answers "may perform admin actions".
+     */
+    public static boolean isPlatformAdmin() {
+        return isPlatformAdmin(getCurrentUser());
+    }
+
+    public static boolean isPlatformAdmin(UserPrincipal user) {
+        if (user == null || user.getRole() == null) {
+            return false;
+        }
+        String role = user.getRole().trim().toUpperCase();
+        if (role.startsWith("ROLE_")) {
+            role = role.substring("ROLE_".length());
+        }
+        return role.equals(ROLE_SYSADMIN) || role.equals(ROLE_ADMIN) || role.equals("SUPER_ADMIN");
+    }
+
+    public enum ScopeLevel { ALL, COMPANY, STATION, NONE }
+
+    /** What the current caller may see: every company, one company, one station, or nothing. */
+    public record DataScope(ScopeLevel level, String companyId, String stationId) {
+        public boolean isNone() { return level == ScopeLevel.NONE; }
+        public boolean isAll()  { return level == ScopeLevel.ALL; }
+    }
+
+    /**
+     * The single rule for list/read scoping (tenancy R2):
+     * platform admin -> all companies, or the company selected in the dashboard;
+     * company admin (01) / management (02) -> their whole company;
+     * other staff -> their station when they have one, else their company;
+     * no company on the account -> nothing (fail closed).
+     */
+    public static DataScope currentDataScope() {
+        UserPrincipal user = getCurrentUser();
+        if (user == null) {
+            return new DataScope(ScopeLevel.NONE, null, null);
+        }
+        if (isPlatformAdmin(user)) {
+            String selected = com.ikonex.ibs_api.security.context.TenantContext.getCompanyCode();
+            return selected != null && !selected.isBlank()
+                    ? new DataScope(ScopeLevel.COMPANY, selected.trim(), null)
+                    : new DataScope(ScopeLevel.ALL, null, null);
+        }
+        String company = user.getCompanyScope() != null && !user.getCompanyScope().isBlank()
+                ? user.getCompanyScope() : user.getCompanyId();
+        if (company == null || company.isBlank()) {
+            return new DataScope(ScopeLevel.NONE, null, null);
+        }
+        String role = user.getRole() == null ? "" : user.getRole().trim().toUpperCase();
+        boolean companyAdmin = ROLE_LEGACY_ADMIN.equals(role) || ROLE_STAFF_ADMIN.equals(role);
+        if (!companyAdmin && user.getStationId() != null && !user.getStationId().isBlank()) {
+            return new DataScope(ScopeLevel.STATION, company.trim(), user.getStationId());
+        }
+        return new DataScope(ScopeLevel.COMPANY, company.trim(), null);
+    }
+
     public static boolean isSystemOrAdmin() {
         UserPrincipal user = getCurrentUser();
         if (user == null) {

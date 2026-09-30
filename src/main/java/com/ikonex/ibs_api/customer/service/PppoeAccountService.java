@@ -174,7 +174,7 @@ public class PppoeAccountService {
      * effective company scope (SYSADMIN-selected TenantContext, else JWT claims).
      */
     private void requireAccountScope(PppoeAccount account) {
-        if (com.ikonex.ibs_api.security.SecurityUtils.isSystemOrAdmin()) {
+        if (com.ikonex.ibs_api.security.SecurityUtils.isPlatformAdmin()) {
             return;
         }
         com.ikonex.ibs_api.security.jwt.UserPrincipal user =
