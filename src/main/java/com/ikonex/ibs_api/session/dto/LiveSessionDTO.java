@@ -33,7 +33,10 @@ public class LiveSessionDTO {
     private String downloadBytes;
     @Schema(description = "Cumulative upload bytes; same rules as downloadBytes.", example = "1048576", nullable = true)
     private String uploadBytes;
-    @Schema(description = "false when either byte counter is null (not yet reported).")
+    @Schema(description = "false when either byte counter is null (not yet reported). Render \"—\" (or the "
+            + "unavailable placeholder of your design system) for a null downloadBytes/uploadBytes and never for 0: "
+            + "the backend deliberately distinguishes \"no data yet\" from a reported zero, and substituting 0 "
+            + "misreports an unreported session as a session that transferred nothing.")
     private boolean countersAvailable;
     @Schema(description = "Online duration formatted as Xd Yh Zm.")
     private String onlineDurationFormatted;
