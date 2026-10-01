@@ -1849,14 +1849,17 @@ public class HotspotSessionService {
             throw new ApiException("RADIUS accounting username is required", HttpStatus.BAD_REQUEST);
         }
 
-        HotspotSession session = resolveAccountingSession(request.getUsername())
+        HotspotSession session = resolveAccountingSession(request.getUsername(), request.getCallingStationId())
                 .orElseThrow(() -> new ApiException("Hotspot session not found for voucher", HttpStatus.NOT_FOUND));
 
         if (request.getFramedIpAddress() != null && !request.getFramedIpAddress().isBlank()) {
             session.setIpAddress(request.getFramedIpAddress());
         }
-        if (request.getCallingStationId() != null && !request.getCallingStationId().isBlank()) {
-            session.setMacAddress(MacUtils.normalize(request.getCallingStationId()));
+        // Malformed calling station id: log and keep the stored MAC rather than throwing
+        // before the byte counters below are written.
+        String callingStationMac = safeNormalizeMac(request.getCallingStationId());
+        if (callingStationMac != null) {
+            session.setMacAddress(callingStationMac);
         }
         // Webhook senders may pass raw 32-bit octets plus gigawords; the radacct
         // poller passes totals already combined (gigawords null). Either way the
@@ -2375,15 +2378,32 @@ public class HotspotSessionService {
         return sessionRepository.findPendingByPayerPhone(payerPhone);
     }
 
+    private Optional<HotspotSession> resolveAccountingSession(String username, String callingStationId) {
+        Optional<HotspotSession> byUsername = resolveAccountingSession(username);
+        if (byUsername.isPresent()) {
+            return byUsername;
+        }
+        // The accounting username is not always a resolvable identifier: the NAS emits short
+        // hex (e.g. "1F9D6236") or vendor strings that are neither voucher, phone nor a
+        // 12-hex MAC, so MacUtils.normalize throws and cleanMac stays null. The calling
+        // station id is the real MAC and is the key FreeRADIUS records it under, so retry
+        // on it before giving up -- otherwise the byte counters are lost.
+        String mac = safeNormalizeMac(callingStationId);
+        if (mac == null) {
+            return Optional.empty();
+        }
+        return sessionRepository.findSessionsByAccountingIdentifier(null, mac)
+                .stream()
+                .findFirst();
+    }
+
     private Optional<HotspotSession> resolveAccountingSession(String username) {
         String identifier = username == null ? null : username.trim();
         String cleanMac = null;
         if (identifier != null && !identifier.isBlank()) {
-            try {
-                cleanMac = MacUtils.normalize(identifier);
+            cleanMac = safeNormalizeMac(identifier);
+            if (cleanMac != null) {
                 identifier = cleanMac;
-            } catch (IllegalArgumentException ignored) {
-                cleanMac = null;
             }
             String phone = PhoneUtil.normalizePhone(identifier);
             if (phone != null && !phone.isBlank()) {
@@ -2393,6 +2413,22 @@ public class HotspotSessionService {
         return sessionRepository.findSessionsByAccountingIdentifier(identifier, cleanMac)
                 .stream()
                 .findFirst();
+    }
+
+    /**
+     * Returns the colon-formatted MAC, or null when the value is absent or not a
+     * 12-hex MAC. Never throws: a malformed identifier must not abort the row.
+     */
+    private static String safeNormalizeMac(String value) {
+        if (value == null || value.isBlank()) {
+            return null;
+        }
+        try {
+            return MacUtils.normalize(value);
+        } catch (IllegalArgumentException ex) {
+            log.debug("[Hotspot-Accounting] Not a MAC address, skipping MAC match: {}", value);
+            return null;
+        }
     }
 
     private Long parseLongOrNull(String value) {
