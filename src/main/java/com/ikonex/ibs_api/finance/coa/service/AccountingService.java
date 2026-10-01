@@ -259,6 +259,19 @@ public class AccountingService {
         BigDecimal canonicalAmount = requirePositive(amount, "Settlement amount");
         LocalDateTime occurredAt = BusinessTime.nowEat();
 
+        // Fail fast on an unscoped posting. The Payments Ledger scopes 1110 rows with
+        // `ap.company_id = <caller's company>`, so a NULL company does not render as a
+        // degraded row -- it renders as nothing at all, and the revenue is invisible in
+        // every company-scoped view. Rejecting here is recoverable (the caller retries
+        // with dimensions); a silently unscoped posting is not.
+        if (dimensions == null || dimensions.getCompanyId() == null || dimensions.getCompanyId().isBlank()) {
+            throw new ApiException(
+                    "Refusing to post an M-Pesa settlement without a company: source " + sourceType + "/"
+                            + transactionId + " would be invisible in the Payments Ledger. "
+                            + "Resolve the owning company before posting.",
+                    HttpStatus.BAD_REQUEST);
+        }
+
         AccountPosting debit = posting(receivableAccount, sourceType, transactionId, canonicalAmount, occurredAt,
                 "M-Pesa Receipt: " + transactionId);
         AccountPosting credit = posting(targetRevenueAccount, sourceType, transactionId, canonicalAmount.negate(), occurredAt,
