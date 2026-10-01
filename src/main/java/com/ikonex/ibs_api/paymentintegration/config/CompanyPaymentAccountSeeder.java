@@ -6,6 +6,7 @@ import com.ikonex.ibs_api.domain.company.entity.PaymentAccountType;
 import com.ikonex.ibs_api.domain.company.repository.CompanyRepository;
 import com.ikonex.ibs_api.domain.company.repository.PaymentAccountRepository;
 import com.ikonex.ibs_api.notification.util.EncryptionUtil;
+import com.ikonex.ibs_api.paymentintegration.service.DarajaPullRegistrationService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
@@ -38,6 +39,7 @@ public class CompanyPaymentAccountSeeder implements ApplicationRunner {
     private final PaymentAccountRepository paymentAccountRepository;
     private final EncryptionUtil encryptionUtil;
     private final CompanyMpesaCredentialsResolver credentialsResolver;
+    private final DarajaPullRegistrationService darajaPullRegistrationService;
 
     private record CompanySeed(String code, String name, String alias) {}
 
@@ -129,6 +131,21 @@ public class CompanyPaymentAccountSeeder implements ApplicationRunner {
         account.setEncryptedPasskey(encryptionUtil.encrypt(c.passkey()));
         account.setIsDefault(true);
         account.setIsActive(true);
-        paymentAccountRepository.save(account);
+        PaymentAccount saved = paymentAccountRepository.save(account);
+
+        // Register for Daraja Transaction Pull, best-effort. Skipped entirely for an
+        // already-registered account: Safaricom rejects a repeat register call, so
+        // doing this unconditionally would flip a healthy account to FAILED on every
+        // boot. A failure here is recorded, never thrown — the tenant is still usable
+        // and the admin retry endpoint exists.
+        if (saved.getPullRegistrationStatus() == null
+                || DarajaPullRegistrationService.STATUS_FAILED.equals(saved.getPullRegistrationStatus())) {
+            try {
+                darajaPullRegistrationService.register(saved.getId(), "SYSTEM");
+            } catch (Exception ex) {
+                log.warn("Seeder: could not register shortcode {} for Daraja Pull: {}",
+                        saved.getShortCode(), ex.getMessage());
+            }
+        }
     }
 }

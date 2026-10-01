@@ -2,14 +2,18 @@ package com.ikonex.ibs_api.paymentintegration.controller;
 
 import com.ikonex.ibs_api.common.response.ResponseFactory;
 import com.ikonex.ibs_api.common.util.BusinessTime;
+import com.ikonex.ibs_api.paymentintegration.service.DarajaPullRegistrationService;
 import com.ikonex.ibs_api.paymentintegration.service.DarajaReconciliationService;
+import com.ikonex.ibs_api.security.SecurityUtils;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
 import org.springframework.format.annotation.DateTimeFormat;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -17,6 +21,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 import java.time.LocalDate;
 import java.util.Map;
+import java.util.UUID;
 
 @RestController
 @RequestMapping("/api/v1/payments/mpesa/pull")
@@ -27,6 +32,7 @@ import java.util.Map;
 public class MpesaPullTriggerController {
 
     private final DarajaReconciliationService darajaReconciliationService;
+    private final DarajaPullRegistrationService darajaPullRegistrationService;
 
     @PostMapping("/trigger")
     @Operation(summary = "Run the Daraja PullTransactions sweep for a target date (auto-heals orphaned intents best-effort)")
@@ -38,6 +44,32 @@ public class MpesaPullTriggerController {
                 "targetDate", day,
                 "healedCount", summary.autoHealedCount(),
                 "summary", summary
+        ));
+    }
+
+    /**
+     * Manual retry for a shortcode whose automatic registration failed. Returns 200 with
+     * the recorded outcome either way: FAILED is a reportable state, not an HTTP error,
+     * and the caller needs the body to see which it was. Only a missing payment account
+     * is a 404.
+     */
+    @PostMapping("/register/{paymentAccountId}")
+    @Operation(summary = "Register a payment account's shortcode for Daraja Transaction Pull (poll-only)")
+    public ResponseEntity<?> registerPull(@PathVariable UUID paymentAccountId) {
+        String actor = SecurityUtils.getCurrentUsername();
+        DarajaPullRegistrationService.RegistrationResult result =
+                darajaPullRegistrationService.register(paymentAccountId, actor);
+        if (DarajaPullRegistrationService.STATUS_FAILED.equals(result.status())
+                && result.shortCode() == null) {
+            return ResponseEntity.status(HttpStatus.NOT_FOUND)
+                    .body(Map.of("paymentAccountId", paymentAccountId, "detail", result.detail()));
+        }
+        return ResponseFactory.success("Daraja Pull registration attempted", Map.of(
+                "paymentAccountId", paymentAccountId,
+                "status", result.status(),
+                "shortCode", String.valueOf(result.shortCode()),
+                "succeeded", result.succeeded(),
+                "detail", String.valueOf(result.detail())
         ));
     }
 }

@@ -48,8 +48,9 @@ public class MpesaReconciliationScheduler {
         log.info("[Scheduler] Starting scheduled M-Pesa reconciliation");
         try {
             // DarajaPullReconciliationService.reconcilePullTransactions() resolves the
-            // reconciliation window (yesterday) internally and returns a summary via
-            // the inner DarajaReconciliationService.
+            // reconciliation window internally -- TODAY in East Africa Time, not
+            // yesterday -- and returns a summary via the inner DarajaReconciliationService.
+            // Backfills for past days go through MpesaPullTriggerController's targetDate.
             darajaReconciliationService.reconcilePullTransactions();
         } catch (Exception ex) {
             log.error("RECONCILIATION FAILED - AUDIT IMMEDIATELY", ex);
