@@ -11,6 +11,7 @@ import com.ikonex.ibs_api.domain.reconciliation.event.PaymentSettledEvent;
 import com.ikonex.ibs_api.domain.reconciliation.repository.PaymentGatewayEventRepository;
 import com.ikonex.ibs_api.domain.reconciliation.repository.PaymentIntentRepository;
 import com.ikonex.ibs_api.domain.reconciliation.repository.ServiceOrderRepository;
+import com.ikonex.ibs_api.common.exception.ApiException;
 import com.ikonex.ibs_api.domain.company.entity.Company;
 import com.ikonex.ibs_api.domain.company.repository.CompanyRepository;
 import com.ikonex.ibs_api.finance.coa.dto.FinancialDimensions;
@@ -18,6 +19,7 @@ import com.ikonex.ibs_api.finance.coa.service.AccountingService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
@@ -73,10 +75,21 @@ public class CommercialReconciliationEngine {
         }
 
         try {
+            // Fail loudly rather than posting an unscoped settlement. The previous
+            // .orElse(order.getCompanyId().toString()) wrote a UUID into
+            // account_postings.company_id, which holds a company CODE (varchar(50)).
+            // Such a row matches no companies.code, so it is invisible in every
+            // company-scoped ledger view and sync_tenant_from_company_code leaves
+            // tenant_id NULL. Nothing about the posting looks wrong from the ledger's
+            // perspective -- the money just silently disappears from reporting.
             String companyCode = companyRepository.findById(order.getCompanyId())
                 .map(Company::getCode)
-                .orElse(order.getCompanyId().toString());
-            
+                .orElseThrow(() -> new ApiException(
+                        "Cannot resolve company for order " + order.getId()
+                            + " (companyId " + order.getCompanyId()
+                            + "); refusing to post an unscoped M-Pesa settlement.",
+                        HttpStatus.INTERNAL_SERVER_ERROR));
+
             FinancialDimensions dimensions = FinancialDimensions.builder()
                     .companyId(companyCode)
                     .stationId(order.getStationId())

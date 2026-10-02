@@ -167,12 +167,13 @@ public class ReconciliationDayService {
                 .companyId(company)
                 .story(built)
                 .attention(attention)
-                .safaricomCheck(safaricomCheck(date, built.getPayments(), company == null))
+                .safaricomCheck(safaricomCheck(date, built.getPayments(), company))
                 .generatedAt(Instant.now())
                 .build();
     }
 
-    private SafaricomCheck safaricomCheck(LocalDate date, long ibsPayments, boolean allCompanies) {
+    private SafaricomCheck safaricomCheck(LocalDate date, long ibsPayments, String company) {
+        boolean allCompanies = company == null;
         return jdbcTemplate.queryForObject("""
                 SELECT COUNT(*) AS entries,
                        COUNT(*) FILTER (WHERE safaricom_exists) AS from_safaricom,
@@ -181,6 +182,7 @@ public class ReconciliationDayService {
                        MAX(COALESCE(updated_at, created_at)) AS last_run
                 FROM mpesa_reconciliation_entry
                 WHERE reconciliation_date = ?
+                  AND (? IS NULL OR company_id = ?)
                 """, (rs, i) -> {
                     long entries = rs.getLong("entries");
                     long fromSafaricom = rs.getLong("from_safaricom");
@@ -212,7 +214,7 @@ public class ReconciliationDayService {
                             .differences(differences)
                             .lastRunAt(ApiTime.fromEat(rs.getTimestamp("last_run")))
                             .build();
-                }, java.sql.Date.valueOf(date));
+                }, java.sql.Date.valueOf(date), company, company);
     }
 
     private static String blankToNull(String value) {

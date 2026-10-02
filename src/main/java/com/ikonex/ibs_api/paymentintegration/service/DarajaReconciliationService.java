@@ -41,6 +41,7 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.reactive.function.client.WebClient;
 import org.springframework.web.reactive.function.client.WebClientResponseException;
@@ -139,7 +140,7 @@ public class DarajaReconciliationService {
                     .statusSource("PULL_TRANSACTIONS")
                     .rawPayload(rawPayload == null ? "{}" : rawPayload)
                     .build());
-            return parseTransactions(rawPayload);
+            return parseTransactions(companyCode, rawPayload);
         } catch (WebClientResponseException.BadRequest ex) {
             // Safaricom rejects the pull (e.g. test shortcode not enabled for Transaction Pull).
             // Log the exact body and degrade gracefully so the reconciliation sweep returns a
@@ -158,7 +159,22 @@ public class DarajaReconciliationService {
         throw new ReconciliationException("Daraja PullTransactions circuit breaker fallback", throwable);
     }
 
-    @Transactional
+    /**
+     * REQUIRES_NEW, deliberately. The scheduler method is @Transactional and calls this
+     * twice per run (yesterday, then today); with default REQUIRED both windows joined
+     * the scheduler's transaction, so a failure on the second one rolled back the first.
+     * Each day is a self-contained unit of reconciliation and must commit on its own
+     * merits. The scheduler's outer transaction keeps only pg_try_advisory_xact_lock,
+     * which is the correct scope for a distributed lock -- a suspended outer transaction
+     * still holds its xact lock, so cross-instance mutual exclusion is preserved.
+     *
+     * Callers must reach this through the injected bean, not `this`: Spring AOP proxies
+     * are bypassed by self-invocation and the propagation would be silently ignored.
+     *
+     * Operational note: REQUIRES_NEW borrows a second connection while the outer
+     * transaction holds the first, so the pool must have at least two.
+     */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
     public ReconciliationSummary reconcileWindow(LocalDate day) {
         LocalDateTime start = day.atStartOfDay(EAT_ZONE).toLocalDateTime();
         LocalDateTime end = day.plusDays(1).atStartOfDay(EAT_ZONE).toLocalDateTime();
@@ -173,6 +189,18 @@ public class DarajaReconciliationService {
         customerNameByPhone.clear();
         customerNameByUuid.clear();
         customerNameByIdxno.clear();
+
+        // Company code -> companies.id. PaymentIntent stores the tenant as a UUID while the
+        // reconciliation entry and the payment rows store the CODE, so every comparison below
+        // needs this bridge.
+        Map<String, UUID> companyUuidByCode = companyRepository.findByIsActiveTrue().stream()
+                .collect(Collectors.toMap(Company::getCode, Company::getId, (a, b) -> a));
+
+        // Companies whose Pull shortcode is actually registered. Only these may emit
+        // UNMATCHED_IN_DARAJA: for an unregistered shortcode Safaricom returns nothing, so
+        // every settled payment would otherwise be flagged as a false mismatch -- exactly the
+        // failure that made the ledger report one real-looking problem per payment.
+        Set<String> pullRegisteredCompanies = pullRegisteredCompanyCodes();
 
         // Batch-resolve heal candidates once (2 set-based queries) instead of
         // querying per unmatched transaction inside the loop.
@@ -192,12 +220,38 @@ public class DarajaReconciliationService {
                 : paymentGatewayEventRepository.findByReceiptNumberIn(allReceipts).stream()
                         .map(PaymentGatewayEvent::getReceiptNumber)
                         .collect(Collectors.toSet());
+        // PPPoE owners, batch-resolved. pppoe_payments has no company column and its
+        // relations are LAZY, so this is read straight from the tenant_id the tenancy
+        // migrations already populate rather than re-derived per row through the entity.
+        Map<String, UUID> pppoeTenantByReceipt = allReceipts.isEmpty()
+                ? Map.of()
+                : pppoePaymentRepository.findTenantIdsByReceiptsIn(allReceipts).stream()
+                        .filter(row -> row[0] != null)
+                        .collect(Collectors.toMap(
+                                row -> String.valueOf(row[0]),
+                                row -> row[1] == null ? null : (UUID) row[1],
+                                (a, b) -> a));
 
         for (DarajaTransaction transaction : darajaTransactions) {
             String receiptNo = transaction.receiptNo();
             darajaReceipts.add(receiptNo);
-            PppoePayment pppoePayment = pppoePaymentRepository.findByMpesaReceipt(receiptNo).orElse(null);
-            TriggerPayment hotspotPayment = triggerPaymentRepository.findByMpesaReceipt(receiptNo).orElse(null);
+            // Tenant isolation: a transaction pulled for company X may only be matched
+            // against company X's payments. Redundant with M-Pesa's globally unique
+            // receipts, which is precisely why it is worth enforcing explicitly rather
+            // than inheriting.
+            String companyCode = transaction.companyCode();
+            UUID companyUuid = companyUuidByCode.get(companyCode);
+            UUID pppoeTenant = pppoeTenantByReceipt.get(receiptNo);
+            // Tenant isolation for PPPoE: the payment must belong to the same company the
+            // transaction was pulled for. An unresolved tenant does NOT fall back to global
+            // matching -- it is an absence of data, not a finding, and matching it globally
+            // would fail open. It is counted and reported instead.
+            PppoePayment pppoePayment = companyUuid != null && companyUuid.equals(pppoeTenant)
+                    ? pppoePaymentRepository.findByMpesaReceipt(receiptNo).orElse(null)
+                    : null;
+            TriggerPayment hotspotPayment = triggerPaymentRepository.findByMpesaReceipt(receiptNo)
+                    .filter(p -> sameCompany(companyCode, p.getCompanyId()))
+                    .orElse(null);
             String outcome;
             boolean resolved;
             String notes;
@@ -228,11 +282,11 @@ public class DarajaReconciliationService {
                 customerName = resolveHotspotCustomerName(phone);
                 serviceType = "HOTSPOT";
                 matched++;
-            } else if (healUnmatched(transaction, intentsByCheckout, eventReceipts)) {
+            } else if (healUnmatched(transaction, intentsByCheckout, eventReceipts, companyUuid)) {
                 outcome = "AUTO_HEALED";
                 resolved = true;
                 notes = "Auto-healed via Daraja Pull API (orphaned PaymentIntent settled)";
-                PaymentIntent intent = intentsByCheckout.get(transaction.checkoutRequestId());
+                PaymentIntent intent = intentFor(transaction, intentsByCheckout, companyUuid);
                 phone = intent != null ? intent.getPhoneNumber() : transaction.phoneNumber();
                 serviceType = intent != null ? serviceTypeOf(intent) : null;
                 autoHealed++;
@@ -240,50 +294,143 @@ public class DarajaReconciliationService {
                 outcome = "UNMATCHED_IN_IBS";
                 resolved = false;
                 notes = "Auto-heal skipped: no matching PaymentIntent or duplicate receipt. Manual review required.";
-                PaymentIntent intent = intentsByCheckout.get(transaction.checkoutRequestId());
+                PaymentIntent intent = intentFor(transaction, intentsByCheckout, companyUuid);
                 phone = intent != null ? intent.getPhoneNumber() : null;
                 serviceType = intent != null ? serviceTypeOf(intent) : null;
                 unmatchedInIbs++;
             }
-            upsertEntry(day, receiptNo, transaction.checkoutRequestId(), transaction.amount(),
+            upsertEntry(day, companyCode, receiptNo, transaction.checkoutRequestId(), transaction.amount(),
                     transaction.transactionDate(), true, pppoePayment != null, hotspotPayment != null,
                     outcome, resolved, notes, phone, customerName, serviceType);
         }
 
+        // Only payments whose company has a REGISTERED Pull shortcode are eligible to be
+        // reported as UNMATCHED_IN_DARAJA. For an unregistered shortcode Safaricom's Pull
+        // endpoint returns nothing at all, so "in IBS but not in Daraja" carries no
+        // information -- it is a certainty, not a finding, and reporting it turns the screen
+        // into one phantom problem per settled payment. The count is still reported so the
+        // scope of what is not yet cross-checked stays visible.
         int unmatchedInDaraja = 0;
-        for (var payment : pppoePaymentRepository.findByStatusAndCreatedAtBetween(PppoePaymentStatus.COMPLETED, start, end)) {
+        int eligibleIbsPayments = 0;
+        int notPullRegistered = 0;
+        int companyUnresolved = 0;
+
+        List<PppoePayment> pppoeWindow =
+                pppoePaymentRepository.findByStatusAndCreatedAtBetween(PppoePaymentStatus.COMPLETED, start, end);
+        // One join for the whole window instead of walking each payment's LAZY account /
+        // subscription relations. A payment whose tenant_id does not resolve is absent here
+        // and is counted as unattributable rather than being attributed to a guess.
+        Map<UUID, String> pppoeCompanyById = pppoeWindow.isEmpty()
+                ? Map.of()
+                : pppoePaymentRepository.findCompanyCodesByIdIn(
+                                pppoeWindow.stream().map(PppoePayment::getId).toList()).stream()
+                        .filter(row -> row[0] != null && row[1] != null)
+                        .collect(Collectors.toMap(row -> (UUID) row[0], row -> String.valueOf(row[1]), (a, b) -> a));
+
+        for (var payment : pppoeWindow) {
+            String pppoeCompany = pppoeCompanyById.get(payment.getId());
+            if (pppoeCompany == null) {
+                companyUnresolved++;
+                continue;
+            }
+            if (!pullRegisteredCompanies.contains(pppoeCompany)) {
+                notPullRegistered++;
+                continue;
+            }
+            eligibleIbsPayments++;
             if (payment.getMpesaReceipt() != null && !darajaReceipts.contains(payment.getMpesaReceipt())) {
                 unmatchedInDaraja++;
-                upsertEntry(day, payment.getMpesaReceipt(), payment.getCheckoutRequestId(), payment.getAmount(),
+                upsertEntry(day, pppoeCompany, payment.getMpesaReceipt(), payment.getCheckoutRequestId(), payment.getAmount(),
                         payment.getUpdatedAt(), false, true, false, "UNMATCHED_IN_DARAJA", false,
                         "Payment exists in IBS but not in Daraja PullTransactions. Requires manual audit.",
                         payment.getPhoneNumber(), resolvePppoeCustomerName(payment), "PPPOE");
             }
         }
         for (var payment : triggerPaymentRepository.findByIssuccessfullTrueAndDatecreatedBetween(start, end)) {
+            if (!pullRegisteredCompanies.contains(payment.getCompanyId())) {
+                notPullRegistered++;
+                continue;
+            }
+            eligibleIbsPayments++;
             if (payment.getMpesaReceipt() != null && !darajaReceipts.contains(payment.getMpesaReceipt())) {
                 unmatchedInDaraja++;
                 String phone = payment.getCustomerNumber();
-                upsertEntry(day, payment.getMpesaReceipt(), payment.getCheckoutRequestId(), payment.getAmount(),
+                upsertEntry(day, payment.getCompanyId(), payment.getMpesaReceipt(), payment.getCheckoutRequestId(), payment.getAmount(),
                         payment.getUpdatedAt(), false, false, true, "UNMATCHED_IN_DARAJA", false,
                         "Payment exists in IBS but not in Daraja PullTransactions. Requires manual audit.",
                         phone, resolveHotspotCustomerName(phone), "HOTSPOT");
             }
         }
 
+        if (companyUnresolved > 0) {
+            log.warn("[Daraja] {} PPPoE payment(s) in {} have no resolvable tenant_id, so their owning "
+                            + "company is unknown. They are NOT matched globally and NOT reported as "
+                            + "mismatches: an absent tenant is missing data, not a finding. Attribute them "
+                            + "then re-sweep this day.", companyUnresolved, day);
+        }
+        if (notPullRegistered > 0) {
+            log.warn("[Daraja] Skipped {} settled payment(s) in {} whose company has no registered "
+                            + "Pull shortcode; they cannot be cross-checked and are not reported as mismatches.",
+                    notPullRegistered, day);
+        }
+
         ReconciliationSummary summary = new ReconciliationSummary(day, darajaTransactions.size(),
-                pppoePaymentRepository.findByStatusAndCreatedAtBetween(PppoePaymentStatus.COMPLETED, start, end).size()
-                        + triggerPaymentRepository.findByIssuccessfullTrueAndDatecreatedBetween(start, end).size(),
-                matched, unmatchedInIbs, unmatchedInDaraja, ambiguous, autoHealed);
+                eligibleIbsPayments, matched, unmatchedInIbs, unmatchedInDaraja, ambiguous, autoHealed);
         log.info("Reconciliation for date {} SUMMARY: {}", day, summary);
         return summary;
     }
 
+    /** Companies whose default PAYBILL account is registered for Daraja Transaction Pull. */
+    private Set<String> pullRegisteredCompanyCodes() {
+        Set<String> registered = paymentAccountRepository.findByIsActiveTrue().stream()
+                .filter(account -> account.getCompany() != null)
+                .filter(account -> DarajaPullRegistrationService.STATUS_REGISTERED
+                        .equals(account.getPullRegistrationStatus())
+                        || DarajaPullRegistrationService.STATUS_ALREADY_REGISTERED
+                        .equals(account.getPullRegistrationStatus()))
+                .map(account -> account.getCompany().getCode())
+                .collect(Collectors.toSet());
+        if (registered.isEmpty()) {
+            log.info("[Daraja] No payment account is registered for Transaction Pull; the sweep will "
+                    + "report TOTAL DARAJA=0 and suppress UNMATCHED_IN_DARAJA for every company. "
+                    + "Register a shortcode via POST /api/v1/payments/mpesa/pull/register/{paymentAccountId}.");
+        }
+        return registered;
+    }
+
+    /** The PaymentIntent for this transaction, but only when it belongs to the same company. */
+    private PaymentIntent intentFor(DarajaTransaction transaction,
+                                    Map<String, PaymentIntent> intentsByCheckout,
+                                    UUID companyUuid) {
+        String checkoutRequestId = transaction.checkoutRequestId();
+        if (checkoutRequestId == null || checkoutRequestId.isBlank()) {
+            return null;
+        }
+        PaymentIntent intent = intentsByCheckout.get(checkoutRequestId);
+        if (intent == null) {
+            return null;
+        }
+        return companyUuid == null || companyUuid.equals(intent.getCompanyId()) ? intent : null;
+    }
+
+    /** Company codes, compared case-insensitively, tolerating a missing side. */
+    private boolean sameCompany(String a, String b) {
+        if (a == null || a.isBlank()) {
+            // The transaction has no attributable company (unknown tenant). Fall back to the
+            // previous global behaviour rather than silently discarding real matches.
+            return true;
+        }
+        return b != null && a.trim().equalsIgnoreCase(b.trim());
+    }
+
     private boolean healUnmatched(DarajaTransaction transaction,
                                   Map<String, PaymentIntent> intentsByCheckout,
-                                  Set<String> eventReceipts) {
+                                  Set<String> eventReceipts,
+                                  UUID companyUuid) {
         String checkoutRequestId = transaction.checkoutRequestId();
-        if (checkoutRequestId == null || checkoutRequestId.isBlank() || !intentsByCheckout.containsKey(checkoutRequestId)) {
+        // Tenant isolation: never auto-heal an intent that belongs to another company.
+        if (checkoutRequestId == null || checkoutRequestId.isBlank()
+                || intentFor(transaction, intentsByCheckout, companyUuid) == null) {
             return false;
         }
         if (eventReceipts.contains(transaction.receiptNo())) {
@@ -346,13 +493,14 @@ public class DarajaReconciliationService {
         throw new ReconciliationException("Daraja QueryTransactionStatus circuit breaker fallback", throwable);
     }
 
-    private List<DarajaTransaction> parseTransactions(String rawPayload) throws Exception {
+    private List<DarajaTransaction> parseTransactions(String companyCode, String rawPayload) throws Exception {
         JsonNode root = objectMapper.readTree(rawPayload == null ? "{}" : rawPayload);
         JsonNode transactions = root.path("Transactions").isArray() ? root.path("Transactions") : root.path("Result").path("Transactions");
         List<DarajaTransaction> results = new ArrayList<>();
         if (transactions.isArray()) {
             for (JsonNode node : transactions) {
                 results.add(new DarajaTransaction(
+                        companyCode,
                         text(node, "ReceiptNo", text(node, "MpesaReceiptNumber", null)),
                         text(node, "CheckoutRequestID", null),
                         decimal(node, "Amount"),
@@ -366,14 +514,19 @@ public class DarajaReconciliationService {
         return results.stream().filter(t -> t.receiptNo() != null && t.amount() != null).toList();
     }
 
-    private void upsertEntry(LocalDate day, String receiptNo, String checkoutRequestId, BigDecimal amount,
-                             LocalDateTime transactionDate, boolean safaricomExists, boolean pppoeExists,
-                             boolean hotspotExists, String outcome, boolean resolved, String notes,
-                             String phoneNumber, String customerName, String serviceType) {
+    private void upsertEntry(LocalDate day, String companyCode, String receiptNo, String checkoutRequestId,
+                             BigDecimal amount, LocalDateTime transactionDate, boolean safaricomExists,
+                             boolean pppoeExists, boolean hotspotExists, String outcome, boolean resolved,
+                             String notes, String phoneNumber, String customerName, String serviceType) {
         MpesaReconciliationEntry entry = reconciliationRepository.findByReconciliationDateAndReceiptNo(day, receiptNo)
                 .orElseGet(MpesaReconciliationEntry::new);
         entry.setReconciliationDate(day);
         entry.setReceiptNo(receiptNo);
+        // Only ever overwritten when known, so a historical entry with no attributable
+        // company is not nulled out by a later sweep.
+        if (companyCode != null && !companyCode.isBlank()) {
+            entry.setCompanyId(companyCode);
+        }
         entry.setCheckoutRequestId(checkoutRequestId);
         entry.setPhoneNumber(phoneNumber);
         entry.setCustomerName(customerName);
@@ -653,9 +806,16 @@ public class DarajaReconciliationService {
         return "0".equals(resultCode) || "COMPLETED".equalsIgnoreCase(text(root, "Status", ""));
     }
 
-    public record DarajaTransaction(String receiptNo, String checkoutRequestId, BigDecimal amount,
-                                    LocalDateTime transactionDate, String phoneNumber, String msisdn,
-                                    String rawPayload) {
+    /**
+     * companyCode is the tenant this transaction was pulled FOR, stamped by
+     * pullTransactionsForCompany. Without it, pullTransactionsForWindow flattens every
+     * company's transactions into one list and reconcileWindow matches them globally --
+     * correct today only because M-Pesa receipt numbers happen to be globally unique, which
+     * is an external accident rather than a tenant-isolation control.
+     */
+    public record DarajaTransaction(String companyCode, String receiptNo, String checkoutRequestId,
+                                    BigDecimal amount, LocalDateTime transactionDate, String phoneNumber,
+                                    String msisdn, String rawPayload) {
     }
 
     public record ReconciliationSummary(LocalDate day, int totalDaraja, int totalIbs, int matched,

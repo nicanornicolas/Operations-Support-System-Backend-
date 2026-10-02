@@ -32,12 +32,15 @@ export IBS_SCHEDULING_ENABLED=false
 export INVOICE_SCHEDULER_ENABLED=false
 export MPESA_SEED_COMPANIES_ON_STARTUP=false
 export MPESA_LEGACY_ENV_FALLBACK_ENABLED=false
+# Pull registration POSTs to Safaricom with decrypted production consumer keys. The
+# prodcopy must never do that, even if someone later flips the default back on.
+export MPESA_PULL_REGISTRATION_AUTO_ON_STARTUP=false
 export WIREGUARD_MOCK=true
 export TUNNEL_ENABLED=false
 export TUNNEL_WEBFIG_ENABLED=false
 export SERVER_PORT="$PORT"
 
-echo "ibs-api (prodcopy) -> ${DB} on port ${PORT}; scheduling OFF"
+echo "ibs-api (prodcopy) -> ${DB} on port ${PORT}; scheduling OFF; Daraja Pull registration OFF"
 # -Dmaven.test.skip: local test sources are gitignored and can be stale.
 exec ./mvnw -q spring-boot:run -Dmaven.test.skip=true \
   -Dspring-boot.run.arguments="--server.port=${PORT} --spring.jpa.show-sql=false"
