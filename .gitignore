@@ -72,7 +72,6 @@ src/test/
 !src/test/java/com/ikonex/ibs_api/paymentintegration/service/
 !src/test/java/com/ikonex/ibs_api/paymentintegration/service/MpesaServiceTest.java
 !src/test/java/com/ikonex/ibs_api/paymentintegration/config/
-!src/test/java/com/ikonex/ibs_api/paymentintegration/config/PaymentAccountStartupValidatorTest.java
 
 # Test resources and configs
 src/test/resources/

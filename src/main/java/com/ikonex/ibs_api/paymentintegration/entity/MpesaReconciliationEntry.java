@@ -50,6 +50,19 @@ public class MpesaReconciliationEntry {
     @Column(name = "service_type", length = 20)
     private String serviceType;
 
+    /**
+     * Owning company CODE (not the tenant UUID), stamped by the sweep from the company whose
+     * Pull shortcode produced the transaction. Without it, entries from every tenant are
+     * indistinguishable: ReconciliationDayService counted them by date alone, so one
+     * registered shortcode made every company read CONFIRMED.
+     *
+     * tenant_id already exists on this table (V2026093003) and is maintained by
+     * trg_inherit_tenant from trigger_payments; company_id is the code the reporting
+     * layer filters on, because that is what the rest of the finance code uses.
+     */
+    @Column(name = "company_id", length = 50)
+    private String companyId;
+
     @Column(nullable = false, precision = 19, scale = 2)
     private BigDecimal amount;
 

@@ -290,6 +290,9 @@ public class JdbcLiveSessionRepository implements LiveSessionRepository {
                                -- OR over UPPER(username). HotspotRadiusService writes MAC usernames upper-case.
                                AND NOT EXISTS (SELECT 1 FROM radacct ra_hs WHERE ra_hs.username = hs.voucher_code)
                                AND NOT EXISTS (SELECT 1 FROM radacct ra_hm WHERE ra_hm.username = UPPER(hs.mac_address))
+                               -- Must cover callingstationid too: the lateral join above matches on it, so
+                               -- omitting it here made the byte-fallback decision on a different key set.
+                               AND NOT EXISTS (SELECT 1 FROM radacct ra_hc WHERE UPPER(ra_hc.callingstationid) = UPPER(hs.mac_address))
                                AS never_reported
                     ) hs_acct
                     -- Same-company customer only. Customers store 07XXXXXXXX, payments

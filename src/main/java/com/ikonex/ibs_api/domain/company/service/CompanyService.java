@@ -17,9 +17,11 @@ import com.ikonex.ibs_api.domain.company.repository.PaymentAccountRepository;
 import com.ikonex.ibs_api.notification.util.EncryptionUtil;
 import com.ikonex.ibs_api.paymentintegration.service.MpesaService;
 import com.ikonex.ibs_api.security.SecurityUtils;
+import com.ikonex.ibs_api.paymentintegration.service.DarajaPullRegistrationService;
 import com.ikonex.ibs_api.security.service.ScopedQueryService;
 import com.ikonex.ibs_api.systemsetup.service.AuditLogService;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
@@ -29,6 +31,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.regex.Pattern;
 
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class CompanyService {
@@ -39,6 +42,7 @@ public class CompanyService {
     private final AuditLogService auditLogService;
     private final ScopedQueryService scopedQueryService;
     private final MpesaService mpesaService;
+    private final DarajaPullRegistrationService darajaPullRegistrationService;
 
     private static final Pattern HEX_COLOR_PATTERN = Pattern.compile("^#[0-9a-fA-F]{6}$");
     private static final Pattern PHONE_PATTERN = Pattern.compile("^[0-9+\\-]+$");
@@ -132,7 +136,24 @@ public class CompanyService {
                 "/api/v1/companies/" + companyCode + "/payment-accounts",
                 true
         );
+        registerPullBestEffort(account);
         return toAccountResponse(account, company.getCode());
+    }
+
+    /**
+     * Registers the new shortcode for Daraja Transaction Pull. Runs AFTER the account is
+     * committed and never propagates a failure: onboarding a tenant must not depend on
+     * Safaricom being reachable, and an unregistered shortcode only degrades
+     * reconciliation. The outcome is recorded on the account row and can be retried from
+     * POST /api/v1/payments/mpesa/pull/register/{paymentAccountId}.
+     */
+    private void registerPullBestEffort(PaymentAccount account) {
+        try {
+            darajaPullRegistrationService.register(account.getId(), "SYSTEM");
+        } catch (Exception ex) {
+            log.warn("[Daraja-Pull] Could not register shortcode {} during onboarding: {}",
+                    account.getShortCode(), ex.getMessage());
+        }
     }
 
     public List<CompanyPaymentAccountView> getCompanyPaymentAccounts(String code) {

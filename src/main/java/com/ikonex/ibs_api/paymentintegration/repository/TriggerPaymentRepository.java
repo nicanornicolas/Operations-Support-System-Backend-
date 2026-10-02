@@ -53,6 +53,46 @@ public interface TriggerPaymentRepository extends JpaRepository<TriggerPayment, 
                                 @Param("merchantRequestId") String merchantRequestId,
                                 @Param("status") String status, @Param("now") LocalDateTime now);
 
+    /**
+     * Marks a hotspot STK push as accepted, ONLY while the payment is still in the state it
+     * was created in ({@code INITIATING}, written by
+     * {@code HotspotSessionService.prepareHotspotPayment}).
+     *
+     * Replaces a whole-entity {@code save()} that read the row, mutated two fields and wrote
+     * every column back. That shape loses updates: if a settlement callback commits between
+     * the read and the write, the save reverts {@code status} and {@code issuccessfull} to
+     * their stale values while the {@code account_postings} insert -- committed separately --
+     * survives. The result is a payment with a ledger posting that still reads
+     * {@code PENDING_USER_PIN}: money is real, the report says it was never collected, and
+     * the reconciliation queries (which key on {@code issuccessfull}) cannot see it either way.
+     *
+     * Guarding on {@code status}, not {@code issuccessfull}, for two reasons:
+     * {@code issuccessfull = false} also matches FAILED (written by
+     * {@link #markFailedIfNotSettled}), so a late failure callback would be reverted to
+     * PENDING_USER_PIN; and guarding on {@code checkout_request_id IS NULL} would skip the
+     * status write entirely once {@link #attachCheckoutRequestId} had already run, leaving
+     * the row stuck in INITIATING.
+     *
+     * {@code COALESCE} keeps an existing checkout id rather than overwriting it, because
+     * {@link #attachCheckoutRequestId} may have written it first.
+     *
+     * Returns 0 when the payment already settled or failed -- the normal outcome when the
+     * callback wins the race, and not an error.
+     */
+    @Modifying
+    @Transactional
+    @Query("""
+            UPDATE TriggerPayment tp
+               SET tp.checkoutRequestId = COALESCE(tp.checkoutRequestId, :checkoutRequestId),
+                   tp.status = 'PENDING_USER_PIN',
+                   tp.updatedAt = :now
+             WHERE tp.id = :id
+               AND tp.status IN ('INITIATING')
+            """)
+    int markStkAcceptedIfInitiating(@Param("id") UUID id,
+                                    @Param("checkoutRequestId") String checkoutRequestId,
+                                    @Param("now") LocalDateTime now);
+
     /** Updates status only while the payment is unsettled and has no checkout id (TV initiation outcome). */
     @Modifying
     @Transactional
