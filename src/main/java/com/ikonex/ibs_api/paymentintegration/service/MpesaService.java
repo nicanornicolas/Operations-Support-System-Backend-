@@ -343,6 +343,17 @@ public class MpesaService {
                 HttpStatus.BAD_GATEWAY);
     }
 
+    /**
+     * Raw consumer credentials for one SPECIFIC payment account. Package-private so
+     * DarajaPullRegistrationService can authenticate a register call for the exact
+     * shortcode it is registering, instead of "whatever the default account happens to
+     * be" as {@link #resolvePaymentCredentials} would return. Never env-fallbacks: a
+     * registration sent with another tenant's key would register the wrong shortcode.
+     */
+    MpesaCredentials credentialsForAccount(PaymentAccount account) {
+        return credentialsFor(account);
+    }
+
     private MpesaCredentials credentialsFor(PaymentAccount account) {
         PaymentAccountType type = account.getAccountType();
         if (type != PaymentAccountType.PAYBILL && type != PaymentAccountType.TILL) {

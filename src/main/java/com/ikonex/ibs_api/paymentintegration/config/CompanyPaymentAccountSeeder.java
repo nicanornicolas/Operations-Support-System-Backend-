@@ -130,5 +130,10 @@ public class CompanyPaymentAccountSeeder implements ApplicationRunner {
         account.setIsDefault(true);
         account.setIsActive(true);
         paymentAccountRepository.save(account);
+
+        // Registration for Daraja Pull is NOT attempted here. It belongs to
+        // PaymentAccountStartupValidator, which runs once per boot and is gated by
+        // mpesa.pull-registration.auto-on-startup. Doing it per seeded account would
+        // re-scan and re-register every unregistered account once per company.
     }
 }

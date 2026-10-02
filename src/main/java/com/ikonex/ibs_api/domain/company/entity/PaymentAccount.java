@@ -60,6 +60,24 @@ public class PaymentAccount {
     @Column(name = "updated_at")
     private LocalDateTime updatedAt;
 
+    // ── Daraja Transaction Pull registration ────────────────────────────────
+    // null = never attempted (a fresh tenant), which is deliberately distinct from
+    // FAILED (attempted and rejected -- an operator has to retry). Registering an
+    // already-registered shortcode is an error, so this must be persisted: without it
+    // registration would run on every boot and fail forever after the first success.
+
+    @Column(name = "pull_registration_status", length = 20)
+    private String pullRegistrationStatus;
+
+    @Column(name = "pull_registered_at")
+    private LocalDateTime pullRegisteredAt;
+
+    @Column(name = "pull_registration_error", columnDefinition = "TEXT")
+    private String pullRegistrationError;
+
+    @Column(name = "pull_registered_by", length = 64)
+    private String pullRegisteredBy;
+
     @PrePersist
     protected void onCreate() {
         LocalDateTime nowEat = LocalDateTime.now(ZoneId.of("Africa/Nairobi"));

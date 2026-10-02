@@ -3,6 +3,7 @@ package com.ikonex.ibs_api.domain.company.repository;
 import com.ikonex.ibs_api.domain.company.entity.PaymentAccount;
 import com.ikonex.ibs_api.domain.company.entity.PaymentAccountType;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Query;
 import org.springframework.stereotype.Repository;
 
 import java.util.List;
@@ -22,4 +23,19 @@ public interface PaymentAccountRepository extends JpaRepository<PaymentAccount, 
 
     Optional<PaymentAccount> findByCompany_CodeAndAccountTypeAndIsDefaultTrueAndIsActiveTrue(
             String companyCode, PaymentAccountType accountType);
+
+    List<PaymentAccount> findByIsActiveTrue();
+
+    /**
+     * Active accounts that are not registered for Daraja Transaction Pull, i.e. the
+     * startup validator's "still needs an operator" set. NULL status (never attempted)
+     * and FAILED are both included on purpose: NULL is a fresh tenant the retry should
+     * pick up, FAILED is one that needs a human.
+     */
+    @Query("""
+            SELECT a FROM PaymentAccount a
+            WHERE a.isActive = true
+              AND (a.pullRegistrationStatus IS NULL OR a.pullRegistrationStatus <> 'REGISTERED')
+            """)
+    List<PaymentAccount> findByIsActiveTrueAndPullRegistrationStatusNotRegistered();
 }
