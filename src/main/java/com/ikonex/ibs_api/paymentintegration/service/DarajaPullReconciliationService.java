@@ -1,6 +1,7 @@
 package com.ikonex.ibs_api.paymentintegration.service;
 
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.time.Clock;
@@ -16,6 +17,16 @@ public class DarajaPullReconciliationService {
     private final DarajaReconciliationService darajaReconciliationService;
     private final Clock clock;
 
+    /**
+     * Autowired explicitly because this class has two constructors. Without this Spring
+     * cannot choose between them and falls back to a no-arg constructor, which does not
+     * exist -- the context then fails with
+     * {@code NoSuchMethodException: DarajaPullReconciliationService.<init>()}.
+     * That reached production because every test constructs this class with {@code new},
+     * so nothing ever exercised autowiring. The @Autowired annotation is what tells Spring
+     * this is the injection point.
+     */
+    @Autowired
     public DarajaPullReconciliationService(DarajaReconciliationService darajaReconciliationService) {
         this(darajaReconciliationService, Clock.system(EAT_ZONE));
     }
