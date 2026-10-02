@@ -1,6 +1,7 @@
 package com.ikonex.ibs_api.paymentintegration.service;
 
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.time.Clock;
@@ -16,6 +17,7 @@ public class DarajaPullReconciliationService {
     private final DarajaReconciliationService darajaReconciliationService;
     private final Clock clock;
 
+    @Autowired
     public DarajaPullReconciliationService(DarajaReconciliationService darajaReconciliationService) {
         this(darajaReconciliationService, Clock.system(EAT_ZONE));
     }
