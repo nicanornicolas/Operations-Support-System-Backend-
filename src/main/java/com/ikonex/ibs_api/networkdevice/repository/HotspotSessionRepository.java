@@ -53,6 +53,24 @@ public interface HotspotSessionRepository extends JpaRepository<HotspotSession, 
             @Param("identifier") String identifier,
             @Param("cleanMac") String cleanMac);
 
+    /**
+     * MAC-only lookup for the accounting fallback, restricted to ACTIVE sessions.
+     *
+     * Deliberately narrower than {@link #findSessionsByAccountingIdentifier}. A MAC is not
+     * a unique user: it roams between subscribers and between tenants' hotspots, and every
+     * hotspot records one. Without the ACTIVE restriction the fallback can attach byte
+     * counters to a finished session from an earlier day, and a Stop record would then flip
+     * that stale session to DISCONNECTED. ACTIVE-only means a late or replayed Stop simply
+     * finds nothing, which is the safe direction to fail.
+     */
+    @Query("""
+            SELECT s FROM HotspotSession s
+            WHERE UPPER(s.macAddress) = UPPER(:cleanMac)
+              AND s.sessionStatus = 'ACTIVE'
+            ORDER BY s.createdAt DESC
+            """)
+    List<HotspotSession> findActiveSessionsByMacAddress(@Param("cleanMac") String cleanMac);
+
     List<HotspotSession> findByDeviceIdOrderByCreatedAtDesc(Long deviceId);
 
     List<HotspotSession> findByMacAddressOrderByCreatedAtDesc(String macAddress);

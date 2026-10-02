@@ -381,9 +381,20 @@ public class HotspotSessionService {
     public HotspotSession recordHotspotStkAccepted(UUID paymentId, StkPushResponseDto stkResponse) {
         TriggerPayment payment = triggerPaymentRepository.findById(paymentId)
                 .orElseThrow(() -> new ApiException("Payment initiation record not found", HttpStatus.NOT_FOUND));
-        payment.setCheckoutRequestId(stkResponse.getCheckoutRequestID());
-        payment.setStatus("PENDING_USER_PIN");
-        triggerPaymentRepository.save(payment);
+
+        // Targeted, status-guarded update -- not an entity save(). A whole-entity write here
+        // reverts every column from the snapshot read above, so a settlement callback that
+        // commits in between would have its status and issuccessfull rolled back while its
+        // account_postings insert survived. That is precisely how a payment ends up with a
+        // ledger posting but a PENDING_USER_PIN status.
+        int updated = triggerPaymentRepository.markStkAcceptedIfInitiating(
+                paymentId, stkResponse.getCheckoutRequestID(), BusinessTime.nowEat());
+        if (updated == 0) {
+            // The callback won the race and the payment already settled or failed. That is a
+            // normal outcome, not an error: record the checkout id for audit and carry on.
+            log.info("[Hotspot] STK accepted for payment {} but it already reached a terminal state; "
+                    + "not overwriting it.", paymentId);
+        }
 
         HotspotSession session = sessionRepository.findById(payment.getSessionId())
                 .orElseThrow(() -> new ApiException("Hotspot session not found for payment", HttpStatus.NOT_FOUND));
@@ -2392,7 +2403,11 @@ public class HotspotSessionService {
         if (mac == null) {
             return Optional.empty();
         }
-        return sessionRepository.findSessionsByAccountingIdentifier(null, mac)
+        // ACTIVE sessions only, most recent first. A MAC is not a unique user -- it roams
+        // across subscribers and across tenants' hotspots -- so an unrestricted lookup could
+        // attach this subscriber's bytes to another company's session, and a Stop record
+        // would then mark that unrelated session DISCONNECTED.
+        return sessionRepository.findActiveSessionsByMacAddress(mac)
                 .stream()
                 .findFirst();
     }
