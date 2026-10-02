@@ -40,7 +40,9 @@ public class GlobalExceptionHandler {
                         e -> e.getDefaultMessage(),
                         (existing, duplicate) -> existing
                 ));
-        return ResponseFactory.error(HttpStatus.BAD_REQUEST, "Validation failed", fieldErrors);
+        Map<String, String> errorsWithRequestId = new java.util.LinkedHashMap<>(fieldErrors);
+        errorsWithRequestId.put("requestId", RequestIdFilter.currentRequestId());
+        return ResponseFactory.error(HttpStatus.BAD_REQUEST, "Validation failed", errorsWithRequestId);
     }
 
     @ExceptionHandler(ApiException.class)
@@ -55,7 +57,9 @@ public class GlobalExceptionHandler {
      */
     @ExceptionHandler(AccessDeniedException.class)
     public ResponseEntity<?> handleAccessDenied(AccessDeniedException ex) {
-        return ResponseFactory.error(HttpStatus.FORBIDDEN, "Access Denied");
+        String requestId = RequestIdFilter.currentRequestId();
+        return ResponseFactory.error(HttpStatus.FORBIDDEN, "Access Denied",
+                Map.of("code", "ACCESS_DENIED", "requestId", requestId));
     }
 
     /**
