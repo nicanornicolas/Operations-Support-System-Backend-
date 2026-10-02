@@ -5,23 +5,13 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ikonex.ibs_api.common.util.BusinessTime;
 import com.ikonex.ibs_api.domain.company.entity.PaymentAccount;
 import com.ikonex.ibs_api.domain.company.repository.PaymentAccountRepository;
-import com.ikonex.ibs_api.paymentintegration.config.MpesaConfig;
-import io.github.resilience4j.circuitbreaker.annotation.CircuitBreaker;
-import io.github.resilience4j.retry.annotation.Retry;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.http.HttpHeaders;
-import org.springframework.http.MediaType;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.web.reactive.function.client.WebClient;
 import org.springframework.web.reactive.function.client.WebClientResponseException;
 
-import java.nio.charset.StandardCharsets;
-import java.util.Base64;
-import java.util.HashMap;
-import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -44,7 +34,6 @@ import java.util.UUID;
  */
 @Slf4j
 @Service
-@RequiredArgsConstructor
 public class DarajaPullRegistrationService {
 
     public static final String STATUS_REGISTERED = "REGISTERED";
@@ -54,11 +43,21 @@ public class DarajaPullRegistrationService {
     private static final String ACTOR_SYSTEM = "SYSTEM";
     private static final int MAX_ERROR_CHARS = 2000;
 
-    private final WebClient.Builder webClientBuilder;
     private final ObjectMapper objectMapper;
-    private final MpesaConfig mpesaConfig;
-    private final MpesaService mpesaService;
+    private final DarajaPullRegisterClient registerClient;
     private final PaymentAccountRepository paymentAccountRepository;
+    private final boolean autoOnStartup;
+
+    public DarajaPullRegistrationService(
+            ObjectMapper objectMapper,
+            DarajaPullRegisterClient registerClient,
+            PaymentAccountRepository paymentAccountRepository,
+            @Value("${mpesa.pull-registration.auto-on-startup:false}") boolean autoOnStartup) {
+        this.objectMapper = objectMapper;
+        this.registerClient = registerClient;
+        this.paymentAccountRepository = paymentAccountRepository;
+        this.autoOnStartup = autoOnStartup;
+    }
 
     public record RegistrationResult(String status, String shortCode, String detail) {
         public boolean succeeded() {
@@ -81,7 +80,7 @@ public class DarajaPullRegistrationService {
         PaymentAccount account = found.get();
         String shortCode = account.getShortCode();
         try {
-            String raw = callRegister(account);
+            String raw = registerClient.register(account);
             String outcome = classify(raw);
             if (STATUS_ALREADY_REGISTERED.equals(outcome)) {
                 log.info("[Daraja-Pull] Shortcode {} was already registered; recording and moving on", shortCode);
@@ -96,6 +95,21 @@ public class DarajaPullRegistrationService {
         }
     }
 
+    /**
+     * Startup path only. Registration POSTs to Safaricom with decrypted production consumer
+     * keys, so it is opt-in via mpesa.pull-registration.auto-on-startup (default false).
+     * The manual admin endpoint calls {@link #register} directly and is never gated, so an
+     * operator can always register a shortcode deliberately.
+     */
+    public int registerUnregisteredIfEnabled(String actor) {
+        if (!autoOnStartup) {
+            log.info("Daraja Pull auto-registration is disabled "
+                    + "(mpesa.pull-registration.auto-on-startup=false); not calling Safaricom at startup.");
+            return 0;
+        }
+        return registerUnregistered(actor);
+    }
+
     /** Registers every active account that has never been successfully registered. */
     public int registerUnregistered(String actor) {
         int attempted = 0;
@@ -107,57 +121,6 @@ public class DarajaPullRegistrationService {
             }
         }
         return attempted;
-    }
-
-    @CircuitBreaker(name = "darajaRegister", fallbackMethod = "registerFallback")
-    @Retry(name = "darajaCall")
-    String callRegister(PaymentAccount account) {
-        MpesaService.MpesaCredentials credentials = mpesaService.credentialsForAccount(account);
-
-        Map<String, Object> body = new HashMap<>();
-        body.put("ShortCode", credentials.shortCode());
-        // Poll-only: no CallbackURL key at all, and the method is explicit. Sending a
-        // callback URL would open an inbound surface this system does not consume.
-        body.put("CallbackMethod", mpesaConfig.getPullRegisterCallbackMethod());
-
-        return webClientBuilder.build()
-                .post()
-                .uri(mpesaConfig.getPullRegisterUrl())
-                .headers(headers -> applyAuth(headers, account, credentials))
-                .contentType(MediaType.APPLICATION_JSON)
-                .bodyValue(body)
-                .retrieve()
-                .bodyToMono(String.class)
-                .block();
-    }
-
-    String registerFallback(PaymentAccount account, Throwable throwable) {
-        throw new DarajaRegistrationException(
-                "Daraja Pull registration circuit breaker fallback", throwable);
-    }
-
-    /**
-     * BASIC is the scheme Safaricom documents for this endpoint; the query endpoint
-     * uses a Bearer token instead. The two genuinely differ and the difference is not
-     * discoverable from this repository, so it is configuration rather than a constant
-     * — see mpesa.pull-register-auth.
-     */
-    private void applyAuth(HttpHeaders headers, PaymentAccount account,
-                           MpesaService.MpesaCredentials credentials) {
-        if ("BEARER".equalsIgnoreCase(mpesaConfig.getPullRegisterAuth())) {
-            String companyCode = account.getCompany() != null ? account.getCompany().getCode() : null;
-            if (companyCode == null || companyCode.isBlank()) {
-                throw new DarajaRegistrationException(
-                        "Cannot register with a Bearer token: payment account " + account.getId()
-                                + " has no company to resolve a token for.", null);
-            }
-            headers.set(HttpHeaders.AUTHORIZATION,
-                    "Bearer " + mpesaService.getAccessTokenForCompany(companyCode));
-            return;
-        }
-        String basic = credentials.consumerKey() + ":" + credentials.consumerSecret();
-        headers.set(HttpHeaders.AUTHORIZATION, "Basic " + Base64.getEncoder()
-                .encodeToString(basic.getBytes(StandardCharsets.UTF_8)));
     }
 
     private String classify(String raw) {

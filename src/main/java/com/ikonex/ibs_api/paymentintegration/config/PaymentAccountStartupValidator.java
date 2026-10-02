@@ -92,7 +92,7 @@ public class PaymentAccountStartupValidator implements ApplicationRunner {
     private void validatePullRegistration() {
         int attempted;
         try {
-            attempted = darajaPullRegistrationService.registerUnregistered("SYSTEM");
+            attempted = darajaPullRegistrationService.registerUnregisteredIfEnabled("SYSTEM");
         } catch (Exception e) {
             log.warn("Daraja Pull registration could not be attempted at startup: {}. "
                     + "Reconciliation will report NOT_RUN until it succeeds; retry with "

@@ -39,5 +39,7 @@ public class MpesaConfig {
     private String pullRegisterAuth = "BASIC";
     /** Poll-only registration: the sweep already polls, so no callback URL is registered. */
     private String pullRegisterCallbackMethod = "Poll";
+    /** Per-request timeout for the register call. Never block indefinitely on the boot path. */
+    private java.time.Duration pullRegisterTimeout = java.time.Duration.ofSeconds(20);
     private PaymentAccountType fallbackAccountType = PaymentAccountType.PAYBILL;
 }

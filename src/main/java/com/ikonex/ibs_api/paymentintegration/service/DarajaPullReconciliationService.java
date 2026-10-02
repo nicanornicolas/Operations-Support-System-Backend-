@@ -27,23 +27,55 @@ public class DarajaPullReconciliationService {
     }
 
     /**
-     * Reconciles TODAY in East Africa Time, not the JVM default zone. The cron runs
-     * hourly, so a "yesterday" window would miss today's lost webhooks -- which is
-     * exactly what the sweep exists to heal. Past days are reachable on demand via
-     * MpesaPullTriggerController's targetDate parameter; use that as the backfill path
-     * rather than widening the automated window.
+     * Reconciles YESTERDAY and TODAY in East Africa Time, newest last.
+     *
+     * Why both, and why in this order:
+     *
+     * - Today is the day the sweep exists for: lost webhooks are healed within the hour.
+     * - Yesterday must be swept too. M-Pesa callbacks and Daraja's own records settle late:
+     *   a customer paying at 23:50 EAT routinely appears in Safaricom's Pull only after
+     *   midnight, so a today-only window strands it forever. Yesterday is swept FIRST so
+     *   that, if one window must fail, the incomplete day is the one already closed.
+     *
+     * Older days stay reachable on demand via MpesaPullTriggerController's targetDate, which
+     * is the backfill path. Widening the automated window further would re-sweep settled days
+     * on every hour of every day.
+     *
+     * The two days are reconciled independently: a failure on one does not prevent the
+     * other, because losing a whole day of reconciliation to one transient Safaricom error
+     * is worse than reporting a partial run.
      */
     public void reconcilePullTransactions() {
         log.info("[Daraja] Starting pull reconciliation");
+        // withZone, not the clock's own zone: the business day is Nairobi's calendar day,
+        // so the zone is pinned here rather than inherited from the JVM default.
+        LocalDate today = LocalDate.now(clock.withZone(EAT_ZONE));
+        LocalDate yesterday = today.minusDays(1);
+
+        Exception yesterdayFailure = reconcileOneDay(yesterday);
+        Exception todayFailure = reconcileOneDay(today);
+
+        // Both days are attempted so one transient Safaricom error cannot cost the other day,
+        // but the failure is still surfaced afterwards: swallowing it would make the scheduler
+        // report a healthy run while reconciliation was in fact silently dead. Each day is its
+        // own transaction inside reconcileWindow, so rethrowing here cannot undo the day that
+        // did succeed.
+        if (yesterdayFailure != null || todayFailure != null) {
+            Exception cause = todayFailure != null ? todayFailure : yesterdayFailure;
+            throw new ReconciliationException(
+                    "Pull reconciliation failed for " + (yesterdayFailure != null ? yesterday + " and " : "")
+                            + (todayFailure != null ? today : yesterday), cause);
+        }
+    }
+
+    private Exception reconcileOneDay(LocalDate day) {
         try {
-            // withZone, not the clock's own zone: the business day is Nairobi's calendar
-            // day, so the zone is pinned here rather than inherited from the JVM default.
-            LocalDate today = LocalDate.now(clock.withZone(EAT_ZONE));
-            var summary = darajaReconciliationService.reconcileWindow(today);
-            log.info("[Daraja] Pull reconciliation completed: {}", summary);
+            var summary = darajaReconciliationService.reconcileWindow(day);
+            log.info("[Daraja] Pull reconciliation completed for {}: {}", day, summary);
+            return null;
         } catch (Exception e) {
-            log.error("[Daraja] Pull reconciliation failed: {}", e.getMessage());
-            throw e;
+            log.error("[Daraja] Pull reconciliation failed for {}: {}", day, e.getMessage());
+            return e;
         }
     }
 
