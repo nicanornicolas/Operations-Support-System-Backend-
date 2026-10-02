@@ -25,6 +25,7 @@ import com.ikonex.ibs_api.settings.entity.SystemSetting;
 import com.ikonex.ibs_api.settings.repository.SystemSettingRepository;
 import com.ikonex.ibs_api.systemsetup.service.AuditLogService;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -49,6 +50,7 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.stream.Collectors;
 
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class OperationsCockpitService {
@@ -92,8 +94,25 @@ public class OperationsCockpitService {
 
         String shiftName = resolveShiftName();
 
-        long onlineSubscribersCount = countOnlineSubscribers(effectiveScope);
-        long activeSubscriptionsCount = countActiveSubscriptions(effectiveScope);
+        long onlineSubscribersCount;
+        try {
+            onlineSubscribersCount = countOnlineSubscribers(effectiveScope);
+        } catch (Exception ex) {
+            log.error("OperationsCockpit: failed to count online subscribers (scope={})", effectiveScope, ex);
+            onlineSubscribersCount = 0L;
+        }
+
+        long activeSubscriptionsCount;
+        try {
+            activeSubscriptionsCount = countActiveSubscriptions(effectiveScope);
+        } catch (Exception ex) {
+            log.error("OperationsCockpit: failed to count active subscriptions (scope={})", effectiveScope, ex);
+            activeSubscriptionsCount = 0L;
+        }
+        if (log.isDebugEnabled()) {
+            log.debug("OperationsCockpit: activeSubscriptionsCount={}, onlineSubscribersCount={}, scope={}",
+                    activeSubscriptionsCount, onlineSubscribersCount, effectiveScope);
+        }
         double onlinePercentage = activeSubscriptionsCount == 0 ? 0.0 : Math.round((onlineSubscribersCount * 100.0 / activeSubscriptionsCount) * 10) / 10.0;
 
         double lastHourTrafficGb = computeLastHourTrafficGb(effectiveScope);
@@ -456,20 +475,32 @@ public class OperationsCockpitService {
                  LIMIT 1
                 """;
 
-        List<OperationsCockpitResponse.TodayRecentPayment> payments = jdbcTemplate.query(sql, (rs, rowNum) -> {
-            UUID id = rs.getObject("id", java.util.UUID.class);
-            double amount = rs.getDouble("amount");
-            String account = rs.getString("account");
-            LocalDateTime time = rs.getTimestamp("pay_time").toLocalDateTime();
-            return new OperationsCockpitResponse.TodayRecentPayment(
-                    id != null ? id.toString() : "",
-                    amount,
-                    account,
-                    formatTimeAgo(time)
-            );
-        }, todayFrom, todayTo, effectiveScope, effectiveScope, todayFrom, todayTo, effectiveScope, effectiveScope);
+        List<OperationsCockpitResponse.TodayRecentPayment> payments;
+        try {
+            payments = jdbcTemplate.query(sql, (rs, rowNum) -> {
+                UUID id = rs.getObject("id", java.util.UUID.class);
+                double amount = rs.getDouble("amount");
+                String account = rs.getString("account");
+                LocalDateTime time = rs.getTimestamp("pay_time").toLocalDateTime();
+                return new OperationsCockpitResponse.TodayRecentPayment(
+                        id != null ? id.toString() : "",
+                        amount,
+                        account,
+                        formatTimeAgo(time)
+                );
+            }, todayFrom, todayTo, effectiveScope, effectiveScope, todayFrom, todayTo, effectiveScope, effectiveScope);
+        } catch (Exception ex) {
+            log.error("OperationsCockpit: failed to fetch latest payment for live ticker (scope={})", effectiveScope, ex);
+            payments = new ArrayList<>();
+        }
 
-        NetworkHealth health = countNetworkHealth(effectiveScope);
+        NetworkHealth health;
+        try {
+            health = countNetworkHealth(effectiveScope);
+        } catch (Exception ex) {
+            log.error("OperationsCockpit: failed to compute network health (scope={})", effectiveScope, ex);
+            health = new NetworkHealth(0, 0);
+        }
 
         OperationsCockpitResponse.LivePaymentTicker ticker;
         if (payments.isEmpty()) {
@@ -694,15 +725,87 @@ public class OperationsCockpitService {
 
     private NetworkHealth countNetworkHealth(String effectiveScope) {
         String sql = """
-                SELECT COUNT(*) as total,
-                       COUNT(CASE WHEN nd.online = true THEN 1 END) as healthy
-                  FROM network_device nd
-                 WHERE nd.vpn_ip IS NOT NULL
-                   AND (CAST(? AS varchar) IS NULL OR nd.company_id = CAST(? AS varchar))
+                WITH ranked_match AS (
+                    SELECT nd.id AS device_id, nr.idxno AS router_id, 1 AS rank
+                      FROM network_device nd
+                      JOIN network_routers nr ON nd.name = nr.name
+                     UNION ALL
+                    SELECT nd.id AS device_id, nr.idxno AS router_id, 2 AS rank
+                      FROM network_device nd
+                      JOIN network_routers nr
+                        ON nr.management_ip IS NOT NULL
+                       AND nd.ip_address IS NOT NULL
+                       AND nr.management_ip ~ '^[0-9.]+$'
+                       AND nd.ip_address ~ '^[0-9.]+$'
+                       AND CAST(nr.management_ip AS inet) = CAST(nd.ip_address AS inet)
+                ),
+                best_match AS (
+                    SELECT DISTINCT ON (device_id) device_id, router_id, rank
+                      FROM ranked_match
+                     ORDER BY device_id, rank ASC
+                ),
+                combined AS (
+                    SELECT nd.id AS device_id,
+                           nr.idxno AS router_id,
+                           COALESCE(nd.name, nr.name) AS name,
+                           nd.online AS device_online,
+                           nr.node_status AS router_node_status,
+                           COALESCE(nd.vpn_ip, nr.vpn_ip, nr.management_ip, nd.ip_address, nr.ip_address) AS nas_match_ip,
+                           COALESCE(nd.company_id, nr.company_id) AS company_code
+                      FROM network_device nd
+                      LEFT JOIN best_match bm ON bm.device_id = nd.id
+                      LEFT JOIN network_routers nr ON nr.idxno = bm.router_id
+                     WHERE (nd.vpn_ip IS NOT NULL OR nr.idxno IS NOT NULL)
+                     UNION ALL
+                    SELECT NULL AS device_id,
+                           nr.idxno AS router_id,
+                           nr.name AS name,
+                           NULL AS device_online,
+                           nr.node_status AS router_node_status,
+                           COALESCE(nr.vpn_ip, nr.management_ip, nr.ip_address) AS nas_match_ip,
+                           nr.company_id AS company_code
+                      FROM network_routers nr
+                     WHERE NOT EXISTS (SELECT 1 FROM best_match bm WHERE bm.router_id = nr.idxno)
+                       AND (nr.vpn_ip IS NOT NULL OR nr.management_ip IS NOT NULL OR nr.ip_address IS NOT NULL)
+                ),
+                radacct_online AS (
+                    SELECT DISTINCT split_part(CAST(nasipaddress AS varchar), '/', 1) AS nas_ip
+                      FROM radacct
+                     WHERE acctstoptime IS NULL
+                ),
+                scope_filtered AS (
+                    SELECT c.device_online,
+                           c.router_node_status,
+                           CASE
+                               WHEN ro.nas_ip IS NOT NULL THEN TRUE
+                               ELSE FALSE
+                           END AS has_live_sessions
+                      FROM combined c
+                      LEFT JOIN radacct_online ro ON ro.nas_ip = c.nas_match_ip
+                      LEFT JOIN companies co
+                        ON co.code = c.company_code
+                        OR CAST(co.id AS varchar) = c.company_code
+                     WHERE (CAST(? AS varchar) IS NULL
+                           OR c.company_code = CAST(? AS varchar)
+                           OR co.code = CAST(? AS varchar)
+                           OR CAST(co.id AS varchar) = CAST(? AS varchar))
+                )
+                SELECT COUNT(*) AS total,
+                       COUNT(CASE WHEN
+                           device_online = TRUE
+                           OR UPPER(COALESCE(router_node_status, '')) IN ('ONLINE', 'UP', 'ACTIVE')
+                           OR has_live_sessions = TRUE
+                       THEN 1 END) AS healthy
+                  FROM scope_filtered
                 """;
-        Map<String, Object> row = jdbcTemplate.queryForMap(sql, effectiveScope, effectiveScope);
+        Map<String, Object> row = jdbcTemplate.queryForMap(sql,
+                effectiveScope, effectiveScope, effectiveScope, effectiveScope);
         int total = ((Number) row.getOrDefault("total", 0)).intValue();
         int healthy = ((Number) row.getOrDefault("healthy", 0)).intValue();
+        if (log.isDebugEnabled()) {
+            log.debug("OperationsCockpit: network health total={}, healthy={}, scope={}",
+                    total, healthy, effectiveScope);
+        }
         return new NetworkHealth(total, healthy);
     }
 

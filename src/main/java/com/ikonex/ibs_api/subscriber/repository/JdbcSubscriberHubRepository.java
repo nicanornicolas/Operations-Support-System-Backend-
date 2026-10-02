@@ -109,10 +109,15 @@ public class JdbcSubscriberHubRepository implements SubscriberHubRepository {
 
     @Override
     public long countActiveSubscribers(String companyId, LocalDate today) {
-        Long count = jdbcTemplate.queryForObject(hubSql() + """
-                        SELECT COUNT(*) FROM hub WHERE status = 'ACTIVE'
-                        """,
-                Long.class, today, companyId, null);
+        String sql = """
+                SELECT COUNT(*)
+                  FROM pppoe_subscriptions ps
+                  JOIN pppoe_accounts pa ON pa.id = ps.account_id
+                 WHERE ps.status = 'ACTIVE'
+                   AND COALESCE(ps.is_active, TRUE) = TRUE
+                   AND (CAST(? AS varchar) IS NULL OR pa.company_id = CAST(? AS varchar))
+                """;
+        Long count = jdbcTemplate.queryForObject(sql, Long.class, companyId, companyId);
         return count != null ? count : 0L;
     }
 
