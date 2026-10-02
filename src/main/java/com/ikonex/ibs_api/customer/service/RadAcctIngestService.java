@@ -23,6 +23,11 @@ public class RadAcctIngestService {
     private static final String WATERMARK_KEY = "radacct.ingest.watermark";
     private static final ZoneId EAT_ZONE = ZoneId.of("Africa/Nairobi");
     private static final int MAX_CONSECUTIVE_FAILURES = 50;
+    /**
+     * Lowest sortable radacctid (a bigint, not a uuid), so a legacy timestamp-only
+     * watermark re-reads its boundary rows instead of skipping them.
+     */
+    private static final long CURSOR_FLOOR = 0L;
 
     private final JdbcTemplate jdbcTemplate;
     private final HotspotSessionService hotspotSessionService;
@@ -34,21 +39,23 @@ public class RadAcctIngestService {
             return;
         }
         try {
-            LocalDateTime watermark = readWatermark();
+            IngestCursor cursor = readWatermark();
             List<RadAcctRow> rows;
             try {
                 rows = jdbcTemplate.query("""
-                        SELECT username, acctsessionid, callingstationid, framedipaddress,
+                        SELECT radacctid, username, acctsessionid, callingstationid, framedipaddress,
                                %s AS acctinputoctets, %s AS acctoutputoctets,
                                acctstarttime, acctstoptime,
                                acctupdatetime, acctsessiontime, acctterminatecause
                         FROM radacct
-                        WHERE acctupdatetime > ?
-                        ORDER BY acctupdatetime ASC
+                        WHERE acctupdatetime IS NOT NULL
+                          AND (acctupdatetime, radacctid) > (?, ?)
+                        ORDER BY acctupdatetime ASC, radacctid ASC
                         LIMIT 500
                         """.formatted(com.ikonex.ibs_api.radius.RadacctByteMath.INPUT_TOTAL_PG,
                         com.ikonex.ibs_api.radius.RadacctByteMath.OUTPUT_TOTAL_PG),
                         (rs, rowNum) -> new RadAcctRow(
+                                rs.getLong("radacctid"),
                                 rs.getString("username"),
                                 rs.getString("acctsessionid"),
                                 rs.getString("callingstationid"),
@@ -61,12 +68,12 @@ public class RadAcctIngestService {
                                 rs.getLong("acctsessiontime"),
                                 rs.getString("acctterminatecause")
                         ),
-                        watermark);
+                        cursor.timestamp(), cursor.radacctId());
             } catch (Exception ex) {
                 log.debug("[RadAcct-Ingest] radacct table unavailable, skipping ingest: {}", ex.getMessage());
                 return;
             }
-            LocalDateTime last = watermark;
+            IngestCursor last = cursor;
             int consecutiveFailures = 0;
             boolean stopped = false;
             for (RadAcctRow row : rows) {
@@ -89,7 +96,7 @@ public class RadAcctIngestService {
                 }
                 if (outcome != RowOutcome.FAILED) {
                     if (row.acctUpdateTime() != null) {
-                        last = row.acctUpdateTime();
+                        last = new IngestCursor(row.acctUpdateTime(), row.id());
                     }
                 } else {
                     // Never advance past a row that failed: it must be retried on the next
@@ -163,28 +170,55 @@ public class RadAcctIngestService {
         SKIPPED_PERMANENT
     }
 
-    private LocalDateTime readWatermark() {
+    /**
+     * Reads the watermark. Tolerates the pre-cursor format: a bare ISO timestamp with no
+     * "|radacctid" suffix (or an empty id) is read as that timestamp with the lowest
+     * possible id, so an existing deployment re-reads the boundary row rather than
+     * skipping everything that shares its acctupdatetime.
+     */
+    private IngestCursor readWatermark() {
         try {
             String value = jdbcTemplate.queryForObject(
                     "SELECT item_code FROM sys_parameters WHERE param_code = ?",
                     String.class,
                     WATERMARK_KEY);
             if (value != null && !value.isBlank()) {
-                return LocalDateTime.parse(value);
+                int split = value.indexOf('|');
+                if (split < 0) {
+                    return new IngestCursor(LocalDateTime.parse(value.trim()), CURSOR_FLOOR);
+                }
+                long id = Long.parseLong(value.substring(split + 1).trim());
+                return new IngestCursor(LocalDateTime.parse(value.substring(0, split).trim()), id);
             }
-        } catch (Exception ignored) {
+        } catch (Exception ex) {
+            log.warn("[RadAcct-Ingest] Could not read the ingest cursor, restarting from 24h ago: {}",
+                    ex.getMessage());
         }
-        return LocalDateTime.now(EAT_ZONE).minusDays(1);
+        return new IngestCursor(LocalDateTime.now(EAT_ZONE).minusDays(1), CURSOR_FLOOR);
     }
 
-    private void writeWatermark(LocalDateTime watermark) {
-        String value = watermark.format(DateTimeFormatter.ISO_LOCAL_DATE_TIME);
+    private void writeWatermark(IngestCursor cursor) {
+        String value = cursor.timestamp().format(DateTimeFormatter.ISO_LOCAL_DATE_TIME)
+                + "|" + cursor.radacctId();
         jdbcTemplate.update("""
                 INSERT INTO sys_parameters (idxno, param_code, param_name, param_cat, item_code)
                 VALUES ((SELECT COALESCE(MAX(idxno), 0) + 1 FROM sys_parameters), ?, ?, ?, ?)
                 ON CONFLICT (param_code) WHERE param_code IS NOT NULL
                 DO UPDATE SET item_code = EXCLUDED.item_code
-                """, WATERMARK_KEY, "RADIUS accounting ingest watermark", "RADIUS", value);
+                """, WATERMARK_KEY, "RADIUS accounting ingest cursor (acctupdatetime|radacctid)", "RADIUS", value);
+    }
+
+    /**
+     * The ingest position: (acctupdatetime, radacctid).
+     *
+     * A timestamp alone is not a safe cursor. FreeRADIUS writes several accounting records
+     * for a session with an identical acctupdatetime, so "acctupdatetime > :last" combined
+     * with \`ORDER BY acctupdatetime LIMIT 500\` permanently skips every row that shares the
+     * timestamp of the last row processed -- their byte counters are then never ingested, and
+     * because the watermark has already moved past them they are never retried. Including
+     * radacctid breaks the tie deterministically.
+     */
+    record IngestCursor(LocalDateTime timestamp, long radacctId) {
     }
 
     private boolean tryLock() {
@@ -206,8 +240,9 @@ public class RadAcctIngestService {
     }
 
     /** Package-private so the ingest classification can be asserted directly in tests. */
-    record RadAcctRow(String username, String sessionId, String callingStationId, String framedIpAddress,
-                      Long inputOctets, Long outputOctets, LocalDateTime startTime, LocalDateTime stopTime,
-                      LocalDateTime acctUpdateTime, long sessionTime, String terminateCause) {
+    record RadAcctRow(long id, String username, String sessionId, String callingStationId,
+                      String framedIpAddress, Long inputOctets, Long outputOctets, LocalDateTime startTime,
+                      LocalDateTime stopTime, LocalDateTime acctUpdateTime, long sessionTime,
+                      String terminateCause) {
     }
 }
