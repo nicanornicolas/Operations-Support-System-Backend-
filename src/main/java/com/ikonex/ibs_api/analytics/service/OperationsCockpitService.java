@@ -25,6 +25,7 @@ import com.ikonex.ibs_api.settings.entity.SystemSetting;
 import com.ikonex.ibs_api.settings.repository.SystemSettingRepository;
 import com.ikonex.ibs_api.systemsetup.service.AuditLogService;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -49,6 +50,7 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.stream.Collectors;
 
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class OperationsCockpitService {
@@ -92,8 +94,25 @@ public class OperationsCockpitService {
 
         String shiftName = resolveShiftName();
 
-        long onlineSubscribersCount = countOnlineSubscribers(effectiveScope);
-        long activeSubscriptionsCount = countActiveSubscriptions(effectiveScope);
+        long onlineSubscribersCount;
+        try {
+            onlineSubscribersCount = countOnlineSubscribers(effectiveScope);
+        } catch (Exception ex) {
+            log.error("OperationsCockpit: failed to count online subscribers (scope={})", effectiveScope, ex);
+            onlineSubscribersCount = 0L;
+        }
+
+        long activeSubscriptionsCount;
+        try {
+            activeSubscriptionsCount = countActiveSubscriptions(effectiveScope);
+        } catch (Exception ex) {
+            log.error("OperationsCockpit: failed to count active subscriptions (scope={})", effectiveScope, ex);
+            activeSubscriptionsCount = 0L;
+        }
+        if (log.isDebugEnabled()) {
+            log.debug("OperationsCockpit: activeSubscriptionsCount={}, onlineSubscribersCount={}, scope={}",
+                    activeSubscriptionsCount, onlineSubscribersCount, effectiveScope);
+        }
         double onlinePercentage = activeSubscriptionsCount == 0 ? 0.0 : Math.round((onlineSubscribersCount * 100.0 / activeSubscriptionsCount) * 10) / 10.0;
 
         double lastHourTrafficGb = computeLastHourTrafficGb(effectiveScope);
