@@ -1,10 +1,13 @@
 package com.ikonex.ibs_api.systemsetup.controller;
 
+import com.ikonex.ibs_api.common.exception.ApiException;
 import com.ikonex.ibs_api.common.response.ApiResponse;
+import com.ikonex.ibs_api.security.PermissionKey;
+import com.ikonex.ibs_api.systemsetup.dto.AssignRoleRequest;
 import com.ikonex.ibs_api.systemsetup.dto.CreateSystemUserRequest;
+import com.ikonex.ibs_api.systemsetup.dto.SystemUserPageResponse;
 import com.ikonex.ibs_api.systemsetup.dto.SystemUserPatchRequest;
 import com.ikonex.ibs_api.systemsetup.dto.SystemUserResponse;
-import com.ikonex.ibs_api.systemsetup.dto.SystemUserPageResponse;
 import com.ikonex.ibs_api.systemsetup.service.SystemUserService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
@@ -15,18 +18,21 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
+
 import java.time.LocalDateTime;
 
+/** The single canonical staff user API. Tenant scope is enforced by the service. */
 @RestController
 @RequestMapping("/api/system-users")
 @RequiredArgsConstructor
-@Tag(name = "System Users CRUD", description = "Authenticated system user administration")
+@Tag(name = "System Users", description = "Canonical staff user administration")
 @SecurityRequirement(name = "bearerAuth")
 public class SystemUsersCrudController {
     private final SystemUserService service;
 
     @PostMapping
-    @PreAuthorize("hasAnyRole('SYSADMIN','ADMIN')")
+    @PreAuthorize("hasAnyRole('SYSADMIN','ADMIN','01')")
+    @PermissionKey("SYSTEM_USER_CREATE")
     @Operation(summary = "Create a system user")
     public ResponseEntity<ApiResponse<SystemUserResponse>> create(@Valid @RequestBody CreateSystemUserRequest request) {
         var created = service.createUser(request);
@@ -35,12 +41,14 @@ public class SystemUsersCrudController {
 
     @GetMapping
     @PreAuthorize("hasAnyRole('SYSADMIN','ADMIN','01','02','03')")
-    @Operation(summary = "List system users with filtering and pagination")
+    @PermissionKey("SYSTEM_USER_LIST")
+    @Operation(summary = "List staff system users")
     public ResponseEntity<ApiResponse<SystemUserPageResponse>> list(
             @RequestParam(required = false) String q, @RequestParam(required = false) String role,
             @RequestParam(required = false) Boolean active, @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size) {
-        if (page < 0 || size < 1 || size > 100) throw new com.ikonex.ibs_api.common.exception.ApiException("page must be >= 0 and size must be between 1 and 100", HttpStatus.BAD_REQUEST);
+        if (page < 0 || size < 1 || size > 100)
+            throw new ApiException("page must be >= 0 and size must be between 1 and 100", HttpStatus.BAD_REQUEST);
         var users = service.listUsers(q, role, active, page, size);
         var payload = new SystemUserPageResponse(users.getContent(), users.getTotalElements(), users.getTotalPages(), users.getNumber(), users.getSize());
         return ResponseEntity.ok(response(200, "System users loaded", payload));
@@ -48,20 +56,31 @@ public class SystemUsersCrudController {
 
     @GetMapping("/{id}")
     @PreAuthorize("hasAnyRole('SYSADMIN','ADMIN','01','02','03')")
-    @Operation(summary = "Get one system user")
+    @PermissionKey("SYSTEM_USER_READ")
+    @Operation(summary = "Fetch a system user")
     public ResponseEntity<ApiResponse<SystemUserResponse>> get(@PathVariable Long id) {
         return ResponseEntity.ok(response(200, "System user loaded", service.getUser(id)));
     }
 
     @PutMapping("/{id}")
-    @PreAuthorize("hasAnyRole('SYSADMIN','ADMIN')")
-    @Operation(summary = "Partially update a system user")
+    @PreAuthorize("hasAnyRole('SYSADMIN','ADMIN','01')")
+    @PermissionKey("SYSTEM_USER_UPDATE")
+    @Operation(summary = "Update a system user")
     public ResponseEntity<ApiResponse<SystemUserResponse>> update(@PathVariable Long id, @Valid @RequestBody SystemUserPatchRequest request) {
         return ResponseEntity.ok(response(200, "System user updated", service.patchUser(id, request)));
     }
 
+    @PutMapping("/{id}/role")
+    @PreAuthorize("hasAnyRole('SYSADMIN','ADMIN','01')")
+    @PermissionKey("SYSTEM_USER_ROLE_CHANGE")
+    @Operation(summary = "Change a system user role")
+    public ResponseEntity<ApiResponse<SystemUserResponse>> assignRole(@PathVariable Long id, @Valid @RequestBody AssignRoleRequest request) {
+        return ResponseEntity.ok(response(200, "User role updated", service.assignRole(id, request)));
+    }
+
     @DeleteMapping("/{id}")
-    @PreAuthorize("hasAnyRole('SYSADMIN','ADMIN')")
+    @PreAuthorize("hasAnyRole('SYSADMIN','ADMIN','01')")
+    @PermissionKey("SYSTEM_USER_DELETE")
     @Operation(summary = "Soft delete a system user")
     public ResponseEntity<Void> delete(@PathVariable Long id) {
         service.deleteUser(id);
