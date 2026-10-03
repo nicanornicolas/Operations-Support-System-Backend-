@@ -19,6 +19,9 @@ jobs:
           distribution: 'temurin'
           cache: maven
 
+      - name: Verify system-user dual RBAC guards
+        run: ./mvnw -Dspring.profiles.active=test -Dtest=SystemUserDualGuardContractTest test
+
       - name: Run Pact Provider Verification
         env:
           PACT_BROKER_BASE_URL: ${{ secrets.PACT_BROKER_BASE_URL }}

@@ -63,20 +63,11 @@ src/test/
 **/*Spec.java
 **/*IT.java
 **/*ITCase.java
-!src/test/
-!src/test/java/
-!src/test/java/com/
-!src/test/java/com/ikonex/
-!src/test/java/com/ikonex/ibs_api/
-!src/test/java/com/ikonex/ibs_api/paymentintegration/
-!src/test/java/com/ikonex/ibs_api/paymentintegration/service/
-!src/test/java/com/ikonex/ibs_api/paymentintegration/service/MpesaServiceTest.java
-!src/test/java/com/ikonex/ibs_api/paymentintegration/config/
-
 # Test resources and configs
 src/test/resources/
 **/test/resources/
 src/test/resources/application-test.yml
+
 **/test/**/*.yml
 **/test/**/*.yaml
 **/test/**/*.properties

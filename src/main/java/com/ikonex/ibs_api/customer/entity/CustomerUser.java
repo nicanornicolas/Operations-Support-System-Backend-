@@ -9,6 +9,7 @@ import java.util.UUID;
 
 @Entity
 @Table(name = "users")
+@org.hibernate.annotations.SQLRestriction("deleted_at IS NULL")
 @Getter
 @Setter
 @NoArgsConstructor
@@ -88,6 +89,9 @@ public class CustomerUser {
 
     @Column(name = "region_id")
     private Long regionId;
+
+    @Column(name = "deleted_at")
+    private LocalDateTime deletedAt;
 
     public String getUserId() {
         return userid;

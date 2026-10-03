@@ -24,6 +24,8 @@ import com.ikonex.ibs_api.authentication.entity.ApiUser;
 import com.ikonex.ibs_api.security.jwt.UserPrincipal;
 import com.ikonex.ibs_api.security.SecurityUtils;
 import com.ikonex.ibs_api.systemsetup.repository.RoleRepository;
+import com.ikonex.ibs_api.systemsetup.RoleCodes;
+import com.ikonex.ibs_api.common.exception.CodedApiException;
 
 import lombok.RequiredArgsConstructor;
 
@@ -53,19 +55,20 @@ public class AuthService {
             throw new ApiException("Only system or admin users can register users", HttpStatus.FORBIDDEN);
         }
 
-        String role = request.getRole();
-        if (role != null) {
-            request.setRole(role.toUpperCase());
-        }
+        String role = RoleCodes.normalize(request.getRole()).orElseThrow(() ->
+                new ApiException("Invalid role code: " + request.getRole(), HttpStatus.BAD_REQUEST));
+        if ("05".equals(role)) throw new CodedApiException("ROLE_ELEVATION_FORBIDDEN",
+                "Customer accounts must be created through customer management", HttpStatus.FORBIDDEN);
+        request.setRole(role);
 
         if (!SecurityUtils.canManageRole(caller.getRole(), request.getRole())) {
-            throw new ApiException("Cannot register a user with an equal or higher role", HttpStatus.FORBIDDEN);
+            throw new CodedApiException("ROLE_ELEVATION_FORBIDDEN", "Cannot register a user with an equal or higher role", HttpStatus.FORBIDDEN);
         }
 
         if (!SecurityUtils.ROLE_SYSADMIN.equalsIgnoreCase(caller.getRole())) {
             String upperRole = request.getRole();
             if (SecurityUtils.ROLE_SYSADMIN.equalsIgnoreCase(upperRole) || "01".equals(upperRole)) {
-                throw new ApiException("Cannot register a user with an equal or higher role", HttpStatus.FORBIDDEN);
+                throw new CodedApiException("ROLE_ELEVATION_FORBIDDEN", "Cannot register a user with an equal or higher role", HttpStatus.FORBIDDEN);
             }
         }
         // R-17 + tenancy R1: every staff/customer account belongs to exactly one existing
@@ -79,7 +82,14 @@ public class AuthService {
                 request.setCompanyId(companyAssignment.canonicalCode(request.getCompanyId()));
             }
         } else {
-            request.setCompanyId(companyAssignment.resolveForNewRecord(request.getCompanyId()));
+            try {
+                request.setCompanyId(companyAssignment.resolveForNewRecord(request.getCompanyId()));
+            } catch (ApiException ex) {
+                if (ex.getStatus() == HttpStatus.FORBIDDEN) {
+                    throw new CodedApiException("CROSS_COMPANY_FORBIDDEN", "Cannot register a user in another company", HttpStatus.FORBIDDEN);
+                }
+                throw ex;
+            }
         }
         if (!sysadminCaller && request.getStationId() == null) {
             request.setStationId(caller.getStationId());
@@ -90,15 +100,15 @@ public class AuthService {
         }
 
         if (userRepository.existsByUsername(request.getUsername())) {
-            throw new ApiException("Username already exists", HttpStatus.CONFLICT);
+            throw new CodedApiException("USERNAME_ALREADY_EXISTS", "Username already exists", HttpStatus.CONFLICT);
         }
 
         if (request.getEmail() != null && userRepository.existsByEmail(request.getEmail())) {
-            throw new ApiException("Email already exists", HttpStatus.CONFLICT);
+            throw new CodedApiException("EMAIL_ALREADY_EXISTS", "Email already exists", HttpStatus.CONFLICT);
         }
   
         if (request.getPhoneNumber() != null && userRepository.existsByPhoneNumber(request.getPhoneNumber())) {
-            throw new ApiException("Phone number already exists", HttpStatus.CONFLICT);
+            throw new CodedApiException("PHONE_ALREADY_EXISTS", "Phone number already exists", HttpStatus.CONFLICT);
         }
 
         CustomerUser user = CustomerUser.builder()
