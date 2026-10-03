@@ -300,6 +300,7 @@ See [.env](.env) file for complete list of environment variables.
 | `DB_USERNAME` | PostgreSQL username | `ibsuser` |
 | `DB_PASSWORD` | PostgreSQL password | `ibspass` |
 | `JWT_SECRET` | JWT signing secret | (required) |
+| `JWT_EXPIRATION_MS` | Access-token TTL in ms (8 hours) | `28800000` |
 | `WIREGUARD_MOCK` | Enable WireGuard mock mode | `false` |
 | `MPESA_CONSUMER_KEY` | M-Pesa API key | (required) |
 | `RADIUS_SHARED_SECRET` | RADIUS shared secret (FreeRADIUS and the API, via `RADIUS_NAS_SECRET`) | (required, generate with `openssl rand -hex 24`) |
@@ -313,7 +314,9 @@ Key configurations in `src/main/resources/application.properties`:
 spring.datasource.url=jdbc:postgresql://localhost:5433/ibsdb
 
 # JWT
-jwt.expiration-ms=3600000  # 1 hour
+# Authoritative value comes from the JWT_EXPIRATION_MS env var (docker-compose/.env).
+# The 8h default applies only to a bare `mvn spring-boot:run` with no env set.
+jwt.expiration-ms=${JWT_EXPIRATION_MS:28800000}
 
 # WireGuard
 wireguard.mock=${WIREGUARD_MOCK:false}
