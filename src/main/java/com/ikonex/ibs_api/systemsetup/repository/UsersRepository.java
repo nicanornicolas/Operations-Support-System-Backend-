@@ -9,7 +9,7 @@ import java.util.List;
 
 import java.util.Optional;
 
-public interface UsersRepository extends JpaRepository<CustomerUser, Long> {
+public interface UsersRepository extends JpaRepository<CustomerUser, Long>, org.springframework.data.jpa.repository.JpaSpecificationExecutor<CustomerUser> {
 
     @Query("SELECT u FROM CustomerUser u WHERE u.role != :roleCode")
     List<CustomerUser> findAllExcludingRoleCode(@Param("roleCode") String roleCode);
