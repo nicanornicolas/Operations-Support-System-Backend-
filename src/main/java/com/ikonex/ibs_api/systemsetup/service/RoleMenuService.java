@@ -83,7 +83,25 @@ public class RoleMenuService {
         Role role = roleRepository.findByRoleCode(roleCode)
                 .orElseThrow(() -> new RuntimeException("Role not found"));
 
-        List<RoleMenuPermission> permissions = request.getPermissions().stream()
+        List<RoleMenuPermissionRequest.MenuPermission> incoming =
+                request.getPermissions() == null ? List.of() : request.getPermissions();
+
+        Set<Long> incomingMenuIds = incoming.stream()
+                .map(RoleMenuPermissionRequest.MenuPermission::getMenuItemId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+
+        // Replace-set: a toggle removed from the request must be deleted, not left behind.
+        List<RoleMenuPermission> removed = permissionRepository.findByRoleId(role.getIdxno())
+                .stream()
+                .filter(p -> !incomingMenuIds.contains(p.getMenuItemId()))
+                .toList();
+        if (!removed.isEmpty()) {
+            permissionRepository.deleteAll(removed);
+        }
+
+        List<RoleMenuPermission> permissions = incoming.stream()
+                .filter(p -> p.getMenuItemId() != null)
                 .map(p -> RoleMenuPermission.builder()
                         .roleId(role.getIdxno())
                         .menuItemId(p.getMenuItemId())
