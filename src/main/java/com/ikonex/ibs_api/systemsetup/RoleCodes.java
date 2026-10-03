@@ -3,6 +3,7 @@ package com.ikonex.ibs_api.systemsetup;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 
 /** Converts API role labels and stored role codes to the canonical repository code. */
 public final class RoleCodes {
@@ -25,5 +26,10 @@ public final class RoleCodes {
 
     public static String normalizeOrOriginal(String role) {
         return normalize(role).orElse(role == null ? null : role.trim().toUpperCase(Locale.ROOT));
+    }
+
+    /** All recognised alias labels (upper-case), including the stored codes themselves. */
+    public static Set<String> aliases() {
+        return CODES.keySet();
     }
 }
