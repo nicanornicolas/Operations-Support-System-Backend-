@@ -40,7 +40,8 @@ public class UnifiedAnalyticsRepository {
     public long countSubscribers(String scope) {
         Long count = jdbc.queryForObject("""
                 SELECT COUNT(*) FROM users u
-                WHERE (UPPER(COALESCE(u.role, '')) IN ('05', 'CUSTOMER')
+                WHERE u.deleted_at IS NULL
+                  AND (UPPER(COALESCE(u.role, '')) = '05'
                        OR EXISTS (SELECT 1 FROM pppoe_accounts pa WHERE pa.customer_idxno = u.idxno))
                   AND (%s OR u.company_id = CAST(:scope AS varchar))
                 """.formatted(SCOPE), new MapSqlParameterSource("scope", scope), Long.class);

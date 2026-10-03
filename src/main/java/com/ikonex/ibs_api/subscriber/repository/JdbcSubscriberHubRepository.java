@@ -217,7 +217,8 @@ public class JdbcSubscriberHubRepository implements SubscriberHubRepository {
                         WHERE i.customer_idxno = u.idxno
                           AND UPPER(i.status) = 'UNPAID'
                     ) unpaid ON true
-                    WHERE (UPPER(COALESCE(u.role, '')) IN ('05', 'CUSTOMER') OR pa.id IS NOT NULL)
+                    WHERE u.deleted_at IS NULL
+                      AND (UPPER(COALESCE(u.role, '')) = '05' OR pa.id IS NOT NULL)
                       AND (p.company_id IS NULL OR u.company_id = p.company_id)
                       AND (p.pattern IS NULL OR u.full_name ILIKE p.pattern OR u.username ILIKE p.pattern
                            OR u.phone_number ILIKE p.pattern)
