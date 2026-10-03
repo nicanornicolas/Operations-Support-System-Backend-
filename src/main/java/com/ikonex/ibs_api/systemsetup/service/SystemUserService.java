@@ -33,6 +33,7 @@ public class SystemUserService {
 
     private final UsersRepository systemUserRepository;
     private final RoleRepository roleRepository;
+    private final com.ikonex.ibs_api.systemsetup.repository.SystemUserRoleAssignableRepository roleAssignableRepository;
     private final com.ikonex.ibs_api.platform.tenancy.CompanyAssignment companyAssignment;
     private final PasswordEncoder passwordEncoder;
 
@@ -40,7 +41,7 @@ public class SystemUserService {
     public Page<SystemUserResponse> listUsers(String query, String roleCode, Boolean active, int page, int size) {
         requireStaffReader();
         var scope = com.ikonex.ibs_api.security.SecurityUtils.currentDataScope();
-        Specification<CustomerUser> spec = (root, cq, cb) -> cb.conjunction();
+        Specification<CustomerUser> spec = (root, cq, cb) -> cb.notEqual(root.get("role"), "05");
         if (query != null && !query.isBlank()) {
             String pattern = "%" + query.trim().toLowerCase(java.util.Locale.ROOT) + "%";
             spec = spec.and((root, cq, cb) -> cb.or(cb.like(cb.lower(root.get("username")), pattern),
@@ -63,32 +64,35 @@ public class SystemUserService {
     @Transactional(readOnly = true)
     public SystemUserResponse getUser(Long id) {
         requireStaffReader();
-        CustomerUser user = systemUserRepository.findById(id).orElseThrow(() -> coded("ENTITY_NOT_FOUND", "System user not found", HttpStatus.NOT_FOUND));
+        CustomerUser user = systemUserRepository.findById(id).orElseThrow(() -> coded(com.ikonex.ibs_api.systemsetup.SystemUserErrorCode.ENTITY_NOT_FOUND, "System user not found", HttpStatus.NOT_FOUND));
+        assertStaffTarget(user);
         assertInScope(user);
         return mapToResponse(user, roleRepository.findByRoleCode(user.getRole()).orElse(null));
     }
 
     @Transactional
     public SystemUserResponse createUser(CreateSystemUserRequest request) {
-        if (systemUserRepository.existsByUsername(request.getUsername())) throw coded("USERNAME_ALREADY_EXISTS", "Username already exists", HttpStatus.CONFLICT);
-        if (request.getEmail() != null && systemUserRepository.existsByEmail(request.getEmail())) throw coded("EMAIL_ALREADY_EXISTS", "Email already exists", HttpStatus.CONFLICT);
-        if (request.getPhoneNumber() != null && systemUserRepository.existsByPhoneNumber(request.getPhoneNumber())) throw coded("PHONE_ALREADY_EXISTS", "Phone number already exists", HttpStatus.CONFLICT);
+        if (systemUserRepository.existsByUsername(request.getUsername())) throw coded(com.ikonex.ibs_api.systemsetup.SystemUserErrorCode.USERNAME_ALREADY_EXISTS, "Username already exists", HttpStatus.CONFLICT);
+        if (request.getEmail() != null && systemUserRepository.existsByEmail(request.getEmail())) throw coded(com.ikonex.ibs_api.systemsetup.SystemUserErrorCode.EMAIL_ALREADY_EXISTS, "Email already exists", HttpStatus.CONFLICT);
+        if (request.getPhoneNumber() != null && systemUserRepository.existsByPhoneNumber(request.getPhoneNumber())) throw coded(com.ikonex.ibs_api.systemsetup.SystemUserErrorCode.PHONE_ALREADY_EXISTS, "Phone number already exists", HttpStatus.CONFLICT);
         String canonicalRole = RoleCodes.normalize(request.getRole()).orElseThrow(() -> new ApiException("Role not found", HttpStatus.BAD_REQUEST));
-        if ("SYSADMIN".equals(canonicalRole)) throw coded("ROLE_ELEVATION_FORBIDDEN", "SYSADMIN accounts must be created through the dedicated system-admin flow", HttpStatus.FORBIDDEN);
-        if ("05".equals(canonicalRole)) throw coded("ROLE_ELEVATION_FORBIDDEN", "Customer accounts must be created through customer management", HttpStatus.FORBIDDEN);
+        if ("SYSADMIN".equals(canonicalRole)) throw coded(com.ikonex.ibs_api.systemsetup.SystemUserErrorCode.ROLE_ELEVATION_FORBIDDEN, "SYSADMIN accounts must be created through the dedicated system-admin flow", HttpStatus.FORBIDDEN);
+        if ("05".equals(canonicalRole)) throw coded(com.ikonex.ibs_api.systemsetup.SystemUserErrorCode.ROLE_ELEVATION_FORBIDDEN, "Customer accounts must be created through customer management", HttpStatus.FORBIDDEN);
         Role role = roleRepository.findByRoleCode(canonicalRole).orElseThrow(() -> new ApiException("Role not found", HttpStatus.BAD_REQUEST));
         var caller = com.ikonex.ibs_api.security.SecurityUtils.getCurrentUser();
-        if (caller == null) throw coded("ACCESS_DENIED", "Authentication required", HttpStatus.FORBIDDEN);
+        if (caller == null) throw coded(com.ikonex.ibs_api.systemsetup.SystemUserErrorCode.ACCESS_DENIED, "Authentication required", HttpStatus.FORBIDDEN);
         String companyId = resolveCompanyAssignment(request.getCompanyId());
         assertCompanyAssignmentAllowed(companyId);
         String stationId = request.getStationId();
         if (!com.ikonex.ibs_api.security.SecurityUtils.ROLE_SYSADMIN.equalsIgnoreCase(caller.getRole())) {
-            if (!java.util.Objects.equals(companyId, caller.getCompanyId())) throw coded("CROSS_COMPANY_FORBIDDEN", "Cannot create a user in another company", HttpStatus.FORBIDDEN);
+            if (!java.util.Objects.equals(companyId, caller.getCompanyId())) throw coded(com.ikonex.ibs_api.systemsetup.SystemUserErrorCode.CROSS_COMPANY_FORBIDDEN, "Cannot create a user in another company", HttpStatus.FORBIDDEN);
             if (caller.getStationId() != null && !caller.getStationId().isBlank()
                     && request.getStationId() != null && !java.util.Objects.equals(request.getStationId(), caller.getStationId()))
-                throw coded("STATION_BOUNDARY", "Cannot create a user in another station", HttpStatus.FORBIDDEN);
-            if (!com.ikonex.ibs_api.security.SecurityUtils.canManageRole(caller.getRole(), role.getRoleCode())) throw coded("ROLE_ELEVATION_FORBIDDEN", "Cannot assign an equal or higher role", HttpStatus.FORBIDDEN);
+                throw coded(com.ikonex.ibs_api.systemsetup.SystemUserErrorCode.STATION_BOUNDARY, "Cannot create a user in another station", HttpStatus.FORBIDDEN);
+            assertRoleAssignable(caller.getRole(), role.getRoleCode());
             if (caller.getStationId() != null && !caller.getStationId().isBlank()) stationId = caller.getStationId();
+        } else {
+            assertRoleAssignable(caller.getRole(), role.getRoleCode());
         }
         CustomerUser user = CustomerUser.builder().username(request.getUsername().trim()).userid(java.util.UUID.randomUUID().toString().replace("-", "").substring(0, 20))
                 .password(passwordEncoder.encode(request.getPassword())).role(role.getRoleCode()).firstname(request.getFname().trim())
@@ -100,11 +104,12 @@ public class SystemUserService {
 
     @Transactional
     public SystemUserResponse patchUser(Long id, SystemUserPatchRequest request) {
-        CustomerUser user = systemUserRepository.findById(id).orElseThrow(() -> coded("ENTITY_NOT_FOUND", "System user not found", HttpStatus.NOT_FOUND));
+        CustomerUser user = systemUserRepository.findById(id).orElseThrow(() -> coded(com.ikonex.ibs_api.systemsetup.SystemUserErrorCode.ENTITY_NOT_FOUND, "System user not found", HttpStatus.NOT_FOUND));
+        assertStaffTarget(user);
         assertCanManage(user);
-        if (request.getUsername() != null && !request.getUsername().equals(user.getUsername()) && systemUserRepository.existsByUsername(request.getUsername())) throw coded("USERNAME_ALREADY_EXISTS", "Username already exists", HttpStatus.CONFLICT);
-        if (request.getEmail() != null && !request.getEmail().equals(user.getEmail()) && systemUserRepository.existsByEmail(request.getEmail())) throw coded("EMAIL_ALREADY_EXISTS", "Email already exists", HttpStatus.CONFLICT);
-        if (request.getPhoneNumber() != null && !request.getPhoneNumber().equals(user.getPhoneNumber()) && systemUserRepository.existsByPhoneNumber(request.getPhoneNumber())) throw coded("PHONE_ALREADY_EXISTS", "Phone number already exists", HttpStatus.CONFLICT);
+        if (request.getUsername() != null && !request.getUsername().equals(user.getUsername()) && systemUserRepository.existsByUsername(request.getUsername())) throw coded(com.ikonex.ibs_api.systemsetup.SystemUserErrorCode.USERNAME_ALREADY_EXISTS, "Username already exists", HttpStatus.CONFLICT);
+        if (request.getEmail() != null && !request.getEmail().equals(user.getEmail()) && systemUserRepository.existsByEmail(request.getEmail())) throw coded(com.ikonex.ibs_api.systemsetup.SystemUserErrorCode.EMAIL_ALREADY_EXISTS, "Email already exists", HttpStatus.CONFLICT);
+        if (request.getPhoneNumber() != null && !request.getPhoneNumber().equals(user.getPhoneNumber()) && systemUserRepository.existsByPhoneNumber(request.getPhoneNumber())) throw coded(com.ikonex.ibs_api.systemsetup.SystemUserErrorCode.PHONE_ALREADY_EXISTS, "Phone number already exists", HttpStatus.CONFLICT);
         if (request.getUsername() != null) user.setUsername(request.getUsername().trim());
         if (request.getFname() != null) user.setFname(request.getFname().trim());
         if (request.getMiddleName() != null) user.setMiddleName(clean(request.getMiddleName()));
@@ -124,10 +129,11 @@ public class SystemUserService {
         }
         if (request.getRole() != null) {
             String canonicalRole = RoleCodes.normalize(request.getRole()).orElseThrow(() -> new ApiException("Role not found", HttpStatus.BAD_REQUEST));
-            if ("05".equals(canonicalRole)) throw coded("ROLE_ELEVATION_FORBIDDEN", "Customer accounts cannot be assigned through system user management", HttpStatus.FORBIDDEN);
+            if ("05".equals(canonicalRole)) throw coded(com.ikonex.ibs_api.systemsetup.SystemUserErrorCode.ROLE_ELEVATION_FORBIDDEN, "Customer accounts cannot be assigned through system user management", HttpStatus.FORBIDDEN);
             Role role = roleRepository.findByRoleCode(canonicalRole).orElseThrow(() -> new ApiException("Role not found", HttpStatus.BAD_REQUEST));
             var caller = com.ikonex.ibs_api.security.SecurityUtils.getCurrentUser();
-            if (caller == null || !com.ikonex.ibs_api.security.SecurityUtils.canManageRole(caller.getRole(), role.getRoleCode())) throw coded("ROLE_ELEVATION_FORBIDDEN", "Cannot assign an equal or higher role", HttpStatus.FORBIDDEN);
+            if (caller == null) throw coded(com.ikonex.ibs_api.systemsetup.SystemUserErrorCode.ACCESS_DENIED, "Authentication required", HttpStatus.FORBIDDEN);
+            assertRoleAssignable(caller.getRole(), role.getRoleCode());
             user.setRole(role.getRoleCode());
         }
         CustomerUser saved = systemUserRepository.save(user);
@@ -136,7 +142,8 @@ public class SystemUserService {
 
     @Transactional
     public void deleteUser(Long id) {
-        CustomerUser user = systemUserRepository.findById(id).orElseThrow(() -> coded("ENTITY_NOT_FOUND", "System user not found", HttpStatus.NOT_FOUND));
+        CustomerUser user = systemUserRepository.findById(id).orElseThrow(() -> coded(com.ikonex.ibs_api.systemsetup.SystemUserErrorCode.ENTITY_NOT_FOUND, "System user not found", HttpStatus.NOT_FOUND));
+        assertStaffTarget(user);
         assertCanManage(user);
         user.setDeletedAt(LocalDateTime.now());
         user.setIsactive(false);
@@ -150,11 +157,11 @@ public class SystemUserService {
         if (caller != null && !com.ikonex.ibs_api.security.SecurityUtils.isPlatformAdmin(caller)
                 && caller.getStationId() != null && !caller.getStationId().isBlank()
                 && !java.util.Objects.equals(stationId, caller.getStationId()))
-            throw coded("STATION_BOUNDARY", "Cannot assign a user to another station", HttpStatus.FORBIDDEN);
+            throw coded(com.ikonex.ibs_api.systemsetup.SystemUserErrorCode.STATION_BOUNDARY, "Cannot assign a user to another station", HttpStatus.FORBIDDEN);
     }
     private void assertInScope(CustomerUser target) {
         var caller = com.ikonex.ibs_api.security.SecurityUtils.getCurrentUser();
-        if (caller == null) throw coded("ACCESS_DENIED", "Authentication required", HttpStatus.FORBIDDEN);
+        if (caller == null) throw coded(com.ikonex.ibs_api.systemsetup.SystemUserErrorCode.ACCESS_DENIED, "Authentication required", HttpStatus.FORBIDDEN);
         assertTargetWithinCurrentScope(target);
     }
 
@@ -186,18 +193,19 @@ public class SystemUserService {
     @Transactional
     public SystemUserResponse updateSystemUser(Long idxno, UpdateSystemUserRequest request) {
         CustomerUser user = systemUserRepository.findById(idxno)
-                .orElseThrow(() -> coded("ENTITY_NOT_FOUND", "User not found", HttpStatus.NOT_FOUND));
+                .orElseThrow(() -> coded(com.ikonex.ibs_api.systemsetup.SystemUserErrorCode.ENTITY_NOT_FOUND, "User not found", HttpStatus.NOT_FOUND));
 
+        assertStaffTarget(user);
         assertCanManage(user);
 
         if (!user.getUsername().equals(request.getUsername()) && systemUserRepository.existsByUsername(request.getUsername())) {
-            throw coded("USERNAME_ALREADY_EXISTS", "Username already exists", HttpStatus.CONFLICT);
+            throw coded(com.ikonex.ibs_api.systemsetup.SystemUserErrorCode.USERNAME_ALREADY_EXISTS, "Username already exists", HttpStatus.CONFLICT);
         }
         if (request.getEmail() != null && !request.getEmail().equals(user.getEmail()) && systemUserRepository.existsByEmail(request.getEmail())) {
-            throw coded("EMAIL_ALREADY_EXISTS", "Email already exists", HttpStatus.CONFLICT);
+            throw coded(com.ikonex.ibs_api.systemsetup.SystemUserErrorCode.EMAIL_ALREADY_EXISTS, "Email already exists", HttpStatus.CONFLICT);
         }
         if (request.getPhoneNumber() != null && !request.getPhoneNumber().equals(user.getPhoneNumber()) && systemUserRepository.existsByPhoneNumber(request.getPhoneNumber())) {
-            throw coded("PHONE_ALREADY_EXISTS", "Phone number already exists", HttpStatus.CONFLICT);
+            throw coded(com.ikonex.ibs_api.systemsetup.SystemUserErrorCode.PHONE_ALREADY_EXISTS, "Phone number already exists", HttpStatus.CONFLICT);
         }
 
         user.setUsername(request.getUsername());
@@ -231,17 +239,18 @@ public class SystemUserService {
     @Transactional
     public SystemUserResponse assignRole(Long idxno, AssignRoleRequest request) {
         CustomerUser user = systemUserRepository.findById(idxno)
-                .orElseThrow(() -> coded("ENTITY_NOT_FOUND", "User not found", HttpStatus.NOT_FOUND));
+                .orElseThrow(() -> coded(com.ikonex.ibs_api.systemsetup.SystemUserErrorCode.ENTITY_NOT_FOUND, "User not found", HttpStatus.NOT_FOUND));
 
+        assertStaffTarget(user);
         assertCanManage(user);
 
         String canonicalRole = RoleCodes.normalize(request.getRoleCode()).orElseThrow(() -> new ApiException("Role not found", HttpStatus.BAD_REQUEST));
-        if ("05".equals(canonicalRole)) throw coded("ROLE_ELEVATION_FORBIDDEN", "Customer accounts cannot be assigned through system user management", HttpStatus.FORBIDDEN);
+        if ("05".equals(canonicalRole)) throw coded(com.ikonex.ibs_api.systemsetup.SystemUserErrorCode.ROLE_ELEVATION_FORBIDDEN, "Customer accounts cannot be assigned through system user management", HttpStatus.FORBIDDEN);
         Role role = roleRepository.findByRoleCode(canonicalRole)
                 .orElseThrow(() -> new ApiException("Role not found with code: " + canonicalRole, HttpStatus.BAD_REQUEST));
         var caller = com.ikonex.ibs_api.security.SecurityUtils.getCurrentUser();
-        if (caller == null || !com.ikonex.ibs_api.security.SecurityUtils.canManageRole(caller.getRole(), canonicalRole))
-            throw coded("ROLE_ELEVATION_FORBIDDEN", "Cannot assign an equal or higher role", HttpStatus.FORBIDDEN);
+        if (caller == null) throw coded(com.ikonex.ibs_api.systemsetup.SystemUserErrorCode.ACCESS_DENIED, "Authentication required", HttpStatus.FORBIDDEN);
+        assertRoleAssignable(caller.getRole(), canonicalRole);
 
         user.setRole(canonicalRole);
         CustomerUser savedUser = systemUserRepository.save(user);
@@ -256,26 +265,33 @@ public class SystemUserService {
     private void assertCanManage(CustomerUser target) {
         com.ikonex.ibs_api.security.jwt.UserPrincipal caller = com.ikonex.ibs_api.security.SecurityUtils.getCurrentUser();
         if (caller == null) {
-            throw coded("ACCESS_DENIED", "Authentication required", HttpStatus.FORBIDDEN);
+            throw coded(com.ikonex.ibs_api.systemsetup.SystemUserErrorCode.ACCESS_DENIED, "Authentication required", HttpStatus.FORBIDDEN);
         }
         if (!com.ikonex.ibs_api.security.SecurityUtils.canManageRole(caller.getRole(), target.getRole())) {
-            throw coded("ROLE_ELEVATION_FORBIDDEN", "Cannot manage a user with an equal or higher role", HttpStatus.FORBIDDEN);
+            throw coded(com.ikonex.ibs_api.systemsetup.SystemUserErrorCode.ROLE_ELEVATION_FORBIDDEN, "Cannot manage a user with an equal or higher role", HttpStatus.FORBIDDEN);
         }
         assertTargetWithinCurrentScope(target);
+    }
+
+    private void assertStaffTarget(CustomerUser target) {
+        if ("05".equals(target.getRole())) {
+            throw coded(com.ikonex.ibs_api.systemsetup.SystemUserErrorCode.ENTITY_NOT_FOUND,
+                    "System user not found", HttpStatus.NOT_FOUND);
+        }
     }
 
     private void assertTargetWithinCurrentScope(CustomerUser target) {
         var scope = com.ikonex.ibs_api.security.SecurityUtils.currentDataScope();
         if (scope.level() == com.ikonex.ibs_api.security.SecurityUtils.ScopeLevel.NONE)
-            throw coded("ACCESS_DENIED", "System user access denied", HttpStatus.FORBIDDEN);
+            throw coded(com.ikonex.ibs_api.systemsetup.SystemUserErrorCode.ACCESS_DENIED, "System user access denied", HttpStatus.FORBIDDEN);
         if (scope.level() == com.ikonex.ibs_api.security.SecurityUtils.ScopeLevel.COMPANY
                 && !java.util.Objects.equals(target.getCompanyId(), scope.companyId()))
-            throw coded("CROSS_COMPANY_FORBIDDEN", "Cannot access a user outside the selected company", HttpStatus.FORBIDDEN);
+            throw coded(com.ikonex.ibs_api.systemsetup.SystemUserErrorCode.CROSS_COMPANY_FORBIDDEN, "Cannot access a user outside the selected company", HttpStatus.FORBIDDEN);
         if (scope.level() == com.ikonex.ibs_api.security.SecurityUtils.ScopeLevel.STATION) {
             if (!java.util.Objects.equals(target.getCompanyId(), scope.companyId()))
-                throw coded("CROSS_COMPANY_FORBIDDEN", "Cannot access a user in another company", HttpStatus.FORBIDDEN);
+                throw coded(com.ikonex.ibs_api.systemsetup.SystemUserErrorCode.CROSS_COMPANY_FORBIDDEN, "Cannot access a user in another company", HttpStatus.FORBIDDEN);
             if (!java.util.Objects.equals(target.getStationId(), scope.stationId()))
-                throw coded("STATION_BOUNDARY", "Cannot access a user in another station", HttpStatus.FORBIDDEN);
+                throw coded(com.ikonex.ibs_api.systemsetup.SystemUserErrorCode.STATION_BOUNDARY, "Cannot access a user in another station", HttpStatus.FORBIDDEN);
         }
     }
 
@@ -283,18 +299,25 @@ public class SystemUserService {
         var caller = com.ikonex.ibs_api.security.SecurityUtils.getCurrentUser();
         if (caller == null || !java.util.Set.of("SYSADMIN", "ADMIN", "01", "02", "03")
                 .contains(caller.getRole() == null ? "" : caller.getRole().trim().toUpperCase(java.util.Locale.ROOT)))
-            throw coded("ACCESS_DENIED", "Staff directory access denied", HttpStatus.FORBIDDEN);
+            throw coded(com.ikonex.ibs_api.systemsetup.SystemUserErrorCode.ACCESS_DENIED, "Staff directory access denied", HttpStatus.FORBIDDEN);
+    }
+
+    private void assertRoleAssignable(String assignerRole, String targetRole) {
+        String assigner = RoleCodes.normalize(assignerRole).orElse(assignerRole);
+        if (!roleAssignableRepository.isAssignable(assigner, targetRole)) {
+            throw coded(com.ikonex.ibs_api.systemsetup.SystemUserErrorCode.ROLE_ELEVATION_FORBIDDEN, "Role assignment is not permitted", HttpStatus.FORBIDDEN);
+        }
     }
 
     private void assertCompanyAssignmentAllowed(String companyId) {
         var caller = com.ikonex.ibs_api.security.SecurityUtils.getCurrentUser();
-        if (caller == null) throw coded("ACCESS_DENIED", "Authentication required", HttpStatus.FORBIDDEN);
+        if (caller == null) throw coded(com.ikonex.ibs_api.systemsetup.SystemUserErrorCode.ACCESS_DENIED, "Authentication required", HttpStatus.FORBIDDEN);
         var scope = com.ikonex.ibs_api.security.SecurityUtils.currentDataScope();
         if (scope.level() == com.ikonex.ibs_api.security.SecurityUtils.ScopeLevel.NONE)
-            throw coded("ACCESS_DENIED", "Company assignment denied", HttpStatus.FORBIDDEN);
+            throw coded(com.ikonex.ibs_api.systemsetup.SystemUserErrorCode.ACCESS_DENIED, "Company assignment denied", HttpStatus.FORBIDDEN);
         if (scope.level() == com.ikonex.ibs_api.security.SecurityUtils.ScopeLevel.COMPANY
                 && !java.util.Objects.equals(companyId, scope.companyId()))
-            throw coded("CROSS_COMPANY_FORBIDDEN", "Cannot assign a user to another company", HttpStatus.FORBIDDEN);
+            throw coded(com.ikonex.ibs_api.systemsetup.SystemUserErrorCode.CROSS_COMPANY_FORBIDDEN, "Cannot assign a user to another company", HttpStatus.FORBIDDEN);
     }
 
     private String resolveCompanyAssignment(String requestedCompany) {
@@ -302,14 +325,14 @@ public class SystemUserService {
             return companyAssignment.resolveForNewRecord(requestedCompany);
         } catch (ApiException ex) {
             if (ex.getStatus() == HttpStatus.FORBIDDEN) {
-                throw coded("CROSS_COMPANY_FORBIDDEN", "Cannot assign a user to another company", HttpStatus.FORBIDDEN);
+                throw coded(com.ikonex.ibs_api.systemsetup.SystemUserErrorCode.CROSS_COMPANY_FORBIDDEN, "Cannot assign a user to another company", HttpStatus.FORBIDDEN);
             }
             throw ex;
         }
     }
 
-    private static CodedApiException coded(String code, String message, HttpStatus status) {
-        return new CodedApiException(code, message, status);
+    private static CodedApiException coded(com.ikonex.ibs_api.systemsetup.SystemUserErrorCode code, String message, HttpStatus status) {
+        return new CodedApiException(code.value(), message, status);
     }
 
     private SystemUserResponse mapToResponse(CustomerUser user, Role role) {
