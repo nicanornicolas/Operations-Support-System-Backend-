@@ -91,7 +91,7 @@ BEGIN
 
     -- 4. Retire staff/customer accounts without a company --------------------------------
     UPDATE users SET isactive = false, can_login = false
-     WHERE tenant_id IS NULL AND role <> '04' AND (isactive IS NOT FALSE OR can_login IS NOT FALSE);
+     WHERE tenant_id IS NULL AND role <> 'INVESTOR' AND (isactive IS NOT FALSE OR can_login IS NOT FALSE);
     UPDATE _tenant_quarantine qq
        SET status = 'WONT_FIX', resolved_by = who, resolved_at = now(),
            note = 'account retired (inactive, no login); SYSADMINs use apiuser'

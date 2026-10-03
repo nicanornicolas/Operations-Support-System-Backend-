@@ -120,7 +120,7 @@ BEGIN
                 FROM public.%1$I s
                 WHERE s.tenant_id IS NULL %3$s
                 ON CONFLICT (source_table, source_pk) DO NOTHING$q$,
-                t, pk, CASE WHEN t = 'users' THEN $c$AND s.role <> '04'$c$ ELSE '' END);
+                t, pk, CASE WHEN t = 'users' THEN $c$AND s.role <> 'INVESTOR'$c$ ELSE '' END);
         ELSE
             EXECUTE format($q$
                 INSERT INTO _tenant_quarantine (source_table, source_pk, reason)
