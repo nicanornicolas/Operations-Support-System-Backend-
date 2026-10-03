@@ -228,8 +228,9 @@ public class DashboardMetricsRepository {
                            AND tp.datecreated >= mo.month_start AND tp.datecreated < mo.next_month
                            AND (%s OR tp.company_id = CAST(:scope AS varchar))) AS collected,
                        (SELECT COUNT(*) FROM users u
-                         WHERE u.created_at < mo.next_month
-                           AND (UPPER(COALESCE(u.role, '')) IN ('05', 'CUSTOMER')
+                         WHERE u.deleted_at IS NULL
+                           AND u.created_at < mo.next_month
+                           AND (UPPER(COALESCE(u.role, '')) = '05'
                                 OR EXISTS (SELECT 1 FROM pppoe_accounts pa2 WHERE pa2.customer_idxno = u.idxno))
                            AND (%s OR u.company_id = CAST(:scope AS varchar))) AS subscribers
                 FROM months mo

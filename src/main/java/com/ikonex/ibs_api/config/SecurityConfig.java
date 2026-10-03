@@ -275,8 +275,14 @@ public class SecurityConfig {
                     return new AuthorizationDecision(isIpValid || isTokenValid);
                 })
                 .requestMatchers(HttpMethod.POST, "/api/v1/auth/sysadmins").hasRole("SYSADMIN")
-                .requestMatchers("/api/system-users", "/api/system-users/**")
+                .requestMatchers(HttpMethod.GET, "/api/system-users", "/api/system-users/**")
                     .hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "03")
+                .requestMatchers("/api/system-users", "/api/system-users/**")
+                    .hasAnyRole("SYSADMIN", "ADMIN", "01")
+                .requestMatchers(HttpMethod.GET, "/api/v1/system/users/**")
+                    .hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "03")
+                .requestMatchers("/api/v1/system/users/**")
+                    .hasAnyRole("SYSADMIN", "ADMIN", "01")
                 .requestMatchers(
                     "/swagger-ui/**", "/v3/api-docs/**", "/swagger-ui.html",
                     "/actuator/**",                             // Allow health checks
