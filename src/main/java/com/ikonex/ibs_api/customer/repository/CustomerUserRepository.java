@@ -39,7 +39,8 @@ public interface CustomerUserRepository extends JpaRepository<CustomerUser, Long
      */
     @org.springframework.data.jpa.repository.Query(value = """
             SELECT * FROM users u
-            WHERE (CASE
+            WHERE u.deleted_at IS NULL
+              AND (CASE
                      WHEN regexp_replace(COALESCE(u.phone_number, ''), '[^0-9]', '', 'g') ~ '^0[0-9]{9}$'
                        THEN '254' || substring(regexp_replace(u.phone_number, '[^0-9]', '', 'g') from 2)
                      WHEN regexp_replace(COALESCE(u.phone_number, ''), '[^0-9]', '', 'g') ~ '^[17][0-9]{8}$'
