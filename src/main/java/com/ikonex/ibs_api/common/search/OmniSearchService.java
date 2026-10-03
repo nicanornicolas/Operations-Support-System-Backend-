@@ -127,7 +127,7 @@ public class OmniSearchService {
     private List<SearchResultItem> querySubscribers(String companyScope, String stationId,
                                                     SearchQueryNormalizer.NormalizedQuery q) {
         List<Object> args = new ArrayList<>();
-        StringBuilder where = new StringBuilder(" WHERE 1=1");
+        StringBuilder where = new StringBuilder(" WHERE deleted_at IS NULL");
         if (companyScope != null && !companyScope.isBlank()) {
             where.append(" AND company_id = ?");
             args.add(companyScope);
