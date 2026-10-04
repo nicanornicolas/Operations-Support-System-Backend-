@@ -32,4 +32,12 @@ public class AuditLogController {
     public ResponseEntity<ApiResponse<List<AuditLogDTO>>> getAllAuditLogs() {
         return ResponseFactory.success("Audit logs loaded successfully", auditLogService.getAllAuditLogs());
     }
+
+    @Operation(summary = "Get the platform audit log (SYSADMIN): company switches and other events that belong to no company",
+            security = @SecurityRequirement(name = "bearerAuth"))
+    @GetMapping("/platform")
+    @PreAuthorize("hasRole('SYSADMIN')")
+    public ResponseEntity<ApiResponse<List<AuditLogDTO>>> getPlatformAuditLogs() {
+        return ResponseFactory.success("Platform audit logs loaded successfully", auditLogService.getPlatformAuditLogs());
+    }
 }
