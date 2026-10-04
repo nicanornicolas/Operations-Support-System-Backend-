@@ -6,6 +6,7 @@ import com.ikonex.ibs_api.common.response.ResponseFactory;
 import com.ikonex.ibs_api.networkdevice.dto.NearbyDeviceResponse;
 import com.ikonex.ibs_api.networkdevice.service.HotspotSessionService;
 import com.ikonex.ibs_api.networkdevice.service.HotspotPackageCatalogService;
+import com.ikonex.ibs_api.security.permission.PublicEndpoint;
 import com.ikonex.ibs_api.systemsetup.dto.PackageCatalogDocs;
 import com.ikonex.ibs_api.systemsetup.dto.PublicPackageResponse;
 import io.swagger.v3.oas.annotations.Operation;
@@ -28,6 +29,7 @@ import java.util.concurrent.ConcurrentHashMap;
 @RestController
 @RequestMapping("/api/v1/hotspot")
 @RequiredArgsConstructor
+@PublicEndpoint("Hotspot captive portal: public package catalog and device discovery (permitAll in SecurityConfig)")
 @Tag(name = "Hotspot Public", description = "Public captive portal endpoints for unauthenticated subscribers")
 public class HotspotPublicController {
 
