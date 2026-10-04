@@ -30,26 +30,15 @@ import java.util.Set;
 class UngatedControllerArchTest {
 
     private static final Set<String> RB25_BACKLOG = Set.of(
-            "AdminDashboardController", "AnalyticsController", "ApiErrorController", "AuditLogController",
-            "AuthController", "ClientImportController", "CoaController", "CompanyController",
-            "Customer360Controller", "CustomerCompensationController", "CustomerController",
-            "CustomerDeviceController", "EquipmentController", "ExpenseController",
-            "FinanceInvoiceController", "FinanceReportController", "FinanceRevenueController",
-            "FinanceVoucherBatchController", "HotspotBrandingController", "HotspotController",
-            "HotspotPublicController", "InvestorController", "IpMappingController",
-            "LegacyPaymentController", "LiveSessionController", "LocationController",
-            "ManualPaymentController", "MpesaPullTriggerController", "NasRouterController",
-            "NetPackageController", "NetworkDeviceController", "NetworkRouterController",
+            "AdminDashboardController", "AnalyticsController", "ApiErrorController",
+            "AuthController", "CompanyController", "EquipmentController",
+            "InvestorController", "LegacyPaymentController", "LiveSessionController",
+            "MpesaPullTriggerController", "NasRouterController", "NetworkRouterController",
             "NotificationProviderController", "OmniSearchController", "OperationsCockpitController",
-            "PaymentController", "PaymentProgressController", "PaymentsReceivedController",
-            "PppoeController", "ProvisioningController", "PublicBrandingController",
-            "RadiusAccountingController", "ReconciliationDayController", "RegionController",
-            "RemoteAccessController", "RouterMonitoringController", "RouterOnboardingController",
-            "RouterProvisioningController", "SettingsController", "StatementController",
-            "StationController", "SubscriberHubController", "SystemSetupController",
-            "SystemUserController", "ThreeWayReconciliationController", "TicketController",
-            "TriggerPaymentController", "TvPrepaymentController", "UnifiedAnalyticsController",
-            "WireGuardController");
+            "PaymentController", "PaymentProgressController", "PublicBrandingController",
+            "SettingsController", "SubscriberHubController", "ThreeWayReconciliationController",
+            "TicketController", "TriggerPaymentController", "TvPrepaymentController",
+            "UnifiedAnalyticsController");
 
     @ArchTest
     static final ArchRule controller_methods_are_gated = ArchRuleDefinition.classes()
