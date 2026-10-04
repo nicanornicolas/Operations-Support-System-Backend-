@@ -101,7 +101,7 @@ public class SecurityUtils {
     }
 
     /**
-     * Platform-wide data access: SYSADMIN / ADMIN / SUPER_ADMIN (ROLE_ prefix accepted).
+     * Platform-wide data access: SYSADMIN / SUPER_ADMIN only (ROLE_ prefix accepted).
      * Company admins (01) and management (02) are NOT platform admins: they see their own
      * company. Use this, not {@link #isSystemOrAdmin()}, to decide what data is visible;
      * isSystemOrAdmin() answers "may perform admin actions".
@@ -118,7 +118,9 @@ public class SecurityUtils {
         if (role.startsWith("ROLE_")) {
             role = role.substring("ROLE_".length());
         }
-        return role.equals(ROLE_SYSADMIN) || role.equals(ROLE_ADMIN) || role.equals("SUPER_ADMIN");
+        // D-RB4: SYSADMIN is the single platform role. "ADMIN" is the company admin's alias
+        // (stored code 01) and must never grant cross-company access.
+        return role.equals(ROLE_SYSADMIN) || role.equals("SUPER_ADMIN");
     }
 
     public enum ScopeLevel { ALL, COMPANY, STATION, NONE }
@@ -132,7 +134,8 @@ public class SecurityUtils {
     /**
      * The single rule for list/read scoping (tenancy R2):
      * platform admin -> all companies, or the company selected in the dashboard;
-     * company admin (01) / management (02) -> their whole company;
+     * company admin (01, alias ADMIN) / management (02) -> their whole company;
+     * investor (04) -> nothing here (investor endpoints pin them to their own scope);
      * other staff -> their station when they have one, else their company;
      * no company on the account -> nothing (fail closed).
      */
@@ -152,8 +155,15 @@ public class SecurityUtils {
         if (company == null || company.isBlank()) {
             return new DataScope(ScopeLevel.NONE, null, null);
         }
-        String role = user.getRole() == null ? "" : user.getRole().trim().toUpperCase();
-        boolean companyAdmin = ROLE_LEGACY_ADMIN.equals(role) || ROLE_STAFF_ADMIN.equals(role);
+        // Resolve any label (stored code, alias, role_key) to the canonical role_key.
+        String roleKey = com.ikonex.ibs_api.systemsetup.RoleKeys.resolve(user.getRole()).orElse("");
+        if (com.ikonex.ibs_api.security.Roles.INVESTOR.equals(roleKey)) {
+            // Investors are global parties: they read through the investor endpoints, which pin
+            // them to their investor scope. They never see company staff lists.
+            return new DataScope(ScopeLevel.NONE, null, null);
+        }
+        boolean companyAdmin = com.ikonex.ibs_api.security.Roles.COMPANY_ADMIN.equals(roleKey)
+                || com.ikonex.ibs_api.security.Roles.MANAGEMENT.equals(roleKey);
         if (!companyAdmin && user.getStationId() != null && !user.getStationId().isBlank()) {
             return new DataScope(ScopeLevel.STATION, company.trim(), user.getStationId());
         }

@@ -28,10 +28,8 @@ public class CompanyAssignmentCascade {
     private final StationRepository stationRepository;
 
     public static boolean isPlatformAdmin(UserPrincipal principal) {
-        if (principal == null) return false;
-        String role = principal.getRole();
-        return role != null
-                && ("SYSADMIN".equalsIgnoreCase(role) || "ADMIN".equalsIgnoreCase(role));
+        // D-RB4: SYSADMIN is the single platform role; "ADMIN" is the company admin's alias.
+        return SecurityUtils.isPlatformAdmin(principal);
     }
 
     public String resolve(String requestedCompanyCode, Long stationIdxno) {
