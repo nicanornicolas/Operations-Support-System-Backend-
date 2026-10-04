@@ -1,6 +1,5 @@
 package com.ikonex.ibs_api.tickets.entity;
 
-import com.ikonex.ibs_api.customer.entity.Customer;
 import com.ikonex.ibs_api.customer.entity.CustomerUser;
 import jakarta.persistence.*;
 import lombok.*;
@@ -31,7 +30,7 @@ public class TicketComment {
 
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "author_customer_id")
-    private Customer authorCustomer;
+    private CustomerUser authorCustomer;
 
     @Column(name = "comment", columnDefinition = "TEXT", nullable = false)
     private String comment;
