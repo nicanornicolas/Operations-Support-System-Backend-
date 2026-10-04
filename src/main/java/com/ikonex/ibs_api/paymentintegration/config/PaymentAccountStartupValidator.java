@@ -25,8 +25,9 @@ import java.util.Set;
 @RequiredArgsConstructor
 public class PaymentAccountStartupValidator implements ApplicationRunner {
 
+    // CMP-BSM-001 was retired (V2026100402). CMP-BST-001 joins this list only once it has an
+    // active default payment account: listing it earlier would fail startup.
     private static final Set<String> MANAGED_COMPANY_CODES = Set.of(
-            "CMP-BSM-001",
             "CMP-BDK-001",
             "CMP-ADR-001"
     );
