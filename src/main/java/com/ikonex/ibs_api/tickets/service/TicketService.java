@@ -2,12 +2,10 @@ package com.ikonex.ibs_api.tickets.service;
 
 import com.ikonex.ibs_api.common.exception.ApiException;
 import com.ikonex.ibs_api.common.util.BusinessTime;
-import com.ikonex.ibs_api.customer.entity.Customer;
 import com.ikonex.ibs_api.customer.entity.CustomerUser;
 import com.ikonex.ibs_api.customer.entity.PppoeAccount;
 import com.ikonex.ibs_api.customer.repository.CustomerUserRepository;
 import com.ikonex.ibs_api.customer.repository.PppoeAccountRepository;
-import com.ikonex.ibs_api.customer.repository.CustomerRepository;
 import com.ikonex.ibs_api.networkdiscovery.repository.NetworkRouterRepository;
 import com.ikonex.ibs_api.notification.service.EmailSenderService;
 import com.ikonex.ibs_api.systemsetup.repository.SystemUserRepository;
@@ -39,7 +37,6 @@ public class TicketService {
     private final TicketRepository ticketRepository;
     private final TicketCommentRepository commentRepository;
     private final SystemUserRepository userRepository;
-    private final CustomerRepository customerRepository;
     private final CustomerUserRepository customerUserRepository;
     private final PppoeAccountRepository pppoeAccountRepository;
     private final NetworkRouterRepository routerRepository;
@@ -69,13 +66,13 @@ public class TicketService {
         }
 
         if (request.getCreatorCustomerId() != null) {
-            Customer creator = customerRepository.findById(request.getCreatorCustomerId())
+            CustomerUser creator = customerUserRepository.findById(request.getCreatorCustomerId())
                     .orElseThrow(() -> new ApiException("Creator customer not found", HttpStatus.NOT_FOUND));
             ticket.setCreatorCustomer(creator);
         }
 
         if (request.getCustomerId() != null) {
-            Customer customer = customerRepository.findById(request.getCustomerId())
+            CustomerUser customer = customerUserRepository.findById(request.getCustomerId())
                     .orElseThrow(() -> new ApiException("Customer not found", HttpStatus.NOT_FOUND));
             ticket.setCustomer(customer);
         }
@@ -175,7 +172,7 @@ public class TicketService {
         }
 
         if (request.getAuthorCustomerId() != null) {
-            Customer author = customerRepository.findById(request.getAuthorCustomerId())
+            CustomerUser author = customerUserRepository.findById(request.getAuthorCustomerId())
                     .orElseThrow(() -> new ApiException("Author customer not found", HttpStatus.NOT_FOUND));
             comment.setAuthorCustomer(author);
         }
@@ -369,19 +366,16 @@ public class TicketService {
                     .orElseThrow(() -> new ApiException("PPPoE account not found", HttpStatus.NOT_FOUND)));
         }
 
-        if (ticket.getCustomer() == null || ticket.getCustomer().getUsername() == null) {
+        if (ticket.getCustomer() == null || ticket.getCustomer().getUserid() == null) {
             return java.util.Optional.empty();
         }
 
-        return customerUserRepository.findByUsername(ticket.getCustomer().getUsername())
-                .flatMap(customerUser -> {
-                    try {
-                        java.util.UUID customerUuid = java.util.UUID.fromString(customerUser.getUserid());
-                        return pppoeAccountRepository.findByCustomerId(customerUuid).stream().findFirst();
-                    } catch (IllegalArgumentException ignored) {
-                        return java.util.Optional.empty();
-                    }
-                });
+        try {
+            java.util.UUID customerUuid = java.util.UUID.fromString(ticket.getCustomer().getUserid());
+            return pppoeAccountRepository.findByCustomerId(customerUuid).stream().findFirst();
+        } catch (IllegalArgumentException ignored) {
+            return java.util.Optional.empty();
+        }
     }
 
     private void attachPppoeContext(Ticket ticket, PppoeAccount account) {
