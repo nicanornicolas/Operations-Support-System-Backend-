@@ -5,6 +5,7 @@ import com.ikonex.ibs_api.common.response.ResponseFactory;
 import com.ikonex.ibs_api.network.infrastructure.dto.StationRequest;
 import com.ikonex.ibs_api.network.infrastructure.dto.StationResponse;
 import com.ikonex.ibs_api.network.infrastructure.service.InfrastructureService;
+import com.ikonex.ibs_api.security.permission.RequiresPermission;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
@@ -15,6 +16,7 @@ import java.util.List;
 @RestController
 @RequestMapping("/api/v1/network/stations")
 @RequiredArgsConstructor
+@RequiresPermission(menu = "NETWORK")
 public class StationController {
 
     private final InfrastructureService infrastructureService;

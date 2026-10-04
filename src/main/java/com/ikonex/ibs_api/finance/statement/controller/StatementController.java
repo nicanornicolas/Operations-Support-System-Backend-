@@ -7,6 +7,7 @@ import com.ikonex.ibs_api.finance.statement.dto.StatementRequest;
 import com.ikonex.ibs_api.finance.statement.dto.StatementResponse;
 import com.ikonex.ibs_api.finance.statement.entity.Statement;
 import com.ikonex.ibs_api.finance.statement.service.StatementService;
+import com.ikonex.ibs_api.security.permission.RequiresPermission;
 import com.ikonex.ibs_api.security.service.ScopedQueryService;
 import com.ikonex.ibs_api.systemsetup.service.AuditLogService;
 import io.swagger.v3.oas.annotations.Operation;
@@ -40,6 +41,7 @@ import java.util.UUID;
 @Tag(name = "Statements", description = "Customer statement generation and download APIs")
 @SecurityRequirement(name = "bearerAuth")
 @PreAuthorize("hasAnyRole('SYSADMIN','ADMIN','01','02')")
+@RequiresPermission(menu = "FINANCE")
 public class StatementController {
 
     private final StatementService statementService;

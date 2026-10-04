@@ -7,6 +7,8 @@ import com.ikonex.ibs_api.finance.invoice.dto.InvoiceResponse;
 import com.ikonex.ibs_api.finance.invoice.dto.InvoiceSummary;
 import com.ikonex.ibs_api.finance.invoice.dto.ManualInvoiceRequest;
 import com.ikonex.ibs_api.finance.invoice.service.InvoiceService;
+import com.ikonex.ibs_api.security.permission.Action;
+import com.ikonex.ibs_api.security.permission.RequiresPermission;
 import com.ikonex.ibs_api.systemsetup.service.AuditLogService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
@@ -39,6 +41,7 @@ public class FinanceInvoiceController {
     private final AuditLogService auditLogService;
 
     @GetMapping
+    @RequiresPermission(menu = "FINANCE_INVOICES")
     @Operation(summary = "Page invoices with RLS and optional status filter")
     public ResponseEntity<ApiResponse<Page<InvoiceResponse>>> getInvoices(
             @RequestParam(required = false) String companyId,
@@ -49,6 +52,7 @@ public class FinanceInvoiceController {
     }
 
     @GetMapping("/summary")
+    @RequiresPermission(menu = "FINANCE_INVOICES")
     @Operation(summary = "Invoice KPI summary")
     public ResponseEntity<ApiResponse<InvoiceSummary>> getSummary(@RequestParam(required = false) String companyId) {
         return ResponseFactory.success("Invoice summary retrieved successfully",
@@ -56,12 +60,14 @@ public class FinanceInvoiceController {
     }
 
     @GetMapping("/{id}")
+    @RequiresPermission(menu = "FINANCE_INVOICES")
     @Operation(summary = "Get a single invoice")
     public ResponseEntity<ApiResponse<InvoiceResponse>> getInvoice(@PathVariable Long id) {
         return ResponseFactory.success("Invoice retrieved successfully", invoiceService.getInvoice(id));
     }
 
     @PostMapping
+    @RequiresPermission(menu = "FINANCE_INVOICES")
     @Operation(summary = "Create a manual pro-forma invoice")
     public ResponseEntity<ApiResponse<InvoiceResponse>> createInvoice(
             @RequestHeader(value = "Authorization", required = false) String token,
@@ -73,6 +79,7 @@ public class FinanceInvoiceController {
     }
 
     @PostMapping("/{id}/paid")
+    @RequiresPermission(menu = "FINANCE_INVOICES", action = Action.EDIT)
     @Operation(summary = "Mark an invoice as PAID (document-level only)")
     public ResponseEntity<ApiResponse<InvoiceResponse>> markPaid(
             @RequestHeader(value = "Authorization", required = false) String token,

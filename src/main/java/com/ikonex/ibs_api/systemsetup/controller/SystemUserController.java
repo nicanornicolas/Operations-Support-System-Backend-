@@ -1,6 +1,7 @@
 package com.ikonex.ibs_api.systemsetup.controller;
 
 import io.swagger.v3.oas.annotations.Hidden;
+import com.ikonex.ibs_api.security.permission.RequiresPermission;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -11,6 +12,7 @@ import org.springframework.web.bind.annotation.*;
 @RestController
 @RequestMapping("/api/v1/system/users")
 @Hidden
+@RequiresPermission(menu = "SYSTEM_USERS")
 public class SystemUserController {
     private static final String CANONICAL = "/api/system-users";
 

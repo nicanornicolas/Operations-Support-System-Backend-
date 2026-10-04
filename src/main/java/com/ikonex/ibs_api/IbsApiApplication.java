@@ -5,11 +5,13 @@ import jakarta.annotation.PostConstruct;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
+import org.springframework.cache.annotation.EnableCaching;
 
 import java.time.ZoneId;
 
 /** Scheduling is enabled by {@link com.ikonex.ibs_api.config.SchedulingConfig} (switchable). */
 @SpringBootApplication
+@EnableCaching
 @Slf4j
 public class IbsApiApplication {
 

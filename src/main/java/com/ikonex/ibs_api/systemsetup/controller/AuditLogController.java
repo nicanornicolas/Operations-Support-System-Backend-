@@ -2,6 +2,7 @@ package com.ikonex.ibs_api.systemsetup.controller;
 
 import com.ikonex.ibs_api.common.response.ApiResponse;
 import com.ikonex.ibs_api.common.response.ResponseFactory;
+import com.ikonex.ibs_api.security.permission.RequiresPermission;
 import com.ikonex.ibs_api.systemsetup.dto.AuditLogDTO;
 import com.ikonex.ibs_api.systemsetup.service.AuditLogService;
 import io.swagger.v3.oas.annotations.Operation;
@@ -17,6 +18,7 @@ import java.util.List;
 @RestController
 @RequestMapping("/api/v1/systemsetup/audit-logs")
 @PreAuthorize("hasAnyRole('SYSADMIN','ADMIN','01')")
+@RequiresPermission(menu = "SYSTEM_AUDIT")
 public class AuditLogController {
 
     private final AuditLogService auditLogService;

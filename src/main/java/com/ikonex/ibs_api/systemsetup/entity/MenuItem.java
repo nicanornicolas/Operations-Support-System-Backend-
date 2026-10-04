@@ -43,6 +43,9 @@ public class MenuItem {
     @Column(name = "menu_id", nullable = false, length = 100)
     private String menuId;
 
+    @Column(name = "permission_key", length = 100)
+    private String permissionKey;
+
     @PrePersist
     public void prePersist() {
         this.createdAt = OffsetDateTime.now();

@@ -8,6 +8,7 @@ import com.ikonex.ibs_api.finance.voucher.dto.VoucherBatchResponse;
 import com.ikonex.ibs_api.finance.voucher.dto.VoucherBatchSummaryResponse;
 import com.ikonex.ibs_api.finance.voucher.entity.VoucherBatch;
 import com.ikonex.ibs_api.finance.voucher.service.VoucherBatchService;
+import com.ikonex.ibs_api.security.permission.RequiresPermission;
 import com.ikonex.ibs_api.security.service.ScopedQueryService;
 import com.ikonex.ibs_api.systemsetup.dto.PackageCatalogDocs;
 import com.ikonex.ibs_api.systemsetup.service.AuditLogService;
@@ -37,6 +38,7 @@ import java.util.UUID;
 @Tag(name = "Finance Voucher Batches", description = "Voucher batch ledger minted through the proven hotspot RADIUS path")
 @SecurityRequirement(name = "bearerAuth")
 @PreAuthorize("hasAnyRole('SYSADMIN','ADMIN','01','02')")
+@RequiresPermission(menu = "FINANCE_VOUCHERS")
 public class FinanceVoucherBatchController {
 
     public static final String IDEMPOTENT_REPLAY_HEADER = "Idempotent-Replayed";

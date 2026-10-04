@@ -27,7 +27,7 @@ import com.ikonex.ibs_api.systemsetup.entity.Role;
 class SystemUserServiceTest {
     @Mock UsersRepository users;
     @Mock RoleRepository roles;
-    @Mock com.ikonex.ibs_api.systemsetup.repository.SystemUserRoleAssignableRepository assignableRoles;
+    @Mock com.ikonex.ibs_api.systemsetup.repository.RoleAssignableRepository assignableRoles;
     @Mock CompanyAssignment companyAssignment;
     @Mock PasswordEncoder passwordEncoder;
     SystemUserService service;
@@ -71,20 +71,20 @@ class SystemUserServiceTest {
 
     @org.junit.jupiter.api.AfterEach void clearSecurity() { SecurityContextHolder.clearContext(); com.ikonex.ibs_api.security.context.TenantContext.clear(); }
 
-    @Test void adminCanCreateFinanceOfficerAliasAsCanonical04Role() {
+    @Test void adminCanCreateFinanceOfficerAliasAsCanonical03Role() {
         authenticate("ADMIN", "company-a", null);
         when(users.existsByUsername(anyString())).thenReturn(false);
-        when(roles.findByRoleCode("04")).thenReturn(Optional.of(Role.builder().roleCode("04").name("Finance Officer").build()));
-        when(assignableRoles.isAssignable("01", "04")).thenReturn(true);
+        when(roles.findByRoleCode("03")).thenReturn(Optional.of(Role.builder().roleCode("03").name("Finance Manager").build()));
+        when(assignableRoles.isAssignable("ADMIN", "03")).thenReturn(true);
         when(companyAssignment.resolveForNewRecord("company-a")).thenReturn("company-a");
         when(passwordEncoder.encode(anyString())).thenReturn("encoded");
         when(users.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
         var financeOfficerRequest = request("company-a", null);
         financeOfficerRequest.setRole("FINANCE_OFFICER");
         var result = service.createUser(financeOfficerRequest);
-        assertEquals("04", result.getRole());
-        verify(roles).findByRoleCode("04");
-        verify(users).save(argThat(user -> "04".equals(user.getRole())));
+        assertEquals("03", result.getRole());
+        verify(roles).findByRoleCode("03");
+        verify(users).save(argThat(user -> "03".equals(user.getRole())));
     }
 
     @Test void staffCreateRejectsCustomerRoleWithStableCode() {

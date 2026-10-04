@@ -10,6 +10,8 @@ import com.ikonex.ibs_api.systemsetup.service.NetPackageService;
 import com.ikonex.ibs_api.common.response.ResponseFactory;
 import com.ikonex.ibs_api.networkdevice.service.HotspotPackageCatalogService;
 import com.ikonex.ibs_api.security.SecurityUtils;
+import com.ikonex.ibs_api.security.permission.PublicEndpoint;
+import com.ikonex.ibs_api.security.permission.RequiresPermission;
 
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
@@ -27,6 +29,7 @@ import java.util.List;
 @RestController
 @RequestMapping("/api/v1/system/packages")
 @RequiredArgsConstructor
+@RequiresPermission(menu = "SYSTEM_PACKAGES")
 @Tag(name = "Net Packages", description = "Manage internet packages")
 public class NetPackageController {
 
@@ -76,6 +79,7 @@ public class NetPackageController {
 
                     """ + PackageCatalogDocs.SOURCE_OF_TRUTH)
     @GetMapping("/active")
+    @PublicEndpoint("GET /api/v1/system/packages/active — captive-portal package listing")
     public ResponseEntity<? extends ApiResponse<?>> getAllActive(
             @RequestParam(required = false) String routerIdentity,
             @RequestParam(required = false) String clientIp,

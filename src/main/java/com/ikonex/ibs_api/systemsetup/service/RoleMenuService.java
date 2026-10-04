@@ -1,9 +1,13 @@
 package com.ikonex.ibs_api.systemsetup.service;
 
+import com.ikonex.ibs_api.common.exception.ApiException;
+import com.ikonex.ibs_api.security.permission.RbacCacheEvictor;
 import com.ikonex.ibs_api.systemsetup.dto.*;
 import com.ikonex.ibs_api.systemsetup.entity.*;
 import com.ikonex.ibs_api.systemsetup.repository.*;
+import com.ikonex.ibs_api.systemsetup.RoleKeys;
 import lombok.RequiredArgsConstructor;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -17,11 +21,32 @@ public class RoleMenuService {
     private final RoleRepository roleRepository;
     private final MenuItemRepository menuRepository;
     private final RoleMenuPermissionRepository permissionRepository;
+    private final RbacCacheEvictor rbacCacheEvictor;
+
+    /**
+     * One role-resolution path for both the GET and POST {@code {roleCode}} endpoints:
+     * resolve raw session labels/aliases through the registry, then fall back to the raw
+     * stored code so custom (non-registry) roles stay addressable.
+     */
+    private Optional<Role> findRole(String roleCode) {
+        Optional<Role> resolved = RoleKeys.codeFor(roleCode)
+                .flatMap(roleRepository::findByRoleCode);
+        if (resolved.isPresent()) {
+            return resolved;
+        }
+        return roleRepository.findByRoleCode(roleCode);
+    }
 
     public List<RoleMenuResponse> getMenusByRoleCode(String roleCode) {
 
-        Role role = roleRepository.findByRoleCode(roleCode)
-                .orElseThrow(() -> new RuntimeException("Role not found"));
+        // The frontend sends the raw session role ("03", "FINANCE_MANAGER", "ROLE_03").
+        // Unknown or unresolvable labels yield an empty list (200), never a 404, so the
+        // nav can fail closed without a redirect loop.
+        Optional<Role> resolved = findRole(roleCode);
+        if (resolved.isEmpty()) {
+            return Collections.emptyList();
+        }
+        Role role = resolved.get();
 
         List<MenuItem> menus =
                 menuRepository.findByIsActiveTrueOrderBySortOrderAsc();
@@ -80,8 +105,9 @@ public class RoleMenuService {
     @Transactional
     public void savePermission(String roleCode, RoleMenuPermissionRequest request) {
 
-        Role role = roleRepository.findByRoleCode(roleCode)
-                .orElseThrow(() -> new RuntimeException("Role not found"));
+        // Same resolution as the GET path, so an alias label valid on GET is valid here.
+        Role role = findRole(roleCode)
+                .orElseThrow(() -> new ApiException("Role not found", HttpStatus.NOT_FOUND));
 
         List<RoleMenuPermissionRequest.MenuPermission> incoming =
                 request.getPermissions() == null ? List.of() : request.getPermissions();
@@ -113,5 +139,8 @@ public class RoleMenuService {
                 .collect(Collectors.toList());
 
         permissionRepository.saveAll(permissions);
+
+        // Invalidate cached decisions only once this transaction commits.
+        rbacCacheEvictor.evictAfterCommit();
     }
 }

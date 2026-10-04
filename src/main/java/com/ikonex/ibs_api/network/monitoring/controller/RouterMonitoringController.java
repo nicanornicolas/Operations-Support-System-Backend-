@@ -7,6 +7,7 @@ import com.ikonex.ibs_api.network.monitoring.repository.RouterHealthSnapshotRepo
 import com.ikonex.ibs_api.network.monitoring.service.RouterLiveService;
 import com.ikonex.ibs_api.network.monitoring.service.RouterTelemetryBroker;
 import com.ikonex.ibs_api.networkdiscovery.service.RouterScopeGuard;
+import com.ikonex.ibs_api.security.permission.RequiresPermission;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
@@ -22,6 +23,7 @@ import java.util.Map;
 @RestController
 @RequestMapping("/api/v1/network/monitoring")
 @RequiredArgsConstructor
+@RequiresPermission(menu = "NETWORK_ROUTERS")
 public class RouterMonitoringController {
 
     private final RouterHealthSnapshotRepository snapshotRepository;

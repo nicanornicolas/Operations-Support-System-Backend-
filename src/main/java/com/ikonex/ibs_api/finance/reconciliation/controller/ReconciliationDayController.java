@@ -7,6 +7,8 @@ import com.ikonex.ibs_api.finance.reconciliation.dto.ReconciliationDayResponse;
 import com.ikonex.ibs_api.finance.reconciliation.service.ReconciliationDayService;
 import com.ikonex.ibs_api.paymentintegration.service.DarajaReconciliationService;
 import com.ikonex.ibs_api.security.SecurityUtils;
+import com.ikonex.ibs_api.security.permission.Action;
+import com.ikonex.ibs_api.security.permission.RequiresPermission;
 import com.ikonex.ibs_api.security.service.ScopedQueryService;
 import com.ikonex.ibs_api.systemsetup.service.AuditLogService;
 import io.swagger.v3.oas.annotations.Operation;
@@ -41,6 +43,7 @@ public class ReconciliationDayController {
     private final AuditLogService auditLogService;
 
     @GetMapping("/day")
+    @RequiresPermission(menu = "FINANCE")
     @Operation(summary = "Money received, customers connected and what needs attention for one "
             + "Africa/Nairobi day, plus the Safaricom cross-check status")
     public ResponseEntity<ApiResponse<ReconciliationDayResponse>> day(
@@ -53,6 +56,7 @@ public class ReconciliationDayController {
     }
 
     @PostMapping("/post-to-ledger")
+    @RequiresPermission(menu = "FINANCE", action = Action.EDIT)
     @Operation(summary = "Book a confirmed M-Pesa payment whose revenue never reached the ledger "
             + "(idempotent; no-op when already posted)")
     public ResponseEntity<ApiResponse<Map<String, Object>>> postToLedger(@RequestParam UUID paymentId) {

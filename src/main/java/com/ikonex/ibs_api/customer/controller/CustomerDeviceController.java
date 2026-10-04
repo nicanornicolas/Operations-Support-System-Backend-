@@ -5,6 +5,7 @@ import com.ikonex.ibs_api.common.response.ResponseFactory;
 import com.ikonex.ibs_api.customer.dto.CustomerDeviceRequest;
 import com.ikonex.ibs_api.customer.dto.CustomerDeviceResponse;
 import com.ikonex.ibs_api.customer.service.CustomerDeviceService;
+import com.ikonex.ibs_api.security.permission.RequiresPermission;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -24,6 +25,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @RequestMapping("/api/v1/customer-devices")
 @RequiredArgsConstructor
+@RequiresPermission(menu = "CUSTOMERS")
 @Tag(name = "Customer Devices", description = "v1 APIs for registering headless customer devices for MAC authentication bypass")
 @SecurityRequirement(name = "bearerAuth")
 public class CustomerDeviceController {

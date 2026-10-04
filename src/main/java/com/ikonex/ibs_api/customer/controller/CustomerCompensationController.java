@@ -4,6 +4,8 @@ import com.ikonex.ibs_api.common.response.ApiResponse;
 import com.ikonex.ibs_api.common.response.ResponseFactory;
 import com.ikonex.ibs_api.customer.dto.CompensationDtos;
 import com.ikonex.ibs_api.customer.service.CustomerCompensationService;
+import com.ikonex.ibs_api.security.permission.Action;
+import com.ikonex.ibs_api.security.permission.RequiresPermission;
 import com.ikonex.ibs_api.security.stepup.RequireStepUp;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
@@ -23,6 +25,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/api/v1/customers")
 @RequiredArgsConstructor
 @PreAuthorize("hasAnyRole('SYSADMIN','ADMIN','01','02')")
+@RequiresPermission(menu = "CUSTOMERS")
 @Tag(name = "Outage Compensation")
 @SecurityRequirement(name = "bearerAuth")
 public class CustomerCompensationController {
@@ -40,6 +43,7 @@ public class CustomerCompensationController {
     }
 
     @Operation(summary = "Apply bulk compensation (whole-day credits) — requires step-up")
+    @RequiresPermission(menu = "CUSTOMERS", action = Action.EDIT)
     @PostMapping("/bulk/compensate")
     @RequireStepUp
     public ResponseEntity<ApiResponse<CompensationDtos.CompensationResult>> compensate(
