@@ -18,6 +18,8 @@ public class AsyncConfig {
         executor.setMaxPoolSize(20);
         executor.setQueueCapacity(100);
         executor.setThreadNamePrefix("Telemetry-Async-");
+        // @Async work runs for the company of the request that submitted it
+        executor.setTaskDecorator(com.ikonex.ibs_api.platform.tenancy.TenantTaskDecorator.propagating());
         executor.initialize();
         return executor;
     }

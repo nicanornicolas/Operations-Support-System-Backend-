@@ -33,6 +33,7 @@ public class ExpenseService {
     private final ExpenseRepository expenseRepository;
     private final SystemUserRepository systemUserRepository;
     private final com.ikonex.ibs_api.security.service.ScopedQueryService scopedQueryService;
+    private final com.ikonex.ibs_api.platform.tenancy.CompanyAssignment companyAssignment;
 
     @Transactional
     public ExpenseResponse createExpense(ExpenseRequest request) {
@@ -52,7 +53,9 @@ public class ExpenseService {
                 .expenseNumber(generateExpenseNumber())
                 .recordedByUsername(principal != null ? principal.getUsername() : null)
                 .stationId(principal != null ? principal.getStationId() : null)
-                .companyId(principal != null ? principal.getCompanyId() : null)
+                // Tenancy: an expense always belongs to one company. A SYSADMIN must have a company
+                // selected in the dashboard; everyone else records in their own company.
+                .companyId(companyAssignment.resolveForNewRecord(null))
                 .build();
         return toResponse(expenseRepository.save(expense));
     }

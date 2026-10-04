@@ -29,13 +29,15 @@ public class NetPackageService {
 
     private final NetPackageRepository netPackageRepository;
     private final ScopedQueryService scopedQueryService;
+    private final com.ikonex.ibs_api.platform.tenancy.CompanyAssignment companyAssignment;
 
     @Transactional
     public NetPackageResponse create(NetPackageRequest request) {
-        String companyId = resolvePackageCompanyId();
+        // Every package belongs to one company (D-13): a SYSADMIN viewing all companies
+        // must choose one; everyone else creates for their own company.
+        String companyId = companyAssignment.resolveForNewRecord(request.getCompanyId());
 
-        if (companyId != null
-                && netPackageRepository.existsByCompanyIdAndPackageNameIgnoreCase(companyId, request.getPackageName())) {
+        if (netPackageRepository.existsByCompanyIdAndPackageNameIgnoreCase(companyId, request.getPackageName())) {
             throw new ApiException("Package name already exists", HttpStatus.CONFLICT);
         }
 
@@ -273,7 +275,9 @@ public class NetPackageService {
         if (request.getAcctInterimIntervalSeconds() != null) pkg.setAcctInterimIntervalSeconds(request.getAcctInterimIntervalSeconds());
         if (request.getDataCapMb() != null)                 pkg.setDataCapMb(request.getDataCapMb());
         if (request.getLoginTimeWindow() != null)           pkg.setLoginTimeWindow(request.getLoginTimeWindow());
-        if (request.getCompanyId() != null)                 pkg.setCompanyId(request.getCompanyId());
+        if (request.getCompanyId() != null && !request.getCompanyId().isBlank()) {
+            pkg.setCompanyId(companyAssignment.resolveForNewRecord(request.getCompanyId()));
+        }
 
         return toResponse(netPackageRepository.save(pkg));
     }
@@ -355,15 +359,6 @@ public class NetPackageService {
                 cb.upper(cb.trim(root.get("packageCategory"))),
                 cb.upper(cb.literal(category.trim()))
         );
-    }
-
-    private String resolvePackageCompanyId() {
-        try {
-            String companyId = scopedQueryService.resolveEffectiveCompanyScope(null);
-            return companyId == null || companyId.isBlank() ? null : companyId;
-        } catch (AccessDeniedException ex) {
-            return null;
-        }
     }
 
     private NetPackageResponse toResponse(NetPackage pkg) {
