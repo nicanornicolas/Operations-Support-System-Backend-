@@ -5,6 +5,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import com.ikonex.ibs_api.security.jwt.service.JwtBlacklistService;
+import com.ikonex.ibs_api.systemsetup.RoleKeys;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
@@ -45,21 +46,19 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter
 
         String token = authHeader.substring(7).trim();
         if (token.isEmpty()) {
-            response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
-            response.getWriter().write("{\"error\": \"Invalid or expired JWT token.\"}");
+            JwtAuthResponseWriter.writeUnauthorized(response, "TOKEN_INVALID_OR_EXPIRED");
             return;
         }
 
         // Check if token is blacklisted
+        // Same ApiResponse envelope as the missing-token entry point, and never the token itself.
         if (jwtBlacklistService.isBlacklisted(token)) {
-            response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
-            response.getWriter().write("{\"error\": \"Token has been revoked/logged out\"}");
+            JwtAuthResponseWriter.writeUnauthorized(response, "TOKEN_REVOKED");
             return;
         }
 
         if (!jwtUtil.isTokenValid(token)) {
-            response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
-            response.getWriter().write("{\"error\": \"Invalid or expired JWT token.\"}");
+            JwtAuthResponseWriter.writeUnauthorized(response, "TOKEN_INVALID_OR_EXPIRED");
             return;
         }
 
@@ -83,8 +82,11 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter
 
             List<GrantedAuthority> authorities = new ArrayList<>();
             if (role != null) {
-                String roleName = role.startsWith("ROLE_") ? role : "ROLE_" + role;
-                authorities.add(new SimpleGrantedAuthority(roleName));
+                // Grant the canonical ROLE_<role_key> plus transition-only legacy authorities
+                // (stored code and alpha aliases) so existing @PreAuthorize gates keep working.
+                for (String authority : RoleKeys.authoritiesFor(role)) {
+                    authorities.add(new SimpleGrantedAuthority(authority));
+                }
             }
 
             UsernamePasswordAuthenticationToken auth =

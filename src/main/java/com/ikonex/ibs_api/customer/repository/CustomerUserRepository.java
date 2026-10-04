@@ -17,6 +17,10 @@ public interface CustomerUserRepository extends JpaRepository<CustomerUser, Long
     boolean existsByPhoneNumberAndIdxnoNot(String phoneNumber, Long idxno);
     Page<CustomerUser> findAll(Pageable pageable);
     Page<CustomerUser> findByStationIdAndCompanyId(String stationId, String companyId, Pageable pageable);
+    // The users table also holds staff (01-03) and investors; customer listings filter on role.
+    Page<CustomerUser> findByRole(String role, Pageable pageable);
+    Page<CustomerUser> findByRoleAndCompanyId(String role, String companyId, Pageable pageable);
+    Page<CustomerUser> findByRoleAndStationIdAndCompanyId(String role, String stationId, String companyId, Pageable pageable);
     java.util.List<CustomerUser> findByStationIdAndCompanyId(String stationId, String companyId);
     java.util.Optional<CustomerUser> findByUserid(String userid);
     java.util.Optional<CustomerUser> findByUsername(String username);
@@ -25,4 +29,25 @@ public interface CustomerUserRepository extends JpaRepository<CustomerUser, Long
     List<CustomerUser> findByUsernameIn(Collection<String> usernames);
     List<CustomerUser> findByEmailIn(Collection<String> emails);
     List<CustomerUser> findByPhoneNumberIn(Collection<String> phoneNumbers);
+
+    /**
+     * Users whose stored phone normalizes to {@code msisdn} (254XXXXXXXXX): separators
+     * are ignored and 07.../7... forms are mapped to 254..., so legacy rows stored as
+     * "+254 712 345678" or "0712-345-678" still match without a data backfill.
+     * Oldest first; more than one row is possible because the raw column's unique
+     * index does not see formatting variants.
+     */
+    @org.springframework.data.jpa.repository.Query(value = """
+            SELECT * FROM users u
+            WHERE u.deleted_at IS NULL
+              AND (CASE
+                     WHEN regexp_replace(COALESCE(u.phone_number, ''), '[^0-9]', '', 'g') ~ '^0[0-9]{9}$'
+                       THEN '254' || substring(regexp_replace(u.phone_number, '[^0-9]', '', 'g') from 2)
+                     WHEN regexp_replace(COALESCE(u.phone_number, ''), '[^0-9]', '', 'g') ~ '^[17][0-9]{8}$'
+                       THEN '254' || regexp_replace(u.phone_number, '[^0-9]', '', 'g')
+                     ELSE regexp_replace(COALESCE(u.phone_number, ''), '[^0-9]', '', 'g')
+                   END) = :msisdn
+            ORDER BY u.idxno ASC
+            """, nativeQuery = true)
+    List<CustomerUser> findByNormalizedPhone(@org.springframework.data.repository.query.Param("msisdn") String msisdn);
 }

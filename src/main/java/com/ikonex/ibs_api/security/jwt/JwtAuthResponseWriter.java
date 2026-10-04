@@ -10,28 +10,38 @@ import java.time.LocalDateTime;
 
 public final class JwtAuthResponseWriter {
 
+    // Match Spring Boot's mapper: ISO-8601 strings, not epoch numbers, for dates.
     private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper()
-            .registerModule(new JavaTimeModule());
+            .registerModule(new JavaTimeModule())
+            .disable(com.fasterxml.jackson.databind.SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
 
     private JwtAuthResponseWriter() {
     }
 
     public static void writeUnauthorized(HttpServletResponse response, String message) throws IOException {
-        write(response, HttpServletResponse.SC_UNAUTHORIZED, message);
+        write(response, HttpServletResponse.SC_UNAUTHORIZED, message, null);
     }
 
     public static void writeForbidden(HttpServletResponse response, String message) throws IOException {
-        write(response, HttpServletResponse.SC_FORBIDDEN, message);
+        write(response, HttpServletResponse.SC_FORBIDDEN, message, null);
     }
 
-    private static void write(HttpServletResponse response, int status, String message) throws IOException {
+    public static void writeForbidden(HttpServletResponse response, String message, String code) throws IOException {
+        write(response, HttpServletResponse.SC_FORBIDDEN, message, code);
+    }
+
+    private static void write(HttpServletResponse response, int status, String message, String code) throws IOException {
         response.setStatus(status);
         response.setContentType("application/json");
         response.setCharacterEncoding("UTF-8");
-        ApiResponse<Void> body = ApiResponse.<Void>builder()
+        java.util.Map<String, String> data = code == null ? null : java.util.Map.of(
+                "code", code,
+                "requestId", com.ikonex.ibs_api.common.web.RequestIdFilter.currentRequestId());
+        ApiResponse<java.util.Map<String, String>> body = ApiResponse.<java.util.Map<String, String>>builder()
                 .status(status)
                 .success(false)
                 .message(message)
+                .data(data)
                 .timestamp(LocalDateTime.now())
                 .build();
         OBJECT_MAPPER.writeValue(response.getWriter(), body);

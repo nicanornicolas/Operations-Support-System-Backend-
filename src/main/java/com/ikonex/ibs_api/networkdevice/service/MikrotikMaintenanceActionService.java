@@ -1,6 +1,7 @@
 package com.ikonex.ibs_api.networkdevice.service;
 
 import com.ikonex.ibs_api.networkdevice.client.MikrotikClient;
+import com.ikonex.ibs_api.networkdevice.client.RouterOsReplies;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
@@ -54,8 +55,8 @@ public class MikrotikMaintenanceActionService {
 
         details.put("cpuLoad", attribute(resource, "cpu-load"));
         details.put("uptime", attribute(resource, "uptime"));
-        String healthTemperature = attribute(health, "temperature");
-        if (healthTemperature != null) details.put("temperature", healthTemperature);
+        java.math.BigDecimal healthTemperature = RouterOsReplies.temperature(health);
+        if (healthTemperature != null) details.put("temperature", healthTemperature.toPlainString());
         details.put("wanPingLatency", attribute(ping, "avg-rtt"));
         details.put("packetLoss", attribute(ping, "packet-loss"));
         details.put("radiusStatus", radiusSummary(radius));

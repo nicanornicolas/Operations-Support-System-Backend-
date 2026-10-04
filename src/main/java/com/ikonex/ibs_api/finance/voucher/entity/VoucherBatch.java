@@ -35,6 +35,17 @@ public class VoucherBatch {
     @Column(name = "company_id", nullable = false, length = 50)
     private String companyId;
 
+    /** Station the batch's router belongs to (V2026092620). */
+    @Column(name = "station_id", length = 50)
+    private String stationId;
+
+    /**
+     * hotspot_session.voucher_batch_id of the vouchers this ledger row minted
+     * (V2026092620). NULL for batches minted before the linkage existed.
+     */
+    @Column(name = "session_batch_id", length = 50)
+    private String sessionBatchId;
+
     @Column(name = "package_id", nullable = false)
     private Long packageId;
 

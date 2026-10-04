@@ -63,21 +63,11 @@ src/test/
 **/*Spec.java
 **/*IT.java
 **/*ITCase.java
-!src/test/
-!src/test/java/
-!src/test/java/com/
-!src/test/java/com/ikonex/
-!src/test/java/com/ikonex/ibs_api/
-!src/test/java/com/ikonex/ibs_api/paymentintegration/
-!src/test/java/com/ikonex/ibs_api/paymentintegration/service/
-!src/test/java/com/ikonex/ibs_api/paymentintegration/service/MpesaServiceTest.java
-!src/test/java/com/ikonex/ibs_api/paymentintegration/config/
-!src/test/java/com/ikonex/ibs_api/paymentintegration/config/PaymentAccountStartupValidatorTest.java
-
 # Test resources and configs
 src/test/resources/
 **/test/resources/
 src/test/resources/application-test.yml
+
 **/test/**/*.yml
 **/test/**/*.yaml
 **/test/**/*.properties
@@ -133,6 +123,9 @@ src/main/resources/db/migration/
 
 ### Environment / Config files ###
 src/main/resources/application-dev.yml
+src/main/resources/application-dev.properties
+src/main/resources/application-local.properties
+src/main/resources/application-local.yml
 src/main/resources/application-prod.yml
 src/main/resources/application-uat.yml
 src/test/resources/application-test.yml

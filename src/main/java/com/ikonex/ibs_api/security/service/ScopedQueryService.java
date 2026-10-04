@@ -137,6 +137,28 @@ public class ScopedQueryService {
     }
 
     /**
+     * Like {@link #resolveEffectiveCompanyScope(String)}, but a SYSADMIN's explicitly
+     * requested company (e.g. a {@code ?companyId=} query parameter) wins over the
+     * tenant-context header. Used by the read endpoints whose contract says
+     * "SYSADMIN may choose a company"; non-SYSADMIN rules are identical.
+     *
+     * @throws AccessDeniedException when the caller may not read the requested scope
+     */
+    public String resolveRequestedCompanyScope(String requestedCompanyScope) {
+        UserPrincipal currentUser = getCurrentUser();
+        if (currentUser != null && isSuperAdmin(currentUser)
+                && requestedCompanyScope != null && !requestedCompanyScope.isBlank()) {
+            return requestedCompanyScope;
+        }
+        return resolveEffectiveCompanyScope(requestedCompanyScope);
+    }
+
+    /** True when the current caller is SYSADMIN / SUPER_ADMIN. */
+    public boolean isCurrentUserSuperAdmin() {
+        return isSuperAdmin(getCurrentUser());
+    }
+
+    /**
      * Single shared Specification builder used by both public entry points.
      *
      * @param currentUser the resolved principal (may be null)

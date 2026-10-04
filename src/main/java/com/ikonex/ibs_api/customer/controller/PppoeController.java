@@ -30,6 +30,9 @@ import com.ikonex.ibs_api.customer.service.PppoePackageService;
 import com.ikonex.ibs_api.customer.service.RadiusService;
 import com.ikonex.ibs_api.customer.service.SubscriptionService;
 import com.ikonex.ibs_api.paymentintegration.dto.MpesaCallbackDto;
+import com.ikonex.ibs_api.security.permission.Action;
+import com.ikonex.ibs_api.security.permission.PublicEndpoint;
+import com.ikonex.ibs_api.security.permission.RequiresPermission;
 
 import jakarta.validation.Valid;
 
@@ -51,6 +54,7 @@ public class PppoeController {
     // Packages
     @Tag(name = "PPPoE Packages")
     @Operation(summary = "Create PPPoE package", security = @SecurityRequirement(name = "bearerAuth"))
+    @RequiresPermission(menu = "PORTAL_PPPOE")
     @PostMapping("/packages")
     public ResponseEntity<ApiResponse<PppoePackageResponse>> createPackage(@Valid @RequestBody PppoePackageRequest request) {
         PppoePackageResponse response = pppoePackageService.createPackage(request);
@@ -59,6 +63,7 @@ public class PppoeController {
 
     @Tag(name = "PPPoE Packages")
     @Operation(summary = "Get all PPPoE packages", security = @SecurityRequirement(name = "bearerAuth"))
+    @RequiresPermission(menu = "PORTAL_PPPOE")
     @GetMapping("/packages")
     public ResponseEntity<ApiResponse<List<PppoePackageResponse>>> getAllPackages() {
         List<PppoePackageResponse> responses = pppoePackageService.getAllPackages();
@@ -67,6 +72,7 @@ public class PppoeController {
 
     @Tag(name = "PPPoE Packages")
     @Operation(summary = "Get PPPoE package by ID", security = @SecurityRequirement(name = "bearerAuth"))
+    @RequiresPermission(menu = "PORTAL_PPPOE")
     @GetMapping("/packages/{id}")
     public ResponseEntity<ApiResponse<PppoePackageResponse>> getPackageById(@PathVariable UUID id) {
         PppoePackageResponse response = pppoePackageService.getPackageById(id);
@@ -76,6 +82,7 @@ public class PppoeController {
     // Accounts
     @Tag(name = "PPPoE Accounts")
     @Operation(summary = "Create PPPoE account", security = @SecurityRequirement(name = "bearerAuth"))
+    @RequiresPermission(menu = "PORTAL_PPPOE")
     @PostMapping("/accounts")
     public ResponseEntity<ApiResponse<PppoeAccountResponse>> createAccount(@RequestBody PppoeAccountRequest request) {
         PppoeAccountResponse response = pppoeAccountService.createAccount(request);
@@ -84,6 +91,7 @@ public class PppoeController {
 
     @Tag(name = "PPPoE Accounts")
     @Operation(summary = "Get PPPoE account by ID", security = @SecurityRequirement(name = "bearerAuth"))
+    @RequiresPermission(menu = "PORTAL_PPPOE")
     @GetMapping("/accounts/{id}")
     public ResponseEntity<ApiResponse<PppoeAccountResponse>> getAccountById(@PathVariable UUID id) {
         PppoeAccountResponse response = pppoeAccountService.getAccountById(id);
@@ -92,6 +100,7 @@ public class PppoeController {
 
     @Tag(name = "PPPoE Accounts")
     @Operation(summary = "Get PPPoE accounts by customer ID", security = @SecurityRequirement(name = "bearerAuth"))
+    @RequiresPermission(menu = "PORTAL_PPPOE")
     @GetMapping("/accounts/customer/{customerId}")
     public ResponseEntity<ApiResponse<List<PppoeAccountResponse>>> getAccountsByCustomerId(@PathVariable UUID customerId) {
         List<PppoeAccountResponse> responses = pppoeAccountService.getAccountsByCustomerId(customerId);
@@ -100,6 +109,7 @@ public class PppoeController {
 
     @Tag(name = "PPPoE Accounts")
     @Operation(summary = "Suspend PPPoE account", security = @SecurityRequirement(name = "bearerAuth"))
+    @RequiresPermission(menu = "PORTAL_PPPOE")
     @PatchMapping("/accounts/{id}/suspend")
     public ResponseEntity<ApiResponse<Void>> suspendAccount(@PathVariable UUID id) {
         pppoeAccountService.suspendAccount(id);
@@ -108,6 +118,7 @@ public class PppoeController {
 
     @Tag(name = "PPPoE Accounts")
     @Operation(summary = "Activate PPPoE account", security = @SecurityRequirement(name = "bearerAuth"))
+    @RequiresPermission(menu = "PORTAL_PPPOE")
     @PatchMapping("/accounts/{id}/activate")
     public ResponseEntity<ApiResponse<Void>> activateAccount(@PathVariable UUID id) {
         pppoeAccountService.activateAccount(id);
@@ -117,6 +128,7 @@ public class PppoeController {
     // Subscriptions
     @Tag(name = "PPPoE Subscriptions")
     @Operation(summary = "Activate PPPoE subscription", security = @SecurityRequirement(name = "bearerAuth"))
+    @RequiresPermission(menu = "PORTAL_PPPOE", action = Action.EDIT)
     @PostMapping("/subscriptions/activate")
     public ResponseEntity<ApiResponse<Void>> assignPackage(@RequestBody AssignPackageRequest request) {
         subscriptionService.assignPackage(request);
@@ -125,6 +137,7 @@ public class PppoeController {
 
     @Tag(name = "PPPoE Subscriptions")
     @Operation(summary = "Renew PPPoE subscription", security = @SecurityRequirement(name = "bearerAuth"))
+    @RequiresPermission(menu = "PORTAL_PPPOE", action = Action.EDIT)
     @PostMapping("/subscriptions/renew")
     public ResponseEntity<ApiResponse<Void>> renewSubscription(
             @RequestParam UUID customerId,
@@ -135,6 +148,7 @@ public class PppoeController {
 
     @Tag(name = "PPPoE Subscriptions")
     @Operation(summary = "Get PPPoE subscriptions by customer ID", security = @SecurityRequirement(name = "bearerAuth"))
+    @RequiresPermission(menu = "PORTAL_PPPOE")
     @GetMapping("/subscriptions/customer/{customerId}")
     public ResponseEntity<ApiResponse<List<PppoeSubscriptionResponse>>> getSubscriptionsByCustomerId(@PathVariable UUID customerId) {
         List<PppoeSubscriptionResponse> responses = subscriptionService.getSubscriptionsByCustomerId(customerId);
@@ -144,6 +158,7 @@ public class PppoeController {
     // Payments
     @Tag(name = "PPPoE Payments")
     @Operation(summary = "Initiate M-Pesa STK Push", security = @SecurityRequirement(name = "bearerAuth"))
+    @RequiresPermission(menu = "PORTAL_PPPOE")
     @PostMapping("/payments/stk-push")
     public ResponseEntity<ApiResponse<Void>> pay(@RequestBody PppoePaymentRequest request) {
         paymentService.initiateStkPush(request);
@@ -152,6 +167,7 @@ public class PppoeController {
 
     @Tag(name = "PPPoE Payments")
     @Operation(summary = "Process M-Pesa payment callback", security = {})
+    @PublicEndpoint("M-Pesa PPPoE payment callback (IP/token gated in SecurityConfig)")
     @PostMapping("/payments/callback")
     public ResponseEntity<String> mpesaCallback(@RequestBody MpesaCallbackDto callbackDto) {
         paymentService.handleCallback(callbackDto);
@@ -161,6 +177,7 @@ public class PppoeController {
     // RADIUS
     @Tag(name = "PPPoE RADIUS")
     @Operation(summary = "Process RADIUS authentication request", security = {})
+    @PublicEndpoint("RADIUS authentication callback (X-Radius-Api-Key/IP gated in SecurityConfig)")
     @PostMapping("/radius/auth")
     public ResponseEntity<ApiResponse<RadiusAuthResponse>> radiusAuth(@RequestBody RadiusAuthRequest request) {
         RadiusAuthResponse response = radiusService.authenticate(request);

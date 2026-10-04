@@ -237,6 +237,10 @@ public class SecurityConfig {
             )
             .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
 .authorizeHttpRequests(auth -> auth
+                // Error dispatches (e.g. unknown path -> /error) must not be re-authenticated: the
+                // JWT filter does not run on them, so a valid caller hitting a malformed URL such as
+                // /api/v1system-setup/... got 401 instead of 404 and it looked like a token problem.
+                .dispatcherTypeMatchers(jakarta.servlet.DispatcherType.ERROR).permitAll()
                 .requestMatchers(HttpMethod.GET, "/api/v1/provision/bootstrap").permitAll()
                 .requestMatchers(HttpMethod.POST, "/api/v1/provision/bootstrap-tokens").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
                 .requestMatchers(HttpMethod.GET, "/api/v1/hotspot/packages").permitAll()
@@ -246,6 +250,10 @@ public class SecurityConfig {
                 .requestMatchers(HttpMethod.GET, "/api/v1/hotspot/vouchers").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "03")
                 .requestMatchers(HttpMethod.GET, "/api/v1/hotspot/vouchers/{code}").permitAll()
                 .requestMatchers(HttpMethod.POST, "/api/v1/hotspot/vouchers/activate").permitAll()
+                // Minting and compensation are admin-only; these must precede the broad
+                // vouchers/** rule below (first match wins), which also admits role 03.
+                .requestMatchers(HttpMethod.POST, "/api/v1/hotspot/vouchers/create").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
+                .requestMatchers(HttpMethod.POST, "/api/v1/hotspot/vouchers/compensate").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
                 .requestMatchers("/api/v1/hotspot/vouchers/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "03")
                 .requestMatchers(HttpMethod.POST, "/api/v1/hotspot/initiate").permitAll()
                 .requestMatchers(HttpMethod.POST, "/api/v1/hotspot/reconnect").permitAll()
@@ -267,6 +275,14 @@ public class SecurityConfig {
                     return new AuthorizationDecision(isIpValid || isTokenValid);
                 })
                 .requestMatchers(HttpMethod.POST, "/api/v1/auth/sysadmins").hasRole("SYSADMIN")
+                .requestMatchers(HttpMethod.GET, "/api/system-users", "/api/system-users/**")
+                    .hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "03")
+                .requestMatchers("/api/system-users", "/api/system-users/**")
+                    .hasAnyRole("SYSADMIN", "ADMIN", "01")
+                .requestMatchers(HttpMethod.GET, "/api/v1/system/users/**")
+                    .hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "03")
+                .requestMatchers("/api/v1/system/users/**")
+                    .hasAnyRole("SYSADMIN", "ADMIN", "01")
                 .requestMatchers(
                     "/swagger-ui/**", "/v3/api-docs/**", "/swagger-ui.html",
                     "/actuator/**",                             // Allow health checks
@@ -304,7 +320,6 @@ public class SecurityConfig {
                     )))
 
                 // Hotspot admin (role-gated)
-                .requestMatchers(HttpMethod.POST, "/api/v1/hotspot/vouchers/create").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
                 .requestMatchers(HttpMethod.GET, "/api/v1/hotspot/sessions/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "03")
                 .requestMatchers(HttpMethod.POST, "/api/v1/hotspot/sessions/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
                 .requestMatchers("/api/v1/hotspot/provision/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
@@ -329,6 +344,9 @@ public class SecurityConfig {
                 .requestMatchers("/api/v1/pppoe/subscriptions/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "CUSTOMER", "05")
                 .requestMatchers(HttpMethod.POST, "/api/v1/pppoe/payments/stk-push").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "CUSTOMER", "05")
                 .requestMatchers("/api/v1/customer-devices/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "CUSTOMER")
+                // Customer care desk (staff, 03) reads payments to trace a customer's purchase.
+                // Must precede the finance catch-all below (first match wins).
+                .requestMatchers(HttpMethod.GET, "/api/v1/finance/payments/received").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "03")
                 .requestMatchers("/api/v1/finance/coa/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
                 .requestMatchers("/api/v1/finance/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
                 .requestMatchers("/api/v1/expenses/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
@@ -338,6 +356,12 @@ public class SecurityConfig {
                 .requestMatchers(HttpMethod.GET, "/api/v1/subscribers/hub").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "03")
                 .requestMatchers(HttpMethod.GET, "/api/v1/provisioning/nas-routers").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "03")
                 .requestMatchers("/api/v1/equipment/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
+                // TV captive portal (BACKEND_API_CONCERNS #13): verify is public and issues a
+                // signed portal token; eligible/initiate/status accept that token OR a JWT and
+                // authenticate in TvCallerResolver, so they are permitted at URL level. Any
+                // other /api/v1/tv path stays role-gated.
+                .requestMatchers(HttpMethod.POST, "/api/v1/tv/devices/verify", "/api/v1/tv/payments/initiate").permitAll()
+                .requestMatchers(HttpMethod.GET, "/api/v1/tv/packages/eligible", "/api/v1/tv/payments/*/status").permitAll()
                 .requestMatchers("/api/v1/tv/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "03", "CUSTOMER", "05")
                 .requestMatchers("/api/v1/investor/**").hasAnyRole("SYSADMIN", "ADMIN", "04")
                 // Network monitor: role 03 can read (GET) but never write

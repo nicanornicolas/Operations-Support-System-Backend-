@@ -15,6 +15,7 @@ public class RegisterRequest {
     private String password;
 
     @NotBlank(message = "Role is required")
+    @com.ikonex.ibs_api.systemsetup.validation.RoleCode
     private String role;
 
     @NotBlank(message = "First name is required")

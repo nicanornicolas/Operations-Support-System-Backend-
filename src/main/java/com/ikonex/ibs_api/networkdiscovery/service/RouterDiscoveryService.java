@@ -60,7 +60,7 @@ public class RouterDiscoveryService {
 
                 List<Map<String, String>> arpTable = mikrotikClient.executeCommand("/ip/arp/print");
 
-                processArpTable(arpTable, mikrotik.getId());
+                processArpTable(arpTable, mikrotik.getId(), mikrotik.getCompanyId());
 
                 mikrotik.setOnline(true);
                 mikrotik.setLastCheckedAt(LocalDateTime.now());
@@ -113,7 +113,8 @@ public class RouterDiscoveryService {
 
     private void processArpTable(
             List<Map<String, String>> arpTable,
-            Long mikrotikId
+            Long mikrotikId,
+            String mikrotikCompanyId   // tenancy: a discovered router belongs to its MikroTik's company
     ) {
 
         for (Map<String, String> row : arpTable) {
@@ -305,6 +306,7 @@ public class RouterDiscoveryService {
                                 .macAddress(mac)
                                 .interfaceUplink(interfaceName)
                                 .parentMikrotikId(mikrotikId)
+                                .companyId(mikrotikCompanyId)
                                 .routerType(routerType)
                                 .routerRole(routerRole)
                                 .discoveryStatus("DISCOVERED")

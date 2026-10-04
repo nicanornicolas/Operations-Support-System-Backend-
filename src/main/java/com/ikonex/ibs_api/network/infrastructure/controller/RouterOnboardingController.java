@@ -16,6 +16,8 @@ import com.ikonex.ibs_api.networkdiscovery.entity.NetworkRouter;
 import com.ikonex.ibs_api.networkdiscovery.repository.NetworkRouterRepository;
 import com.ikonex.ibs_api.security.SecurityUtils;
 import com.ikonex.ibs_api.security.jwt.UserPrincipal;
+import com.ikonex.ibs_api.security.permission.Action;
+import com.ikonex.ibs_api.security.permission.RequiresPermission;
 import com.ikonex.ibs_api.systemsetup.service.AuditLogService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
@@ -43,9 +45,11 @@ public class RouterOnboardingController {
     private final TunnelIpAllocator tunnelIpAllocator;
     private final ServicePlaneOrchestrator servicePlaneOrchestrator;
     private final CompanyAssignmentCascade companyAssignmentCascade;
+    private final com.ikonex.ibs_api.networkdiscovery.service.RouterScopeGuard routerScopeGuard;
 
     @Operation(summary = "Validate router connectivity and extract hardware info", security = @SecurityRequirement(name = "bearerAuth"))
     @PostMapping("/validate-connectivity")
+    @RequiresPermission(menu = "NETWORK_ROUTERS")
     public ResponseEntity<ApiResponse<RouterValidationResponse>> testAndValidate(@Valid @RequestBody RouterConnectionRequest request) {
         RouterValidationResponse response = infrastructureService.validateRouterConnectivity(request);
 
@@ -58,6 +62,7 @@ public class RouterOnboardingController {
 
     @Operation(summary = "Onboard router to station and persist to topography", security = @SecurityRequirement(name = "bearerAuth"))
     @PostMapping("/onboard")
+    @RequiresPermission(menu = "NETWORK_ROUTERS", action = Action.EDIT)
     public ResponseEntity<ApiResponse<NetworkRouter>> onboard(@Valid @RequestBody RouterOnboardRequest request) {
         NetworkRouter response = infrastructureService.onboardRouter(request);
 
@@ -72,6 +77,7 @@ public class RouterOnboardingController {
             description = "Allocates a tunnel IP, injects the peer, persists config, and returns ZTP script.",
             security = @SecurityRequirement(name = "bearerAuth"))
     @PostMapping("/onboard-vpn")
+    @RequiresPermission(menu = "NETWORK_ROUTERS", action = Action.EDIT)
     public ResponseEntity<ApiResponse<OnboardRouterVpnResponse>> onboardVpn(@Valid @RequestBody OnboardRouterVpnRequest request) {
         String effectiveCompany = companyAssignmentCascade.resolve(request.getCompanyCode(), request.getStationIdxno());
         String vpnIp = tunnelIpAllocator.assignNextTunnelIp();
@@ -113,15 +119,9 @@ public class RouterOnboardingController {
 
     @Operation(summary = "Retrieve all onboarded routers from inventory", security = @SecurityRequirement(name = "bearerAuth"))
     @GetMapping
+    @RequiresPermission(menu = "NETWORK_ROUTERS")
     public ResponseEntity<ApiResponse<List<NetworkRouter>>> getAllRouters() {
-        UserPrincipal principal = SecurityUtils.getCurrentUser();
-        List<NetworkRouter> routers;
-        if (principal != null && !CompanyAssignmentCascade.isPlatformAdmin(principal)
-                && principal.getCompanyScope() != null) {
-            routers = networkRouterRepository.findByCompanyId(principal.getCompanyScope());
-        } else {
-            routers = networkRouterRepository.findAll();
-        }
+        List<NetworkRouter> routers = routerScopeGuard.visibleRouters();
 
         auditLogService.log("anonymous", AuditModules.SYSTEM_SETUP, "Get All Routers",
                 AuditModules.Action.GET, "Retrieved router inventory (" + routers.size() + " routers)",
@@ -134,6 +134,7 @@ public class RouterOnboardingController {
             description = "Configures an onboarded WireGuard router as a PPPoE/Hotspot NAS.",
             security = @SecurityRequirement(name = "bearerAuth"))
     @PostMapping("/{routerIdxno}/provision-service-plane")
+    @RequiresPermission(menu = "NETWORK_ROUTERS", action = Action.EDIT)
     public ResponseEntity<ApiResponse<Void>> provisionServicePlane(
             @PathVariable Long routerIdxno,
             @Valid @RequestBody ServicePlaneProvisioningRequest request) {
@@ -149,6 +150,7 @@ public class RouterOnboardingController {
 
     @Operation(summary = "Delete edge router and deactivate its monitoring device", security = @SecurityRequirement(name = "bearerAuth"))
     @DeleteMapping("/{idxno}")
+    @RequiresPermission(menu = "NETWORK_ROUTERS")
     @Transactional
     public ResponseEntity<ApiResponse<Void>> deleteRouter(@PathVariable Long idxno) {
         log.info("Deleting edge router with idxno: {}", idxno);

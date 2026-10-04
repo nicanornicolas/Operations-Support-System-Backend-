@@ -10,6 +10,7 @@ import org.springframework.stereotype.Repository;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -17,6 +18,45 @@ import java.util.UUID;
 @Repository
 public interface PppoePaymentRepository extends JpaRepository<PppoePayment, UUID> {
     Optional<PppoePayment> findByMpesaReceipt(String mpesaReceipt);
+
+    /**
+     * receipt -> tenant_id for a batch of receipts, as ONE query.
+     *
+     * pppoe_payments has no company column and its account/subscription relations are LAZY,
+     * so deriving the owner by navigating the entity costs a query per row and can throw
+     * LazyInitializationException outside a transaction. tenant_id is the column the tenancy
+     * migrations already populate (V2026093003 parent_links, from pppoe_subscriptions), so
+     * read it directly rather than re-deriving it.
+     *
+     * Native on purpose: no entity in this codebase maps tenant_id -- it is maintained by
+     * database triggers (trg_sync_tenant / trg_inherit_tenant) so that triggers, not the
+     * persistence layer, stay the single writer.
+     *
+     * Returns Object[]{mpesa_receipt, tenant_id}; tenant_id may be NULL for a payment the
+     * backfill could not attribute.
+     */
+    @Query(value = """
+            SELECT p.mpesa_receipt, p.tenant_id
+              FROM pppoe_payments p
+             WHERE p.mpesa_receipt IN (:receipts)
+            """, nativeQuery = true)
+    List<Object[]> findTenantIdsByReceiptsIn(@Param("receipts") Collection<String> receipts);
+
+    /**
+     * payment id -> company CODE for a batch of payments, resolved through tenant_id.
+     *
+     * The reporting layer compares company CODES (varchar), not tenant UUIDs, so this is
+     * the join the reconciliation sweep needs. A payment whose tenant_id does not resolve is
+     * simply absent from the result, which is how the caller detects an unattributable
+     * payment instead of guessing an owner for it.
+     */
+    @Query(value = """
+            SELECT p.id, c.code
+              FROM pppoe_payments p
+              JOIN companies c ON c.id = p.tenant_id
+             WHERE p.id IN (:ids)
+            """, nativeQuery = true)
+    List<Object[]> findCompanyCodesByIdIn(@Param("ids") Collection<UUID> ids);
 
     Optional<PppoePayment> findByCheckoutRequestId(String checkoutRequestId);
 

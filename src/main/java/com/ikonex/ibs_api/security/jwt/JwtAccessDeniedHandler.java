@@ -15,9 +15,7 @@ public class JwtAccessDeniedHandler implements AccessDeniedHandler {
     public void handle(HttpServletRequest request,
                        HttpServletResponse response,
                        AccessDeniedException accessDeniedException) throws IOException {
-        JwtAuthResponseWriter.writeForbidden(
-                response,
-                "Access denied. This endpoint requires a system or admin role (SYSADMIN, ADMIN, 01, or 02)."
-        );
+        JwtAuthResponseWriter.writeForbidden(response,
+                "Access denied. This endpoint requires an authorized role.", "ACCESS_DENIED");
     }
 }

@@ -11,6 +11,15 @@ public class ManualVoucherRequest {
     private String companyId;
     private String voucherType;
 
+    /**
+     * Optional. The unit price (KES) the operator saw when choosing the package.
+     * If the server price differs: 409 PACKAGE_CHANGED with data.serverUnitPrice.
+     */
+    private java.math.BigDecimal expectedUnitPrice;
+
+    /** Router (network_device.id) the stock is minted for; locks redemption to it. */
+    private Long deviceId;
+
     /** Optional code prefix; ambiguous characters (I, L, O, 0, 1) are stripped. Max 8. */
     private String prefix;
 

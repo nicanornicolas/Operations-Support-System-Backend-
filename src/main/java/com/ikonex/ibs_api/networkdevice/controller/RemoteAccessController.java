@@ -4,6 +4,7 @@ import com.ikonex.ibs_api.common.audit.AuditModules;
 import com.ikonex.ibs_api.common.response.ApiResponse;
 import com.ikonex.ibs_api.common.response.ResponseFactory;
 import com.ikonex.ibs_api.networkdevice.service.RemoteAccessTunnelService;
+import com.ikonex.ibs_api.security.permission.RequiresPermission;
 import com.ikonex.ibs_api.systemsetup.service.AuditLogService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
@@ -29,6 +30,7 @@ import java.util.Map;
 @RestController
 @RequestMapping("/api/v1/network-devices")
 @PreAuthorize("hasAnyRole('SYSADMIN','ADMIN','01','02')")
+@RequiresPermission(menu = "NETWORK")
 @RequiredArgsConstructor
 @Tag(name = "Network Devices", description = "Manage Network devices")
 public class RemoteAccessController {

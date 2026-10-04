@@ -103,7 +103,9 @@ public class MpesaService {
                     .header(HttpHeaders.AUTHORIZATION, "Basic " + encodedCredentials)
                     .retrieve()
                     .bodyToMono(Map.class)
-                    .block();
+                    // Bounded: a hung OAuth call happens before any prompt is sent, and must not
+                    // stall request threads or the (single-threaded) scheduler.
+                    .block(java.time.Duration.ofSeconds(stkPushTimeoutSeconds > 0 ? stkPushTimeoutSeconds : 30));
 
             if (response == null || !response.containsKey("access_token")) {
                 throw new RuntimeException("Failed to get M-Pesa access token - empty response");
@@ -139,7 +141,50 @@ public class MpesaService {
         return initiateStkPush(phoneNumber, amount, accountRef, transactionDesc, null);
     }
 
+    /**
+     * Legacy callers (hotspot, PPPoE) treat any exception as "not sent" and mark the
+     * payment failed, so they keep the original unbounded wait: a timeout there would
+     * turn "prompt maybe on the phone" into a wrongly FAILED payment. Only the TV flow,
+     * which handles an unknown outcome, uses the bounded {@link #sendStkPush}.
+     */
     public StkPushResponseDto initiateStkPush(String phoneNumber, String amount, String accountRef, String transactionDesc, String companyCode) {
+        return send(prepareStkPush(phoneNumber, amount, accountRef, transactionDesc, companyCode), null);
+    }
+
+    /** A fully built STK request: credentials resolved, OAuth token obtained. Nothing sent yet. */
+    public record PreparedStkPush(Map<String, Object> body, String token, String accountRef) {
+    }
+
+    /**
+     * Thrown when Daraja answered the STK push with an HTTP error. A 4xx means Daraja
+     * refused the request (no prompt reached the phone); a 5xx is ambiguous. The
+     * message is the same one callers saw before this type existed.
+     */
+    public static class StkPushHttpException extends RuntimeException {
+        private final int statusCode;
+
+        public StkPushHttpException(int statusCode, String message, Throwable cause) {
+            super(message, cause);
+            this.statusCode = statusCode;
+        }
+
+        public int getStatusCode() {
+            return statusCode;
+        }
+
+        public boolean isDefinitiveRejection() {
+            return statusCode >= 400 && statusCode < 500;
+        }
+    }
+
+    @org.springframework.beans.factory.annotation.Value("${mpesa.stk-push.timeout-seconds:30}")
+    private long stkPushTimeoutSeconds = 30;
+
+    /**
+     * Everything that happens before the request leaves this server. A failure here
+     * is proof that no STK prompt was sent.
+     */
+    public PreparedStkPush prepareStkPush(String phoneNumber, String amount, String accountRef, String transactionDesc, String companyCode) {
         // Resolve the account before OAuth: each company must authenticate with its
         // own Daraja consumer key and secret.
         MpesaCredentials credentials = resolvePaymentCredentials(companyCode);
@@ -169,19 +214,32 @@ public class MpesaService {
         requestBody.put("AccountReference", accountRef != null ? accountRef : "IBS_WIFI");
         requestBody.put("TransactionDesc", transactionDesc != null ? transactionDesc : "Payment");
 
-        log.info("Firing M-Pesa STK Push → type: {}, store: {}, PartyB: {}, phone: {}, accountRef: {}, desc: {}",
+        log.info("Prepared M-Pesa STK Push → type: {}, store: {}, PartyB: {}, phone: {}, accountRef: {}, desc: {}",
                 credentials.accountType(), credentials.shortCode(), credentials.partyB(), formattedPhone, accountRef, transactionDesc);
+        return new PreparedStkPush(requestBody, token, accountRef);
+    }
 
+    /**
+     * Sends a prepared STK push, bounded by {@code mpesa.stk-push.timeout-seconds}
+     * (default 30). A timeout or transport error is ambiguous: the prompt may have
+     * reached the phone.
+     */
+    public StkPushResponseDto sendStkPush(PreparedStkPush prepared) {
+        return send(prepared, java.time.Duration.ofSeconds(stkPushTimeoutSeconds > 0 ? stkPushTimeoutSeconds : 30));
+    }
+
+    /** @param timeout null waits without bound (legacy behaviour) */
+    private StkPushResponseDto send(PreparedStkPush prepared, java.time.Duration timeout) {
         try {
-            StkPushResponseDto response = webClientBuilder.build()
+            reactor.core.publisher.Mono<StkPushResponseDto> call = webClientBuilder.build()
                     .post()
                     .uri(mpesaConfig.getStkPushUrl())
-                    .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                    .header(HttpHeaders.AUTHORIZATION, "Bearer " + prepared.token())
                     .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
-                    .bodyValue(requestBody)
+                    .bodyValue(prepared.body())
                     .retrieve()
-                    .bodyToMono(StkPushResponseDto.class)
-                    .block();
+                    .bodyToMono(StkPushResponseDto.class);
+            StkPushResponseDto response = timeout == null ? call.block() : call.block(timeout);
 
             log.info("STK Push Response: {}", response);
             return response;
@@ -190,7 +248,7 @@ public class MpesaService {
             log.error("STK Push failed - Status: {} Body: {}",
                     e.getStatusCode(),
                     e.getResponseBodyAsString());
-            throw new RuntimeException("STK Push failed: " + e.getResponseBodyAsString());
+            throw new StkPushHttpException(e.getStatusCode().value(), "STK Push failed: " + e.getResponseBodyAsString(), e);
         }
     }
 
@@ -231,7 +289,9 @@ public class MpesaService {
                     .bodyValue(requestBody)
                     .retrieve()
                     .bodyToMono(StkPushQueryResponseDto.class)
-                    .block();
+                    // Bounded: a query moves no money, and callers (reconciliation, orphan matcher)
+                    // run on the scheduler thread.
+                    .block(java.time.Duration.ofSeconds(stkPushTimeoutSeconds > 0 ? stkPushTimeoutSeconds : 30));
             if (response == null) {
                 throw new RuntimeException("Empty STK query response");
             }
@@ -264,13 +324,15 @@ public class MpesaService {
             return credentialsFor(account);
         }
 
-        // 2. Company-specific environment fallback (MPESA_<COMPANY>_*).
+        // 2. Company-specific environment fallback (MPESA_<COMPANY>_*), a migration
+        //    aid behind mpesa.legacy-env-fallback.enabled; every use is counted.
         Optional<CompanyMpesaCredentialsResolver.EnvMpesaCredentials> envCreds =
-                companyMpesaCredentialsResolver.forCompany(companyCode);
+                companyMpesaCredentialsResolver.isLegacyEnvFallbackEnabled()
+                        ? companyMpesaCredentialsResolver.forCompany(companyCode)
+                        : Optional.empty();
         if (envCreds.isPresent()) {
             CompanyMpesaCredentialsResolver.EnvMpesaCredentials c = envCreds.get();
-            log.warn("No DB payment account for company {} — using MPESA_* env credentials fallback.",
-                    companyCode);
+            companyMpesaCredentialsResolver.recordLegacyEnvFallbackUse(companyCode);
             return new MpesaCredentials(PaymentAccountType.PAYBILL, c.shortCode(), c.shortCode(),
                     c.consumerKey(), c.consumerSecret(), c.passkey());
         }
@@ -279,6 +341,17 @@ public class MpesaService {
         //    global credentials — that would post money into the wrong tenant.
         throw new ApiException("No payment account or env credentials for company " + companyCode,
                 HttpStatus.BAD_GATEWAY);
+    }
+
+    /**
+     * Raw consumer credentials for one SPECIFIC payment account. Package-private so
+     * DarajaPullRegistrationService can authenticate a register call for the exact
+     * shortcode it is registering, instead of "whatever the default account happens to
+     * be" as {@link #resolvePaymentCredentials} would return. Never env-fallbacks: a
+     * registration sent with another tenant's key would register the wrong shortcode.
+     */
+    MpesaCredentials credentialsForAccount(PaymentAccount account) {
+        return credentialsFor(account);
     }
 
     private MpesaCredentials credentialsFor(PaymentAccount account) {

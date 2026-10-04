@@ -21,4 +21,26 @@ public interface VoucherBatchRepository extends JpaRepository<VoucherBatch, UUID
     BigDecimal sumTotalValueByCompanyId(@Param("companyId") String companyId);
 
     long countByCompanyId(String companyId);
+
+    boolean existsByBatchNumber(String batchNumber);
+
+    /**
+     * Transaction-scoped advisory lock on {@code key} (released at commit/rollback), used to
+     * serialize concurrent mints of the same batch shape so the duplicate check below it
+     * cannot be raced. Returns 1.
+     */
+    @Query(value = "SELECT 1 FROM pg_advisory_xact_lock(hashtext(:key))", nativeQuery = true)
+    Integer lockMintShape(@Param("key") String key);
+
+    boolean existsByCompanyIdAndPackageIdAndQuantityAndUnitPriceAndCreatedByUsernameAndCreatedAtAfter(
+            String companyId, Long packageId, Integer quantity, BigDecimal unitPrice, String createdByUsername,
+            java.time.LocalDateTime createdAfter);
+
+    /** [batch count, voucher count, total value] of ACTIVE batches; companyId null = all tenants. */
+    @Query("""
+            SELECT COUNT(v), COALESCE(SUM(v.quantity), 0), COALESCE(SUM(v.totalValue), 0)
+            FROM VoucherBatch v
+            WHERE v.status = 'ACTIVE' AND (:companyId IS NULL OR v.companyId = :companyId)
+            """)
+    Object[] summarizeActive(@Param("companyId") String companyId);
 }

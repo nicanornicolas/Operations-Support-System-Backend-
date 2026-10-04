@@ -18,6 +18,7 @@ spring:
   flyway:
     enabled: true
     baseline-on-migrate: true
+    baseline-version: 2026092900
     locations: classpath:db/migration
 
 server:
@@ -60,8 +61,16 @@ resilience4j:
         slidingWindowSize: 20
         minimumNumberOfCalls: 5
         failureRateThreshold: 50
-        waitDurationInOpenState: 30s
         permittedNumberOfCallsInHalfOpenState: 3
+      # Pull registration runs once per account, not on a hot path, so it gets a
+      # smaller window than the query endpoints: a single Safaricom 5xx should not
+      # need five calls before the breaker notices.
+      darajaRegister:
+        slidingWindowSize: 3
+        minimumNumberOfCalls: 2
+        failureRateThreshold: 50
+        waitDurationInOpenState: 60s
+        automaticTransitionFromOpenToHalfOpenEnabled: true
   retry:
     instances:
       darajaCall:

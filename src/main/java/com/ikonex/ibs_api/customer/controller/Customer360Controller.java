@@ -16,6 +16,7 @@ import com.ikonex.ibs_api.customer.service.SubscriberLiveMetricsService;
 import com.ikonex.ibs_api.security.SecurityUtils;
 import com.ikonex.ibs_api.security.context.TenantContext;
 import com.ikonex.ibs_api.security.jwt.UserPrincipal;
+import com.ikonex.ibs_api.security.permission.RequiresPermission;
 import com.ikonex.ibs_api.tickets.dto.TicketResponse;
 import com.ikonex.ibs_api.tickets.repository.TicketRepository;
 import com.ikonex.ibs_api.tickets.service.TicketService;
@@ -55,6 +56,7 @@ public class Customer360Controller {
     private final TicketService ticketService;
 
     @Operation(summary = "Live download/upload speed gauge for the customer's PPPoE session")
+    @RequiresPermission(menu = "CUSTOMERS")
     @GetMapping("/{id}/live-speed")
     public ResponseEntity<ApiResponse<LiveSpeedGaugeResponse>> getLiveSpeed(@PathVariable Long id) {
         CustomerResponse customer = customerService.getById(id);
@@ -63,6 +65,7 @@ public class Customer360Controller {
     }
 
     @Operation(summary = "365-day usage activity heatmap (64-bit octet counters)")
+    @RequiresPermission(menu = "CUSTOMERS")
     @GetMapping("/{id}/analytics/activity-heatmap")
     public ResponseEntity<ApiResponse<List<ActivityHeatmapPoint>>> getActivityHeatmap(@PathVariable Long id) {
         CustomerResponse customer = customerService.getById(id);
@@ -71,6 +74,7 @@ public class Customer360Controller {
     }
 
     @Operation(summary = "90-day peak-hour density grid (ISO day 1=Mon..7=Sun, intensity 0..4)")
+    @RequiresPermission(menu = "CUSTOMERS")
     @GetMapping("/{id}/analytics/peak-hours")
     public ResponseEntity<ApiResponse<List<PeakHourDensity>>> getPeakHours(@PathVariable Long id) {
         CustomerResponse customer = customerService.getById(id);
@@ -79,6 +83,7 @@ public class Customer360Controller {
     }
 
     @Operation(summary = "Company-scoped CRM notes for the customer")
+    @RequiresPermission(menu = "CUSTOMERS")
     @GetMapping("/{id}/notes")
     public ResponseEntity<ApiResponse<List<CustomerNoteResponse>>> getNotes(@PathVariable Long id) {
         CustomerResponse customer = customerService.getById(id);
@@ -92,6 +97,7 @@ public class Customer360Controller {
     }
 
     @Operation(summary = "Create a company-scoped CRM note for the customer")
+    @RequiresPermission(menu = "CUSTOMERS")
     @PostMapping("/{id}/notes")
     public ResponseEntity<ApiResponse<CustomerNoteResponse>> createNote(@PathVariable Long id,
                                                                         @Valid @RequestBody CreateNoteRequest request) {
@@ -107,6 +113,7 @@ public class Customer360Controller {
     }
 
     @Operation(summary = "Newest 50 PPPoE payment history rows for the customer")
+    @RequiresPermission(menu = "CUSTOMERS")
     @GetMapping("/{id}/payments")
     public ResponseEntity<ApiResponse<List<PaymentHistoryResponse>>> getPayments(@PathVariable Long id) {
         CustomerResponse customer = customerService.getById(id);
@@ -120,6 +127,7 @@ public class Customer360Controller {
     }
 
     @Operation(summary = "PPPoE accounts + subscriptions overview for the Packages tab")
+    @RequiresPermission(menu = "CUSTOMERS")
     @GetMapping("/{id}/pppoe-accounts")
     public ResponseEntity<ApiResponse<CustomerPppoeOverview>> getPppoeOverview(@PathVariable Long id) {
         CustomerResponse customer = customerService.getById(id);
@@ -139,6 +147,7 @@ public class Customer360Controller {
     }
 
     @Operation(summary = "Company-scoped SMS history written through from the expiry scheduler")
+    @RequiresPermission(menu = "CUSTOMERS")
     @GetMapping("/{id}/sms")
     public ResponseEntity<ApiResponse<List<SmsHistoryResponse>>> getSmsHistory(@PathVariable Long id) {
         CustomerResponse customer = customerService.getById(id);
@@ -152,6 +161,7 @@ public class Customer360Controller {
     }
 
     @Operation(summary = "Tickets linked to the customer by PPPoE username, legacy customer idxno or creator user")
+    @RequiresPermission(menu = "CUSTOMERS_TICKETS")
     @GetMapping("/{id}/tickets")
     public ResponseEntity<ApiResponse<List<TicketResponse>>> getTickets(@PathVariable Long id) {
         CustomerResponse customer = customerService.getById(id);

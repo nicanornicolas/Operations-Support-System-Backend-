@@ -17,6 +17,7 @@ public record NasRouterRawRow(
         Integer snapshotHotspotSessions,
         Integer fallbackActiveSessions,
         Integer cpuUsage,
+        Integer latencyMs,
         Long freeMemory,
         Long totalMemory,
         String uptime,

@@ -67,7 +67,7 @@ public class MikrotikClient {
 
         for (Map<String, String> sentence : response) {
             if ("!trap".equals(sentence.get("type"))) {
-                throw new RuntimeException("MikroTik login failed: " + sentence.getOrDefault("=message", "Invalid credentials"));
+                throw new RuntimeException("MikroTik login failed: " + sentence.getOrDefault("message", "Invalid credentials"));
             }
         }
     }
@@ -159,7 +159,7 @@ public class MikrotikClient {
         for (Map<String, String> sentence : response) {
             if ("!trap".equals(sentence.get("type")) || "!fatal".equals(sentence.get("type"))) {
                 throw new RuntimeException(
-                    "Failed to " + action + ": " + sentence.getOrDefault("=message", "unknown error")
+                    "Failed to " + action + ": " + sentence.getOrDefault("message", "unknown error")
                 );
             }
         }

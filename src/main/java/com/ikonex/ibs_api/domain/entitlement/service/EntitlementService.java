@@ -65,6 +65,18 @@ public class EntitlementService {
         return BusinessTime.nowEat().plusHours(24);
     }
 
+    Optional<ServiceEntitlement> findExtendableTvEntitlement(String macAddress, UUID companyId, Long customerIdxno,
+                                                            EntitlementStatus status) {
+        if (companyId == null) {
+            return Optional.empty();
+        }
+        return entitlementRepository
+                .findByMacAddressAndServiceTypeAndStatusAndCompanyIdOrderByCreatedAtAsc(macAddress, ServiceType.TV, status, companyId)
+                .stream()
+                .filter(e -> e.getCustomerId() == null || customerIdxno == null || e.getCustomerId().equals(customerIdxno))
+                .findFirst();
+    }
+
     /**
      * Creates a new TV entitlement (device_class='TV') or rolls an existing
      * ACTIVE/AUTHORIZED one forward from its current expiry. Used by both the
@@ -75,10 +87,11 @@ public class EntitlementService {
                                                            Long routerId, Long packageId, String macAddress,
                                                            String ipAddress, UUID serviceOrderId) {
         LocalDateTime now = BusinessTime.nowEat();
-        Optional<ServiceEntitlement> existing = entitlementRepository
-                .findByMacAddressAndServiceTypeAndStatus(macAddress, ServiceType.TV, EntitlementStatus.ACTIVE)
-                .or(() -> entitlementRepository
-                        .findByMacAddressAndServiceTypeAndStatus(macAddress, ServiceType.TV, EntitlementStatus.AUTHORIZED));
+        // Only an entitlement of the SAME company and the same (or an unassigned)
+        // customer may be extended: a MAC-only lookup let a purchase in one tenant
+        // extend another tenant's or another customer's entitlement.
+        Optional<ServiceEntitlement> existing = findExtendableTvEntitlement(macAddress, companyId, customerIdxno, EntitlementStatus.ACTIVE)
+                .or(() -> findExtendableTvEntitlement(macAddress, companyId, customerIdxno, EntitlementStatus.AUTHORIZED));
 
         if (existing.isPresent()) {
             ServiceEntitlement entitlement = existing.get();

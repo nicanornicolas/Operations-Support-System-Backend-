@@ -11,7 +11,10 @@ import org.springframework.stereotype.Component;
 
 import io.jsonwebtoken.*;
 import io.jsonwebtoken.security.Keys;
+import jakarta.annotation.PostConstruct;
+import lombok.extern.slf4j.Slf4j;
 
+@Slf4j
 @Component
 public class JwtUtil {
 
@@ -24,6 +27,15 @@ public class JwtUtil {
 
     @Value("${jwt.expiration-ms}")
     private long expirationMs;
+
+    /**
+     * Post-deploy assertion hook: the effective access-token TTL must match the
+     * configured {@code JWT_EXPIRATION_MS} (8h = 28800000), not a silent fallback.
+     */
+    @PostConstruct
+    void logEffectiveTtl() {
+        log.info("JWT access-token TTL configured: {} ms", expirationMs);
+    }
 
     private Key getSigningKey() {
         return Keys.hmacShaKeyFor(secret.getBytes());

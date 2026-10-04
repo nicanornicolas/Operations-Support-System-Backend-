@@ -300,9 +300,10 @@ See [.env](.env) file for complete list of environment variables.
 | `DB_USERNAME` | PostgreSQL username | `ibsuser` |
 | `DB_PASSWORD` | PostgreSQL password | `ibspass` |
 | `JWT_SECRET` | JWT signing secret | (required) |
+| `JWT_EXPIRATION_MS` | Access-token TTL in ms (8 hours) | `28800000` |
 | `WIREGUARD_MOCK` | Enable WireGuard mock mode | `false` |
 | `MPESA_CONSUMER_KEY` | M-Pesa API key | (required) |
-| `RADIUS_SHARED_SECRET` | RADIUS shared secret | `IBS_AAA_Secure_Secret_2026!` |
+| `RADIUS_SHARED_SECRET` | RADIUS shared secret (FreeRADIUS and the API, via `RADIUS_NAS_SECRET`) | (required, generate with `openssl rand -hex 24`) |
 
 ### Application Properties
 
@@ -313,7 +314,9 @@ Key configurations in `src/main/resources/application.properties`:
 spring.datasource.url=jdbc:postgresql://localhost:5433/ibsdb
 
 # JWT
-jwt.expiration-ms=3600000  # 1 hour
+# Authoritative value comes from the JWT_EXPIRATION_MS env var (docker-compose/.env).
+# The 8h default applies only to a bare `mvn spring-boot:run` with no env set.
+jwt.expiration-ms=${JWT_EXPIRATION_MS:28800000}
 
 # WireGuard
 wireguard.mock=${WIREGUARD_MOCK:false}
@@ -333,7 +336,7 @@ Configure FreeRADIUS in `radius/clients.conf`:
 ```
 client mikrotik_vpn {
     ipaddr = 10.8.0.0/16  # WireGuard subnet
-    secret = IBS_AAA_Secure_Secret_2026!
+    secret = ${env:RADIUS_CLIENT_SECRET}
 }
 ```
 

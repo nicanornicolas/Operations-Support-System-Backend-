@@ -3,6 +3,7 @@ package com.ikonex.ibs_api.customer.controller;
 import com.ikonex.ibs_api.customer.dto.CustomerRequest;
 import com.ikonex.ibs_api.customer.dto.CustomerResponse;
 import com.ikonex.ibs_api.customer.service.CustomerService;
+import com.ikonex.ibs_api.security.permission.RequiresPermission;
 import com.ikonex.ibs_api.common.response.ApiResponse;
 import com.ikonex.ibs_api.common.response.ResponseFactory;
 import io.swagger.v3.oas.annotations.Operation;
@@ -23,6 +24,7 @@ public class CustomerController {
 
  
     @Operation(summary = "Create PPPoE customer")
+    @RequiresPermission(menu = "CUSTOMERS")
     @PostMapping
     public ResponseEntity<ApiResponse<CustomerResponse>> create(@Valid @RequestBody CustomerRequest request) {
 
@@ -32,6 +34,7 @@ public class CustomerController {
 
   
     @Operation(summary = "Get all customers (paginated)")
+    @RequiresPermission(menu = "CUSTOMERS_ALL")
     @GetMapping
     public ResponseEntity<ApiResponse<Page<CustomerResponse>>> getAll(
             @RequestParam(defaultValue = "0") int page,
@@ -45,6 +48,7 @@ public class CustomerController {
 
    
     @Operation(summary = "Get customer by ID")
+    @RequiresPermission(menu = "CUSTOMERS")
     @GetMapping("/{idxno}")
     public ResponseEntity<ApiResponse<CustomerResponse>> getById(@PathVariable Long idxno)
     {
@@ -56,6 +60,7 @@ public class CustomerController {
 
    
     @Operation(summary = "Update customer (details / password / package)")
+    @RequiresPermission(menu = "CUSTOMERS")
     @PutMapping("/{idxno}")
     public ResponseEntity<ApiResponse<CustomerResponse>> update(@PathVariable Long idxno,@Valid @RequestBody CustomerRequest request)
     {
@@ -67,6 +72,7 @@ public class CustomerController {
 
     
     @Operation(summary = "Renew subscription (extend expiry)")
+    @RequiresPermission(menu = "CUSTOMERS")
     @PatchMapping("/{idxno}/renew")
     public ResponseEntity<ApiResponse<CustomerResponse>> renew(@PathVariable Long idxno,@RequestParam Integer duration,@RequestParam String unit)
     {
@@ -76,6 +82,7 @@ public class CustomerController {
 
   
     @Operation(summary = "Change PPPoE password")
+    @RequiresPermission(menu = "CUSTOMERS")
     @PatchMapping("/{idxno}/change-password")
     public ResponseEntity<ApiResponse<String>> changePassword(@PathVariable Long idxno,@RequestParam String newPassword) {
         customerService.changePassword(idxno, newPassword);
@@ -84,6 +91,7 @@ public class CustomerController {
 
   
     @Operation(summary = "Delete customer")
+    @RequiresPermission(menu = "CUSTOMERS")
     @DeleteMapping("/{idxno}")
     public ResponseEntity<ApiResponse<Void>> delete(@PathVariable Long idxno)
     {
@@ -94,6 +102,7 @@ public class CustomerController {
 
  
     @Operation(summary = "Toggle customer active status")
+    @RequiresPermission(menu = "CUSTOMERS")
     @PatchMapping("/{idxno}/toggle-active")
     public ResponseEntity<ApiResponse<CustomerResponse>> toggleActive(@PathVariable Long idxno)
     {

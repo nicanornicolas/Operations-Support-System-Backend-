@@ -20,10 +20,12 @@ import com.ikonex.ibs_api.paymentintegration.entity.TriggerPayment;
 import com.ikonex.ibs_api.paymentintegration.repository.TriggerPaymentRepository;
 import com.ikonex.ibs_api.radius.RadacctByteMath;
 import com.ikonex.ibs_api.security.service.ScopedQueryService;
+import com.ikonex.ibs_api.subscriber.repository.SubscriberHubRepository;
 import com.ikonex.ibs_api.settings.entity.SystemSetting;
 import com.ikonex.ibs_api.settings.repository.SystemSettingRepository;
 import com.ikonex.ibs_api.systemsetup.service.AuditLogService;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -48,6 +50,7 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.stream.Collectors;
 
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class OperationsCockpitService {
@@ -73,10 +76,15 @@ public class OperationsCockpitService {
     private final SystemSettingRepository systemSettingRepository;
     private final AuditLogService auditLogService;
     private final RestTemplate restTemplate;
+    private final SubscriberHubRepository subscriberHubRepository;
 
-    @Transactional(readOnly = true)
+    // Not readOnly: the view is audited (auditLogService.log INSERTs in this transaction),
+    // and PostgreSQL rejects writes in a read-only transaction, which made every
+    // cockpit request fail once the query-typing 500 was fixed.
+    @Transactional
     public OperationsCockpitResponse getOperationsCockpit(String companyId) {
-        String effectiveScope = scopedQueryService.resolveEffectiveCompanyScope(companyId);
+        String effectiveScope = scopedQueryService.resolveRequestedCompanyScope(
+                companyId == null || companyId.isBlank() ? null : companyId);
 
         String companyName = effectiveScope == null
                 ? "All Companies"
@@ -86,8 +94,25 @@ public class OperationsCockpitService {
 
         String shiftName = resolveShiftName();
 
-        long onlineSubscribersCount = countOnlineSubscribers(effectiveScope);
-        long activeSubscriptionsCount = countActiveSubscriptions(effectiveScope);
+        long onlineSubscribersCount;
+        try {
+            onlineSubscribersCount = countOnlineSubscribers(effectiveScope);
+        } catch (Exception ex) {
+            log.error("OperationsCockpit: failed to count online subscribers (scope={})", effectiveScope, ex);
+            onlineSubscribersCount = 0L;
+        }
+
+        long activeSubscriptionsCount;
+        try {
+            activeSubscriptionsCount = countActiveSubscriptions(effectiveScope);
+        } catch (Exception ex) {
+            log.error("OperationsCockpit: failed to count active subscriptions (scope={})", effectiveScope, ex);
+            activeSubscriptionsCount = 0L;
+        }
+        if (log.isDebugEnabled()) {
+            log.debug("OperationsCockpit: activeSubscriptionsCount={}, onlineSubscribersCount={}, scope={}",
+                    activeSubscriptionsCount, onlineSubscribersCount, effectiveScope);
+        }
         double onlinePercentage = activeSubscriptionsCount == 0 ? 0.0 : Math.round((onlineSubscribersCount * 100.0 / activeSubscriptionsCount) * 10) / 10.0;
 
         double lastHourTrafficGb = computeLastHourTrafficGb(effectiveScope);
@@ -171,25 +196,19 @@ public class OperationsCockpitService {
                 SELECT COUNT(DISTINCT r.username)
                   FROM radacct r
                  WHERE r.acctstoptime IS NULL
-                   AND r.nasipaddress IN (
+                   AND split_part(CAST(r.nasipaddress AS varchar), '/', 1) IN (
                        SELECT nd.vpn_ip
                          FROM network_device nd
                         WHERE nd.vpn_ip IS NOT NULL
-                          AND (? IS NULL OR nd.company_id = ?)
+                          AND (CAST(? AS varchar) IS NULL OR nd.company_id = CAST(? AS varchar))
                    )
                 """;
         return jdbcTemplate.queryForObject(sql, Long.class, effectiveScope, effectiveScope);
     }
 
     private long countActiveSubscriptions(String effectiveScope) {
-        String sql = """
-                SELECT COUNT(*)
-                  FROM pppoe_subscriptions ps
-                  JOIN pppoe_accounts pa ON ps.account_id = pa.id
-                 WHERE ps.status = 'ACTIVE'
-                   AND (? IS NULL OR pa.company_id = ?)
-                """;
-        return jdbcTemplate.queryForObject(sql, Long.class, effectiveScope, effectiveScope);
+        return subscriberHubRepository.countActiveSubscribers(
+                effectiveScope, BusinessTime.nowEat().toLocalDate());
     }
 
     private double computeLastHourTrafficGb(String effectiveScope) {
@@ -199,11 +218,11 @@ public class OperationsCockpitService {
                        , 1)
                   FROM radacct r
                  WHERE r.acctupdatetime >= NOW() - INTERVAL '1 hour'
-                   AND r.nasipaddress IN (
+                   AND split_part(CAST(r.nasipaddress AS varchar), '/', 1) IN (
                        SELECT nd.vpn_ip
                          FROM network_device nd
                         WHERE nd.vpn_ip IS NOT NULL
-                          AND (? IS NULL OR nd.company_id = ?)
+                          AND (CAST(? AS varchar) IS NULL OR nd.company_id = CAST(? AS varchar))
                    )
                 """.formatted(RadacctByteMath.INPUT_TOTAL_PG, RadacctByteMath.OUTPUT_TOTAL_PG);
         Double result = jdbcTemplate.queryForObject(sql, Double.class, effectiveScope, effectiveScope);
@@ -230,7 +249,7 @@ public class OperationsCockpitService {
                   JOIN pppoe_accounts pa ON pp.account_id = pa.id
                  WHERE pp.status = 'COMPLETED'
                    AND pp.created_at >= ? AND pp.created_at < ?
-                   AND (? IS NULL OR pa.company_id = ?)
+                   AND (CAST(? AS varchar) IS NULL OR pa.company_id = CAST(? AS varchar))
                 """;
         pppoe = jdbcTemplate.queryForObject(pppoeSql, BigDecimal.class, from, to, effectiveScope, effectiveScope);
 
@@ -238,9 +257,9 @@ public class OperationsCockpitService {
         String triggerSql = """
                 SELECT COALESCE(SUM(tp.amount), 0)
                   FROM trigger_payments tp
-                 WHERE tp.status = 'COMPLETED'
+                 WHERE (tp.status = 'COMPLETED' OR tp.status LIKE 'PAID%')
                    AND tp.datecreated >= ? AND tp.datecreated < ?
-                   AND (? IS NULL OR tp.company_id = ?)
+                   AND (CAST(? AS varchar) IS NULL OR tp.company_id = CAST(? AS varchar))
                 """;
         trigger = jdbcTemplate.queryForObject(triggerSql, BigDecimal.class, from, to, effectiveScope, effectiveScope);
 
@@ -256,7 +275,7 @@ public class OperationsCockpitService {
                   JOIN pppoe_accounts pa ON ps.account_id = pa.id
                  WHERE ps.status = 'ACTIVE'
                    AND ps.expiry_date = ?
-                   AND (? IS NULL OR pa.company_id = ?)
+                   AND (CAST(? AS varchar) IS NULL OR pa.company_id = CAST(? AS varchar))
                 """;
         return jdbcTemplate.queryForObject(sql, Long.class, tomorrow, effectiveScope, effectiveScope);
     }
@@ -276,7 +295,7 @@ public class OperationsCockpitService {
                  WHERE ps.status = 'ACTIVE'
                    AND ps.expiry_date > ?
                    AND ps.expiry_date <= ?
-                   AND (? IS NULL OR pa.company_id = ?)
+                   AND (CAST(? AS varchar) IS NULL OR pa.company_id = CAST(? AS varchar))
                  ORDER BY ps.expiry_date ASC
                  LIMIT 7
                 """;
@@ -298,10 +317,10 @@ public class OperationsCockpitService {
                        COUNT(CASE WHEN r.acctstoptime IS NULL THEN 1 END) AS active_sessions,
                        SUM(%s) AS total_bytes
                   FROM radacct r
-                  JOIN network_device nd ON r.nasipaddress = nd.vpn_ip
+                  JOIN network_device nd ON split_part(CAST(r.nasipaddress AS varchar), '/', 1) = nd.vpn_ip
                  WHERE r.acctstarttime >= ?
                    AND nd.vpn_ip IS NOT NULL
-                   AND (? IS NULL OR nd.company_id = ?)
+                   AND (CAST(? AS varchar) IS NULL OR nd.company_id = CAST(? AS varchar))
                  GROUP BY nd.name
                 """.formatted(RadacctByteMath.GRAND_TOTAL_PG);
         List<OperationsCockpitResponse.RouterTrafficItem> items = jdbcTemplate.query(sql, (rs, rowNum) -> {
@@ -342,11 +361,11 @@ public class OperationsCockpitService {
                   FROM radacct
                  WHERE acctstarttime >= ?
                    AND acctstarttime < ?
-                   AND nasipaddress IN (
+                   AND split_part(CAST(nasipaddress AS varchar), '/', 1) IN (
                        SELECT nd.vpn_ip
                          FROM network_device nd
                         WHERE nd.vpn_ip IS NOT NULL
-                          AND (? IS NULL OR nd.company_id = ?)
+                          AND (CAST(? AS varchar) IS NULL OR nd.company_id = CAST(? AS varchar))
                    )
                  GROUP BY day_of_week, hour_of_day
                 """.formatted(RadacctByteMath.GRAND_TOTAL_PG);
@@ -443,7 +462,7 @@ public class OperationsCockpitService {
                   FROM pppoe_payments pp
                   JOIN pppoe_accounts pa ON pp.account_id = pa.id
                  WHERE pp.created_at >= ? AND pp.created_at < ?
-                   AND (? IS NULL OR pa.company_id = ?)
+                   AND (CAST(? AS varchar) IS NULL OR pa.company_id = CAST(? AS varchar))
                 UNION ALL
                 SELECT tp.id,
                        tp.amount,
@@ -451,25 +470,37 @@ public class OperationsCockpitService {
                        tp.datecreated AS pay_time
                   FROM trigger_payments tp
                  WHERE tp.datecreated >= ? AND tp.datecreated < ?
-                   AND (? IS NULL OR tp.company_id = ?)
+                   AND (CAST(? AS varchar) IS NULL OR tp.company_id = CAST(? AS varchar))
                  ORDER BY pay_time DESC
                  LIMIT 1
                 """;
 
-        List<OperationsCockpitResponse.TodayRecentPayment> payments = jdbcTemplate.query(sql, (rs, rowNum) -> {
-            UUID id = rs.getObject("id", java.util.UUID.class);
-            double amount = rs.getDouble("amount");
-            String account = rs.getString("account");
-            LocalDateTime time = rs.getTimestamp("pay_time").toLocalDateTime();
-            return new OperationsCockpitResponse.TodayRecentPayment(
-                    id != null ? id.toString() : "",
-                    amount,
-                    account,
-                    formatTimeAgo(time)
-            );
-        }, todayFrom, todayTo, effectiveScope, effectiveScope, todayFrom, todayTo, effectiveScope, effectiveScope);
+        List<OperationsCockpitResponse.TodayRecentPayment> payments;
+        try {
+            payments = jdbcTemplate.query(sql, (rs, rowNum) -> {
+                UUID id = rs.getObject("id", java.util.UUID.class);
+                double amount = rs.getDouble("amount");
+                String account = rs.getString("account");
+                LocalDateTime time = rs.getTimestamp("pay_time").toLocalDateTime();
+                return new OperationsCockpitResponse.TodayRecentPayment(
+                        id != null ? id.toString() : "",
+                        amount,
+                        account,
+                        formatTimeAgo(time)
+                );
+            }, todayFrom, todayTo, effectiveScope, effectiveScope, todayFrom, todayTo, effectiveScope, effectiveScope);
+        } catch (Exception ex) {
+            log.error("OperationsCockpit: failed to fetch latest payment for live ticker (scope={})", effectiveScope, ex);
+            payments = new ArrayList<>();
+        }
 
-        NetworkHealth health = countNetworkHealth(effectiveScope);
+        NetworkHealth health;
+        try {
+            health = countNetworkHealth(effectiveScope);
+        } catch (Exception ex) {
+            log.error("OperationsCockpit: failed to compute network health (scope={})", effectiveScope, ex);
+            health = new NetworkHealth(0, 0);
+        }
 
         OperationsCockpitResponse.LivePaymentTicker ticker;
         if (payments.isEmpty()) {
@@ -519,23 +550,27 @@ public class OperationsCockpitService {
                     .build());
         }
 
-        LocalDateTime todayFrom = BusinessTime.nowEat().toLocalDate().atStartOfDay();
-        LocalDateTime todayTo = todayFrom.plusDays(1);
+        LocalDateTime now = BusinessTime.nowEat();
+        // Money received but work unfinished, or an STK outcome still unknown after the
+        // prompt must have expired. In-flight states (INITIATING, PENDING_USER_PIN) and
+        // settled/failed ones are not "unreconciled". 7-day window so yesterday's problems
+        // do not disappear at midnight.
         String sql = """
                 SELECT COUNT(*)
                   FROM trigger_payments tp
-                 WHERE tp.datecreated >= ? AND tp.datecreated < ?
-                   AND tp.status <> 'COMPLETED'
-                   AND tp.status <> 'FAILED'
-                   AND (? IS NULL OR tp.company_id = ?)
+                 WHERE tp.datecreated >= ?
+                   AND (tp.status IN ('PAID_GL_PENDING', 'PAID_PROVISIONING_FAILED', 'PAID_TV_MAC_MISSING')
+                        OR (tp.status = 'INITIATION_UNKNOWN' AND tp.datecreated < ?))
+                   AND (CAST(? AS varchar) IS NULL OR tp.company_id = CAST(? AS varchar))
                 """;
-        Integer unreconciled = jdbcTemplate.queryForObject(sql, Integer.class, todayFrom, todayTo, effectiveScope, effectiveScope);
+        Integer unreconciled = jdbcTemplate.queryForObject(sql, Integer.class, now.minusDays(7), now.minusMinutes(15),
+                effectiveScope, effectiveScope);
         if (unreconciled != null && unreconciled > 0) {
             items.add(OperationsCockpitResponse.WhatsNextItem.builder()
                     .id("UNRECONCILED-1")
                     .type("UNRECONCILED_PAYMENT")
                     .title("Unreconciled payments")
-                    .description(unreconciled + " payment(s) pending reconciliation today")
+                    .description(unreconciled + " payment(s) paid but not finished, or with an unknown STK outcome (last 7 days)")
                     .isUrgent(false)
                     .actionUrl("/api/v1/payments/unreconciled")
                     .build());
@@ -554,7 +589,7 @@ public class OperationsCockpitService {
                   FROM pppoe_payments pp
                   JOIN pppoe_accounts pa ON pp.account_id = pa.id
                  WHERE pp.created_at >= ? AND pp.created_at < ?
-                   AND (? IS NULL OR pa.company_id = ?)
+                   AND (CAST(? AS varchar) IS NULL OR pa.company_id = CAST(? AS varchar))
                 UNION ALL
                 SELECT tp.id,
                        tp.amount,
@@ -562,7 +597,7 @@ public class OperationsCockpitService {
                        tp.datecreated AS pay_time
                   FROM trigger_payments tp
                  WHERE tp.datecreated >= ? AND tp.datecreated < ?
-                   AND (? IS NULL OR tp.company_id = ?)
+                   AND (CAST(? AS varchar) IS NULL OR tp.company_id = CAST(? AS varchar))
                  ORDER BY pay_time DESC
                  LIMIT 7
                 """;
@@ -585,14 +620,14 @@ public class OperationsCockpitService {
                   FROM pppoe_payments pp
                   JOIN pppoe_accounts pa ON pp.account_id = pa.id
                  WHERE pp.created_at >= ? AND pp.created_at < ?
-                   AND (? IS NULL OR pa.company_id = ?)
+                   AND (CAST(? AS varchar) IS NULL OR pa.company_id = CAST(? AS varchar))
                 """;
         Integer pppoeCount = jdbcTemplate.queryForObject(countSql, Integer.class, todayFrom, todayTo, effectiveScope, effectiveScope);
         String countSqlTrigger = """
                 SELECT COUNT(*)
                   FROM trigger_payments tp
                  WHERE tp.datecreated >= ? AND tp.datecreated < ?
-                   AND (? IS NULL OR tp.company_id = ?)
+                   AND (CAST(? AS varchar) IS NULL OR tp.company_id = CAST(? AS varchar))
                 """;
         Integer triggerCount = jdbcTemplate.queryForObject(countSqlTrigger, Integer.class, todayFrom, todayTo, effectiveScope, effectiveScope);
         long total = (pppoeCount != null ? pppoeCount : 0) + (triggerCount != null ? triggerCount : 0);
@@ -690,15 +725,87 @@ public class OperationsCockpitService {
 
     private NetworkHealth countNetworkHealth(String effectiveScope) {
         String sql = """
-                SELECT COUNT(*) as total,
-                       COUNT(CASE WHEN nd.online = true THEN 1 END) as healthy
-                  FROM network_device nd
-                 WHERE nd.vpn_ip IS NOT NULL
-                   AND (? IS NULL OR nd.company_id = ?)
+                WITH ranked_match AS (
+                    SELECT nd.id AS device_id, nr.idxno AS router_id, 1 AS rank
+                      FROM network_device nd
+                      JOIN network_routers nr ON nd.name = nr.name
+                     UNION ALL
+                    SELECT nd.id AS device_id, nr.idxno AS router_id, 2 AS rank
+                      FROM network_device nd
+                      JOIN network_routers nr
+                        ON nr.management_ip IS NOT NULL
+                       AND nd.ip_address IS NOT NULL
+                       AND nr.management_ip ~ '^[0-9.]+$'
+                       AND nd.ip_address ~ '^[0-9.]+$'
+                       AND CAST(nr.management_ip AS inet) = CAST(nd.ip_address AS inet)
+                ),
+                best_match AS (
+                    SELECT DISTINCT ON (device_id) device_id, router_id, rank
+                      FROM ranked_match
+                     ORDER BY device_id, rank ASC
+                ),
+                combined AS (
+                    SELECT nd.id AS device_id,
+                           nr.idxno AS router_id,
+                           COALESCE(nd.name, nr.name) AS name,
+                           nd.online AS device_online,
+                           nr.node_status AS router_node_status,
+                           COALESCE(nd.vpn_ip, nr.vpn_ip, nr.management_ip, nd.ip_address, nr.ip_address) AS nas_match_ip,
+                           COALESCE(nd.company_id, nr.company_id) AS company_code
+                      FROM network_device nd
+                      LEFT JOIN best_match bm ON bm.device_id = nd.id
+                      LEFT JOIN network_routers nr ON nr.idxno = bm.router_id
+                     WHERE (nd.vpn_ip IS NOT NULL OR nr.idxno IS NOT NULL)
+                     UNION ALL
+                    SELECT NULL AS device_id,
+                           nr.idxno AS router_id,
+                           nr.name AS name,
+                           NULL AS device_online,
+                           nr.node_status AS router_node_status,
+                           COALESCE(nr.vpn_ip, nr.management_ip, nr.ip_address) AS nas_match_ip,
+                           nr.company_id AS company_code
+                      FROM network_routers nr
+                     WHERE NOT EXISTS (SELECT 1 FROM best_match bm WHERE bm.router_id = nr.idxno)
+                       AND (nr.vpn_ip IS NOT NULL OR nr.management_ip IS NOT NULL OR nr.ip_address IS NOT NULL)
+                ),
+                radacct_online AS (
+                    SELECT DISTINCT split_part(CAST(nasipaddress AS varchar), '/', 1) AS nas_ip
+                      FROM radacct
+                     WHERE acctstoptime IS NULL
+                ),
+                scope_filtered AS (
+                    SELECT c.device_online,
+                           c.router_node_status,
+                           CASE
+                               WHEN ro.nas_ip IS NOT NULL THEN TRUE
+                               ELSE FALSE
+                           END AS has_live_sessions
+                      FROM combined c
+                      LEFT JOIN radacct_online ro ON ro.nas_ip = c.nas_match_ip
+                      LEFT JOIN companies co
+                        ON co.code = c.company_code
+                        OR CAST(co.id AS varchar) = c.company_code
+                     WHERE (CAST(? AS varchar) IS NULL
+                           OR c.company_code = CAST(? AS varchar)
+                           OR co.code = CAST(? AS varchar)
+                           OR CAST(co.id AS varchar) = CAST(? AS varchar))
+                )
+                SELECT COUNT(*) AS total,
+                       COUNT(CASE WHEN
+                           device_online = TRUE
+                           OR UPPER(COALESCE(router_node_status, '')) IN ('ONLINE', 'UP', 'ACTIVE')
+                           OR has_live_sessions = TRUE
+                       THEN 1 END) AS healthy
+                  FROM scope_filtered
                 """;
-        Map<String, Object> row = jdbcTemplate.queryForMap(sql, effectiveScope, effectiveScope);
+        Map<String, Object> row = jdbcTemplate.queryForMap(sql,
+                effectiveScope, effectiveScope, effectiveScope, effectiveScope);
         int total = ((Number) row.getOrDefault("total", 0)).intValue();
         int healthy = ((Number) row.getOrDefault("healthy", 0)).intValue();
+        if (log.isDebugEnabled()) {
+            log.debug("OperationsCockpit: network health total={}, healthy={}, scope={}",
+                    total, healthy, effectiveScope);
+        }
         return new NetworkHealth(total, healthy);
     }
 

@@ -4,6 +4,8 @@ import com.ikonex.ibs_api.common.response.ApiResponse;
 import com.ikonex.ibs_api.common.response.ResponseFactory;
 import com.ikonex.ibs_api.customer.dto.ImportClientResultDto;
 import com.ikonex.ibs_api.customer.service.ClientImportService;
+import com.ikonex.ibs_api.security.permission.Action;
+import com.ikonex.ibs_api.security.permission.RequiresPermission;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import lombok.RequiredArgsConstructor;
@@ -35,6 +37,7 @@ public class ClientImportController {
             }
     )
     @PreAuthorize("hasAnyRole('SYSADMIN','ADMIN','01','02')")
+    @RequiresPermission(menu = "CUSTOMERS", action = Action.EDIT)
     @PostMapping(value = "/import", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public ResponseEntity<ApiResponse<ImportClientResultDto>> importClients(
             @RequestParam("file") MultipartFile file,
