@@ -20,6 +20,8 @@ SELECT u.idxno,
   FROM users u
  WHERE u.role_key IS NOT NULL
    AND u.role_key <> 'INVESTOR'
+   AND u.deleted_at IS NULL                                   -- soft-deleted accounts are exempt (V2026100401)
+   AND NOT (u.isactive IS FALSE AND u.can_login IS FALSE)     -- retired accounts are exempt (V2026100401)
    AND ((u.role_key = 'SYSADMIN') <> (u.company_id IS NULL))
  ORDER BY u.role_key, u.idxno;
 
