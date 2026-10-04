@@ -6,6 +6,8 @@ import com.ikonex.ibs_api.network.infrastructure.dto.RouterCapacityResponse;
 import com.ikonex.ibs_api.network.infrastructure.dto.SubscriberProvisioningRequest;
 import com.ikonex.ibs_api.network.infrastructure.service.CapacityService;
 import com.ikonex.ibs_api.network.infrastructure.service.ProvisioningService;
+import com.ikonex.ibs_api.security.permission.Action;
+import com.ikonex.ibs_api.security.permission.RequiresPermission;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
@@ -22,12 +24,14 @@ public class ProvisioningController {
     private final ProvisioningService provisioningService;
 
     @GetMapping("/station/{stationId}/load")
+    @RequiresPermission(menu = "NETWORK")
     public ResponseEntity<ApiResponse<List<RouterCapacityResponse>>> getStationLoadIndex(@PathVariable Long stationId) {
         List<RouterCapacityResponse> response = capacityService.getCapacityMetricsByStation(stationId);
         return ResponseFactory.success("Station load parameters calculated successfully", response);
     }
 
     @PostMapping("/pppoe")
+    @RequiresPermission(menu = "NETWORK", action = Action.EDIT)
     public ResponseEntity<ApiResponse<Void>> provisionSubscriberLine(@Valid @RequestBody SubscriberProvisioningRequest request) {
         provisioningService.provisionSubscriberPppoe(request);
         return ResponseFactory.success("Onboarding pipeline initialized asynchronously", null);
