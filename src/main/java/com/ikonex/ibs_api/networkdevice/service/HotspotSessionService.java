@@ -53,6 +53,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import com.ikonex.ibs_api.platform.tenancy.TenantTaskDecorator;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.stream.Collectors;
@@ -1838,20 +1839,25 @@ public class HotspotSessionService {
     @Transactional
     public void expireOldSessions() {
         LocalDateTime now = BusinessTime.nowEat();
-        sessionRepository.findSessionsExpiringSoon(now)
-                .forEach(session -> {
-                    session.setSessionStatus("EXPIRED");
-                    session.setEndedAt(now);
-                    sessionRepository.save(session);
-                    
-                    // Delete RADIUS user
-                    if (session.getVoucherCode() != null) {
-                        hotspotRadiusService.deleteHotspotUser(session.getVoucherCode(), session.getMacAddress(), session.getClientPhone());
-                    }
-                    
-                    queueMikrotikUserRemoval(session);
-                    log.info("[Hotspot] EXPIRED — MAC: {}", session.getMacAddress());
-                });
+        findSessionsToExpire(now).forEach(session -> expireSession(session, now));
+    }
+
+    public List<HotspotSession> findSessionsToExpire(LocalDateTime now) {
+        return sessionRepository.findSessionsExpiringSoon(now);
+    }
+
+    public void expireSession(HotspotSession session, LocalDateTime now) {
+        session.setSessionStatus("EXPIRED");
+        session.setEndedAt(now);
+        sessionRepository.save(session);
+
+        // Delete RADIUS user
+        if (session.getVoucherCode() != null) {
+            hotspotRadiusService.deleteHotspotUser(session.getVoucherCode(), session.getMacAddress(), session.getClientPhone());
+        }
+
+        queueMikrotikUserRemoval(session);
+        log.info("[Hotspot] EXPIRED — MAC: {}", session.getMacAddress());
     }
 
     @Transactional
@@ -2068,7 +2074,9 @@ public class HotspotSessionService {
     }
 
     private void queueMikrotikUserRemoval(HotspotSession session) {
-        mikrotikCleanupExecutor.submit(() -> removeMikrotikUser(session));
+        // runs for the session's company, whoever expired it (scheduler, portal, staff)
+        mikrotikCleanupExecutor.submit(TenantTaskDecorator.forCompany(
+                session.getCompanyId(), "job:hotspot-mikrotik-cleanup", () -> removeMikrotikUser(session)));
     }
 
     // ── Connect to MikroTik device ────────────────────────────────────────

@@ -4,6 +4,7 @@ import com.ikonex.ibs_api.common.util.MacUtils;
 import com.ikonex.ibs_api.network.infrastructure.service.RouterNamingService;
 import com.ikonex.ibs_api.networkdiscovery.entity.NetworkRouter;
 import com.ikonex.ibs_api.networkdiscovery.repository.NetworkRouterRepository;
+import com.ikonex.ibs_api.platform.tenancy.TenantRunner;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -52,6 +53,7 @@ public class CpeCorrelationNamingService {
     private final NetworkRouterRepository routerRepository;
     private final RouterNamingService routerNamingService;
     private final JdbcTemplate jdbcTemplate;
+    private final TenantRunner tenantRunner;
 
     @Scheduled(fixedDelay = 120000)
     public void correlateAndNameCpeDevices() {
@@ -67,18 +69,20 @@ public class CpeCorrelationNamingService {
         }
 
         Set<String> handled = new HashSet<>();
-        for (Map<String, Object> session : sessions) {
+        // each CPE is filed under the company of the MikroTik that serves it
+        tenantRunner.forEachByCompany("job:cpe-correlation", sessions,
+                session -> toString(session.get("nas_company_id")), session -> {
             String rawMac = toString(session.get("cpe_mac"));
             String cpeMac = normalizeMac(rawMac);
             if (cpeMac == null || !handled.add(cpeMac)) {
-                continue;
+                return;
             }
             try {
                 upsertCpe(session, cpeMac);
             } catch (Exception e) {
                 log.warn("[CPE] Failed to upsert CPE {}: {}", cpeMac, e.getMessage());
             }
-        }
+        });
     }
 
     protected void upsertCpe(Map<String, Object> session, String cpeMac) {
