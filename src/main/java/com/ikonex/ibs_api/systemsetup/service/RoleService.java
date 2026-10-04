@@ -12,7 +12,8 @@ import java.util.Optional;
 import com.ikonex.ibs_api.common.exception.ApiException;
 import com.ikonex.ibs_api.customer.entity.CustomerUser;
 import com.ikonex.ibs_api.security.SecurityUtils;
-import com.ikonex.ibs_api.security.jwt.UserPrincipal;
+import com.ikonex.ibs_api.security.permission.RbacCacheEvictor;
+import com.ikonex.ibs_api.systemsetup.RoleKeys;
 import com.ikonex.ibs_api.systemsetup.dto.CreateRoleRequest;
 import com.ikonex.ibs_api.systemsetup.dto.UpdateRoleRequest;
 import com.ikonex.ibs_api.systemsetup.dto.UserResponse;
@@ -31,6 +32,7 @@ public class RoleService {
     private SystemUserRepository userRepository;
     
     private final RoleRepository roleRepository;
+    private final RbacCacheEvictor rbacCacheEvictor;
 
     public Role create(CreateRoleRequest request) {
 
@@ -48,7 +50,9 @@ public class RoleService {
                 .description(request.getDescription())
                 .build();
 
-        return roleRepository.save(role);
+        Role saved = roleRepository.save(role);
+        rbacCacheEvictor.evictAfterCommit();
+        return saved;
     }
 
     public List<Role> getAll() {
@@ -81,38 +85,40 @@ public class RoleService {
         role.setName(request.getName());
         role.setDescription(request.getDescription());
 
-        return roleRepository.save(role);
+        Role saved = roleRepository.save(role);
+        rbacCacheEvictor.evictAfterCommit();
+        return saved;
     }
 
     public void delete(Long id) {
         Role role = getById(id);
         roleRepository.delete(role);
+        rbacCacheEvictor.evictAfterCommit();
     }
     
     
     public List<UserResponse> getUsersByRoleCode(String roleCode) {
 
-        Optional<Role> role = roleRepository.findByRoleCode(roleCode);
+        Optional<Role> role = RoleKeys.codeFor(roleCode)
+                .flatMap(roleRepository::findByRoleCode);
 
         if (role.isEmpty()) {
             return Collections.emptyList();
         }
 
-        List<CustomerUser> users;
-        UserPrincipal caller = SecurityUtils.getCurrentUser();
-        if (caller == null) {
-            return Collections.emptyList();
-        }
-        if (SecurityUtils.ROLE_SYSADMIN.equalsIgnoreCase(caller.getRole())) {
-            users = userRepository.findByRole(role.get().getRoleCode());
-        } else if (caller.getStationId() != null && caller.getCompanyId() != null) {
-            // R-17: scope role-user reads to the caller's station+company —
-            // previously this returned every user with the role across all companies.
-            users = userRepository.findByRoleAndStationIdAndCompanyId(
-                    role.get().getRoleCode(), caller.getStationId(), caller.getCompanyId());
-        } else {
-            users = userRepository.findByRole(role.get().getRoleCode());
-        }
+        // Fail closed on the caller's data scope. This endpoint used to fall back to
+        // findByRole (every company) when the caller had no station/company; an
+        // out-of-scope caller must see nothing, never the global list. Soft-deleted
+        // rows are already excluded by CustomerUser's @SQLRestriction.
+        SecurityUtils.DataScope scope = SecurityUtils.currentDataScope();
+        List<CustomerUser> users = switch (scope.level()) {
+            case ALL -> userRepository.findByRole(role.get().getRoleCode());
+            case COMPANY -> userRepository.findByRoleAndCompanyId(
+                    role.get().getRoleCode(), scope.companyId());
+            case STATION -> userRepository.findByRoleAndStationIdAndCompanyId(
+                    role.get().getRoleCode(), scope.stationId(), scope.companyId());
+            case NONE -> Collections.emptyList();
+        };
 
         return users.stream()
                 .map(user -> {

@@ -4,7 +4,6 @@ package com.ikonex.ibs_api.systemsetup.controller;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
-import java.util.Collections;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -143,28 +142,21 @@ public class SystemSetupController {
 	    
 	    
 	    
-	    @Operation(summary = "Get Users By Role Code", security = @SecurityRequirement(name = "bearerAuth"))
-	    @GetMapping("/{roleCode}/users")
-	    public ResponseEntity<ApiResponse<List<UserResponse>>> getUsersByRole(@PathVariable String roleCode) 
-	    {
-	        List<UserResponse> users = roleService.getUsersByRoleCode(roleCode);
+    @Operation(summary = "Get Users By Role Code", security = @SecurityRequirement(name = "bearerAuth"))
+    @GetMapping("/{roleCode}/users")
+    public ResponseEntity<ApiResponse<List<UserResponse>>> getUsersByRole(@PathVariable String roleCode) 
+    {
+        // 200 with an empty list, never 404: "no members" and "out of scope" must be
+        // indistinguishable to the caller's scope guards.
+        List<UserResponse> users = roleService.getUsersByRoleCode(roleCode);
 
-	        if (users.isEmpty()) {
-	            return ResponseEntity.status(404).body(
-	                    ApiResponse.<List<UserResponse>>builder()
-	                            .status(404).success(false)
-	                            .message("No users found for role: " + roleCode)
-	                            .data(Collections.emptyList()).timestamp(LocalDateTime.now()).build()
-	            );
-	        }
-
-	        return ResponseEntity.ok(
-	                ApiResponse.<List<UserResponse>>builder()
-	                        .status(200).success(true)
-	                        .message("Users fetched successfully").data(users)
-	                        .timestamp(LocalDateTime.now()).build()
-	        );
-	    }
+        return ResponseEntity.ok(
+                ApiResponse.<List<UserResponse>>builder()
+                        .status(200).success(true)
+                        .message("Users fetched successfully").data(users)
+                        .timestamp(LocalDateTime.now()).build()
+        );
+    }
 	    
 	    
 	    @Operation(summary = "Get System Parameters",security = @SecurityRequirement(name = "bearerAuth"))
