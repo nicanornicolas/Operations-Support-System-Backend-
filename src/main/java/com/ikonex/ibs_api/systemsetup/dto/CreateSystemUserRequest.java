@@ -17,7 +17,9 @@ public class CreateSystemUserRequest {
     @Pattern(regexp = "^\\+?[0-9]{7,15}$") private String phoneNumber;
     @NotBlank @Size(max = 20) @com.ikonex.ibs_api.systemsetup.validation.RoleCode private String role;
     @Size(max = 50) private String stationId;
-    @NotBlank @Size(max = 50) private String companyId;
+    @Size(max = 50) private String companyId;
+    @Schema(description = "Investor party id (SYSADMIN only, required when role is INVESTOR)")
+    private java.util.UUID investorId;
     private Boolean isactive;
     private Boolean canLogin;
 }

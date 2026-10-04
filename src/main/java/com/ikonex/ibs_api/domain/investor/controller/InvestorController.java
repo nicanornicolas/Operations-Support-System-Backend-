@@ -1,14 +1,19 @@
 package com.ikonex.ibs_api.domain.investor.controller;
 
+import com.ikonex.ibs_api.common.exception.ApiException;
+import com.ikonex.ibs_api.domain.investor.dto.InvestorAgreementView;
+import com.ikonex.ibs_api.domain.investor.dto.InvestorBillingSnapshotView;
 import com.ikonex.ibs_api.domain.investor.dto.InvestorRevenueSummaryResponse;
 import com.ikonex.ibs_api.domain.investor.dto.InvestorRouterListItem;
-import com.ikonex.ibs_api.domain.investor.entity.InvestorAgreement;
-import com.ikonex.ibs_api.domain.investor.entity.InvestorBillingSnapshot;
 import com.ikonex.ibs_api.domain.investor.service.InvestorService;
 import com.ikonex.ibs_api.security.SecurityUtils;
+import com.ikonex.ibs_api.security.context.TenantContext;
 import com.ikonex.ibs_api.security.jwt.UserPrincipal;
+import com.ikonex.ibs_api.security.permission.Action;
+import com.ikonex.ibs_api.security.permission.RequiresPermission;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
@@ -17,6 +22,21 @@ import java.time.YearMonth;
 import java.util.List;
 import java.util.UUID;
 
+/**
+ * Revenue / investor read surface.
+ *
+ * <p>RB-5.1 scope model for {@code /revenue}:
+ * <ul>
+ *   <li>SYSADMIN — platform (all companies), the dashboard-selected company, or
+ *       {@code ?companyId=}; optional {@code ?investorId=} narrows further.</li>
+ *   <li>COMPANY_ADMIN (01), MANAGEMENT (02), STAFF (03) — their own company only;
+ *       a foreign {@code ?companyId=} is refused.</li>
+ *   <li>INVESTOR (04) — pinned to its own investor scope (its routers); supplied ids ignored.</li>
+ * </ul>
+ *
+ * <p>{@code /agreements} and {@code /billing-snapshots} are SYSADMIN-only;
+ * {@code /routers} is SYSADMIN/04. Tenant/investor scope is enforced here.
+ */
 @RestController
 @RequestMapping("/api/v1/investor")
 @RequiredArgsConstructor
@@ -25,11 +45,46 @@ public class InvestorController {
 
     private final InvestorService investorService;
 
+    /** Effective revenue scope: nullable company (platform/company) and investor (narrowing). */
+    record RevenueScope(String companyId, UUID investorId) {
+    }
+
     /**
-     * Resolve the effective investor scope. System/admins may read any investor
-     * by passing {@code investorId}; role-04 investors are always pinned to their
-     * own scope (a caller-supplied id is ignored for them, preventing cross-tenant
-     * reads).
+     * Resolve the effective revenue scope for the caller. Fail closed: a company role with
+     * no company, or an investor with no linked scope, is refused rather than widened.
+     */
+    private RevenueScope resolveRevenueScope(String requestedCompanyId, UUID requestedInvestorId) {
+        UserPrincipal user = SecurityUtils.getCurrentUser();
+        if (user == null) {
+            throw new ApiException("Not authenticated", HttpStatus.UNAUTHORIZED);
+        }
+        if (SecurityUtils.isPlatformAdmin(user)) {
+            String company = requestedCompanyId != null && !requestedCompanyId.isBlank()
+                    ? requestedCompanyId.trim()
+                    : TenantContext.getCompanyCode();
+            return new RevenueScope(company, requestedInvestorId);
+        }
+        if (SecurityUtils.ROLE_INVESTOR.equals(user.getRole())) {
+            UUID scope = user.getInvestorScope();
+            if (scope == null) {
+                throw new ApiException("Investor scope is not linked to this account", HttpStatus.NOT_FOUND);
+            }
+            return new RevenueScope(null, scope);
+        }
+        SecurityUtils.DataScope dataScope = SecurityUtils.currentDataScope();
+        String company = dataScope.companyId();
+        if (company == null || company.isBlank()) {
+            throw new ApiException("Account is not linked to a company", HttpStatus.NOT_FOUND);
+        }
+        if (requestedCompanyId != null && !requestedCompanyId.isBlank() && !company.equals(requestedCompanyId.trim())) {
+            throw new ApiException("Cannot read another company's revenue", HttpStatus.FORBIDDEN);
+        }
+        return new RevenueScope(company, requestedInvestorId);
+    }
+
+    /**
+     * Resolve a single investor scope for the SYSADMIN/04 endpoints. Platform admin may
+     * read any investor by passing {@code investorId}; role-04 is pinned to its own scope.
      */
     private UUID resolveInvestorId(UUID requested) {
         UserPrincipal user = SecurityUtils.getCurrentUser();
@@ -41,73 +96,60 @@ public class InvestorController {
     }
 
     @GetMapping("/revenue")
-    @PreAuthorize("hasAnyRole('SYSADMIN','ADMIN','04')")
+    @PreAuthorize("hasAnyRole('SYSADMIN','01','02','03','04')")
+    @RequiresPermission(menu = "MENU-FINANCE-INVESTOR", action = Action.VIEW)
     public ResponseEntity<InvestorRevenueSummaryResponse> getRevenueSummary(
+            @RequestParam(required = false) String companyId,
             @RequestParam(required = false) UUID investorId,
             @RequestParam(required = false) String period) {
 
-        UUID effectiveInvestorId = resolveInvestorId(investorId);
-
-        if (effectiveInvestorId == null) {
-            return ResponseEntity.badRequest().build();
-        }
-
+        RevenueScope scope = resolveRevenueScope(companyId, investorId);
         YearMonth targetMonth = period != null ? YearMonth.parse(period) : YearMonth.now();
+        log.info("Revenue summary requested scope company={} investor={} period={}",
+                scope.companyId(), scope.investorId(), targetMonth);
 
-        log.info("Revenue summary requested for investor: {} period: {}", effectiveInvestorId, targetMonth);
-
-        InvestorRevenueSummaryResponse response = investorService.getRevenueSummary(effectiveInvestorId, targetMonth);
-        return ResponseEntity.ok(response);
+        return ResponseEntity.ok(investorService.getRevenueSummary(scope.companyId(), scope.investorId(), targetMonth));
     }
 
     @GetMapping("/billing-snapshots")
-    @PreAuthorize("hasAnyRole('SYSADMIN','ADMIN','04')")
-    public ResponseEntity<List<InvestorBillingSnapshot>> getBillingSnapshots(
+    @PreAuthorize("hasRole('SYSADMIN')")
+    @RequiresPermission(menu = "MENU-FINANCE-INVESTOR", action = Action.VIEW)
+    public ResponseEntity<List<InvestorBillingSnapshotView>> getBillingSnapshots(
             @RequestParam(required = false) UUID investorId) {
 
         UUID effectiveInvestorId = resolveInvestorId(investorId);
-
         if (effectiveInvestorId == null) {
-            return ResponseEntity.badRequest().build();
+            return ResponseEntity.notFound().build();
         }
-
         log.info("Billing snapshots requested for investor: {}", effectiveInvestorId);
-
-        List<InvestorBillingSnapshot> snapshots = investorService.getBillingSnapshots(effectiveInvestorId);
-        return ResponseEntity.ok(snapshots);
+        return ResponseEntity.ok(investorService.getBillingSnapshots(effectiveInvestorId));
     }
 
     @GetMapping("/agreements")
-    @PreAuthorize("hasAnyRole('SYSADMIN','ADMIN','04')")
-    public ResponseEntity<List<InvestorAgreement>> getAgreements(
+    @PreAuthorize("hasRole('SYSADMIN')")
+    @RequiresPermission(menu = "MENU-FINANCE-INVESTOR", action = Action.VIEW)
+    public ResponseEntity<List<InvestorAgreementView>> getAgreements(
             @RequestParam(required = false) UUID investorId) {
 
         UUID effectiveInvestorId = resolveInvestorId(investorId);
-
         if (effectiveInvestorId == null) {
-            return ResponseEntity.badRequest().build();
+            return ResponseEntity.notFound().build();
         }
-
         log.info("Agreements requested for investor: {}", effectiveInvestorId);
-
-        List<InvestorAgreement> agreements = investorService.getAgreements(effectiveInvestorId);
-        return ResponseEntity.ok(agreements);
+        return ResponseEntity.ok(investorService.getAgreements(effectiveInvestorId));
     }
 
     @GetMapping("/routers")
-    @PreAuthorize("hasAnyRole('SYSADMIN','ADMIN','04')")
+    @PreAuthorize("hasAnyRole('SYSADMIN','04')")
+    @RequiresPermission(menu = "nav-finance_investor_routers", action = Action.VIEW)
     public ResponseEntity<List<InvestorRouterListItem>> getInvestorRouters(
             @RequestParam(required = false) UUID investorId) {
 
         UUID effectiveInvestorId = resolveInvestorId(investorId);
-
         if (effectiveInvestorId == null) {
-            return ResponseEntity.badRequest().build();
+            return ResponseEntity.notFound().build();
         }
-
         log.info("Investor routers requested for investor: {}", effectiveInvestorId);
-
-        List<InvestorRouterListItem> routers = investorService.getInvestorRouters(effectiveInvestorId);
-        return ResponseEntity.ok(routers);
+        return ResponseEntity.ok(investorService.getInvestorRouters(effectiveInvestorId));
     }
 }

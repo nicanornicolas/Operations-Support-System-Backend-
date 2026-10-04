@@ -20,4 +20,6 @@ public interface RouterOwnershipHistoryRepository extends JpaRepository<RouterOw
     Optional<RouterOwnershipHistory> findActiveOwnerAtDate(@Param("routerId") Long routerId, @Param("targetDate") LocalDateTime targetDate);
 
     List<RouterOwnershipHistory> findByInvestorId(UUID investorId);
+
+    boolean existsByInvestorId(UUID investorId);
 }

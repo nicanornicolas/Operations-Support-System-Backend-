@@ -32,7 +32,7 @@ class UngatedControllerArchTest {
     private static final Set<String> RB25_BACKLOG = Set.of(
             "AdminDashboardController", "AnalyticsController", "ApiErrorController",
             "AuthController", "CompanyController", "EquipmentController",
-            "InvestorController", "LegacyPaymentController", "LiveSessionController",
+            "LegacyPaymentController", "LiveSessionController",
             "MpesaPullTriggerController", "NasRouterController", "NetworkRouterController",
             "NotificationProviderController", "OmniSearchController", "OperationsCockpitController",
             "PaymentController", "PaymentProgressController", "PublicBrandingController",
