@@ -150,13 +150,23 @@ class SystemUserServiceTest {
     }
 
     @Test void platformAdminCanReadForeignCompanyUserConsistentWithGlobalListScope() {
-        authenticate("ADMIN", "company-a", null);
+        // D-RB4: SYSADMIN is the only platform role. "ADMIN" is the company admin's alias (01).
+        authenticate("SYSADMIN", null, null);
         CustomerUser target = new CustomerUser();
         target.setIdxno(44L); target.setUsername("foreign.user"); target.setRole("03");
         target.setCompanyId("company-b"); target.setStationId("station-b");
         when(users.findById(44L)).thenReturn(Optional.of(target));
         when(roles.findByRoleCode("03")).thenReturn(Optional.of(Role.builder().roleCode("03").name("Finance Manager").build()));
         assertEquals("foreign.user", service.getUser(44L).getUsername());
+    }
+
+    @Test void companyAdminCannotReadForeignCompanyUser() {
+        authenticate("ADMIN", "company-a", null);
+        CustomerUser target = new CustomerUser();
+        target.setIdxno(45L); target.setUsername("foreign.user"); target.setRole("03");
+        target.setCompanyId("company-b"); target.setStationId("station-b");
+        when(users.findById(45L)).thenReturn(Optional.of(target));
+        assertThrows(RuntimeException.class, () -> service.getUser(45L));
     }
 
     @Test void selectedCompanyScopeBlocksPlatformAdminItemReadOutsideSelection() {
