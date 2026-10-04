@@ -65,9 +65,14 @@ public class PermissionRequestInterceptor implements HandlerInterceptor {
         boolean moduleInScope = !allowlistActive || matchesModule(handlerMethod, modules);
 
         if (requires == null) {
-            if (mode == RbacProperties.Enforcement.ENFORCE && allowlistActive && moduleInScope) {
-                deny(response, "ACCESS_DENIED");
-                return false;
+            if (allowlistActive && moduleInScope) {
+                if (mode == RbacProperties.Enforcement.ENFORCE) {
+                    deny(response, "ACCESS_DENIED");
+                    return false;
+                }
+                // SHADOW: make would-be denials for missing annotations visible during soak.
+                log.info("RBAC_SHADOW decision=DENY reason=ungated_module role={} path={} requestId={}",
+                        currentRole(), path, requestId(request));
             }
             return true;
         }
