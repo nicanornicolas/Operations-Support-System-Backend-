@@ -1,0 +1,195 @@
+# Tier 2 Ops Guide — start the two clocks
+
+**For:** whoever operates production (`92.205.59.234`, user `ibsadmin`, app directory `/home/ibsadmin/ibs-api`).
+**Purpose:** two observation periods that must run before later work can proceed:
+1. **M6b watch** — prove no screen or job still saves a record without a company (2–3 clean days).
+2. **RBAC SHADOW** — log what the permission gate *would* deny, without blocking anyone (one full billing cycle).
+
+Nothing in this guide changes what users can do. Containers: `ibs-api` (app), `ibs-postgres` (database `ibsdb`, user `postgres`).
+
+---
+
+## Part 0 — Before you start
+
+- [ ] The latest `dev` is deployed. Check the migration level (expect `2026100402`; `2026100404` once the Tier 3.1 change is deployed; no failures):
+  ```bash
+  docker exec ibs-postgres psql -U postgres -d ibsdb -Atc \
+    "SELECT max(version), count(*) FILTER (WHERE NOT success) FROM flyway_schema_history;"
+  ```
+- [ ] The deploy log shows the binding rule validated and the BeeSmart merge:
+  ```bash
+  docker logs --since 2h ibs-api 2>&1 | grep -E "binding rule|beesmart merge|Successfully applied|Started IbsApiApplication"
+  ```
+  Expected: `binding rule chk_platform_role_no_company validated`, `beesmart merge: … row(s) moved`, `retired company CMP-BSM-001`.
+
+---
+
+## Part A — How to run a script against the production database
+
+The scripts live in the repository (`scripts/db/*.sql`), not on the server. They are **read-only** unless their header says otherwise. Three ways, pick one.
+
+**A1. From your laptop, piping the script over SSH (nothing is copied to the server)**
+```bash
+cd ~/Desktop/internet-billing-systemb
+ssh ibsadmin@92.205.59.234 "docker exec -i ibs-postgres psql -U postgres -d ibsdb -X" \
+  < scripts/db/verify_state.sql | tee ~/verify_state_$(date +%F).txt
+```
+
+**A2. On the server, after copying the script**
+```bash
+# laptop
+scp scripts/db/verify_state.sql ibsadmin@92.205.59.234:/home/ibsadmin/ibs-api/
+# server
+cd /home/ibsadmin/ibs-api
+docker exec -i ibs-postgres psql -U postgres -d ibsdb -X < verify_state.sql | tee verify_state_$(date +%F).txt
+```
+
+**A3. One query, typed directly**
+```bash
+docker exec ibs-postgres psql -U postgres -d ibsdb -c "SELECT code, slug, is_active FROM companies ORDER BY code;"
+```
+
+Notes
+- `-i` is required when the script comes from a file or a pipe (`<`); without it nothing runs and nothing is printed.
+- `-X` ignores any personal psql settings; add `-v ON_ERROR_STOP=1` to stop at the first error.
+- pgAdmin works too: open the file in the Query Tool and press F5. It shows only the **last** result when several statements run together; run them one at a time there.
+- Never run a file from `src/main/resources/db/migration/` by hand. Migrations are applied by the app (Flyway) at startup only.
+
+---
+
+## Part B — M6b watch (daily, 2–3 days)
+
+- [ ] **Each day**, run the status check and keep the output:
+  ```bash
+  ssh ibsadmin@92.205.59.234 "docker exec -i ibs-postgres psql -U postgres -d ibsdb -X" \
+    < scripts/db/verify_state.sql | tee ~/verify_state_$(date +%F).txt
+  ```
+- [ ] **Section 4** ("tables holding rows without a company") may list only:
+  `audit_log`, `users`, `pppoe_packages`. Any other table = a screen or job is saving without a company → send the output; do not continue to M6b.
+- [ ] The line `users without company that are neither investor nor retired` must be `0`.
+- [ ] **Section 5**: quarantine has no `OPEN` rows; company-aware keys `not_validated = 0`.
+- [ ] Quick daily one-liner (prints only problem tables; empty output = clean):
+  ```bash
+  docker exec ibs-postgres psql -U postgres -d ibsdb -At -c "
+    SELECT b.t || ': ' || b.n FROM (
+      SELECT c.relname::text AS t,
+             (xpath('/row/n/text()', query_to_xml(format('SELECT count(*) AS n FROM public.%I WHERE tenant_id IS NULL', c.relname), false, true, '')))[1]::text::bigint AS n
+        FROM pg_class c JOIN pg_namespace ns ON ns.oid = c.relnamespace AND ns.nspname = 'public'
+        JOIN pg_attribute a ON a.attrelid = c.oid AND a.attname = 'tenant_id' AND NOT a.attisdropped
+       WHERE c.relkind = 'r') b
+     WHERE b.n > 0 AND b.t NOT IN ('audit_log','users','pppoe_packages');"
+  ```
+
+**Done when:** three consecutive days with normal use (payments, new customers, tickets, expenses, SMS) and no unexpected table.
+
+---
+
+## Part C — Switch RBAC to SHADOW
+
+`RBAC_ENFORCEMENT` accepts exactly `OFF`, `SHADOW` or `ENFORCE`. **Any other value stops the app at startup** (`Invalid rbac.enforcement=…`). SHADOW blocks nothing.
+
+### C1. Let the container receive the setting (one time)
+
+The server's `docker-compose.yml` is edited by hand and does not yet pass the RBAC variables to the app.
+
+- [ ] Back up the file:
+  ```bash
+  cd /home/ibsadmin/ibs-api && cp docker-compose.yml docker-compose.yml.bak-$(date +%F)
+  ```
+- [ ] Under `services: → ibs-api: → environment:` add these two lines (same indentation as the other entries, e.g. after `HOTSPOT_BRANDING_BASE_URL`):
+  ```yaml
+        RBAC_ENFORCEMENT: ${RBAC_ENFORCEMENT:-OFF}
+        RBAC_ENFORCE_MODULES: ${RBAC_ENFORCE_MODULES:-}
+  ```
+- [ ] Check the file still parses and shows the default:
+  ```bash
+  docker compose config ibs-api | grep RBAC_
+  # RBAC_ENFORCE_MODULES: ""
+  # RBAC_ENFORCEMENT: "OFF"
+  ```
+
+### C2. Turn SHADOW on
+
+- [ ] Add the setting to the server's `.env` (same directory):
+  ```bash
+  cd /home/ibsadmin/ibs-api
+  grep -q '^RBAC_ENFORCEMENT=' .env && sed -i 's/^RBAC_ENFORCEMENT=.*/RBAC_ENFORCEMENT=SHADOW/' .env || echo 'RBAC_ENFORCEMENT=SHADOW' >> .env
+  grep '^RBAC_' .env
+  ```
+- [ ] Recreate only the app container (about 1 minute of restart):
+  ```bash
+  docker compose up -d --no-deps ibs-api
+  ```
+- [ ] Confirm it started and received the value:
+  ```bash
+  docker logs --since 3m ibs-api 2>&1 | grep -E "Started IbsApiApplication|Invalid rbac.enforcement|APPLICATION FAILED"
+  docker exec ibs-api env | grep '^RBAC_'          # RBAC_ENFORCEMENT=SHADOW
+  docker ps --filter name=ibs-api --format '{{.Status}}'   # "Up …", and the time keeps growing
+  ```
+- [ ] Use the app for a minute (open a few screens), then confirm decisions are being logged:
+  ```bash
+  docker logs --since 5m ibs-api 2>&1 | grep -c "RBAC_SHADOW"      # a number above 0
+  ```
+
+**If the app does not start:** set `RBAC_ENFORCEMENT=OFF` in `.env` and run `docker compose up -d --no-deps ibs-api` again. That is also the way to switch SHADOW off at any time.
+
+### C3. Collect the would-be denials (daily during the soak)
+
+Each gated request logs one line: `RBAC_SHADOW decision=ALLOW|DENY role=… menu=… action=… path=…`. Only `DENY` matters.
+
+- [ ] Save the day's denials (container logs rotate, so keep your own copy):
+  ```bash
+  mkdir -p ~/rbac-shadow
+  docker logs --since 24h ibs-api 2>&1 | grep "RBAC_SHADOW decision=DENY" > ~/rbac-shadow/$(date +%F).log
+  wc -l ~/rbac-shadow/$(date +%F).log
+  ```
+- [ ] Summarise them by role, permission and endpoint (ids in paths collapsed):
+  ```bash
+  sed -E 's/.*RBAC_SHADOW //; s/ requestId=.*//; s#/[0-9a-fA-F-]{8,}#/{id}#g; s#/[0-9]+#/{n}#g' ~/rbac-shadow/*.log \
+    | sort | uniq -c | sort -rn | head -50
+  ```
+- [ ] Send the summary weekly. Each distinct line is classified as either
+  **a real violation** (the role should not do that: nothing to fix) or
+  **a catalog gap** (the role should be allowed: fixed with a new seed migration).
+
+**Done when:** one full billing cycle has passed (it must include a month-end run) and every distinct `DENY` line is classified. Only then is a module switched to `ENFORCE`, one at a time, in this order: systemsetup → finance → vouchers → customers → network.
+
+---
+
+## Part E — Company binding log (after the Tier 3.1 deploy)
+
+From this deploy the app tells the database which company each piece of work belongs to. It runs in `LOG` mode: nothing is blocked. Work that reaches the database **without** a company is logged once per origin.
+
+- [ ] After the deploy, confirm the mode and that the app started:
+  ```bash
+  docker logs --since 10m ibs-api 2>&1 | grep -E "\[Tenancy\]|Started IbsApiApplication|Invalid tenancy"
+  # [Tenancy] tenancy.strict-binding=LOG
+  ```
+- [ ] Weekly, collect the origins that work without a company and send the list:
+  ```bash
+  docker logs --since 168h ibs-api 2>&1 | grep "TENANCY_UNBOUND" | sed -E 's/.*TENANCY_UNBOUND //' | sort | uniq -c | sort -rn
+  ```
+  `caller=none` lines (hotspot portal, payment callbacks, background threads) are the expected to-do list.
+  A `caller=authenticated` line is a defect: send it the same day.
+- [ ] Switch it off only if asked (`OFF` sends nothing to the database). The server's `docker-compose.yml` needs this line under `ibs-api: → environment:` first, then set the value in `.env` and recreate the app as in C2:
+  ```yaml
+        TENANCY_STRICT_BINDING: ${TENANCY_STRICT_BINDING:-LOG}
+  ```
+  Accepted values: `OFF`, `LOG`, `ENFORCE`. **Any other value stops the app at startup.** Do not use `ENFORCE` yet.
+
+New behaviour users may notice: a SYSADMIN viewing **all companies** who creates an expense or a package is asked to choose a company first ("Choose the company this record belongs to.").
+
+---
+
+## Part D — What to send back
+
+- [ ] Day 1: output of Part 0 and the first `verify_state` file.
+- [ ] Daily (M6b watch): the one-liner result, or "clean".
+- [ ] Weekly (SHADOW): the denial summary from C3.
+- [ ] Anything unexpected: the exact command and its output.
+
+## Do not
+
+- Do not set `RBAC_ENFORCEMENT=ENFORCE` or fill `RBAC_ENFORCE_MODULES` during the soak.
+- Do not edit or re-run migration files by hand, and never run `flyway repair`.
+- Do not run payment or router actions from a test session against production to "generate log lines".
