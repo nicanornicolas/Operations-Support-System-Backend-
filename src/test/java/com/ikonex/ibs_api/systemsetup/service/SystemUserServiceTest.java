@@ -27,7 +27,7 @@ import com.ikonex.ibs_api.systemsetup.entity.Role;
 class SystemUserServiceTest {
     @Mock UsersRepository users;
     @Mock RoleRepository roles;
-    @Mock com.ikonex.ibs_api.systemsetup.repository.SystemUserRoleAssignableRepository assignableRoles;
+    @Mock com.ikonex.ibs_api.systemsetup.repository.RoleAssignableRepository assignableRoles;
     @Mock CompanyAssignment companyAssignment;
     @Mock PasswordEncoder passwordEncoder;
     SystemUserService service;
@@ -75,7 +75,7 @@ class SystemUserServiceTest {
         authenticate("ADMIN", "company-a", null);
         when(users.existsByUsername(anyString())).thenReturn(false);
         when(roles.findByRoleCode("03")).thenReturn(Optional.of(Role.builder().roleCode("03").name("Finance Manager").build()));
-        when(assignableRoles.isAssignable("01", "03")).thenReturn(true);
+        when(assignableRoles.isAssignable("ADMIN", "03")).thenReturn(true);
         when(companyAssignment.resolveForNewRecord("company-a")).thenReturn("company-a");
         when(passwordEncoder.encode(anyString())).thenReturn("encoded");
         when(users.save(any())).thenAnswer(invocation -> invocation.getArgument(0));

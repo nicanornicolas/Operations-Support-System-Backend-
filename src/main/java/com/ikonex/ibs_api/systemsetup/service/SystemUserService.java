@@ -33,7 +33,7 @@ public class SystemUserService {
 
     private final UsersRepository systemUserRepository;
     private final RoleRepository roleRepository;
-    private final com.ikonex.ibs_api.systemsetup.repository.SystemUserRoleAssignableRepository roleAssignableRepository;
+    private final com.ikonex.ibs_api.systemsetup.repository.RoleAssignableRepository roleAssignableRepository;
     private final com.ikonex.ibs_api.platform.tenancy.CompanyAssignment companyAssignment;
     private final PasswordEncoder passwordEncoder;
 
@@ -258,18 +258,16 @@ public class SystemUserService {
     }
 
     /**
-     * R-17: defense-in-depth — a caller may only manage users strictly below
-     * their own role hierarchy position and never across company boundaries
-     * (SYSADMIN is exempt from the company check).
+     * D-RB5: a caller may manage a user only when the target's role is in the caller's
+     * {@code role_assignable} matrix (no rank hierarchy), and never across company
+     * boundaries (SYSADMIN is exempt from the company check).
      */
     private void assertCanManage(CustomerUser target) {
         com.ikonex.ibs_api.security.jwt.UserPrincipal caller = com.ikonex.ibs_api.security.SecurityUtils.getCurrentUser();
         if (caller == null) {
             throw coded(com.ikonex.ibs_api.systemsetup.SystemUserErrorCode.ACCESS_DENIED, "Authentication required", HttpStatus.FORBIDDEN);
         }
-        if (!com.ikonex.ibs_api.security.SecurityUtils.canManageRole(caller.getRole(), target.getRole())) {
-            throw coded(com.ikonex.ibs_api.systemsetup.SystemUserErrorCode.ROLE_ELEVATION_FORBIDDEN, "Cannot manage a user with an equal or higher role", HttpStatus.FORBIDDEN);
-        }
+        assertRoleAssignable(caller.getRole(), target.getRole());
         assertTargetWithinCurrentScope(target);
     }
 
@@ -303,8 +301,7 @@ public class SystemUserService {
     }
 
     private void assertRoleAssignable(String assignerRole, String targetRole) {
-        String assigner = RoleCodes.normalize(assignerRole).orElse(assignerRole);
-        if (!roleAssignableRepository.isAssignable(assigner, targetRole)) {
+        if (!roleAssignableRepository.isAssignable(assignerRole, targetRole)) {
             throw coded(com.ikonex.ibs_api.systemsetup.SystemUserErrorCode.ROLE_ELEVATION_FORBIDDEN, "Role assignment is not permitted", HttpStatus.FORBIDDEN);
         }
     }

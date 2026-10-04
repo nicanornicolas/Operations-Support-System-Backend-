@@ -28,5 +28,5 @@ jobs:
       - name: RBAC unit + ArchUnit suite
         run: |
           ./mvnw -q -DfailIfNoTests=false \
-            -Dtest='RoleKeysRegistryTest,PermissionServiceTest,PermissionRequestInterceptorTest,UngatedControllerArchTest,RoleServiceScopeTest,RoleMenuServiceRoleResolutionTest,RoleMenuServiceReplaceSetTest,RoleKeysStartupValidatorTest,RbacCacheEvictorTest,RbacPropertiesTest,TenantContextTest' \
+            -Dtest='RoleKeysRegistryTest,PermissionServiceTest,PermissionRequestInterceptorTest,UngatedControllerArchTest,RoleServiceScopeTest,RoleMenuServiceRoleResolutionTest,RoleMenuServiceReplaceSetTest,RoleKeysStartupValidatorTest,RbacCacheEvictorTest,RbacPropertiesTest,TenantContextTest,SystemUserServiceTest,RoleAssignableRepositoryTest' \
             test

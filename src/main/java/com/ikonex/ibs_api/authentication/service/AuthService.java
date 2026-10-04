@@ -43,6 +43,7 @@ public class AuthService {
     private final CustomerRepository customerRepository;
     private final CompanyRepository companyRepository;
     private final com.ikonex.ibs_api.platform.tenancy.CompanyAssignment companyAssignment;
+    private final com.ikonex.ibs_api.systemsetup.repository.RoleAssignableRepository roleAssignableRepository;
     private static final int MAX_FAILED_LOGIN_ATTEMPTS = 5;
 
     public AuthResponse register(RegisterRequest request) {
@@ -61,7 +62,7 @@ public class AuthService {
                 "Customer accounts must be created through customer management", HttpStatus.FORBIDDEN);
         request.setRole(role);
 
-        if (!SecurityUtils.canManageRole(caller.getRole(), request.getRole())) {
+        if (!roleAssignableRepository.isAssignable(caller.getRole(), request.getRole())) {
             throw new CodedApiException("ROLE_ELEVATION_FORBIDDEN", "Cannot register a user with an equal or higher role", HttpStatus.FORBIDDEN);
         }
 

@@ -69,33 +69,6 @@ public class SecurityUtils {
         return callerIdx <= requiredIdx;
     }
 
-    /**
-     * True when the caller's role is strictly above the target role in the
-     * hierarchy (a caller may never manage an equal-or-higher role).
-     */
-    public static boolean canManageRole(String callerRole, String targetRole) {
-        if (callerRole == null || targetRole == null) {
-            return false;
-        }
-        String caller = canonicalRole(callerRole);
-        String target = canonicalRole(targetRole);
-        if (caller == null || target == null) return false;
-        if (ROLE_SYSADMIN.equals(caller)) return !ROLE_SYSADMIN.equals(target);
-        int callerIdx = ROLE_ORDER.indexOf(caller);
-        int targetIdx = ROLE_ORDER.indexOf(target);
-        if (callerIdx < 0 || targetIdx < 0) {
-            return false;
-        }
-        return callerIdx < targetIdx;
-    }
-
-    private static String canonicalRole(String role) {
-        String normalized = role.trim().toUpperCase(java.util.Locale.ROOT);
-        if (normalized.startsWith("ROLE_")) normalized = normalized.substring(5);
-        if (ROLE_ADMIN.equals(normalized)) return ROLE_LEGACY_ADMIN;
-        return normalized;
-    }
-
     public static boolean isFinanceAuthorized() {
         UserPrincipal user = getCurrentUser();
         if (user == null) {
