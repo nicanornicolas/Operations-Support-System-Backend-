@@ -17,4 +17,6 @@ public interface InvestorAgreementRepository extends JpaRepository<InvestorAgree
     List<InvestorAgreement> findByCompanyIdAndInvestorIdAndStatus(UUID companyId, UUID investorId, AgreementStatus status);
 
     List<InvestorAgreement> findByInvestorIdAndStatus(UUID investorId, AgreementStatus status);
+
+    boolean existsByInvestorId(UUID investorId);
 }

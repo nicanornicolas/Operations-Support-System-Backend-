@@ -9,5 +9,6 @@ public interface SystemUserRepository extends JpaRepository<CustomerUser, Long> 
     List<CustomerUser> findByRole(String role);
     Optional<CustomerUser> findByUsername(String username);
     List<CustomerUser> findByStationIdAndCompanyId(String stationId, String companyId);
+    List<CustomerUser> findByRoleAndCompanyId(String role, String companyId);
     List<CustomerUser> findByRoleAndStationIdAndCompanyId(String role, String stationId, String companyId);
 }

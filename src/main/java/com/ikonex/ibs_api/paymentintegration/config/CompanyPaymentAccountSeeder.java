@@ -42,7 +42,8 @@ public class CompanyPaymentAccountSeeder implements ApplicationRunner {
     private record CompanySeed(String code, String name, String alias) {}
 
     private static final List<CompanySeed> SEEDS = List.of(
-            new CompanySeed("CMP-BSM-001", "Beesmart", "BSM"),
+            // CMP-BSM-001 was merged into CMP-BST-001 and retired (V2026100402); never re-seed it.
+            new CompanySeed("CMP-BST-001", "BEESMART", "BST"),
             new CompanySeed("CMP-BDK-001", "Bedak", "BDK"),
             new CompanySeed("CMP-ADR-001", "Adrinold", "ADR")
     );

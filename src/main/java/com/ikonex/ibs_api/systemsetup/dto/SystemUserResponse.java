@@ -25,4 +25,5 @@ public class SystemUserResponse {
     private LocalDateTime createdAt;
     private String stationId;
     private String companyId;
+    private java.util.UUID investorId;
 }

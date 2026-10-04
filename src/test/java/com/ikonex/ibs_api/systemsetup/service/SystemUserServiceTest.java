@@ -27,12 +27,14 @@ import com.ikonex.ibs_api.systemsetup.entity.Role;
 class SystemUserServiceTest {
     @Mock UsersRepository users;
     @Mock RoleRepository roles;
-    @Mock com.ikonex.ibs_api.systemsetup.repository.SystemUserRoleAssignableRepository assignableRoles;
+    @Mock com.ikonex.ibs_api.systemsetup.repository.RoleAssignableRepository assignableRoles;
     @Mock CompanyAssignment companyAssignment;
+    @Mock com.ikonex.ibs_api.domain.investor.repository.InvestorAgreementRepository investorAgreementRepository;
+    @Mock com.ikonex.ibs_api.domain.investor.repository.RouterOwnershipHistoryRepository routerOwnershipHistoryRepository;
     @Mock PasswordEncoder passwordEncoder;
     SystemUserService service;
 
-    @BeforeEach void setUp() { service = new SystemUserService(users, roles, assignableRoles, companyAssignment, passwordEncoder); }
+    @BeforeEach void setUp() { service = new SystemUserService(users, roles, assignableRoles, companyAssignment, investorAgreementRepository, routerOwnershipHistoryRepository, passwordEncoder); }
 
     @Test void duplicateUsernameReturnsConflictBeforeCreating() {
         when(users.existsByUsername("jane.doe")).thenReturn(true);
@@ -71,20 +73,20 @@ class SystemUserServiceTest {
 
     @org.junit.jupiter.api.AfterEach void clearSecurity() { SecurityContextHolder.clearContext(); com.ikonex.ibs_api.security.context.TenantContext.clear(); }
 
-    @Test void adminCanCreateFinanceOfficerAliasAsCanonical04Role() {
+    @Test void adminCanCreateFinanceOfficerAliasAsCanonical03Role() {
         authenticate("ADMIN", "company-a", null);
         when(users.existsByUsername(anyString())).thenReturn(false);
-        when(roles.findByRoleCode("04")).thenReturn(Optional.of(Role.builder().roleCode("04").name("Finance Officer").build()));
-        when(assignableRoles.isAssignable("01", "04")).thenReturn(true);
+        when(roles.findByRoleCode("03")).thenReturn(Optional.of(Role.builder().roleCode("03").name("Finance Manager").build()));
+        when(assignableRoles.isAssignable("ADMIN", "03")).thenReturn(true);
         when(companyAssignment.resolveForNewRecord("company-a")).thenReturn("company-a");
         when(passwordEncoder.encode(anyString())).thenReturn("encoded");
         when(users.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
         var financeOfficerRequest = request("company-a", null);
         financeOfficerRequest.setRole("FINANCE_OFFICER");
         var result = service.createUser(financeOfficerRequest);
-        assertEquals("04", result.getRole());
-        verify(roles).findByRoleCode("04");
-        verify(users).save(argThat(user -> "04".equals(user.getRole())));
+        assertEquals("03", result.getRole());
+        verify(roles).findByRoleCode("03");
+        verify(users).save(argThat(user -> "03".equals(user.getRole())));
     }
 
     @Test void staffCreateRejectsCustomerRoleWithStableCode() {
@@ -148,13 +150,23 @@ class SystemUserServiceTest {
     }
 
     @Test void platformAdminCanReadForeignCompanyUserConsistentWithGlobalListScope() {
-        authenticate("ADMIN", "company-a", null);
+        // D-RB4: SYSADMIN is the only platform role. "ADMIN" is the company admin's alias (01).
+        authenticate("SYSADMIN", null, null);
         CustomerUser target = new CustomerUser();
         target.setIdxno(44L); target.setUsername("foreign.user"); target.setRole("03");
         target.setCompanyId("company-b"); target.setStationId("station-b");
         when(users.findById(44L)).thenReturn(Optional.of(target));
         when(roles.findByRoleCode("03")).thenReturn(Optional.of(Role.builder().roleCode("03").name("Finance Manager").build()));
         assertEquals("foreign.user", service.getUser(44L).getUsername());
+    }
+
+    @Test void companyAdminCannotReadForeignCompanyUser() {
+        authenticate("ADMIN", "company-a", null);
+        CustomerUser target = new CustomerUser();
+        target.setIdxno(45L); target.setUsername("foreign.user"); target.setRole("03");
+        target.setCompanyId("company-b"); target.setStationId("station-b");
+        when(users.findById(45L)).thenReturn(Optional.of(target));
+        assertThrows(RuntimeException.class, () -> service.getUser(45L));
     }
 
     @Test void selectedCompanyScopeBlocksPlatformAdminItemReadOutsideSelection() {
@@ -166,5 +178,77 @@ class SystemUserServiceTest {
         when(users.findById(45L)).thenReturn(Optional.of(target));
         CodedApiException error = assertThrows(CodedApiException.class, () -> service.getUser(45L));
         assertEquals("CROSS_COMPANY_FORBIDDEN", error.getCode());
+    }
+
+    @Test void createInvestorPersistsValidatedInvestorId() {
+        authenticate("SYSADMIN", null, null);
+        when(users.existsByUsername(anyString())).thenReturn(false);
+        when(roles.findByRoleCode("04")).thenReturn(Optional.of(Role.builder().roleCode("04").name("Network Partner").build()));
+        when(assignableRoles.isAssignable("SYSADMIN", "04")).thenReturn(true);
+        when(companyAssignment.resolveForNewRecord("company-a")).thenReturn("company-a");
+        when(passwordEncoder.encode(anyString())).thenReturn("encoded");
+        when(users.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
+        java.util.UUID investorId = java.util.UUID.randomUUID();
+        when(investorAgreementRepository.existsByInvestorId(investorId)).thenReturn(true);
+        var investorRequest = request("company-a", null);
+        investorRequest.setRole("NETWORK_PARTNER");
+        investorRequest.setInvestorId(investorId);
+
+        var result = service.createUser(investorRequest);
+
+        assertEquals("04", result.getRole());
+        assertEquals(investorId, result.getInvestorId());
+    }
+
+    @Test void createInvestorRequiresInvestorId() {
+        authenticate("SYSADMIN", null, null);
+        when(users.existsByUsername(anyString())).thenReturn(false);
+        when(roles.findByRoleCode("04")).thenReturn(Optional.of(Role.builder().roleCode("04").name("Network Partner").build()));
+        when(assignableRoles.isAssignable("SYSADMIN", "04")).thenReturn(true);
+        when(companyAssignment.resolveForNewRecord("company-a")).thenReturn("company-a");
+        var investorRequest = request("company-a", null);
+        investorRequest.setRole("NETWORK_PARTNER");
+
+        ApiException error = assertThrows(ApiException.class, () -> service.createUser(investorRequest));
+
+        assertEquals(HttpStatus.BAD_REQUEST, error.getStatus());
+        verify(users, never()).save(any());
+    }
+
+    @Test void createInvestorAllowsNoCompanyForSysadmin() {
+        authenticate("SYSADMIN", null, null);
+        when(users.existsByUsername(anyString())).thenReturn(false);
+        when(roles.findByRoleCode("04")).thenReturn(Optional.of(Role.builder().roleCode("04").name("Network Partner").build()));
+        when(assignableRoles.isAssignable("SYSADMIN", "04")).thenReturn(true);
+        when(passwordEncoder.encode(anyString())).thenReturn("encoded");
+        when(users.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
+        java.util.UUID investorId = java.util.UUID.randomUUID();
+        when(investorAgreementRepository.existsByInvestorId(investorId)).thenReturn(true);
+        var investorRequest = request(null, null);
+        investorRequest.setRole("NETWORK_PARTNER");
+        investorRequest.setInvestorId(investorId);
+
+        var result = service.createUser(investorRequest);
+
+        assertEquals("04", result.getRole());
+        assertNull(result.getCompanyId());
+        assertEquals(investorId, result.getInvestorId());
+        verify(companyAssignment, never()).resolveForNewRecord(any());
+    }
+
+    @Test void createRejectsInvestorLinkageOnNonInvestorRole() {
+        authenticate("SYSADMIN", null, null);
+        when(users.existsByUsername(anyString())).thenReturn(false);
+        when(roles.findByRoleCode("02")).thenReturn(Optional.of(Role.builder().roleCode("02").name("Management").build()));
+        when(assignableRoles.isAssignable("SYSADMIN", "02")).thenReturn(true);
+        when(companyAssignment.resolveForNewRecord("company-a")).thenReturn("company-a");
+        var managementRequest = request("company-a", null);
+        managementRequest.setRole("MANAGEMENT");
+        managementRequest.setInvestorId(java.util.UUID.randomUUID());
+
+        CodedApiException error = assertThrows(CodedApiException.class, () -> service.createUser(managementRequest));
+
+        assertEquals("ROLE_ELEVATION_FORBIDDEN", error.getCode());
+        verify(users, never()).save(any());
     }
 }

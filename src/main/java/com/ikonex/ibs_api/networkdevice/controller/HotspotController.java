@@ -8,6 +8,9 @@ import com.ikonex.ibs_api.networkdevice.entity.HotspotSession;
 import com.ikonex.ibs_api.networkdevice.service.HotspotPaymentOrchestrator;
 import com.ikonex.ibs_api.networkdevice.service.HotspotSessionService;
 import com.ikonex.ibs_api.networkdevice.service.PublicVoucherRateLimiter;
+import com.ikonex.ibs_api.security.permission.Action;
+import com.ikonex.ibs_api.security.permission.PublicEndpoint;
+import com.ikonex.ibs_api.security.permission.RequiresPermission;
 import jakarta.servlet.http.HttpServletRequest;
 import com.ikonex.ibs_api.paymentintegration.dto.MpesaCallbackDto;
 import com.ikonex.ibs_api.paymentintegration.service.UnifiedPaymentCallbackService;
@@ -51,6 +54,7 @@ public class HotspotController {
 
     @Operation(summary = "Initiate hotspot payment (public)")
     @PostMapping("/initiate")
+    @PublicEndpoint("POST /api/v1/hotspot/initiate — captive-portal STK push trigger")
     public ResponseEntity<ApiResponse<HotspotSessionResponse>> initiatePayment(@RequestBody HotspotPaymentRequest request) 
     {
         HotspotSession session = hotspotPaymentOrchestrator.initiateAndPay(request);
@@ -63,6 +67,7 @@ public class HotspotController {
 
     @Operation(summary = "Provision MikroTik to use RADIUS for hotspot")
     @PostMapping("/provision/radius/{deviceId}")
+    @RequiresPermission(menu = "NETWORK", action = Action.EDIT)
     public ResponseEntity<ApiResponse<Void>> provisionRadius(
             @PathVariable Long deviceId,
             @RequestParam String radiusServerIp,
@@ -74,6 +79,7 @@ public class HotspotController {
 
     @Operation(summary = "Fix existing MikroTik hotspot RADIUS settings without recreating RADIUS entry")
     @PostMapping("/provision/radius/{deviceId}/fixup")
+    @RequiresPermission(menu = "NETWORK", action = Action.EDIT)
     public ResponseEntity<ApiResponse<Void>> fixupRadius(@PathVariable Long deviceId) {
         sessionService.fixupHotspotRadiusProvisioning(deviceId);
         return ResponseFactory.success("MikroTik RADIUS fixup completed successfully", null);
@@ -83,6 +89,7 @@ public class HotspotController {
             description = "Re-instates a paid purchase that never connected. No GL posting (the sale was posted at "
                     + "settlement); the original session is revoked. Idempotent per payment.")
     @PostMapping("/vouchers/compensate")
+    @RequiresPermission(menu = "FINANCE_VOUCHERS", action = Action.EDIT)
     public ResponseEntity<ApiResponse<HotspotSessionResponse>> compensatePayment(
             @RequestBody CompensationVoucherRequest request) {
         java.util.UUID paymentId = sessionService.resolveCompensablePaymentId(
@@ -133,6 +140,7 @@ public class HotspotController {
                     """ + PackageCatalogDocs.SOURCE_OF_TRUTH)
     @PostMapping("/vouchers/create")
     @org.springframework.security.access.prepost.PreAuthorize("hasAnyRole('SYSADMIN','ADMIN','01','02')")
+    @RequiresPermission(menu = "FINANCE_VOUCHERS", action = Action.CREATE)
     public ResponseEntity<ApiResponse<List<HotspotSessionResponse>>> createManualVouchers(
             @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
             @Valid @RequestBody ManualVoucherRequest request) {
@@ -157,6 +165,7 @@ public class HotspotController {
                     + "(hotspot.public-voucher.rate-limit.*, default 20/min, shared with /vouchers/activate): "
                     + "429 RATE_LIMITED.")
     @GetMapping("/vouchers/{code}")
+    @PublicEndpoint("GET /api/v1/hotspot/vouchers/{code} — captive-portal voucher status (read-only)")
     public ResponseEntity<ApiResponse<PublicVoucherResponse>> getVoucherStatus(@PathVariable String code,
                                                                                HttpServletRequest servletRequest) {
         publicVoucherRateLimiter.check(servletRequest);
@@ -168,6 +177,7 @@ public class HotspotController {
             description = "Anonymous. Response is PublicVoucherResponse (see GET /vouchers/{code}); same per-IP "
                     + "rate limit, 429 RATE_LIMITED.")
     @PostMapping("/vouchers/activate")
+    @PublicEndpoint("POST /api/v1/hotspot/vouchers/activate — captive-portal voucher activation")
     public ResponseEntity<ApiResponse<PublicVoucherResponse>> activateVoucher(
             @RequestBody VoucherActivationRequest request, HttpServletRequest servletRequest) {
         publicVoucherRateLimiter.check(servletRequest);
@@ -198,6 +208,7 @@ public class HotspotController {
                     redemptionRatePercent = round(used * 100 / total).
                     Batch-ledger KPIs (money, GL) come from GET /api/v1/finance/voucher-batches instead.""")
     @GetMapping("/vouchers/statistics")
+    @RequiresPermission(menu = "FINANCE_VOUCHERS")
     public ResponseEntity<ApiResponse<HotspotVoucherStatsResponse>> getVoucherStatistics(
             @RequestParam(required = false) String stationId,
             @RequestParam(required = false) String companyId,
@@ -216,6 +227,7 @@ public class HotspotController {
                     source: MINTED | PURCHASED | ALL (default ALL, same default and row set as /vouchers/statistics:
                     unpaid PENDING/FAILED purchase attempts are hidden unless voucherState=PENDING or FAILED).""")
     @GetMapping("/vouchers")
+    @RequiresPermission(menu = "FINANCE_VOUCHERS")
     public ResponseEntity<ApiResponse<Page<HotspotSessionResponse>>> getVouchers(
             @RequestParam(required = false) String search,
             @RequestParam(required = false) String voucherState,
@@ -230,6 +242,7 @@ public class HotspotController {
 
     @Operation(summary = "Export hotspot vouchers as CSV")
     @GetMapping(value = "/vouchers/export/csv", produces = "text/csv")
+    @RequiresPermission(menu = "FINANCE_VOUCHERS")
     public ResponseEntity<byte[]> exportVouchersCsv(
             @RequestParam(required = false) String search,
             @RequestParam(required = false) String voucherState,
@@ -270,6 +283,7 @@ public class HotspotController {
 
     @Operation(summary = "Get printable voucher batch")
     @GetMapping("/vouchers/export/print")
+    @RequiresPermission(menu = "FINANCE_VOUCHERS")
     public ResponseEntity<ApiResponse<List<HotspotSessionResponse>>> exportVouchersPrint(
             @RequestParam String voucherBatchId,
             @RequestParam(required = false) String stationId,
@@ -280,6 +294,7 @@ public class HotspotController {
 
     @Operation(summary = "Check reconnect status for a device (public)")
     @PostMapping("/reconnect")
+    @PublicEndpoint("POST /api/v1/hotspot/reconnect — captive-portal reconnect status")
     public ResponseEntity<ApiResponse<ReconnectResponse>> checkReconnect(@RequestBody HotspotConnectRequest request) {
         ReconnectResponse response = sessionService.checkReconnect(request.getMacAddress(), request.getClientIp());
         return ResponseFactory.success(response.getMessage(), response);
@@ -287,6 +302,7 @@ public class HotspotController {
 
     @Operation(summary = "Get saved devices for a phone number (public)")
     @GetMapping("/devices/{phoneNumber}")
+    @PublicEndpoint("GET /api/v1/hotspot/devices/{phoneNumber} — captive-portal saved devices")
     public ResponseEntity<ApiResponse<List<SavedDeviceResponse>>> getSavedDevices(@PathVariable String phoneNumber) {
         List<SavedDeviceResponse> devices = sessionService.getSavedDevices(phoneNumber);
         return ResponseFactory.success("Saved devices loaded", devices);
@@ -294,6 +310,7 @@ public class HotspotController {
 
     @Operation(summary = "Get active sessions for a device")
     @GetMapping("/sessions/active/{deviceId}")
+    @RequiresPermission(menu = "NETWORK")
     public ResponseEntity<ApiResponse<List<HotspotSessionResponse>>> getActiveSessions(@PathVariable Long deviceId) {
         List<HotspotSessionResponse> sessions = sessionService.getActiveSessions(deviceId);
         return ResponseFactory.success("Active sessions loaded", sessions);
@@ -301,6 +318,7 @@ public class HotspotController {
 
     @Operation(summary = "Get active sessions dashboard")
     @GetMapping("/sessions/active")
+    @RequiresPermission(menu = "NETWORK")
     public ResponseEntity<ApiResponse<Page<HotspotSessionResponse>>> getActiveSessionsDashboard(Pageable pageable) {
         return ResponseFactory.success("Active sessions loaded",
                 sessionService.searchSessions(null, null, "ACTIVE", null, null, pageable));
@@ -308,6 +326,7 @@ public class HotspotController {
 
     @Operation(summary = "Get session history with filters")
     @GetMapping("/sessions/history")
+    @RequiresPermission(menu = "NETWORK")
     public ResponseEntity<ApiResponse<Page<HotspotSessionResponse>>> getSessionHistory(
             @RequestParam(required = false) String clientPhone,
             @RequestParam(required = false) Long deviceId,
@@ -327,6 +346,7 @@ public class HotspotController {
 
     @Operation(summary = "Get session statistics per device or customer phone")
     @GetMapping("/sessions/statistics")
+    @RequiresPermission(menu = "NETWORK")
     public ResponseEntity<ApiResponse<HotspotSessionStatsResponse>> getSessionStatistics(
             @RequestParam(required = false) Long deviceId,
             @RequestParam(required = false) String clientPhone) {
@@ -336,6 +356,7 @@ public class HotspotController {
 
     @Operation(summary = "Get session history by MAC address")
     @GetMapping("/sessions/mac/{macAddress}")
+    @RequiresPermission(menu = "NETWORK")
     public ResponseEntity<ApiResponse<List<HotspotSessionResponse>>> getSessionsByMac(@PathVariable String macAddress) {
         List<HotspotSessionResponse> sessions = sessionService.getSessionsByMac(macAddress);
         return ResponseFactory.success("Session history loaded", sessions);
@@ -343,6 +364,7 @@ public class HotspotController {
 
     @Operation(summary = "Disconnect a session")
     @PostMapping("/sessions/{sessionId}/disconnect")
+    @RequiresPermission(menu = "NETWORK", action = Action.EDIT)
     public ResponseEntity<ApiResponse<Void>> disconnectSession(@PathVariable Long sessionId,
                                                                @RequestParam(required = false) String reason) {
         sessionService.disconnectSession(sessionId);
@@ -359,6 +381,7 @@ public class HotspotController {
 
     @Operation(summary = "Receive RADIUS hotspot accounting event")
     @PostMapping("/radius/accounting")
+    @PublicEndpoint("POST /api/v1/hotspot/radius/accounting — RADIUS accounting callback (API-key/IP gated)")
     public ResponseEntity<ApiResponse<Void>> radiusAccounting(@RequestBody HotspotAccountingRequest request) {
         sessionService.handleRadiusAccounting(request);
         return ResponseFactory.success("RADIUS accounting processed", null);
@@ -367,6 +390,7 @@ public class HotspotController {
     @Deprecated
     @Operation(summary = "Hotspot payment callback (M-Pesa) - DEPRECATED: Use /api/v1/payments/mpesa/callback instead")
     @PostMapping("/payment/callback")
+    @PublicEndpoint("POST /api/v1/hotspot/payment/callback — deprecated M-Pesa callback (IP/token gated)")
     public ResponseEntity<String> hotspotPaymentCallback(@RequestBody MpesaCallbackDto callbackDto) {
         log.warn("Deprecated endpoint /api/v1/hotspot/payment/callback called. Use /api/v1/payments/mpesa/callback instead.");
         unifiedPaymentCallbackService.processCallback(callbackDto);

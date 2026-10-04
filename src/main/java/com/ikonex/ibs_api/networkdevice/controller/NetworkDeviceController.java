@@ -5,6 +5,7 @@ import com.ikonex.ibs_api.common.response.ApiResponse;
 import com.ikonex.ibs_api.common.response.ResponseFactory;
 import com.ikonex.ibs_api.networkdevice.dto.*;
 import com.ikonex.ibs_api.networkdevice.service.NetworkDeviceService;
+import com.ikonex.ibs_api.security.permission.RequiresPermission;
 import com.ikonex.ibs_api.security.stepup.RequireStepUp;
 import com.ikonex.ibs_api.systemsetup.service.AuditLogService;
 import io.swagger.v3.oas.annotations.Operation;
@@ -22,6 +23,7 @@ import java.util.Map;
 @RestController
 @RequestMapping("/api/v1/network-devices")
 @RequiredArgsConstructor
+@RequiresPermission(menu = "NETWORK")
 @Tag(name = "Network Devices", description = "Manage Network devices")
 public class NetworkDeviceController {
 

@@ -1,6 +1,7 @@
 package com.ikonex.ibs_api.networkdevice.controller;
 
 import com.ikonex.ibs_api.networkdevice.service.TunnelSettings;
+import com.ikonex.ibs_api.security.permission.PublicEndpoint;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.core.io.ClassPathResource;
@@ -24,6 +25,7 @@ import java.nio.charset.StandardCharsets;
  */
 @RestController
 @RequestMapping("/api/v1/hotspot/branding")
+@PublicEndpoint("Captive-portal branding assets — served to RouterOS /tool fetch (no JWT)")
 @Tag(name = "Hotspot Branding", description = "Captive-portal branding assets for RouterOS tool fetch")
 public class HotspotBrandingController {
 

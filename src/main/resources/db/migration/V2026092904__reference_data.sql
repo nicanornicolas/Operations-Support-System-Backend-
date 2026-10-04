@@ -7,9 +7,10 @@
 -- (rows already present) this migration changes nothing, and it never overwrites an
 -- operator's later edit.
 --
--- Role codes in this seed follow the canonical six-value system-user contract.
--- Display aliases are resolved by application code and are not separate stored codes.
 -- Deliberate differences from production:
+--   * role idxno 2 is inserted with role_code '03' (owner decision 2026-09-28: the
+--     customer-care desk is STAFF '03'; production's 'CS' code was never recognised by
+--     the backend). On production the existing row is left as it is.
 --   * sys_parameters 'radacct.ingest.watermark' is runtime state, not reference data,
 --     and is not copied.
 --   * apiuser (SYSADMIN logins) is NOT seeded: password hashes never go in a migration.
@@ -63,12 +64,12 @@ INSERT INTO public.menu_items (idxno, parent_id, label, route, icon, sort_order,
 INSERT INTO public.menu_items (idxno, parent_id, label, route, icon, sort_order, is_active, created_at, menu_id) VALUES (45, NULL, 'Investor Portal', '/finance/investor', 'attach_money', 96, true, '2026-09-04 05:25:03.138081+00', 'MENU-FINANCE-INVESTOR') ON CONFLICT DO NOTHING;
 INSERT INTO public.regions (idxno, region_code, name, description, is_active, created_at, updated_at) VALUES (1, 'MOMBASA_01', 'MOMBASA_LIKONI', 'South Coast', true, '2026-09-01 08:26:58.02919+00', '2026-09-01 08:26:58.029194+00') ON CONFLICT DO NOTHING;
 INSERT INTO public.regions (idxno, region_code, name, description, is_active, created_at, updated_at) VALUES (2, 'KWALE_01', 'UKUNDA', 'South Coast', true, '2026-09-17 06:12:01.157794+00', '2026-09-17 06:12:01.157844+00') ON CONFLICT DO NOTHING;
-INSERT INTO public.roles (idxno, name, description, created_at, role_code) VALUES (1, 'ADMIN', 'System administrator', '2026-03-03 12:14:43.59713+00', '01') ON CONFLICT DO NOTHING;
-INSERT INTO public.roles (idxno, name, description, created_at, role_code) VALUES (2, 'MANAGEMENT', 'Management and customer service', '2026-06-29 01:51:18.889191+00', '02') ON CONFLICT DO NOTHING;
-INSERT INTO public.roles (idxno, name, description, created_at, role_code) VALUES (3, 'FINANCE_MANAGER', 'Finance management', '2026-06-29 01:51:43.21687+00', '03') ON CONFLICT DO NOTHING;
-INSERT INTO public.roles (idxno, name, description, created_at, role_code) VALUES (4, 'NETWORK_PARTNER', 'Finance officer, network partner, and investor access', '2026-08-28 06:28:32.832959+00', '04') ON CONFLICT DO NOTHING;
-INSERT INTO public.roles (idxno, name, description, created_at, role_code) VALUES (5, 'SYSADMIN', 'Platform system administrator', '2026-08-30 10:31:58.291279+00', 'SYSADMIN') ON CONFLICT DO NOTHING;
-INSERT INTO public.roles (idxno, name, description, created_at, role_code) VALUES (6, 'Management', 'Management and customer service', '2026-09-04 05:25:03.138081+00', '02') ON CONFLICT DO NOTHING;
+INSERT INTO public.roles (idxno, name, description, created_at, role_code) VALUES (1, 'admin', 'system admin', '2026-03-03 12:14:43.59713+00', '01') ON CONFLICT DO NOTHING;
+INSERT INTO public.roles (idxno, name, description, created_at, role_code) VALUES (2, 'CUSTOMER SERVICE', 'CUSTOMER SERVICE', '2026-06-29 01:51:18.889191+00', '03') ON CONFLICT DO NOTHING;
+INSERT INTO public.roles (idxno, name, description, created_at, role_code) VALUES (3, 'FINANCE OFFICER', 'FINANCE OFFICER', '2026-06-29 01:51:43.21687+00', 'FIN') ON CONFLICT DO NOTHING;
+INSERT INTO public.roles (idxno, name, description, created_at, role_code) VALUES (4, 'Network Partner', 'External router asset owner with revenue subledger visibility', '2026-08-28 06:28:32.832959+00', 'INVESTOR') ON CONFLICT DO NOTHING;
+INSERT INTO public.roles (idxno, name, description, created_at, role_code) VALUES (5, 'FINANCE MANAGER', 'FINANCE MANAGER', '2026-08-30 10:31:58.291279+00', 'FINM') ON CONFLICT DO NOTHING;
+INSERT INTO public.roles (idxno, name, description, created_at, role_code) VALUES (6, 'Management', 'Analytics and finance view/edit scope (no deletions)', '2026-09-04 05:25:03.138081+00', '02') ON CONFLICT DO NOTHING;
 INSERT INTO public.roles (idxno, name, description, created_at, role_code) VALUES (7, 'Customer', 'Customer self-service portal access', '2026-09-04 05:25:03.138081+00', '05') ON CONFLICT DO NOTHING;
 INSERT INTO public.role_menu_permissions (idxno, role_id, menu_item_id, can_view, can_create, can_edit, can_delete) VALUES (47, 1, 2, true, true, true, true) ON CONFLICT DO NOTHING;
 INSERT INTO public.role_menu_permissions (idxno, role_id, menu_item_id, can_view, can_create, can_edit, can_delete) VALUES (48, 1, 14, true, true, true, true) ON CONFLICT DO NOTHING;
@@ -83,47 +84,47 @@ INSERT INTO public.role_menu_permissions (idxno, role_id, menu_item_id, can_view
 INSERT INTO public.role_menu_permissions (idxno, role_id, menu_item_id, can_view, can_create, can_edit, can_delete) VALUES (66, 1, 6, true, true, true, true) ON CONFLICT DO NOTHING;
 INSERT INTO public.role_menu_permissions (idxno, role_id, menu_item_id, can_view, can_create, can_edit, can_delete) VALUES (43, 1, 1, true, true, true, true) ON CONFLICT DO NOTHING;
 INSERT INTO public.role_menu_permissions (idxno, role_id, menu_item_id, can_view, can_create, can_edit, can_delete) VALUES (84, 4, 5, true, false, false, false) ON CONFLICT DO NOTHING;
-INSERT INTO public.role_menu_permissions (idxno, role_id, menu_item_id, can_view, can_create, can_edit, can_delete) VALUES (85, 3, 1, false, false, false, false) ON CONFLICT DO NOTHING;
-INSERT INTO public.role_menu_permissions (idxno, role_id, menu_item_id, can_view, can_create, can_edit, can_delete) VALUES (86, 3, 10, false, false, false, false) ON CONFLICT DO NOTHING;
+INSERT INTO public.role_menu_permissions (idxno, role_id, menu_item_id, can_view, can_create, can_edit, can_delete) VALUES (85, 5, 1, false, false, false, false) ON CONFLICT DO NOTHING;
+INSERT INTO public.role_menu_permissions (idxno, role_id, menu_item_id, can_view, can_create, can_edit, can_delete) VALUES (86, 5, 10, false, false, false, false) ON CONFLICT DO NOTHING;
 INSERT INTO public.role_menu_permissions (idxno, role_id, menu_item_id, can_view, can_create, can_edit, can_delete) VALUES (73, 1, 8, true, true, true, true) ON CONFLICT DO NOTHING;
 INSERT INTO public.role_menu_permissions (idxno, role_id, menu_item_id, can_view, can_create, can_edit, can_delete) VALUES (74, 1, 33, true, true, true, true) ON CONFLICT DO NOTHING;
 INSERT INTO public.role_menu_permissions (idxno, role_id, menu_item_id, can_view, can_create, can_edit, can_delete) VALUES (75, 1, 34, true, true, true, true) ON CONFLICT DO NOTHING;
 INSERT INTO public.role_menu_permissions (idxno, role_id, menu_item_id, can_view, can_create, can_edit, can_delete) VALUES (76, 1, 36, true, true, true, true) ON CONFLICT DO NOTHING;
 INSERT INTO public.role_menu_permissions (idxno, role_id, menu_item_id, can_view, can_create, can_edit, can_delete) VALUES (77, 1, 35, true, true, true, true) ON CONFLICT DO NOTHING;
-INSERT INTO public.role_menu_permissions (idxno, role_id, menu_item_id, can_view, can_create, can_edit, can_delete) VALUES (87, 3, 12, false, false, false, false) ON CONFLICT DO NOTHING;
-INSERT INTO public.role_menu_permissions (idxno, role_id, menu_item_id, can_view, can_create, can_edit, can_delete) VALUES (88, 3, 13, false, false, false, false) ON CONFLICT DO NOTHING;
-INSERT INTO public.role_menu_permissions (idxno, role_id, menu_item_id, can_view, can_create, can_edit, can_delete) VALUES (89, 3, 2, false, false, false, false) ON CONFLICT DO NOTHING;
-INSERT INTO public.role_menu_permissions (idxno, role_id, menu_item_id, can_view, can_create, can_edit, can_delete) VALUES (90, 3, 14, false, false, false, false) ON CONFLICT DO NOTHING;
-INSERT INTO public.role_menu_permissions (idxno, role_id, menu_item_id, can_view, can_create, can_edit, can_delete) VALUES (91, 3, 15, false, false, false, false) ON CONFLICT DO NOTHING;
-INSERT INTO public.role_menu_permissions (idxno, role_id, menu_item_id, can_view, can_create, can_edit, can_delete) VALUES (92, 3, 16, false, false, false, false) ON CONFLICT DO NOTHING;
-INSERT INTO public.role_menu_permissions (idxno, role_id, menu_item_id, can_view, can_create, can_edit, can_delete) VALUES (93, 3, 17, false, false, false, false) ON CONFLICT DO NOTHING;
-INSERT INTO public.role_menu_permissions (idxno, role_id, menu_item_id, can_view, can_create, can_edit, can_delete) VALUES (94, 3, 18, false, false, false, false) ON CONFLICT DO NOTHING;
-INSERT INTO public.role_menu_permissions (idxno, role_id, menu_item_id, can_view, can_create, can_edit, can_delete) VALUES (95, 3, 3, true, true, true, true) ON CONFLICT DO NOTHING;
-INSERT INTO public.role_menu_permissions (idxno, role_id, menu_item_id, can_view, can_create, can_edit, can_delete) VALUES (96, 3, 19, true, true, true, true) ON CONFLICT DO NOTHING;
-INSERT INTO public.role_menu_permissions (idxno, role_id, menu_item_id, can_view, can_create, can_edit, can_delete) VALUES (97, 3, 20, true, true, true, true) ON CONFLICT DO NOTHING;
-INSERT INTO public.role_menu_permissions (idxno, role_id, menu_item_id, can_view, can_create, can_edit, can_delete) VALUES (98, 3, 21, true, true, true, true) ON CONFLICT DO NOTHING;
-INSERT INTO public.role_menu_permissions (idxno, role_id, menu_item_id, can_view, can_create, can_edit, can_delete) VALUES (99, 3, 22, true, true, true, true) ON CONFLICT DO NOTHING;
-INSERT INTO public.role_menu_permissions (idxno, role_id, menu_item_id, can_view, can_create, can_edit, can_delete) VALUES (100, 3, 4, false, false, false, false) ON CONFLICT DO NOTHING;
-INSERT INTO public.role_menu_permissions (idxno, role_id, menu_item_id, can_view, can_create, can_edit, can_delete) VALUES (101, 3, 23, false, false, false, false) ON CONFLICT DO NOTHING;
-INSERT INTO public.role_menu_permissions (idxno, role_id, menu_item_id, can_view, can_create, can_edit, can_delete) VALUES (102, 3, 24, false, false, false, false) ON CONFLICT DO NOTHING;
-INSERT INTO public.role_menu_permissions (idxno, role_id, menu_item_id, can_view, can_create, can_edit, can_delete) VALUES (103, 3, 25, false, false, false, false) ON CONFLICT DO NOTHING;
-INSERT INTO public.role_menu_permissions (idxno, role_id, menu_item_id, can_view, can_create, can_edit, can_delete) VALUES (104, 3, 5, false, false, false, false) ON CONFLICT DO NOTHING;
-INSERT INTO public.role_menu_permissions (idxno, role_id, menu_item_id, can_view, can_create, can_edit, can_delete) VALUES (105, 3, 26, false, false, false, false) ON CONFLICT DO NOTHING;
-INSERT INTO public.role_menu_permissions (idxno, role_id, menu_item_id, can_view, can_create, can_edit, can_delete) VALUES (106, 3, 27, false, false, false, false) ON CONFLICT DO NOTHING;
-INSERT INTO public.role_menu_permissions (idxno, role_id, menu_item_id, can_view, can_create, can_edit, can_delete) VALUES (107, 3, 43, false, false, false, false) ON CONFLICT DO NOTHING;
-INSERT INTO public.role_menu_permissions (idxno, role_id, menu_item_id, can_view, can_create, can_edit, can_delete) VALUES (108, 3, 6, false, false, false, false) ON CONFLICT DO NOTHING;
-INSERT INTO public.role_menu_permissions (idxno, role_id, menu_item_id, can_view, can_create, can_edit, can_delete) VALUES (109, 3, 28, false, false, false, false) ON CONFLICT DO NOTHING;
-INSERT INTO public.role_menu_permissions (idxno, role_id, menu_item_id, can_view, can_create, can_edit, can_delete) VALUES (110, 3, 29, false, false, false, false) ON CONFLICT DO NOTHING;
-INSERT INTO public.role_menu_permissions (idxno, role_id, menu_item_id, can_view, can_create, can_edit, can_delete) VALUES (111, 3, 30, false, false, false, false) ON CONFLICT DO NOTHING;
-INSERT INTO public.role_menu_permissions (idxno, role_id, menu_item_id, can_view, can_create, can_edit, can_delete) VALUES (112, 3, 31, false, false, false, false) ON CONFLICT DO NOTHING;
-INSERT INTO public.role_menu_permissions (idxno, role_id, menu_item_id, can_view, can_create, can_edit, can_delete) VALUES (113, 3, 7, false, false, false, false) ON CONFLICT DO NOTHING;
-INSERT INTO public.role_menu_permissions (idxno, role_id, menu_item_id, can_view, can_create, can_edit, can_delete) VALUES (114, 3, 32, false, false, false, false) ON CONFLICT DO NOTHING;
-INSERT INTO public.role_menu_permissions (idxno, role_id, menu_item_id, can_view, can_create, can_edit, can_delete) VALUES (115, 3, 8, false, false, false, false) ON CONFLICT DO NOTHING;
-INSERT INTO public.role_menu_permissions (idxno, role_id, menu_item_id, can_view, can_create, can_edit, can_delete) VALUES (116, 3, 33, false, false, false, false) ON CONFLICT DO NOTHING;
-INSERT INTO public.role_menu_permissions (idxno, role_id, menu_item_id, can_view, can_create, can_edit, can_delete) VALUES (117, 3, 34, false, false, false, false) ON CONFLICT DO NOTHING;
-INSERT INTO public.role_menu_permissions (idxno, role_id, menu_item_id, can_view, can_create, can_edit, can_delete) VALUES (118, 3, 36, false, false, false, false) ON CONFLICT DO NOTHING;
-INSERT INTO public.role_menu_permissions (idxno, role_id, menu_item_id, can_view, can_create, can_edit, can_delete) VALUES (119, 3, 35, false, false, false, false) ON CONFLICT DO NOTHING;
-INSERT INTO public.role_menu_permissions (idxno, role_id, menu_item_id, can_view, can_create, can_edit, can_delete) VALUES (120, 3, 9, false, false, false, false) ON CONFLICT DO NOTHING;
+INSERT INTO public.role_menu_permissions (idxno, role_id, menu_item_id, can_view, can_create, can_edit, can_delete) VALUES (87, 5, 12, false, false, false, false) ON CONFLICT DO NOTHING;
+INSERT INTO public.role_menu_permissions (idxno, role_id, menu_item_id, can_view, can_create, can_edit, can_delete) VALUES (88, 5, 13, false, false, false, false) ON CONFLICT DO NOTHING;
+INSERT INTO public.role_menu_permissions (idxno, role_id, menu_item_id, can_view, can_create, can_edit, can_delete) VALUES (89, 5, 2, false, false, false, false) ON CONFLICT DO NOTHING;
+INSERT INTO public.role_menu_permissions (idxno, role_id, menu_item_id, can_view, can_create, can_edit, can_delete) VALUES (90, 5, 14, false, false, false, false) ON CONFLICT DO NOTHING;
+INSERT INTO public.role_menu_permissions (idxno, role_id, menu_item_id, can_view, can_create, can_edit, can_delete) VALUES (91, 5, 15, false, false, false, false) ON CONFLICT DO NOTHING;
+INSERT INTO public.role_menu_permissions (idxno, role_id, menu_item_id, can_view, can_create, can_edit, can_delete) VALUES (92, 5, 16, false, false, false, false) ON CONFLICT DO NOTHING;
+INSERT INTO public.role_menu_permissions (idxno, role_id, menu_item_id, can_view, can_create, can_edit, can_delete) VALUES (93, 5, 17, false, false, false, false) ON CONFLICT DO NOTHING;
+INSERT INTO public.role_menu_permissions (idxno, role_id, menu_item_id, can_view, can_create, can_edit, can_delete) VALUES (94, 5, 18, false, false, false, false) ON CONFLICT DO NOTHING;
+INSERT INTO public.role_menu_permissions (idxno, role_id, menu_item_id, can_view, can_create, can_edit, can_delete) VALUES (95, 5, 3, true, true, true, true) ON CONFLICT DO NOTHING;
+INSERT INTO public.role_menu_permissions (idxno, role_id, menu_item_id, can_view, can_create, can_edit, can_delete) VALUES (96, 5, 19, true, true, true, true) ON CONFLICT DO NOTHING;
+INSERT INTO public.role_menu_permissions (idxno, role_id, menu_item_id, can_view, can_create, can_edit, can_delete) VALUES (97, 5, 20, true, true, true, true) ON CONFLICT DO NOTHING;
+INSERT INTO public.role_menu_permissions (idxno, role_id, menu_item_id, can_view, can_create, can_edit, can_delete) VALUES (98, 5, 21, true, true, true, true) ON CONFLICT DO NOTHING;
+INSERT INTO public.role_menu_permissions (idxno, role_id, menu_item_id, can_view, can_create, can_edit, can_delete) VALUES (99, 5, 22, true, true, true, true) ON CONFLICT DO NOTHING;
+INSERT INTO public.role_menu_permissions (idxno, role_id, menu_item_id, can_view, can_create, can_edit, can_delete) VALUES (100, 5, 4, false, false, false, false) ON CONFLICT DO NOTHING;
+INSERT INTO public.role_menu_permissions (idxno, role_id, menu_item_id, can_view, can_create, can_edit, can_delete) VALUES (101, 5, 23, false, false, false, false) ON CONFLICT DO NOTHING;
+INSERT INTO public.role_menu_permissions (idxno, role_id, menu_item_id, can_view, can_create, can_edit, can_delete) VALUES (102, 5, 24, false, false, false, false) ON CONFLICT DO NOTHING;
+INSERT INTO public.role_menu_permissions (idxno, role_id, menu_item_id, can_view, can_create, can_edit, can_delete) VALUES (103, 5, 25, false, false, false, false) ON CONFLICT DO NOTHING;
+INSERT INTO public.role_menu_permissions (idxno, role_id, menu_item_id, can_view, can_create, can_edit, can_delete) VALUES (104, 5, 5, false, false, false, false) ON CONFLICT DO NOTHING;
+INSERT INTO public.role_menu_permissions (idxno, role_id, menu_item_id, can_view, can_create, can_edit, can_delete) VALUES (105, 5, 26, false, false, false, false) ON CONFLICT DO NOTHING;
+INSERT INTO public.role_menu_permissions (idxno, role_id, menu_item_id, can_view, can_create, can_edit, can_delete) VALUES (106, 5, 27, false, false, false, false) ON CONFLICT DO NOTHING;
+INSERT INTO public.role_menu_permissions (idxno, role_id, menu_item_id, can_view, can_create, can_edit, can_delete) VALUES (107, 5, 43, false, false, false, false) ON CONFLICT DO NOTHING;
+INSERT INTO public.role_menu_permissions (idxno, role_id, menu_item_id, can_view, can_create, can_edit, can_delete) VALUES (108, 5, 6, false, false, false, false) ON CONFLICT DO NOTHING;
+INSERT INTO public.role_menu_permissions (idxno, role_id, menu_item_id, can_view, can_create, can_edit, can_delete) VALUES (109, 5, 28, false, false, false, false) ON CONFLICT DO NOTHING;
+INSERT INTO public.role_menu_permissions (idxno, role_id, menu_item_id, can_view, can_create, can_edit, can_delete) VALUES (110, 5, 29, false, false, false, false) ON CONFLICT DO NOTHING;
+INSERT INTO public.role_menu_permissions (idxno, role_id, menu_item_id, can_view, can_create, can_edit, can_delete) VALUES (111, 5, 30, false, false, false, false) ON CONFLICT DO NOTHING;
+INSERT INTO public.role_menu_permissions (idxno, role_id, menu_item_id, can_view, can_create, can_edit, can_delete) VALUES (112, 5, 31, false, false, false, false) ON CONFLICT DO NOTHING;
+INSERT INTO public.role_menu_permissions (idxno, role_id, menu_item_id, can_view, can_create, can_edit, can_delete) VALUES (113, 5, 7, false, false, false, false) ON CONFLICT DO NOTHING;
+INSERT INTO public.role_menu_permissions (idxno, role_id, menu_item_id, can_view, can_create, can_edit, can_delete) VALUES (114, 5, 32, false, false, false, false) ON CONFLICT DO NOTHING;
+INSERT INTO public.role_menu_permissions (idxno, role_id, menu_item_id, can_view, can_create, can_edit, can_delete) VALUES (115, 5, 8, false, false, false, false) ON CONFLICT DO NOTHING;
+INSERT INTO public.role_menu_permissions (idxno, role_id, menu_item_id, can_view, can_create, can_edit, can_delete) VALUES (116, 5, 33, false, false, false, false) ON CONFLICT DO NOTHING;
+INSERT INTO public.role_menu_permissions (idxno, role_id, menu_item_id, can_view, can_create, can_edit, can_delete) VALUES (117, 5, 34, false, false, false, false) ON CONFLICT DO NOTHING;
+INSERT INTO public.role_menu_permissions (idxno, role_id, menu_item_id, can_view, can_create, can_edit, can_delete) VALUES (118, 5, 36, false, false, false, false) ON CONFLICT DO NOTHING;
+INSERT INTO public.role_menu_permissions (idxno, role_id, menu_item_id, can_view, can_create, can_edit, can_delete) VALUES (119, 5, 35, false, false, false, false) ON CONFLICT DO NOTHING;
+INSERT INTO public.role_menu_permissions (idxno, role_id, menu_item_id, can_view, can_create, can_edit, can_delete) VALUES (120, 5, 9, false, false, false, false) ON CONFLICT DO NOTHING;
 INSERT INTO public.role_menu_permissions (idxno, role_id, menu_item_id, can_view, can_create, can_edit, can_delete) VALUES (44, 1, 10, true, true, true, true) ON CONFLICT DO NOTHING;
 INSERT INTO public.role_menu_permissions (idxno, role_id, menu_item_id, can_view, can_create, can_edit, can_delete) VALUES (51, 1, 17, true, true, true, true) ON CONFLICT DO NOTHING;
 INSERT INTO public.role_menu_permissions (idxno, role_id, menu_item_id, can_view, can_create, can_edit, can_delete) VALUES (53, 1, 3, true, true, true, true) ON CONFLICT DO NOTHING;
@@ -145,10 +146,10 @@ INSERT INTO public.role_menu_permissions (idxno, role_id, menu_item_id, can_view
 INSERT INTO public.role_menu_permissions (idxno, role_id, menu_item_id, can_view, can_create, can_edit, can_delete) VALUES (80, 1, 38, true, true, true, true) ON CONFLICT DO NOTHING;
 INSERT INTO public.role_menu_permissions (idxno, role_id, menu_item_id, can_view, can_create, can_edit, can_delete) VALUES (81, 1, 39, true, true, true, true) ON CONFLICT DO NOTHING;
 INSERT INTO public.role_menu_permissions (idxno, role_id, menu_item_id, can_view, can_create, can_edit, can_delete) VALUES (82, 1, 40, true, true, true, true) ON CONFLICT DO NOTHING;
-INSERT INTO public.role_menu_permissions (idxno, role_id, menu_item_id, can_view, can_create, can_edit, can_delete) VALUES (121, 3, 37, false, false, false, false) ON CONFLICT DO NOTHING;
-INSERT INTO public.role_menu_permissions (idxno, role_id, menu_item_id, can_view, can_create, can_edit, can_delete) VALUES (122, 3, 38, false, false, false, false) ON CONFLICT DO NOTHING;
-INSERT INTO public.role_menu_permissions (idxno, role_id, menu_item_id, can_view, can_create, can_edit, can_delete) VALUES (123, 3, 39, false, false, false, false) ON CONFLICT DO NOTHING;
-INSERT INTO public.role_menu_permissions (idxno, role_id, menu_item_id, can_view, can_create, can_edit, can_delete) VALUES (124, 3, 40, false, false, false, false) ON CONFLICT DO NOTHING;
+INSERT INTO public.role_menu_permissions (idxno, role_id, menu_item_id, can_view, can_create, can_edit, can_delete) VALUES (121, 5, 37, false, false, false, false) ON CONFLICT DO NOTHING;
+INSERT INTO public.role_menu_permissions (idxno, role_id, menu_item_id, can_view, can_create, can_edit, can_delete) VALUES (122, 5, 38, false, false, false, false) ON CONFLICT DO NOTHING;
+INSERT INTO public.role_menu_permissions (idxno, role_id, menu_item_id, can_view, can_create, can_edit, can_delete) VALUES (123, 5, 39, false, false, false, false) ON CONFLICT DO NOTHING;
+INSERT INTO public.role_menu_permissions (idxno, role_id, menu_item_id, can_view, can_create, can_edit, can_delete) VALUES (124, 5, 40, false, false, false, false) ON CONFLICT DO NOTHING;
 INSERT INTO public.role_menu_permissions (idxno, role_id, menu_item_id, can_view, can_create, can_edit, can_delete) VALUES (45, 1, 12, true, true, true, true) ON CONFLICT DO NOTHING;
 INSERT INTO public.role_menu_permissions (idxno, role_id, menu_item_id, can_view, can_create, can_edit, can_delete) VALUES (46, 1, 13, true, true, true, true) ON CONFLICT DO NOTHING;
 INSERT INTO public.role_menu_permissions (idxno, role_id, menu_item_id, can_view, can_create, can_edit, can_delete) VALUES (67, 1, 28, true, true, true, true) ON CONFLICT DO NOTHING;

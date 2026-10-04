@@ -4,6 +4,7 @@ import com.ikonex.ibs_api.common.response.ApiResponse;
 import com.ikonex.ibs_api.common.response.ResponseFactory;
 import com.ikonex.ibs_api.finance.payment.dto.PaymentsReceivedResponse;
 import com.ikonex.ibs_api.finance.payment.service.PaymentsReceivedService;
+import com.ikonex.ibs_api.security.permission.RequiresPermission;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
@@ -29,6 +30,7 @@ public class PaymentsReceivedController {
     private final PaymentsReceivedService paymentsReceivedService;
 
     @GetMapping("/received")
+    @RequiresPermission(menu = "FINANCE_TRANSACTIONS")
     @Operation(summary = "M-Pesa payments received (ledger 1110) with payer phone, receipt, package, router "
             + "and connection outcome; newest first, max 200 per page")
     public ResponseEntity<ApiResponse<PaymentsReceivedResponse>> received(

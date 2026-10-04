@@ -43,6 +43,9 @@ public class AuthService {
     private final CustomerRepository customerRepository;
     private final CompanyRepository companyRepository;
     private final com.ikonex.ibs_api.platform.tenancy.CompanyAssignment companyAssignment;
+    private final com.ikonex.ibs_api.systemsetup.repository.RoleAssignableRepository roleAssignableRepository;
+    private final com.ikonex.ibs_api.domain.investor.repository.InvestorAgreementRepository investorAgreementRepository;
+    private final com.ikonex.ibs_api.domain.investor.repository.RouterOwnershipHistoryRepository routerOwnershipHistoryRepository;
     private static final int MAX_FAILED_LOGIN_ATTEMPTS = 5;
 
     public AuthResponse register(RegisterRequest request) {
@@ -61,7 +64,7 @@ public class AuthService {
                 "Customer accounts must be created through customer management", HttpStatus.FORBIDDEN);
         request.setRole(role);
 
-        if (!SecurityUtils.canManageRole(caller.getRole(), request.getRole())) {
+        if (!roleAssignableRepository.isAssignable(caller.getRole(), request.getRole())) {
             throw new CodedApiException("ROLE_ELEVATION_FORBIDDEN", "Cannot register a user with an equal or higher role", HttpStatus.FORBIDDEN);
         }
 
@@ -95,6 +98,8 @@ public class AuthService {
             request.setStationId(caller.getStationId());
         }
 
+        java.util.UUID investorId = resolveInvestorLinkage(investorRole, request.getInvestorId());
+
         if (!roleRepository.existsByRoleCode(request.getRole())) {
             throw new ApiException("Invalid role code: " + request.getRole(), HttpStatus.BAD_REQUEST);
         }
@@ -124,6 +129,7 @@ public class AuthService {
                 .isActive(true)
                 .stationId(request.getStationId())
                 .companyId(request.getCompanyId())
+                .investorId(investorId)
                 .build();
 
         userRepository.save(user);
@@ -169,6 +175,28 @@ public class AuthService {
                 .role(user.getRole())
                 .token(token)                  
                 .build();
+    }
+
+    /**
+     * OQ-V4: only the INVESTOR role carries an investor party link, and the party must
+     * already exist (in an agreement or a router-ownership row).
+     */
+    private UUID resolveInvestorLinkage(boolean investorRole, UUID requestedInvestorId) {
+        if (!investorRole) {
+            if (requestedInvestorId != null) {
+                throw new CodedApiException("ROLE_ELEVATION_FORBIDDEN",
+                        "Investor linkage only applies to the INVESTOR role", HttpStatus.FORBIDDEN);
+            }
+            return null;
+        }
+        if (requestedInvestorId == null) {
+            throw new ApiException("investorId is required when creating an INVESTOR user", HttpStatus.BAD_REQUEST);
+        }
+        if (!investorAgreementRepository.existsByInvestorId(requestedInvestorId)
+                && !routerOwnershipHistoryRepository.existsByInvestorId(requestedInvestorId)) {
+            throw new CodedApiException("ENTITY_NOT_FOUND", "Investor not found", HttpStatus.NOT_FOUND);
+        }
+        return requestedInvestorId;
     }
 
     private String generateUserId() {

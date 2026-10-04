@@ -6,6 +6,7 @@ import com.ikonex.ibs_api.finance.coa.entity.AccountPosting;
 import com.ikonex.ibs_api.finance.coa.repository.AccountPostingRepository;
 import com.ikonex.ibs_api.finance.coa.repository.CoaSpecifications;
 import com.ikonex.ibs_api.finance.reports.service.FinanceReportService;
+import com.ikonex.ibs_api.security.permission.RequiresPermission;
 import com.ikonex.ibs_api.security.service.ScopedQueryService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
@@ -36,6 +37,7 @@ public class FinanceRevenueController {
     private final ScopedQueryService scopedQueryService;
 
     @GetMapping("/revenue")
+    @RequiresPermission(menu = "REPORTS_REVENUE")
     @Operation(summary = "Get aggregated revenue and P&L breakdown for dashboard widgets")
     public ResponseEntity<ApiResponse<Object>> getRevenueSummary(
             @RequestParam(required = false) String companyId,
@@ -50,6 +52,7 @@ public class FinanceRevenueController {
     }
 
     @GetMapping("/transactions")
+    @RequiresPermission(menu = "FINANCE_TRANSACTIONS")
     @Operation(summary = "Query paginated ledger postings with multi-dimensional RLS and date filters")
     public ResponseEntity<ApiResponse<Page<AccountPosting>>> getTransactions(
             @RequestParam(required = false) String companyId,

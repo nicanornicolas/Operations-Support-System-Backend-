@@ -6,6 +6,7 @@ import com.ikonex.ibs_api.network.ipam.dto.IpMappingResponse;
 import com.ikonex.ibs_api.network.ipam.dto.IpPoolResponse;
 import com.ikonex.ibs_api.network.ipam.service.NetworkIpPoolService;
 import com.ikonex.ibs_api.radius.RadacctByteMath;
+import com.ikonex.ibs_api.security.permission.RequiresPermission;
 import com.ikonex.ibs_api.security.service.ScopedQueryService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
@@ -30,6 +31,7 @@ import java.util.List;
 @Tag(name = "IPAM & IP Mappings", description = "IP Address Management, Pool utilization, and Subscriber IP mappings")
 @SecurityRequirement(name = "bearerAuth")
 @PreAuthorize("hasAnyRole('SYSADMIN','ADMIN','01')")
+@RequiresPermission(menu = "NETWORK")
 public class IpMappingController {
 
     private final JdbcTemplate jdbcTemplate;

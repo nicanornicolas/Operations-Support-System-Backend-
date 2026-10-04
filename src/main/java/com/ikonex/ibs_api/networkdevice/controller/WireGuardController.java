@@ -6,6 +6,7 @@ import com.ikonex.ibs_api.common.response.ResponseFactory;
 import com.ikonex.ibs_api.networkdevice.dto.WireGuardCommandResponse;
 import com.ikonex.ibs_api.networkdevice.dto.WireGuardRegisterRequest;
 import com.ikonex.ibs_api.networkdevice.service.WireGuardService;
+import com.ikonex.ibs_api.security.permission.RequiresPermission;
 import com.ikonex.ibs_api.systemsetup.service.AuditLogService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
@@ -18,6 +19,7 @@ import org.springframework.web.bind.annotation.*;
 @RestController
 @RequestMapping("/api/v1/network-devices/wireguard")
 @RequiredArgsConstructor
+@RequiresPermission(menu = "NETWORK")
 @Tag(name = "WireGuard", description = "WireGuard VPN peer registration for MikroTik devices")
 public class WireGuardController {
 

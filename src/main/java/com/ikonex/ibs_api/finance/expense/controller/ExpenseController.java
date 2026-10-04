@@ -9,6 +9,7 @@ import com.ikonex.ibs_api.finance.expense.dto.ExpenseSummary;
 import com.ikonex.ibs_api.finance.expense.entity.Expense;
 import com.ikonex.ibs_api.finance.expense.enums.ExpenseCategory;
 import com.ikonex.ibs_api.finance.expense.service.ExpenseService;
+import com.ikonex.ibs_api.security.permission.RequiresPermission;
 import com.ikonex.ibs_api.security.service.ScopedQueryService;
 import com.ikonex.ibs_api.systemsetup.service.AuditLogService;
 import io.swagger.v3.oas.annotations.Operation;
@@ -44,6 +45,7 @@ import java.util.UUID;
 @Tag(name = "Expenses", description = "Expense management APIs")
 @SecurityRequirement(name = "bearerAuth")
 @PreAuthorize("hasAnyRole('SYSADMIN','ADMIN','01','02')")
+@RequiresPermission(menu = "FINANCE")
 public class ExpenseController {
 
     private final ExpenseService expenseService;

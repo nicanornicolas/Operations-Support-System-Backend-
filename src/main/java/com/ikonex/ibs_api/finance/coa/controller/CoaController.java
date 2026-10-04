@@ -7,6 +7,7 @@ import com.ikonex.ibs_api.finance.coa.repository.AccountPostingRepository;
 import com.ikonex.ibs_api.finance.coa.repository.ChartOfAccountRepository;
 import com.ikonex.ibs_api.finance.coa.repository.CoaSpecifications;
 import com.ikonex.ibs_api.finance.coa.service.AccountingService;
+import com.ikonex.ibs_api.security.permission.RequiresPermission;
 import com.ikonex.ibs_api.security.service.ScopedQueryService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Pageable;
@@ -30,6 +31,7 @@ import java.util.stream.Collectors;
 @RequestMapping("/api/v1/finance/coa")
 @RequiredArgsConstructor
 @PreAuthorize("hasAnyRole('SYSADMIN','ADMIN','01','02')")
+@RequiresPermission(menu = "FINANCE")
 public class CoaController {
 
     private final ChartOfAccountRepository accountRepository;
