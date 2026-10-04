@@ -1,6 +1,5 @@
 package com.ikonex.ibs_api.tickets.entity;
 
-import com.ikonex.ibs_api.customer.entity.Customer;
 import com.ikonex.ibs_api.customer.entity.CustomerUser;
 import com.ikonex.ibs_api.customer.entity.PppoeAccount;
 import com.ikonex.ibs_api.common.util.BusinessTime;
@@ -49,7 +48,7 @@ public class Ticket {
 
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "creator_customer_id")
-    private Customer creatorCustomer;
+    private CustomerUser creatorCustomer;
 
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "assigned_agent_id")
@@ -57,7 +56,7 @@ public class Ticket {
 
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "customer_id")
-    private Customer customer;
+    private CustomerUser customer;
 
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "router_id")
