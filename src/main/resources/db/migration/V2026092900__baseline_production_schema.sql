@@ -6813,7 +6813,7 @@ ALTER TABLE ONLY public.expenses
 --
 
 ALTER TABLE ONLY public.customer_devices
-    ADD CONSTRAINT fk_customer_devices_customer FOREIGN KEY (customer_idxno) REFERENCES public.users(idxno);
+    ADD CONSTRAINT fk_customer_devices_customer FOREIGN KEY (customer_idxno) REFERENCES public.customers(idxno);
 
 
 --
@@ -7045,7 +7045,7 @@ ALTER TABLE ONLY public.sms_messages
 --
 
 ALTER TABLE ONLY public.ticket_comments
-    ADD CONSTRAINT ticket_comments_author_customer_id_fkey FOREIGN KEY (author_customer_id) REFERENCES public.users(idxno);
+    ADD CONSTRAINT ticket_comments_author_customer_id_fkey FOREIGN KEY (author_customer_id) REFERENCES public.customers(idxno);
 
 
 --
@@ -7077,7 +7077,7 @@ ALTER TABLE ONLY public.tickets
 --
 
 ALTER TABLE ONLY public.tickets
-    ADD CONSTRAINT tickets_creator_customer_id_fkey FOREIGN KEY (creator_customer_id) REFERENCES public.users(idxno);
+    ADD CONSTRAINT tickets_creator_customer_id_fkey FOREIGN KEY (creator_customer_id) REFERENCES public.customers(idxno);
 
 
 --
@@ -7093,7 +7093,7 @@ ALTER TABLE ONLY public.tickets
 --
 
 ALTER TABLE ONLY public.tickets
-    ADD CONSTRAINT tickets_customer_id_fkey FOREIGN KEY (customer_id) REFERENCES public.users(idxno);
+    ADD CONSTRAINT tickets_customer_id_fkey FOREIGN KEY (customer_id) REFERENCES public.customers(idxno);
 
 
 --
