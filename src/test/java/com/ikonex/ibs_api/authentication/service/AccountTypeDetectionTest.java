@@ -41,7 +41,9 @@ class AccountTypeDetectionTest {
         when(encoder.matches("pass123", "encoded-pass")).thenReturn(true);
 
         AuthService service = new AuthService(userRepo, apiUserRepo, roleRepo, encoder, jwtUtil, customerRepo, companyRepo,
-                mock(CompanyAssignment.class), mock(com.ikonex.ibs_api.systemsetup.repository.RoleAssignableRepository.class));
+                mock(CompanyAssignment.class), mock(com.ikonex.ibs_api.systemsetup.repository.RoleAssignableRepository.class),
+                mock(com.ikonex.ibs_api.domain.investor.repository.InvestorAgreementRepository.class),
+                mock(com.ikonex.ibs_api.domain.investor.repository.RouterOwnershipHistoryRepository.class));
 
         AccountTypeResponse response = service.determineAccountType(
                 new AccountTypeRequest("customer1", "pass123"));
@@ -68,7 +70,9 @@ class AccountTypeDetectionTest {
         when(encoder.matches("wrongpass", "encoded-pass")).thenReturn(false);
 
         AuthService service = new AuthService(userRepo, apiUserRepo, roleRepo, encoder, jwtUtil, customerRepo, companyRepo,
-                mock(CompanyAssignment.class), mock(com.ikonex.ibs_api.systemsetup.repository.RoleAssignableRepository.class));
+                mock(CompanyAssignment.class), mock(com.ikonex.ibs_api.systemsetup.repository.RoleAssignableRepository.class),
+                mock(com.ikonex.ibs_api.domain.investor.repository.InvestorAgreementRepository.class),
+                mock(com.ikonex.ibs_api.domain.investor.repository.RouterOwnershipHistoryRepository.class));
 
         AccountTypeResponse response = service.determineAccountType(
                 new AccountTypeRequest("customer1", "wrongpass"));
@@ -95,7 +99,9 @@ class AccountTypeDetectionTest {
         when(encoder.matches("pass123", "encoded-pass")).thenReturn(true);
 
         AuthService service = new AuthService(userRepo, apiUserRepo, roleRepo, encoder, jwtUtil, customerRepo, companyRepo,
-                mock(CompanyAssignment.class), mock(com.ikonex.ibs_api.systemsetup.repository.RoleAssignableRepository.class));
+                mock(CompanyAssignment.class), mock(com.ikonex.ibs_api.systemsetup.repository.RoleAssignableRepository.class),
+                mock(com.ikonex.ibs_api.domain.investor.repository.InvestorAgreementRepository.class),
+                mock(com.ikonex.ibs_api.domain.investor.repository.RouterOwnershipHistoryRepository.class));
 
         AccountTypeResponse response = service.determineAccountType(
                 new AccountTypeRequest("sysadmin1", "pass123"));
@@ -122,7 +128,9 @@ class AccountTypeDetectionTest {
         when(encoder.matches("wrongpass", "encoded-pass")).thenReturn(false);
 
         AuthService service = new AuthService(userRepo, apiUserRepo, roleRepo, encoder, jwtUtil, customerRepo, companyRepo,
-                mock(CompanyAssignment.class), mock(com.ikonex.ibs_api.systemsetup.repository.RoleAssignableRepository.class));
+                mock(CompanyAssignment.class), mock(com.ikonex.ibs_api.systemsetup.repository.RoleAssignableRepository.class),
+                mock(com.ikonex.ibs_api.domain.investor.repository.InvestorAgreementRepository.class),
+                mock(com.ikonex.ibs_api.domain.investor.repository.RouterOwnershipHistoryRepository.class));
 
         AccountTypeResponse response = service.determineAccountType(
                 new AccountTypeRequest("sysadmin1", "wrongpass"));
@@ -153,7 +161,9 @@ class AccountTypeDetectionTest {
         when(encoder.matches("pass123", "sys-encoded")).thenReturn(true);
 
         AuthService service = new AuthService(userRepo, apiUserRepo, roleRepo, encoder, jwtUtil, customerRepo, companyRepo,
-                mock(CompanyAssignment.class), mock(com.ikonex.ibs_api.systemsetup.repository.RoleAssignableRepository.class));
+                mock(CompanyAssignment.class), mock(com.ikonex.ibs_api.systemsetup.repository.RoleAssignableRepository.class),
+                mock(com.ikonex.ibs_api.domain.investor.repository.InvestorAgreementRepository.class),
+                mock(com.ikonex.ibs_api.domain.investor.repository.RouterOwnershipHistoryRepository.class));
 
         AccountTypeResponse response = service.determineAccountType(
                 new AccountTypeRequest("shareduser", "pass123"));
@@ -184,7 +194,9 @@ class AccountTypeDetectionTest {
         when(encoder.matches("wrongpass", "sys-encoded")).thenReturn(false);
 
         AuthService service = new AuthService(userRepo, apiUserRepo, roleRepo, encoder, jwtUtil, customerRepo, companyRepo,
-                mock(CompanyAssignment.class), mock(com.ikonex.ibs_api.systemsetup.repository.RoleAssignableRepository.class));
+                mock(CompanyAssignment.class), mock(com.ikonex.ibs_api.systemsetup.repository.RoleAssignableRepository.class),
+                mock(com.ikonex.ibs_api.domain.investor.repository.InvestorAgreementRepository.class),
+                mock(com.ikonex.ibs_api.domain.investor.repository.RouterOwnershipHistoryRepository.class));
 
         AccountTypeResponse response = service.determineAccountType(
                 new AccountTypeRequest("shareduser", "wrongpass"));
@@ -206,7 +218,9 @@ class AccountTypeDetectionTest {
         when(userRepo.findByUsername("nobody")).thenReturn(Optional.empty());
 
         AuthService service = new AuthService(userRepo, apiUserRepo, roleRepo, encoder, jwtUtil, customerRepo, companyRepo,
-                mock(CompanyAssignment.class), mock(com.ikonex.ibs_api.systemsetup.repository.RoleAssignableRepository.class));
+                mock(CompanyAssignment.class), mock(com.ikonex.ibs_api.systemsetup.repository.RoleAssignableRepository.class),
+                mock(com.ikonex.ibs_api.domain.investor.repository.InvestorAgreementRepository.class),
+                mock(com.ikonex.ibs_api.domain.investor.repository.RouterOwnershipHistoryRepository.class));
 
         AccountTypeResponse response = service.determineAccountType(
                 new AccountTypeRequest("nobody", "pass123"));
@@ -225,7 +239,9 @@ class AccountTypeDetectionTest {
         CompanyRepository companyRepo = mock(CompanyRepository.class);
 
         AuthService service = new AuthService(userRepo, apiUserRepo, roleRepo, encoder, jwtUtil, customerRepo, companyRepo,
-                mock(CompanyAssignment.class), mock(com.ikonex.ibs_api.systemsetup.repository.RoleAssignableRepository.class));
+                mock(CompanyAssignment.class), mock(com.ikonex.ibs_api.systemsetup.repository.RoleAssignableRepository.class),
+                mock(com.ikonex.ibs_api.domain.investor.repository.InvestorAgreementRepository.class),
+                mock(com.ikonex.ibs_api.domain.investor.repository.RouterOwnershipHistoryRepository.class));
 
         AccountTypeResponse response = service.determineAccountType(
                 new AccountTypeRequest(null, "pass123"));
@@ -244,7 +260,9 @@ class AccountTypeDetectionTest {
         CompanyRepository companyRepo = mock(CompanyRepository.class);
 
         AuthService service = new AuthService(userRepo, apiUserRepo, roleRepo, encoder, jwtUtil, customerRepo, companyRepo,
-                mock(CompanyAssignment.class), mock(com.ikonex.ibs_api.systemsetup.repository.RoleAssignableRepository.class));
+                mock(CompanyAssignment.class), mock(com.ikonex.ibs_api.systemsetup.repository.RoleAssignableRepository.class),
+                mock(com.ikonex.ibs_api.domain.investor.repository.InvestorAgreementRepository.class),
+                mock(com.ikonex.ibs_api.domain.investor.repository.RouterOwnershipHistoryRepository.class));
 
         AccountTypeResponse response = service.determineAccountType(
                 new AccountTypeRequest("user1", "   "));

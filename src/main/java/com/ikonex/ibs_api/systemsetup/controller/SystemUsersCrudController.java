@@ -87,6 +87,15 @@ public class SystemUsersCrudController {
         return ResponseEntity.noContent().build();
     }
 
+    @PutMapping("/{id}/investor")
+    @PreAuthorize("hasRole('SYSADMIN')")
+    @RequiresPermission(menu = "SYSTEM_USERS")
+    @Operation(summary = "Link a Network Partner (INVESTOR) user to an investor party")
+    public ResponseEntity<ApiResponse<SystemUserResponse>> linkInvestor(
+            @PathVariable Long id, @Valid @RequestBody com.ikonex.ibs_api.systemsetup.dto.LinkInvestorRequest request) {
+        return ResponseEntity.ok(response(200, "Investor linked", service.linkInvestor(id, request)));
+    }
+
     private static <T> ApiResponse<T> response(int status, String message, T data) {
         return ApiResponse.<T>builder().status(status).success(true).message(message).data(data).timestamp(LocalDateTime.now()).build();
     }

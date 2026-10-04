@@ -4,8 +4,6 @@ import com.ikonex.ibs_api.domain.investor.dto.InvestorRevenueSummaryResponse;
 import com.ikonex.ibs_api.domain.investor.dto.InvestorRouterListItem;
 import com.ikonex.ibs_api.domain.investor.dto.RouterAttributionItem;
 import com.ikonex.ibs_api.domain.investor.entity.AgreementStatus;
-import com.ikonex.ibs_api.domain.investor.entity.InvestorAgreement;
-import com.ikonex.ibs_api.domain.investor.entity.InvestorBillingSnapshot;
 import com.ikonex.ibs_api.domain.investor.entity.RouterOwnershipHistory;
 import com.ikonex.ibs_api.domain.investor.repository.InvestorAgreementRepository;
 import com.ikonex.ibs_api.domain.investor.repository.InvestorBillingSnapshotRepository;
@@ -44,30 +42,35 @@ public class InvestorService {
     private static final BigDecimal HOTSPOT_MAINTENANCE_RATE = new BigDecimal("0.03");
     private static final BigDecimal PPPOE_MAINTENANCE_FEE = new BigDecimal("25.00");
 
-    public InvestorRevenueSummaryResponse getRevenueSummary(UUID investorId, YearMonth targetMonth) {
-        log.info("Calculating revenue summary for investor: {} for period: {}", investorId, targetMonth);
+    /**
+     * RB-5.1 scope-aware revenue summary. A null {@code companyId} means platform scope
+     * (all companies, or narrowed by {@code investorId}); a null {@code investorId} means
+     * the whole company/platform population. Company roles always pass their own company;
+     * an investor passes only its investor id (its routers).
+     */
+    public InvestorRevenueSummaryResponse getRevenueSummary(String companyId, UUID investorId, YearMonth targetMonth) {
+        log.info("Calculating revenue summary company={} investor={} period={}", companyId, investorId, targetMonth);
 
-        List<AccountPosting> postings = accountPostingRepository.findByInvestorIdAndOccurredAtBetween(
-                investorId,
-                targetMonth.atDay(1).atStartOfDay(),
-                targetMonth.atEndOfMonth().atTime(23, 59, 59)
-        );
+        java.time.LocalDateTime start = targetMonth.atDay(1).atStartOfDay();
+        java.time.LocalDateTime end = targetMonth.atEndOfMonth().atTime(23, 59, 59);
+        List<AccountPosting> postings = accountPostingRepository.findRevenuePostingsScoped(companyId, investorId, start, end);
 
         BigDecimal hotspotGrossRevenue = calculateRevenueByServiceType(postings, "HOTSPOT");
         BigDecimal pppoeGrossRevenue = calculateRevenueByServiceType(postings, "PPPOE");
         BigDecimal totalGrossRevenue = hotspotGrossRevenue.add(pppoeGrossRevenue);
 
         BigDecimal hotspotMaintenanceFee = hotspotGrossRevenue.multiply(HOTSPOT_MAINTENANCE_RATE);
-        Integer activePppoeSubscribers = getActivePppoeSubscriberCount(investorId, targetMonth);
+        Integer activePppoeSubscribers = countActivePppoeSubscribers(postings);
         BigDecimal pppoeMaintenanceFee = PPPOE_MAINTENANCE_FEE.multiply(new BigDecimal(activePppoeSubscribers));
         BigDecimal totalMaintenanceDue = hotspotMaintenanceFee.add(pppoeMaintenanceFee);
 
         BigDecimal netInvestorPayout = totalGrossRevenue.subtract(totalMaintenanceDue);
 
-        List<RouterAttributionItem> routerBreakdown = getRouterAttribution(investorId, targetMonth);
+        List<RouterAttributionItem> routerBreakdown = getRouterAttribution(companyId, investorId, start, end);
 
         return new InvestorRevenueSummaryResponse(
                 investorId,
+                companyId,
                 targetMonth,
                 totalGrossRevenue,
                 hotspotGrossRevenue,
@@ -80,14 +83,18 @@ public class InvestorService {
         );
     }
 
-    public List<InvestorAgreement> getAgreements(UUID investorId) {
+    public List<com.ikonex.ibs_api.domain.investor.dto.InvestorAgreementView> getAgreements(UUID investorId) {
         log.info("Fetching agreements for investor: {}", investorId);
-        return investorAgreementRepository.findByInvestorIdAndStatus(investorId, AgreementStatus.ACTIVE);
+        return investorAgreementRepository.findByInvestorIdAndStatus(investorId, AgreementStatus.ACTIVE).stream()
+                .map(com.ikonex.ibs_api.domain.investor.dto.InvestorAgreementView::from)
+                .toList();
     }
 
-    public List<InvestorBillingSnapshot> getBillingSnapshots(UUID investorId) {
+    public List<com.ikonex.ibs_api.domain.investor.dto.InvestorBillingSnapshotView> getBillingSnapshots(UUID investorId) {
         log.info("Fetching billing snapshots for investor: {}", investorId);
-        return investorBillingSnapshotRepository.findByInvestorIdOrderByPeriodYearMonthDesc(investorId);
+        return investorBillingSnapshotRepository.findByInvestorIdOrderByPeriodYearMonthDesc(investorId).stream()
+                .map(com.ikonex.ibs_api.domain.investor.dto.InvestorBillingSnapshotView::from)
+                .toList();
     }
 
     /**
@@ -137,13 +144,8 @@ public class InvestorService {
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
     }
 
-    private Integer getActivePppoeSubscriberCount(UUID investorId, YearMonth targetMonth) {
-        List<AccountPosting> pppoePostings = accountPostingRepository.findByInvestorIdAndOccurredAtBetween(
-                investorId,
-                targetMonth.atDay(1).atStartOfDay(),
-                targetMonth.atEndOfMonth().atTime(23, 59, 59)
-        );
-        long uniqueCustomers = pppoePostings.stream()
+    private Integer countActivePppoeSubscribers(List<AccountPosting> postings) {
+        long uniqueCustomers = postings.stream()
                 .filter(p -> "PPPOE".equals(p.getServiceType()))
                 .filter(p -> p.getCustomerId() != null)
                 .map(AccountPosting::getCustomerId)
@@ -152,12 +154,9 @@ public class InvestorService {
         return (int) uniqueCustomers;
     }
 
-    private List<RouterAttributionItem> getRouterAttribution(UUID investorId, YearMonth targetMonth) {
-        List<Object[]> results = accountPostingRepository.findRevenueByRouterAndInvestor(
-                investorId,
-                targetMonth.atDay(1).atStartOfDay(),
-                targetMonth.atEndOfMonth().atTime(23, 59, 59)
-        );
+    private List<RouterAttributionItem> getRouterAttribution(String companyId, UUID investorId,
+                                                             java.time.LocalDateTime start, java.time.LocalDateTime end) {
+        List<Object[]> results = accountPostingRepository.findRevenueByRouterScoped(companyId, investorId, start, end);
 
         List<RouterAttributionItem> items = new ArrayList<>();
         for (Object[] result : results) {

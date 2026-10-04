@@ -39,7 +39,9 @@ class AuthServiceLoginTest {
         when(userRepo.findByUsername("mogada")).thenReturn(Optional.empty());
 
         AuthService service = new AuthService(userRepo, apiUserRepo, roleRepo, encoder, jwtUtil, customerRepo, companyRepo,
-                mock(CompanyAssignment.class), mock(com.ikonex.ibs_api.systemsetup.repository.RoleAssignableRepository.class));
+                mock(CompanyAssignment.class), mock(com.ikonex.ibs_api.systemsetup.repository.RoleAssignableRepository.class),
+                mock(com.ikonex.ibs_api.domain.investor.repository.InvestorAgreementRepository.class),
+                mock(com.ikonex.ibs_api.domain.investor.repository.RouterOwnershipHistoryRepository.class));
 
         LoginRequest request = new LoginRequest();
         request.setUsername("mogada");
