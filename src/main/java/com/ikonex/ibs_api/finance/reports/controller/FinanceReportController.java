@@ -6,6 +6,7 @@ import com.ikonex.ibs_api.finance.reports.dto.CashFlowReport;
 import com.ikonex.ibs_api.finance.reports.dto.FundsFlowSummaryResponse;
 import com.ikonex.ibs_api.finance.reports.dto.ProfitLossReport;
 import com.ikonex.ibs_api.finance.reports.service.FinanceReportService;
+import com.ikonex.ibs_api.security.permission.RequiresPermission;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.format.annotation.DateTimeFormat;
@@ -29,6 +30,7 @@ public class FinanceReportController {
     private final FinanceReportService reportService;
 
     @GetMapping("/profit-loss")
+    @RequiresPermission(menu = "REPORTS_INCOME")
     public ResponseEntity<ProfitLossReport> getProfitLoss(
             @RequestParam(required = false) String companyId,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime startDate,
@@ -41,6 +43,7 @@ public class FinanceReportController {
     }
 
     @GetMapping("/balance-sheet")
+    @RequiresPermission(menu = "REPORTS")
     public ResponseEntity<BalanceSheetReport> getBalanceSheet(
             @RequestParam(required = false) String companyId,
             @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime asOfDate) {
@@ -50,6 +53,7 @@ public class FinanceReportController {
     }
 
     @GetMapping("/cash-flow")
+    @RequiresPermission(menu = "REPORTS")
     public ResponseEntity<CashFlowReport> getCashFlow(
             @RequestParam(required = false) String companyId,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime startDate,
@@ -62,6 +66,7 @@ public class FinanceReportController {
     }
 
     @GetMapping("/funds-flow")
+    @RequiresPermission(menu = "REPORTS")
     public ResponseEntity<FundsFlowSummaryResponse> getSystemFundsFlow(
             @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate startDate,
             @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate endDate) {
@@ -71,6 +76,7 @@ public class FinanceReportController {
     }
 
     @GetMapping("/company-funds-flow")
+    @RequiresPermission(menu = "REPORTS")
     public ResponseEntity<FundsFlowSummaryResponse> getCompanyFundsFlow(
             @RequestParam String companyId,
             @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate startDate,
@@ -81,6 +87,7 @@ public class FinanceReportController {
     }
 
     @GetMapping("/station-funds-flow")
+    @RequiresPermission(menu = "REPORTS")
     public ResponseEntity<FundsFlowSummaryResponse> getStationFundsFlow(
             @RequestParam String stationId,
             @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate startDate,
