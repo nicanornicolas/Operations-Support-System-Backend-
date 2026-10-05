@@ -41,6 +41,23 @@ public class TicketService {
     private final PppoeAccountRepository pppoeAccountRepository;
     private final NetworkRouterRepository routerRepository;
     private final EmailSenderService emailService;
+    private final com.ikonex.ibs_api.platform.tenancy.CompanyAccess companyAccess;
+    private final com.ikonex.ibs_api.platform.tenancy.CompanyAssignment companyAssignment;
+
+    /** A ticket of another company is "not found", the same answer as one that does not exist (D-11). */
+    private Ticket findTicket(Long ticketId) {
+        Ticket ticket = ticketRepository.findById(ticketId)
+                .orElseThrow(() -> new ApiException("Ticket not found", HttpStatus.NOT_FOUND));
+        companyAccess.requireOrNotFound(ticket.getCompanyId(), "Ticket not found");
+        return ticket;
+    }
+
+    /** People and routers attached to a ticket must belong to the ticket's own company. */
+    private void requireSameCompany(String ticketCompany, String otherCompany, String notFoundMessage) {
+        if (otherCompany == null || !otherCompany.trim().equalsIgnoreCase(ticketCompany)) {
+            throw new ApiException(notFoundMessage, HttpStatus.NOT_FOUND);
+        }
+    }
 
     @Transactional
     public TicketResponse createTicket(TicketRequest request) {
@@ -55,33 +72,43 @@ public class TicketService {
                 .build();
 
         String stationId = request.getStationId() != null ? request.getStationId() : (com.ikonex.ibs_api.security.SecurityUtils.getCurrentUser() != null ? com.ikonex.ibs_api.security.SecurityUtils.getCurrentUser().getStationId() : null);
-        String companyId = request.getCompanyId() != null ? request.getCompanyId() : (com.ikonex.ibs_api.security.SecurityUtils.getCurrentUser() != null ? com.ikonex.ibs_api.security.SecurityUtils.getCurrentUser().getCompanyId() : null);
+        // The caller's own company; only a SYSADMIN may name one (or have one selected). A company
+        // sent by anyone else is refused, never trusted.
+        String companyId = companyAssignment.resolveForNewRecord(request.getCompanyId());
         ticket.setStationId(stationId);
         ticket.setCompanyId(companyId);
 
         if (request.getCreatorUserId() != null) {
             CustomerUser creator = userRepository.findById(request.getCreatorUserId())
                     .orElseThrow(() -> new ApiException("Creator user not found", HttpStatus.NOT_FOUND));
+            requireSameCompany(companyId, creator.getCompanyId(), "Creator user not found");
             ticket.setCreatorUser(creator);
         }
 
         if (request.getCreatorCustomerId() != null) {
             CustomerUser creator = customerUserRepository.findById(request.getCreatorCustomerId())
                     .orElseThrow(() -> new ApiException("Creator customer not found", HttpStatus.NOT_FOUND));
+            requireSameCompany(companyId, creator.getCompanyId(), "Creator customer not found");
             ticket.setCreatorCustomer(creator);
         }
 
         if (request.getCustomerId() != null) {
             CustomerUser customer = customerUserRepository.findById(request.getCustomerId())
                     .orElseThrow(() -> new ApiException("Customer not found", HttpStatus.NOT_FOUND));
+            requireSameCompany(companyId, customer.getCompanyId(), "Customer not found");
             ticket.setCustomer(customer);
         }
 
         if (request.getRouterId() != null) {
-            routerRepository.findById(request.getRouterId()).ifPresent(ticket::setRouter);
+            routerRepository.findById(request.getRouterId())
+                    .filter(router -> router.getCompanyId() != null && router.getCompanyId().trim().equalsIgnoreCase(companyId))
+                    .ifPresent(ticket::setRouter);
         }
 
-        resolvePppoeAccount(request, ticket).ifPresent(account -> attachPppoeContext(ticket, account));
+        resolvePppoeAccount(request, ticket).ifPresent(account -> {
+            requireSameCompany(companyId, account.getCompanyId(), "PPPoE account not found");
+            attachPppoeContext(ticket, account);
+        });
 
         Ticket savedTicket = ticketRepository.save(ticket);
         
@@ -93,8 +120,7 @@ public class TicketService {
 
     @Transactional
     public TicketResponse assignTicket(Long ticketId, Long agentId) {
-        Ticket ticket = ticketRepository.findById(ticketId)
-                .orElseThrow(() -> new ApiException("Ticket not found", HttpStatus.NOT_FOUND));
+        Ticket ticket = findTicket(ticketId);
 
         if (ticket.getStatus() != TicketStatus.OPEN) {
             throw new ApiException("Only OPEN tickets can be assigned", HttpStatus.BAD_REQUEST);
@@ -102,6 +128,7 @@ public class TicketService {
 
         CustomerUser agent = userRepository.findById(agentId)
                 .orElseThrow(() -> new ApiException("Agent not found", HttpStatus.NOT_FOUND));
+        requireSameCompany(ticket.getCompanyId(), agent.getCompanyId(), "Agent not found");
 
         ticket.setAssignedAgent(agent);
         ticket.setStatus(TicketStatus.ASSIGNED);
@@ -112,8 +139,7 @@ public class TicketService {
 
     @Transactional
     public TicketResponse updateStatus(Long ticketId, TicketStatus newStatus) {
-        Ticket ticket = ticketRepository.findById(ticketId)
-                .orElseThrow(() -> new ApiException("Ticket not found", HttpStatus.NOT_FOUND));
+        Ticket ticket = findTicket(ticketId);
 
         validateStatusTransition(ticket.getStatus(), newStatus);
 
@@ -153,8 +179,7 @@ public class TicketService {
 
     @Transactional
     public TicketCommentResponse addComment(Long ticketId, TicketCommentRequest request) {
-        Ticket ticket = ticketRepository.findById(ticketId)
-                .orElseThrow(() -> new ApiException("Ticket not found", HttpStatus.NOT_FOUND));
+        Ticket ticket = findTicket(ticketId);
 
         if (ticket.getStatus() == TicketStatus.CLOSED) {
             throw new ApiException("Cannot add comments to a closed ticket", HttpStatus.BAD_REQUEST);
@@ -264,22 +289,48 @@ public class TicketService {
     }
 
     public TicketMetricsResponse getTicketMetrics() {
+        // counted inside the caller's company (and station, for station staff); a SYSADMIN with
+        // no company selected counts every company
+        com.ikonex.ibs_api.security.SecurityUtils.DataScope scope =
+                com.ikonex.ibs_api.security.SecurityUtils.currentDataScope();
+        if (scope.isNone()) {
+            return TicketMetricsResponse.builder().build();
+        }
+        LocalDateTime now = BusinessTime.nowEat();
         return TicketMetricsResponse.builder()
-                .totalOpen(ticketRepository.countByStatus(TicketStatus.OPEN))
-                .inProgress(ticketRepository.countByStatus(TicketStatus.IN_PROGRESS))
-                .resolved(ticketRepository.countByStatus(TicketStatus.RESOLVED))
-                .escalated(ticketRepository.countByIsEscalatedTrue())
-                .breachedSla(ticketRepository.countBreachedSla(BusinessTime.nowEat()))
+                .totalOpen(ticketRepository.count(inScope(scope, (root, cb) -> cb.equal(root.get("status"), TicketStatus.OPEN))))
+                .inProgress(ticketRepository.count(inScope(scope, (root, cb) -> cb.equal(root.get("status"), TicketStatus.IN_PROGRESS))))
+                .resolved(ticketRepository.count(inScope(scope, (root, cb) -> cb.equal(root.get("status"), TicketStatus.RESOLVED))))
+                .escalated(ticketRepository.count(inScope(scope, (root, cb) -> cb.isTrue(root.get("isEscalated")))))
+                .breachedSla(ticketRepository.count(inScope(scope, (root, cb) -> cb.and(
+                        cb.not(root.get("status").in(TicketStatus.RESOLVED, TicketStatus.CLOSED)),
+                        cb.lessThan(root.get("slaDeadline"), now)))))
                 .build();
     }
 
+    private Specification<Ticket> inScope(com.ikonex.ibs_api.security.SecurityUtils.DataScope scope,
+                                          java.util.function.BiFunction<jakarta.persistence.criteria.Root<Ticket>,
+                                                  jakarta.persistence.criteria.CriteriaBuilder,
+                                                  jakarta.persistence.criteria.Predicate> condition) {
+        return (root, query, cb) -> {
+            List<jakarta.persistence.criteria.Predicate> predicates = new java.util.ArrayList<>();
+            predicates.add(condition.apply(root, cb));
+            if (scope.companyId() != null && !scope.companyId().isBlank()) {
+                predicates.add(cb.equal(root.get("companyId"), scope.companyId()));
+            }
+            if (scope.stationId() != null && !scope.stationId().isBlank()) {
+                predicates.add(cb.equal(root.get("stationId"), scope.stationId()));
+            }
+            return cb.and(predicates.toArray(jakarta.persistence.criteria.Predicate[]::new));
+        };
+    }
+
     public TicketResponse getTicket(Long id) {
-        return ticketRepository.findById(id)
-                .map(this::mapToResponse)
-                .orElseThrow(() -> new ApiException("Ticket not found", HttpStatus.NOT_FOUND));
+        return mapToResponse(findTicket(id));
     }
 
     public List<TicketCommentResponse> getComments(Long ticketId) {
+        findTicket(ticketId);   // comments are read only through a ticket of the caller's company
         return commentRepository.findByTicketIdxnoOrderByCreatedAtAsc(ticketId).stream()
                 .map(this::mapCommentToResponse)
                 .collect(Collectors.toList());
