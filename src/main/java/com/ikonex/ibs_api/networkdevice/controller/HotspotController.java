@@ -49,6 +49,7 @@ public class HotspotController {
     private final HotspotSessionService sessionService; 
     private final HotspotPaymentOrchestrator hotspotPaymentOrchestrator;
     private final com.ikonex.ibs_api.paymentintegration.service.PaymentCallbackGateway paymentCallbackGateway;
+    private final com.ikonex.ibs_api.radius.service.RadiusTenantResolver radiusTenantResolver;
     private final AuditLogService auditLogService;
     private final UnifiedPaymentCallbackService unifiedPaymentCallbackService;
     private final PublicVoucherRateLimiter publicVoucherRateLimiter;
@@ -384,7 +385,12 @@ public class HotspotController {
     @PostMapping("/radius/accounting")
     @PublicEndpoint("POST /api/v1/hotspot/radius/accounting — RADIUS accounting callback (API-key/IP gated)")
     public ResponseEntity<ApiResponse<Void>> radiusAccounting(@RequestBody HotspotAccountingRequest request) {
-        sessionService.handleRadiusAccounting(request);
+        radiusTenantResolver.call(
+                radiusTenantResolver.forAccounting(request.getNasIpAddress(), request.getUsername(), request.getCallingStationId()),
+                "radius:accounting", () -> {
+                    sessionService.handleRadiusAccounting(request);
+                    return null;
+                });
         return ResponseFactory.success("RADIUS accounting processed", null);
     }
 

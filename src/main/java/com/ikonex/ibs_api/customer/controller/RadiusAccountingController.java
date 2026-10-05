@@ -16,10 +16,16 @@ import org.springframework.web.bind.annotation.RestController;
 @PublicEndpoint("RADIUS accounting webhook (X-Radius-Api-Key/IP gated in SecurityConfig)")
 public class RadiusAccountingController {
     private final RadAcctIngestService radAcctIngestService;
+    private final com.ikonex.ibs_api.radius.service.RadiusTenantResolver radiusTenantResolver;
 
     @PostMapping
     public ResponseEntity<String> ingest(@RequestBody HotspotAccountingRequest request) {
-        radAcctIngestService.ingestWebhook(request);
+        radiusTenantResolver.call(
+                radiusTenantResolver.forAccounting(request.getNasIpAddress(), request.getUsername(), request.getCallingStationId()),
+                "radius:accounting", () -> {
+                    radAcctIngestService.ingestWebhook(request);
+                    return null;
+                });
         return ResponseEntity.ok("OK");
     }
 }
