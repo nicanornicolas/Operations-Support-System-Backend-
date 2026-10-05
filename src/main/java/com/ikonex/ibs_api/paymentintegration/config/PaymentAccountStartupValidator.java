@@ -1,5 +1,7 @@
 package com.ikonex.ibs_api.paymentintegration.config;
 
+import com.ikonex.ibs_api.domain.company.dto.PaymentReadinessResponse;
+import com.ikonex.ibs_api.paymentintegration.service.PaymentAccountReadinessService;
 import com.ikonex.ibs_api.domain.company.entity.Company;
 import com.ikonex.ibs_api.domain.company.entity.PaymentAccountType;
 import com.ikonex.ibs_api.domain.company.repository.CompanyRepository;
@@ -18,26 +20,28 @@ import org.springframework.stereotype.Component;
 import java.util.List;
 import java.util.Set;
 
-/** Fails startup before a company-scoped STK request can use the wrong account. */
+/** Reports at startup which active companies can take payments, and retries Daraja Pull registration. */
 @Slf4j
 @Component
 @Order(2)
 @RequiredArgsConstructor
 public class PaymentAccountStartupValidator implements ApplicationRunner {
 
-    // CMP-BSM-001 was retired (V2026100402). CMP-BST-001 joins this list only once it has an
-    // active default payment account: listing it earlier would fail startup.
-    private static final Set<String> MANAGED_COMPANY_CODES = Set.of(
-            "CMP-BDK-001",
-            "CMP-ADR-001"
-    );
-
     private final CompanyRepository companyRepository;
     private final PaymentAccountRepository paymentAccountRepository;
     private final DarajaPullRegistrationService darajaPullRegistrationService;
+    private final PaymentAccountReadinessService readinessService;
 
     @Value("${spring.flyway.enabled:true}")
     private boolean flywayEnabled;
+
+    /**
+     * false (default): a company without a usable account is reported and cannot take
+     * payments, but one company's missing account never stops the platform for the others.
+     * true: refuse to start, as before, for single-company installations that prefer it.
+     */
+    @Value("${payments.startup.fail-on-unready-company:false}")
+    private boolean failOnUnreadyCompany;
 
     @Override
     public void run(ApplicationArguments args) {
@@ -51,31 +55,30 @@ public class PaymentAccountStartupValidator implements ApplicationRunner {
             }
             throw e;
         }
+        // Every active company in the database is checked: none is named in code, so a
+        // newly onboarded company is covered from its first restart.
+        int notReady = 0;
         for (Company company : activeCompanies) {
-            String companyCode = company.getCode();
-            if (!MANAGED_COMPANY_CODES.contains(companyCode)) {
-                log.warn("Skipping payment-account startup validation for unmanaged active company {}. " +
-                                "This legacy or stale tenant must be reconciled separately.", companyCode);
+            PaymentReadinessResponse readiness = readinessService.check(company);
+            if (readiness.ready()) {
+                log.info("Payment-account startup validation: {} ready ({} {} {}).", company.getCode(),
+                        readiness.provider(), readiness.accountType(), readiness.shortCode());
                 continue;
             }
-
-            boolean paybill = paymentAccountRepository
-                    .findByCompany_CodeAndAccountTypeAndIsDefaultTrueAndIsActiveTrue(
-                            companyCode, PaymentAccountType.PAYBILL)
-                    .isPresent();
-            boolean till = !paybill && paymentAccountRepository
-                    .findByCompany_CodeAndAccountTypeAndIsDefaultTrueAndIsActiveTrue(
-                            companyCode, PaymentAccountType.TILL)
-                    .isPresent();
-            if (!paybill && !till) {
-                throw new IllegalStateException("Active company " + companyCode
-                        + " has no default active PAYBILL or TILL payment account. Refusing to start.");
-            }
-            log.info("Payment-account startup validation selected {} for company {}.",
-                    paybill ? PaymentAccountType.PAYBILL : PaymentAccountType.TILL, companyCode);
+            notReady++;
+            // Payments for this company fail closed (MpesaService never falls back to another
+            // company's account), so the other companies keep working.
+            log.error("PAYMENT_ACCOUNT_NOT_READY company={} problem=\"{}\" — this company cannot take payments "
+                    + "until it is fixed (POST/PUT /api/v1/companies/{}/payment-accounts).",
+                    company.getCode(), readiness.problem(), company.getCode());
         }
-        log.info("Payment-account startup validation passed for {} active managed companies.",
-                activeCompanies.stream().filter(company -> MANAGED_COMPANY_CODES.contains(company.getCode())).count());
+        if (notReady > 0 && failOnUnreadyCompany) {
+            throw new IllegalStateException(notReady + " active company(ies) cannot take payments "
+                    + "(payments.startup.fail-on-unready-company=true). Refusing to start.");
+        }
+        log.info("Payment-account startup validation finished: {} of {} active companies ready.",
+                activeCompanies.size() - notReady, activeCompanies.size());
+
         validatePullRegistration();
     }
 
