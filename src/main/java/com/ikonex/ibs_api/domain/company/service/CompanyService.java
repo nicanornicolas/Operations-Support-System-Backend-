@@ -8,6 +8,8 @@ import com.ikonex.ibs_api.domain.company.dto.CompanyPaymentAccountView;
 import com.ikonex.ibs_api.domain.company.dto.UpdateCompanyBrandingRequest;
 import com.ikonex.ibs_api.domain.company.dto.MpesaProbeResponse;
 import com.ikonex.ibs_api.domain.company.dto.PaymentAccountRequest;
+import com.ikonex.ibs_api.domain.company.dto.PaymentAccountUpdateRequest;
+import com.ikonex.ibs_api.domain.company.dto.PaymentReadinessResponse;
 import com.ikonex.ibs_api.domain.company.dto.PaymentAccountResponse;
 import com.ikonex.ibs_api.domain.company.entity.Company;
 import com.ikonex.ibs_api.domain.company.entity.PaymentAccount;
@@ -29,6 +31,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
 import java.util.regex.Pattern;
 
 @Slf4j
@@ -43,6 +46,8 @@ public class CompanyService {
     private final ScopedQueryService scopedQueryService;
     private final MpesaService mpesaService;
     private final DarajaPullRegistrationService darajaPullRegistrationService;
+    private final com.ikonex.ibs_api.paymentintegration.service.PaymentAccountReadinessService paymentAccountReadinessService;
+    private final org.springframework.context.ApplicationEventPublisher eventPublisher;
 
     private static final Pattern HEX_COLOR_PATTERN = Pattern.compile("^#[0-9a-fA-F]{6}$");
     private static final Pattern PHONE_PATTERN = Pattern.compile("^[0-9+\\-]+$");
@@ -86,7 +91,10 @@ public class CompanyService {
                 .alias(request.getAlias().trim())
                 .isActive(true)
                 .build();
-        company = companyRepository.save(company);
+        company = companyRepository.saveAndFlush(company);
+        // known to the tenant registry at once: the company can be selected and bound without a restart
+        eventPublisher.publishEvent(new com.ikonex.ibs_api.platform.tenancy.TenantProvisionedEvent(company.getId(), company.getCode()));
+
         auditLogService.log(
                 SecurityUtils.getCurrentUsername(),
                 AuditModules.SYSTEM_SETUP,
@@ -99,12 +107,23 @@ public class CompanyService {
         return toResponse(company);
     }
 
+    /** Providers with a working integration. A new provider is added here together with its client. */
+    private static final java.util.Set<String> SUPPORTED_PROVIDERS = java.util.Set.of("MPESA");
+
     @Transactional
     public PaymentAccountResponse createPaymentAccount(String companyCode, PaymentAccountRequest request) {
         Company company = companyRepository.findByCode(companyCode)
                 .orElseThrow(() -> new ApiException("Company not found: " + companyCode, HttpStatus.NOT_FOUND));
 
+        String provider = request.getProvider() == null || request.getProvider().isBlank()
+                ? "MPESA" : request.getProvider().trim().toUpperCase();
+        if (!SUPPORTED_PROVIDERS.contains(provider)) {
+            throw new ApiException("Payment provider " + provider + " is not integrated yet. Supported: "
+                    + String.join(", ", SUPPORTED_PROVIDERS), HttpStatus.BAD_REQUEST);
+        }
+
         PaymentAccountType accountType = request.getAccountType();
+        String shortCode = request.getShortCode().trim();
         if (accountType == PaymentAccountType.PAYBILL
                 && request.getTillNumber() != null && !request.getTillNumber().isBlank()) {
             throw new ApiException("PAYBILL accounts must not carry a till/account reference", HttpStatus.BAD_REQUEST);
@@ -113,16 +132,35 @@ public class CompanyService {
                 && (request.getTillNumber() == null || request.getTillNumber().isBlank())) {
             throw new ApiException("tillNumber is required for TILL accounts", HttpStatus.BAD_REQUEST);
         }
+        // An account that collects by STK push is useless without all three credentials:
+        // refuse it now instead of failing at the first customer payment.
+        if (accountType != PaymentAccountType.BANK
+                && (isBlank(request.getClientKey()) || isBlank(request.getClientSecret()) || isBlank(request.getPasskey()))) {
+            throw new ApiException("clientKey, clientSecret and passkey are all required for a " + accountType
+                    + " account", HttpStatus.BAD_REQUEST);
+        }
+        requireShortCodeFree(provider, shortCode, company);
+
+        // The first collection account of a company becomes its default; a later one only when asked.
+        boolean hasDefault = paymentAccountRepository.findByCompany_IdAndIsActiveTrue(company.getId()).stream()
+                .anyMatch(existing -> Boolean.TRUE.equals(existing.getIsDefault())
+                        && existing.getAccountType() != PaymentAccountType.BANK);
+        boolean makeDefault = Boolean.TRUE.equals(request.getIsDefault())
+                || (!hasDefault && accountType != PaymentAccountType.BANK);
+        if (makeDefault) {
+            demoteCurrentDefault(company, accountType, null);
+        }
 
         PaymentAccount account = PaymentAccount.builder()
                 .company(company)
-                .provider("MPESA")
+                .provider(provider)
                 .accountType(accountType)
-                .shortCode(request.getShortCode())
+                .shortCode(shortCode)
                 .accountReference(accountType == PaymentAccountType.PAYBILL ? null : request.getTillNumber())
-                .encryptedConsumerKey(request.getClientKey() != null ? encryptionUtil.encrypt(request.getClientKey()) : null)
-                .encryptedConsumerSecret(request.getClientSecret() != null ? encryptionUtil.encrypt(request.getClientSecret()) : null)
-                .isDefault(Boolean.TRUE.equals(request.getIsDefault()))
+                .encryptedConsumerKey(encryptOrNull(request.getClientKey()))
+                .encryptedConsumerSecret(encryptOrNull(request.getClientSecret()))
+                .encryptedPasskey(encryptOrNull(request.getPasskey()))
+                .isDefault(makeDefault)
                 .isActive(true)
                 .build();
         account = paymentAccountRepository.save(account);
@@ -132,12 +170,115 @@ public class CompanyService {
                 AuditModules.PAYMENT_INTEGRATION,
                 "Payment Account",
                 AuditModules.Action.POST,
-                "Payment account created for " + companyCode + " (" + accountType + " " + request.getShortCode() + ")",
+                "Payment account created for " + companyCode + " (" + provider + " " + accountType + " " + shortCode
+                        + (makeDefault ? ", default" : "") + ")",
                 "/api/v1/companies/" + companyCode + "/payment-accounts",
                 true
         );
+
         registerPullBestEffort(account);
+
         return toAccountResponse(account, company.getCode());
+    }
+
+    /**
+     * Replaces credentials, or changes which account is the default / whether it is active.
+     * Only the fields sent are changed. An active company always keeps one default
+     * collection account: the last one cannot be switched off or demoted.
+     */
+    @Transactional
+    public PaymentAccountResponse updatePaymentAccount(String companyCode, UUID accountId, PaymentAccountUpdateRequest request) {
+        Company company = companyRepository.findByCode(companyCode)
+                .orElseThrow(() -> new ApiException("Company not found: " + companyCode, HttpStatus.NOT_FOUND));
+        PaymentAccount account = paymentAccountRepository.findByIdAndCompany_Id(accountId, company.getId())
+                .orElseThrow(() -> new ApiException("Payment account not found", HttpStatus.NOT_FOUND));
+
+        List<String> changed = new ArrayList<>();
+        if (!isBlank(request.getClientKey())) {
+            account.setEncryptedConsumerKey(encryptionUtil.encrypt(request.getClientKey().trim()));
+            changed.add("consumer key");
+        }
+        if (!isBlank(request.getClientSecret())) {
+            account.setEncryptedConsumerSecret(encryptionUtil.encrypt(request.getClientSecret().trim()));
+            changed.add("consumer secret");
+        }
+        if (!isBlank(request.getPasskey())) {
+            account.setEncryptedPasskey(encryptionUtil.encrypt(request.getPasskey().trim()));
+            changed.add("passkey");
+        }
+
+        boolean wasDefaultAndActive = Boolean.TRUE.equals(account.getIsDefault()) && Boolean.TRUE.equals(account.getIsActive());
+        boolean active = request.getIsActive() != null ? request.getIsActive() : Boolean.TRUE.equals(account.getIsActive());
+        boolean isDefault = request.getIsDefault() != null ? request.getIsDefault() : Boolean.TRUE.equals(account.getIsDefault());
+
+        if (active && !Boolean.TRUE.equals(account.getIsActive())) {
+            requireShortCodeFree(account.getProvider(), account.getShortCode(), company);
+        }
+        if (wasDefaultAndActive && !(active && isDefault) && Boolean.TRUE.equals(company.getIsActive())
+                && account.getAccountType() != PaymentAccountType.BANK) {
+            throw new ApiException("This is the company's default payment account. Make another account the default "
+                    + "first; an active company must always have one.", HttpStatus.CONFLICT);
+        }
+        if (isDefault && active && !wasDefaultAndActive) {
+            demoteCurrentDefault(company, account.getAccountType(), account.getId());
+            changed.add("default");
+        }
+        if (active != Boolean.TRUE.equals(account.getIsActive())) {
+            changed.add(active ? "activated" : "deactivated");
+        }
+        account.setIsActive(active);
+        account.setIsDefault(isDefault && active);
+        account = paymentAccountRepository.save(account);
+
+        // never the values: only which parts changed
+        auditLogService.log(
+                SecurityUtils.getCurrentUsername(),
+                AuditModules.PAYMENT_INTEGRATION,
+                "Payment Account",
+                AuditModules.Action.PUT,
+                "Payment account " + account.getShortCode() + " of " + companyCode + " updated: "
+                        + (changed.isEmpty() ? "no change" : String.join(", ", changed)),
+                "/api/v1/companies/" + companyCode + "/payment-accounts/" + accountId,
+                true
+        );
+        return toAccountResponse(account, company.getCode());
+    }
+
+    /** Can each active company take payments? SYSADMIN sees all; others their own company. */
+    public List<PaymentReadinessResponse> getPaymentReadiness() {
+        String scope = scopedQueryService.resolveEffectiveCompanyScope(null);
+        return paymentAccountReadinessService.checkActiveCompanies().stream()
+                .filter(readiness -> scope == null || scope.equalsIgnoreCase(readiness.companyCode()))
+                .toList();
+    }
+
+    /** A paybill / till number in use by another company can never be added: callbacks are traced by it. */
+    private void requireShortCodeFree(String provider, String shortCode, Company company) {
+        for (PaymentAccount other : paymentAccountRepository.findByProviderAndShortCodeAndIsActiveTrue(provider, shortCode)) {
+            boolean sameCompany = other.getCompany() != null && company.getId().equals(other.getCompany().getId());
+            throw new ApiException(sameCompany
+                    ? "This company already has an active account with short code " + shortCode
+                    : "Short code " + shortCode + " is already in use by another company", HttpStatus.CONFLICT);
+        }
+    }
+
+    /** One default per company and account type: the previous default steps down in the same transaction. */
+    private void demoteCurrentDefault(Company company, PaymentAccountType accountType, UUID exceptAccountId) {
+        paymentAccountRepository
+                .findByCompany_IdAndAccountTypeAndIsDefaultTrueAndIsActiveTrue(company.getId(), accountType)
+                .filter(current -> !current.getId().equals(exceptAccountId))
+                .ifPresent(current -> {
+                    current.setIsDefault(false);
+                    paymentAccountRepository.saveAndFlush(current);
+                });
+    }
+
+    private String encryptOrNull(String value) {
+        return isBlank(value) ? null : encryptionUtil.encrypt(value.trim());
+    }
+
+    private static boolean isBlank(String value) {
+        return value == null || value.isBlank();
     }
 
     /**
@@ -182,7 +323,10 @@ public class CompanyService {
                             account.getIsActive(),
                             account.getProvider(),
                             maskedKey,
-                            toResponse(company)
+                            toResponse(company),
+                            account.getId(),
+                            paymentAccountReadinessService.credentialsComplete(account),
+                            account.getPullRegistrationStatus()
                     );
                 })
                 .toList();
@@ -269,6 +413,8 @@ public class CompanyService {
                 .accountReference(account.getAccountReference())
                 .isDefault(account.getIsDefault())
                 .isActive(account.getIsActive())
+                .provider(account.getProvider())
+                .credentialsComplete(paymentAccountReadinessService.credentialsComplete(account))
                 .build();
     }
 }

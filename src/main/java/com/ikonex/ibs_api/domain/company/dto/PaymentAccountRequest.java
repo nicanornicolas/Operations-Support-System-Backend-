@@ -29,5 +29,13 @@ public class PaymentAccountRequest {
     @Size(max = 512, message = "Client secret must be at most 512 characters")
     private String clientSecret;
 
+    /** M-Pesa online (STK push) passkey. Required for PAYBILL and TILL: without it no payment can be requested. */
+    @Size(max = 512, message = "Passkey must be at most 512 characters")
+    private String passkey;
+
+    /** Mobile-money provider. Only MPESA is integrated today; omitted = MPESA. */
+    @Size(max = 30, message = "Provider must be at most 30 characters")
+    private String provider;
+
     private Boolean isDefault = false;
 }

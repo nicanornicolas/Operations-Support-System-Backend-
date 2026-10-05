@@ -17,4 +17,8 @@ public class CompanyPaymentAccountView {
     private final String provider;
     private final String maskedConsumerKey;
     private final CompanyResponse companyBranding;
+    private final java.util.UUID id;
+    /** Key, secret and passkey are all stored: the account can request payments. */
+    private final Boolean credentialsComplete;
+    private final String pullRegistrationStatus;
 }
