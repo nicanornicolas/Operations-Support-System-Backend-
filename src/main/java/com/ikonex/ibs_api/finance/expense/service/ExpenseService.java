@@ -146,9 +146,15 @@ public class ExpenseService {
         }
     }
 
+    /** An expense of another company is "not found", the same answer as one that does not exist (D-11). */
     private Expense findExpense(UUID id) {
-        return expenseRepository.findById(id)
+        Expense expense = expenseRepository.findById(id)
                 .orElseThrow(() -> new ApiException("Expense not found", HttpStatus.NOT_FOUND));
+        String scope = scopedQueryService.resolveEffectiveCompanyScope(null);
+        if (scope != null && !scope.equalsIgnoreCase(expense.getCompanyId())) {
+            throw new ApiException("Expense not found", HttpStatus.NOT_FOUND);
+        }
+        return expense;
     }
 
     private void validateDateRange(LocalDate startDate, LocalDate endDate) {
