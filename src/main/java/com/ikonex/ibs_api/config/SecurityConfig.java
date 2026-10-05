@@ -69,6 +69,7 @@ public class SecurityConfig {
     private final JwtAuthenticationEntryPoint jwtAuthenticationEntryPoint;
     private final JwtAccessDeniedHandler jwtAccessDeniedHandler;
     private final CompanyContextFilter companyContextFilter;
+    private final com.ikonex.ibs_api.networkdevice.portal.PortalRouterFilter portalRouterFilter;
     private final Environment environment;
 
     @Value("${spring.profiles.active:default}")
@@ -421,6 +422,8 @@ public class SecurityConfig {
             )
             .addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class)
             .addFilterBefore(companyContextFilter, UsernamePasswordAuthenticationFilter.class)
+            // after the company filter: anonymous hotspot-portal calls take the company of their signed router
+            .addFilterBefore(portalRouterFilter, UsernamePasswordAuthenticationFilter.class)
             .formLogin(form -> form.disable());
 
         return http.build();
