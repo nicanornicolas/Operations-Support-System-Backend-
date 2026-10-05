@@ -32,6 +32,7 @@ import java.util.List;
 public class TriggerPaymentController {
 
     private final TriggerPaymentService triggerPaymentService;
+    private final com.ikonex.ibs_api.paymentintegration.service.PaymentCallbackGateway paymentCallbackGateway;
     private final UnifiedPaymentCallbackService unifiedPaymentCallbackService;
     private final AuditLogService auditLogService;
 
@@ -108,7 +109,7 @@ public class TriggerPaymentController {
     @PostMapping("/mpesa/callback")
     public ResponseEntity<String> mpesaCallback(@RequestBody MpesaCallbackDto callbackDto) {
         log.info("M-Pesa callback received on unified endpoint");
-        unifiedPaymentCallbackService.processCallback(callbackDto);
+        paymentCallbackGateway.process(callbackDto);
 
         auditLogService.log(
                 "SAFARICOM",

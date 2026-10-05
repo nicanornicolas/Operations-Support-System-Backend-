@@ -48,6 +48,7 @@ public class HotspotController {
 
     private final HotspotSessionService sessionService; 
     private final HotspotPaymentOrchestrator hotspotPaymentOrchestrator;
+    private final com.ikonex.ibs_api.paymentintegration.service.PaymentCallbackGateway paymentCallbackGateway;
     private final AuditLogService auditLogService;
     private final UnifiedPaymentCallbackService unifiedPaymentCallbackService;
     private final PublicVoucherRateLimiter publicVoucherRateLimiter;
@@ -393,7 +394,7 @@ public class HotspotController {
     @PublicEndpoint("POST /api/v1/hotspot/payment/callback — deprecated M-Pesa callback (IP/token gated)")
     public ResponseEntity<String> hotspotPaymentCallback(@RequestBody MpesaCallbackDto callbackDto) {
         log.warn("Deprecated endpoint /api/v1/hotspot/payment/callback called. Use /api/v1/payments/mpesa/callback instead.");
-        unifiedPaymentCallbackService.processCallback(callbackDto);
+        paymentCallbackGateway.process(callbackDto);
         auditLogService.log(
                 "SAFARICOM",
                 AuditModules.PAYMENT_INTEGRATION,

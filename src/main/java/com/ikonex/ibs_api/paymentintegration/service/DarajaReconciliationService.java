@@ -97,10 +97,18 @@ public class DarajaReconciliationService {
     @CircuitBreaker(name = "darajaPull", fallbackMethod = "pullTransactionsFallback")
     @Retry(name = "darajaCall")
     public List<DarajaTransaction> pullTransactionsForWindow(LocalDateTime from, LocalDateTime to) {
+        return pullTransactionsForWindow(from, to, null);
+    }
+
+    /** @param onlyCompany pull this company's short code only; null pulls every active company's */
+    List<DarajaTransaction> pullTransactionsForWindow(LocalDateTime from, LocalDateTime to, String onlyCompany) {
         List<DarajaTransaction> allTransactions = new ArrayList<>();
 
         List<Company> activeCompanies = companyRepository.findByIsActiveTrue();
         for (Company company : activeCompanies) {
+            if (onlyCompany != null && !sameCompany(onlyCompany, company.getCode())) {
+                continue;
+            }
             Optional<PaymentAccount> paybillAccount = paymentAccountRepository
                     .findByCompany_CodeAndAccountTypeAndIsDefaultTrueAndIsActiveTrue(
                             company.getCode(), PaymentAccountType.PAYBILL);
@@ -176,9 +184,25 @@ public class DarajaReconciliationService {
      */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public ReconciliationSummary reconcileWindow(LocalDate day) {
+        return reconcileWindow(day, null);
+    }
+
+    /**
+     * One company's day: only its short code is pulled and only its own payments are
+     * compared and reported. The scheduled sweep and the dashboard trigger call this once
+     * per company, each inside that company's binding, so one company's slow or failing
+     * Safaricom call never delays or mixes with another's.
+     *
+     * @param onlyCompany company code; null reconciles every company in one pass (older
+     *                    callers and tests)
+     */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public ReconciliationSummary reconcileWindow(LocalDate day, String onlyCompany) {
         LocalDateTime start = day.atStartOfDay(EAT_ZONE).toLocalDateTime();
         LocalDateTime end = day.plusDays(1).atStartOfDay(EAT_ZONE).toLocalDateTime();
-        List<DarajaTransaction> darajaTransactions = pullTransactionsForWindow(start, end);
+        List<DarajaTransaction> darajaTransactions = onlyCompany == null
+                ? pullTransactionsForWindow(start, end)
+                : pullTransactionsForWindow(start, end, onlyCompany);
         Set<String> darajaReceipts = new HashSet<>();
         int matched = 0;
         int unmatchedInIbs = 0;
@@ -329,6 +353,9 @@ public class DarajaReconciliationService {
 
         for (var payment : pppoeWindow) {
             String pppoeCompany = pppoeCompanyById.get(payment.getId());
+            if (onlyCompany != null && pppoeCompany != null && !sameCompany(onlyCompany, pppoeCompany)) {
+                continue;   // another company's payment: reconciled in that company's own run
+            }
             if (pppoeCompany == null) {
                 companyUnresolved++;
                 continue;
@@ -347,6 +374,9 @@ public class DarajaReconciliationService {
             }
         }
         for (var payment : triggerPaymentRepository.findByIssuccessfullTrueAndDatecreatedBetween(start, end)) {
+            if (onlyCompany != null && !sameCompany(onlyCompany, payment.getCompanyId())) {
+                continue;   // another company's payment: reconciled in that company's own run
+            }
             if (!pullRegisteredCompanies.contains(payment.getCompanyId())) {
                 notPullRegistered++;
                 continue;
@@ -376,7 +406,7 @@ public class DarajaReconciliationService {
 
         ReconciliationSummary summary = new ReconciliationSummary(day, darajaTransactions.size(),
                 eligibleIbsPayments, matched, unmatchedInIbs, unmatchedInDaraja, ambiguous, autoHealed);
-        log.info("Reconciliation for date {} SUMMARY: {}", day, summary);
+        log.info("Reconciliation for date {} company {} SUMMARY: {}", day, onlyCompany == null ? "ALL" : onlyCompany, summary);
         return summary;
     }
 
