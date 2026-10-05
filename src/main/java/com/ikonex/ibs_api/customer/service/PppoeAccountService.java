@@ -37,6 +37,7 @@ public class PppoeAccountService {
     private final AesEncryptionUtil aesEncryptionUtil;
     private final PasswordEncoder passwordEncoder;
     private final com.ikonex.ibs_api.platform.tenancy.CompanyAssignment companyAssignment;
+    private final com.ikonex.ibs_api.platform.tenancy.CompanyAccess companyAccess;
     private static final String PASSWORD_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789";
     private static final SecureRandom SECURE_RANDOM = new SecureRandom();
 
@@ -141,6 +142,7 @@ public class PppoeAccountService {
 
     public List<PppoeAccountResponse> getAccountsByCustomerId(UUID customerId) {
         return pppoeAccountRepository.findByCustomerId(customerId).stream()
+                .filter(account -> companyAccess.allows(account.getCompanyId()))   // own company's accounts only
                 .map(this::toResponse)
                 .collect(Collectors.toList());
     }
