@@ -33,14 +33,17 @@ public interface HotspotSessionRepository extends JpaRepository<HotspotSession, 
 
     Optional<HotspotSession> findFirstByVoucherCodeIgnoreCaseOrderByCreatedAtDesc(String voucherCode);
 
+    // The casts give a null parameter a text type. Without them PostgreSQL receives an untyped
+    // null, reads UPPER(null) as upper(bytea) and fails the whole query: every accounting
+    // record whose username is a voucher code (cleanMac = null) was rejected.
     @Query("""
             SELECT s FROM HotspotSession s
-            WHERE (:identifier IS NOT NULL AND (
-                UPPER(s.voucherCode) = UPPER(:identifier)
-                OR s.clientPhone = :identifier
-                OR s.payerPhone = :identifier
+            WHERE (CAST(:identifier AS string) IS NOT NULL AND (
+                UPPER(s.voucherCode) = UPPER(CAST(:identifier AS string))
+                OR s.clientPhone = CAST(:identifier AS string)
+                OR s.payerPhone = CAST(:identifier AS string)
             ))
-            OR (:cleanMac IS NOT NULL AND UPPER(s.macAddress) = UPPER(:cleanMac))
+            OR (CAST(:cleanMac AS string) IS NOT NULL AND UPPER(s.macAddress) = UPPER(CAST(:cleanMac AS string)))
             ORDER BY
                 CASE s.sessionStatus
                     WHEN 'ACTIVE' THEN 1

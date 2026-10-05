@@ -14,6 +14,12 @@ public class HotspotAccountingRequest {
     /** Acct-Output-Gigawords: times the 32-bit output octet counter wrapped. Optional. */
     private Long acctOutputGigawords;
 
+    /** NAS-IP-Address of the router that sent the record. Optional; when sent it decides the company. */
+    private String nasIpAddress;
+
+    public String getNasIpAddress() { return nasIpAddress; }
+    public void setNasIpAddress(String nasIpAddress) { this.nasIpAddress = nasIpAddress; }
+
     public String getUsername() { return username; }
     public void setUsername(String username) { this.username = username; }
 

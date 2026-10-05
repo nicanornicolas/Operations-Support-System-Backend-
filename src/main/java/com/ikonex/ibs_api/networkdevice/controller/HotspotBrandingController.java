@@ -82,12 +82,12 @@ public class HotspotBrandingController {
     @GetMapping(value = "/router/{rid}/login.html", produces = MediaType.TEXT_HTML_VALUE)
     public ResponseEntity<String> routerLoginPage(@PathVariable String rid, @RequestParam(required = false) String sig) {
         // the signature in the address proves the caller already holds this router's id
-        return routerIdSigner.verify(rid, sig)
-                .flatMap(id -> tenantRunner.callAsPlatform("portal:login-page", () -> deviceRepository.findByPublicId(id)))
+        // one platform-scope block: the router and its company are read before any company is known
+        return tenantRunner.callAsPlatform("portal:login-page", () -> routerIdSigner.verify(rid, sig)
+                .flatMap(deviceRepository::findByPublicId)
                 .filter(device -> Boolean.TRUE.equals(device.getActive()))
-                .map(device -> ResponseEntity.ok().contentType(MediaType.TEXT_HTML)
-                        .body(tenantRunner.callAsPlatform("portal:login-page", () -> loginPageService.render(device))))
-                .orElseGet(() -> ResponseEntity.status(HttpStatus.NOT_FOUND).body("Not found"));
+                .map(device -> ResponseEntity.ok().contentType(MediaType.TEXT_HTML).body(loginPageService.render(device)))
+                .orElseGet(() -> ResponseEntity.status(HttpStatus.NOT_FOUND).body("Not found")));
     }
 
     @Operation(summary = "Company shown on the hotspot purchase page",
@@ -105,7 +105,8 @@ public class HotspotBrandingController {
             @RequestParam(required = false) String company) {
         boolean verified = PortalRouterContext.current().isPresent();
         Company owner = hotspotSessionService.resolvePortalCompanyId(routerIdentity, clientIp, company)
-                .flatMap(code -> tenantRunner.callAsPlatform("portal:context", () -> companyRepository.findByCode(code)))
+                // read under the request's own binding: no company switch once the request has queried
+                .flatMap(companyRepository::findByCode)
                 .filter(c -> Boolean.TRUE.equals(c.getIsActive()))
                 .orElseThrow(() -> new ApiException("Unknown hotspot", HttpStatus.NOT_FOUND));
         return ResponseFactory.success("Hotspot portal context resolved", new PortalContextResponse(
