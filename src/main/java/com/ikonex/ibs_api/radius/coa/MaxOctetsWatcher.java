@@ -3,6 +3,7 @@ package com.ikonex.ibs_api.radius.coa;
 import com.ikonex.ibs_api.customer.service.MikrotikService;
 import com.ikonex.ibs_api.networkdevice.repository.HotspotSessionRepository;
 import com.ikonex.ibs_api.networkdevice.repository.NetworkDeviceRepository;
+import com.ikonex.ibs_api.platform.tenancy.TenantRunner;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -12,6 +13,7 @@ import org.springframework.stereotype.Component;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
 
 @Slf4j
 @Component
@@ -25,6 +27,7 @@ public class MaxOctetsWatcher {
     private final MikrotikService mikrotikService;
     private final NetworkDeviceRepository networkDeviceRepository;
     private final HotspotSessionRepository hotspotSessionRepository;
+    private final TenantRunner tenantRunner;
 
     @Scheduled(fixedDelay = 60_000)
     public void enforceDataQuotas() {
@@ -40,10 +43,11 @@ public class MaxOctetsWatcher {
                 log.debug("[Quota] radacct/radcheck unavailable, skipping Max-Octets enforcement: {}", ex.getMessage());
                 return;
             }
-            int ackCount = 0;
-            int fallbackCount = 0;
-            int errorCount = 0;
-            for (OverQuotaSession session : sessions) {
+            AtomicInteger ackCount = new AtomicInteger();
+            AtomicInteger fallbackCount = new AtomicInteger();
+            AtomicInteger errorCount = new AtomicInteger();
+            // radacct carries no company: each session runs for the company of its router
+            tenantRunner.forEachByCompany("job:quota-watch", sessions, this::companyOf, session -> {
                 log.warn("Quota exceeded for user: {} usage={} limit={} sessionId={}",
                         session.username(), session.totalOctets(), session.maxOctets(), session.sessionId());
                 String secret = networkDeviceRepository.findByIpAddress(session.nasIpAddress())
@@ -51,21 +55,21 @@ public class MaxOctetsWatcher {
                         .orElse(null);
                 CoaResult result = radiusCoaService.disconnectSession(session.username(), session.nasIpAddress(), secret);
                 if (result == CoaResult.ACK) {
-                    ackCount++;
+                    ackCount.incrementAndGet();
                 } else {
-                    fallbackCount++;
+                    fallbackCount.incrementAndGet();
                     log.warn("CoA quota disconnect failed for user {} with {}. Falling back to direct MikroTik disconnect.", session.username(), result);
                     try {
                         mikrotikService.disconnectUser(session.username());
                     } catch (Exception ex) {
-                        errorCount++;
+                        errorCount.incrementAndGet();
                         log.warn("Direct MikroTik quota fallback failed for user {}: {}", session.username(), ex.getMessage());
                     }
                 }
                 closeHotspotSession(session.username(), session.sessionId());
-            }
+            });
             log.info("[Quota] Max-Octets processed={} coaAck={} fallback={} errors={}",
-                    sessions.size(), ackCount, fallbackCount, errorCount);
+                    sessions.size(), ackCount.get(), fallbackCount.get(), errorCount.get());
         } finally {
             unlock();
         }
@@ -91,6 +95,16 @@ public class MaxOctetsWatcher {
                         rs.getLong("max_octets"),
                         rs.getString("acctsessionid")
                 ));
+    }
+
+    /** Company of the router the session runs on; else of the hotspot session behind the voucher. */
+    private String companyOf(OverQuotaSession session) {
+        return networkDeviceRepository.findByIpAddress(session.nasIpAddress())
+                .map(device -> device.getCompanyId())
+                .filter(company -> company != null && !company.isBlank())
+                .orElseGet(() -> hotspotSessionRepository.findFirstByVoucherCodeOrderByCreatedAtDesc(session.username())
+                        .map(hotspotSession -> hotspotSession.getCompanyId())
+                        .orElse(null));
     }
 
     private void closeHotspotSession(String username, String sessionId) {

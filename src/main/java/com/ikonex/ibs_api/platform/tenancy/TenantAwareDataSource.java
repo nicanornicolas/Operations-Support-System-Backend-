@@ -32,6 +32,21 @@ public class TenantAwareDataSource extends DelegatingDataSource {
             "SELECT set_config('app.tenant_id', ?, false), set_config('app.scope', ?, false), "
                     + "set_config('app.investor_id', ?, false)";
 
+    /**
+     * Which binding each connection in use was handed out with. Weak keys: an entry lasts
+     * only as long as the pool's handle for that checkout. Read by {@link TenantSwitchGuard}.
+     */
+    private static final java.util.Map<Connection, java.util.Optional<Binding>> CHECKOUTS =
+            java.util.Collections.synchronizedMap(new java.util.WeakHashMap<>());
+
+    /**
+     * The binding {@code connection} was handed out with (empty: handed out unbound); null
+     * when the connection is not tracked (binding switched OFF, or not PostgreSQL).
+     */
+    static java.util.Optional<Binding> bindingAtCheckout(Connection connection) {
+        return connection == null ? null : CHECKOUTS.get(connection);
+    }
+
     private final TenantBindingMode mode;
     private final Supplier<TenantBindingMonitor> monitor;
     /** null until the first connection; the settings exist on PostgreSQL only (tests run on H2). */
@@ -89,6 +104,7 @@ public class TenantAwareDataSource extends DelegatingDataSource {
                 statement.setString(3, binding == null || binding.investorId() == null ? "" : binding.investorId().toString());
                 statement.execute();
             }
+            CHECKOUTS.put(connection, java.util.Optional.ofNullable(binding));
             if (binding != null && log.isDebugEnabled()) {
                 log.debug("TENANCY_BIND scope={} tenant={} actor={}", binding.scope(), binding.tenantId(), binding.actor());
             }

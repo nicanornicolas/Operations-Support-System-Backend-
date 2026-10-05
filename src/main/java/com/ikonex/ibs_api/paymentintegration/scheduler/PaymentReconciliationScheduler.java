@@ -9,6 +9,7 @@ import com.ikonex.ibs_api.paymentintegration.service.HotspotProvisioningEventLis
 import com.ikonex.ibs_api.paymentintegration.service.MpesaService;
 import com.ikonex.ibs_api.paymentintegration.service.UnifiedPaymentCallbackService;
 import com.ikonex.ibs_api.tv.service.TvPaymentProvisioningService;
+import com.ikonex.ibs_api.platform.tenancy.TenantRunner;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
@@ -30,6 +31,7 @@ public class PaymentReconciliationScheduler {
     private final UnifiedPaymentCallbackService callbackService;
     private final HotspotProvisioningEventListener hotspotProvisioningEventListener;
     private final TvPaymentProvisioningService tvPaymentProvisioningService;
+    private final TenantRunner tenantRunner;
 
     @Value("${tv.provisioning.retry-window-minutes:1440}")
     private int tvProvisioningRetryWindowMinutes;
@@ -50,9 +52,9 @@ public class PaymentReconciliationScheduler {
         List<TriggerPayment> payments = triggerPaymentRepository.findPendingPaymentsInTimeWindow(
                 List.of("INITIATING", "PENDING", "PENDING_USER_PIN"), startTime, endTime);
 
-        for (TriggerPayment payment : payments) {
+        tenantRunner.forEachByCompany("job:stk-recovery", payments, TriggerPayment::getCompanyId, payment -> {
             if (payment.getCheckoutRequestId() == null || payment.getCheckoutRequestId().isBlank()) {
-                continue; // no accepted request exists to query
+                return; // no accepted request exists to query
             }
             try {
                 // The payment's own tenant: queryStkPush(id) alone passes a null company,
@@ -78,7 +80,7 @@ public class PaymentReconciliationScheduler {
             } catch (Exception e) {
                 log.error("STK reconciliation failed for {}", payment.getCheckoutRequestId(), e);
             }
-        }
+        });
     }
 
     /**
@@ -96,14 +98,14 @@ public class PaymentReconciliationScheduler {
         List<TriggerPayment> payments = triggerPaymentRepository.findPendingPaymentsInTimeWindow(
                 List.of("PAID_GL_POSTED", "PAID_GL_PENDING", "PAID_PROVISIONING_FAILED"), startTime, endTime);
 
-        for (TriggerPayment payment : payments) {
+        tenantRunner.forEachByCompany("job:hotspot-provision-retry", payments, TriggerPayment::getCompanyId, payment -> {
             if (payment.getSessionId() == null) {
-                continue; // legacy /trigger-payment rows have no session to activate
+                return; // legacy /trigger-payment rows have no session to activate
             }
             if (hotspotProvisioningEventListener.provision(payment.getId())) {
                 log.warn("Recovered unprovisioned hotspot payment {} (was {})", payment.getId(), payment.getStatus());
             }
-        }
+        });
     }
 
     /**
@@ -127,12 +129,12 @@ public class PaymentReconciliationScheduler {
             log.error("[TV-PROVISION] Could not load unprovisioned TV payments", e);
             return;
         }
-        for (TriggerPayment payment : payments) {
+        tenantRunner.forEachByCompany("job:tv-provision-retry", payments, TriggerPayment::getCompanyId, payment -> {
             TvPaymentProvisioningService.Outcome outcome = tvPaymentProvisioningService.provision(payment.getId());
             if (outcome == TvPaymentProvisioningService.Outcome.PROVISIONED) {
                 log.warn("[TV-PROVISION] Recovered unprovisioned TV payment {} (was {})", payment.getId(), payment.getStatus());
             }
-        }
+        });
     }
 
     /** status is varchar(50). */

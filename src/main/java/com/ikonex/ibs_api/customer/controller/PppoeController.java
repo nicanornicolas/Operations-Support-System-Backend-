@@ -46,6 +46,8 @@ import lombok.RequiredArgsConstructor;
 @RequiredArgsConstructor
 public class PppoeController {
     private final PppoeAccountService pppoeAccountService;
+    private final com.ikonex.ibs_api.paymentintegration.service.PaymentCallbackGateway paymentCallbackGateway;
+    private final com.ikonex.ibs_api.radius.service.RadiusTenantResolver radiusTenantResolver;
     private final SubscriptionService subscriptionService;
     private final PaymentService paymentService;
     private final RadiusService radiusService;
@@ -170,7 +172,7 @@ public class PppoeController {
     @PublicEndpoint("M-Pesa PPPoE payment callback (IP/token gated in SecurityConfig)")
     @PostMapping("/payments/callback")
     public ResponseEntity<String> mpesaCallback(@RequestBody MpesaCallbackDto callbackDto) {
-        paymentService.handleCallback(callbackDto);
+        paymentCallbackGateway.processPppoe(callbackDto);
         return ResponseEntity.ok("OK");
     }
 
@@ -180,7 +182,10 @@ public class PppoeController {
     @PublicEndpoint("RADIUS authentication callback (X-Radius-Api-Key/IP gated in SecurityConfig)")
     @PostMapping("/radius/auth")
     public ResponseEntity<ApiResponse<RadiusAuthResponse>> radiusAuth(@RequestBody RadiusAuthRequest request) {
-        RadiusAuthResponse response = radiusService.authenticate(request);
+        // handled under the company of the router (else of the account) that the request names
+        RadiusAuthResponse response = radiusTenantResolver.call(
+                radiusTenantResolver.forPppoeAuth(request.getNasIpAddress(), request.getRouterIp(), request.getUsername()),
+                "radius:auth", () -> radiusService.authenticate(request));
         return ResponseFactory.success("RADIUS authentication processed", response);
     }
 }

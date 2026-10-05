@@ -99,6 +99,21 @@ public class ClientImportService {
     private final HotspotRadiusService hotspotRadiusService;
     private final PasswordEncoder passwordEncoder;
     private final PlatformTransactionManager transactionManager;
+    private final com.ikonex.ibs_api.platform.tenancy.CompanyAssignment companyAssignment;
+    private final com.ikonex.ibs_api.platform.tenancy.TenantRegistry tenantRegistry;
+
+    /**
+     * The company every imported row is filed under: the caller's, or the one a SYSADMIN has
+     * selected (an import under "all companies" is refused). Existing customers, routers and
+     * packages are matched inside this company only.
+     */
+    private String importCompany() {
+        return companyAssignment.resolveForNewRecord(null);
+    }
+
+    private boolean inImportCompany(String recordCompany) {
+        return recordCompany != null && importCompany().equalsIgnoreCase(recordCompany.trim());
+    }
 
     public ImportClientResultDto importClients(MultipartFile file, boolean dryRun) {
         ImportClientResultDto result = ImportClientResultDto.builder().build();
@@ -106,6 +121,7 @@ public class ClientImportService {
             result.addError(0, "CSV file is required");
             return result;
         }
+        String company = importCompany();   // fails here, before any row is read, when no company is selected
 
         Set<String> seenUsernames = new HashSet<>();
         Set<String> seenEmails = new HashSet<>();
@@ -126,7 +142,8 @@ public class ClientImportService {
                 return result;
             }
 
-            Map<String, PppoePackage> packagesByName = mapByLowercase(pppoePackageRepository.findAll(), PppoePackage::getName);
+            Map<String, PppoePackage> packagesByName = mapByLowercase(
+                    pppoePackageRepository.findByTenantId(tenantRegistry.getId(company)), PppoePackage::getName);
 
             for (CSVRecord record : parser) {
                 result.addTotalRows(1);
@@ -315,11 +332,11 @@ public class ClientImportService {
                 CustomerUser::getPhoneNumber
         );
         Map<String, NetworkDevice> devicesByIp = mapByKey(
-                nasValues.isEmpty() ? List.of() : networkDeviceRepository.findByIpAddressIn(new ArrayList<>(nasValues)),
+                nasValues.isEmpty() ? List.of() : ownRouters(networkDeviceRepository.findByIpAddressIn(new ArrayList<>(nasValues))),
                 NetworkDevice::getIpAddress
         );
         Map<String, NetworkDevice> devicesByName = mapByLowercase(
-                nasValues.isEmpty() ? List.of() : networkDeviceRepository.findByNameIn(new ArrayList<>(nasValues)),
+                nasValues.isEmpty() ? List.of() : ownRouters(networkDeviceRepository.findByNameIn(new ArrayList<>(nasValues))),
                 NetworkDevice::getName
         );
         Set<Long> existingUserIds = usersByUsername.values().stream()
@@ -337,9 +354,18 @@ public class ClientImportService {
         return new BatchContext(usersByUsername, usersByEmail, usersByPhone, packagesByName, devicesByIp, devicesByName, subscribersByUserId, pppoeAccountsByUsername);
     }
 
+    /** Only the importing company's routers can serve imported customers. */
+    private List<NetworkDevice> ownRouters(List<NetworkDevice> devices) {
+        return devices.stream().filter(device -> inImportCompany(device.getCompanyId())).toList();
+    }
+
     private List<String> validateRow(ImportClientRowDto row, BatchContext context) {
         List<String> errors = new ArrayList<>();
         CustomerUser existingUser = context.usersByUsername().get(lower(row.getUsername()));
+        // A username held in another company is simply taken: the row must never update that account.
+        if (existingUser != null && !inImportCompany(existingUser.getCompanyId())) {
+            errors.add("Username is already taken: " + row.getUsername());
+        }
 
         if (hasText(row.getEmail())) {
             CustomerUser userWithEmail = context.usersByEmail().get(lower(row.getEmail()));
@@ -380,7 +406,7 @@ public class ClientImportService {
     private List<RadiusProvision> saveBatch(List<ValidatedImportRow> rows) {
         UserPrincipal currentUser = SecurityUtils.getCurrentUser();
         String stationId = currentUser != null ? currentUser.getStationId() : null;
-        String companyId = currentUser != null ? currentUser.getCompanyId() : null;
+        String companyId = importCompany();
         List<CustomerUser> usersToSave = new ArrayList<>();
         Map<ImportClientRowDto, String> generatedPasswords = new java.util.concurrent.ConcurrentHashMap<>();
         Map<ImportClientRowDto, String> encodedPasswords = new java.util.concurrent.ConcurrentHashMap<>();

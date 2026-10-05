@@ -19,6 +19,10 @@ import java.util.stream.Collectors;
 public class PppoePackageService {
 
     private final PppoePackageRepository pppoePackageRepository;
+    private final com.ikonex.ibs_api.platform.tenancy.CompanyAssignment companyAssignment;
+    private final com.ikonex.ibs_api.platform.tenancy.CompanyAccess companyAccess;
+    private final com.ikonex.ibs_api.platform.tenancy.TenantRegistry tenantRegistry;
+    private final com.ikonex.ibs_api.security.service.ScopedQueryService scopedQueryService;
 
     @Transactional
     public PppoePackageResponse createPackage(PppoePackageRequest request) {
@@ -38,11 +42,14 @@ public class PppoePackageService {
             throw new ApiException("maxDevices must be at least 1", HttpStatus.BAD_REQUEST);
         }
 
-        if (pppoePackageRepository.findByName(request.getName()).isPresent()) {
+        // A package belongs to one company: the caller's, or the one a SYSADMIN has selected.
+        UUID tenantId = tenantRegistry.getId(companyAssignment.resolveForNewRecord(null));
+        if (pppoePackageRepository.findByNameAndTenantId(request.getName(), tenantId).isPresent()) {
             throw new ApiException("Package with name already exists", HttpStatus.CONFLICT);
         }
 
         PppoePackage pkg = PppoePackage.builder()
+                .tenantId(tenantId)
                 .name(request.getName())
                 .uploadSpeed(request.getUploadSpeed())
                 .downloadSpeed(request.getDownloadSpeed())
@@ -62,7 +69,14 @@ public class PppoePackageService {
     }
 
     public List<PppoePackageResponse> getAllPackages() {
-        return pppoePackageRepository.findAll().stream()
+        // own company's packages; a SYSADMIN with no company selected sees every company's
+        String scope = scopedQueryService.resolveEffectiveCompanyScope(null);
+        List<PppoePackage> packages = scope == null
+                ? pppoePackageRepository.findAll()
+                : tenantRegistry.getId(scope) == null
+                        ? List.of()     // unknown company: nothing, never the unassigned packages
+                        : pppoePackageRepository.findByTenantId(tenantRegistry.getId(scope));
+        return packages.stream()
                 .map(this::toResponse)
                 .collect(Collectors.toList());
     }
@@ -70,6 +84,7 @@ public class PppoePackageService {
     public PppoePackageResponse getPackageById(UUID id) {
         PppoePackage pkg = pppoePackageRepository.findById(id)
                 .orElseThrow(() -> new ApiException("Package not found", HttpStatus.NOT_FOUND));
+        companyAccess.requireTenantOrNotFound(pkg.getTenantId(), "Package not found");
 
         return toResponse(pkg);
     }

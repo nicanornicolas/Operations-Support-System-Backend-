@@ -4,6 +4,7 @@ import com.ikonex.ibs_api.common.util.BusinessTime;
 import com.ikonex.ibs_api.tickets.entity.Ticket;
 import com.ikonex.ibs_api.tickets.repository.TicketRepository;
 import com.ikonex.ibs_api.tickets.service.TicketService;
+import com.ikonex.ibs_api.platform.tenancy.TenantRunner;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
@@ -22,6 +23,7 @@ public class SlaEscalationScheduler {
 
     private final TicketRepository ticketRepository;
     private final TicketService ticketService;
+    private final TenantRunner tenantRunner;
     private static final int BATCH_SIZE = 100;
     private static final int MAX_BATCH_ITERATIONS = 20;
 
@@ -51,7 +53,9 @@ public class SlaEscalationScheduler {
                 break;
             }
 
-            ticketService.processEscalationBatch(overduePage.getContent());
+            // one escalation transaction per company
+            tenantRunner.forEachCompanyBatch("job:sla-escalation", overduePage.getContent(),
+                    ticket -> tenantRunner.tenantIdOf(ticket.getCompanyId()), ticketService::processEscalationBatch);
             iterations++;
             if (iterations >= MAX_BATCH_ITERATIONS) {
                 log.error("SLA escalation scheduler exceeded {} batch iterations; remaining tickets will be picked up on the next tick", MAX_BATCH_ITERATIONS);

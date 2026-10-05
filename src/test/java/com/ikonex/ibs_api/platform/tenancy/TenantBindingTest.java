@@ -56,11 +56,13 @@ class TenantBindingTest {
                 company(BDK, "CMP-BDK-001", true), company(ADR, "CMP-ADR-001", true)));
         registry = new TenantRegistry(companyRepository);
         registry.refresh();
+        registry.publishInstance();
         resolver = new TenantBindingResolver(registry);
     }
 
     @AfterEach
     void tearDown() {
+        registry.unpublishInstance();
         TenantContext.clear();
     }
 
@@ -154,7 +156,7 @@ class TenantBindingTest {
     void runnerBindsEachActiveCompanyInTurnAndRestoresThePreviousBinding() {
         when(companyRepository.findAll()).thenReturn(List.of(
                 company(BDK, "CMP-BDK-001", true), company(ADR, "CMP-ADR-001", false)));
-        TenantRunner runner = new TenantRunner(companyRepository);
+        TenantRunner runner = new TenantRunner(companyRepository, registry);
         Binding outer = new Binding(null, Scope.PLATFORM, "system:scheduler", null, null);
         TenantContext.bind(outer);
 
@@ -167,7 +169,7 @@ class TenantBindingTest {
 
     @Test
     void oneCompanyFailingDoesNotStopTheOthers() {
-        TenantRunner runner = new TenantRunner(companyRepository);
+        TenantRunner runner = new TenantRunner(companyRepository, registry);
         List<UUID> done = new ArrayList<>();
         runner.forEachTenant("job:test", c -> {
             if (c.getId().equals(BDK)) {
@@ -177,6 +179,50 @@ class TenantBindingTest {
         });
         assertEquals(List.of(ADR), done);
         assertTrue(TenantContext.current().isEmpty());
+    }
+
+    @Test
+    void recordsAreHandledOnceEachUnderTheirOwnCompany() {
+        TenantRunner runner = new TenantRunner(companyRepository, registry);
+        List<String> handled = new ArrayList<>();
+        runner.forEachByCompany("job:test",
+                List.of("cmp-bdk-001:a", "CMP-ADR-001:b", "CMP-BDK-001:c", "CMP-XXX-001:d", ":e"),
+                record -> record.substring(0, record.indexOf(':')),
+                record -> handled.add(record.substring(record.indexOf(':') + 1) + "@"
+                        + TenantContext.current().orElseThrow().tenantId()));
+
+        // unknown and missing companies are skipped, never handled under another company
+        assertEquals(List.of("a@" + BDK, "c@" + BDK, "b@" + ADR), handled);
+        assertTrue(TenantContext.current().isEmpty());
+    }
+
+    @Test
+    void oneCompanyFailingDoesNotStopTheOthersRecords() {
+        TenantRunner runner = new TenantRunner(companyRepository, registry);
+        List<UUID> handled = new ArrayList<>();
+        runner.forEachByTenantId("job:test", List.of(BDK, ADR), id -> id, id -> {
+            if (id.equals(BDK)) {
+                throw new IllegalStateException("boom");
+            }
+            handled.add(id);
+        });
+        assertEquals(List.of(ADR), handled);
+    }
+
+    @Test
+    void ownPoolWorkRunsForTheNamedCompanyOrThePlatform() {
+        AtomicReference<Binding> seen = new AtomicReference<>();
+        TenantContext.bind(new Binding(BDK, Scope.TENANT, "caller", null, null));
+
+        TenantTaskDecorator.forCompany("CMP-ADR-001", "job:cleanup",
+                () -> seen.set(TenantContext.current().orElse(null))).run();
+        assertEquals(ADR, seen.get().tenantId());
+
+        TenantTaskDecorator.asPlatform("system:relay", () -> seen.set(TenantContext.current().orElse(null))).run();
+        assertEquals(Scope.PLATFORM, seen.get().scope());
+        assertNull(seen.get().tenantId());
+
+        assertEquals(BDK, TenantContext.current().orElseThrow().tenantId());   // the submitter keeps its own
     }
 
     @Test

@@ -37,6 +37,7 @@ public class SubscriptionService {
     private final MikrotikService mikrotikService;
     private final RadiusUserService radiusUserService;
     private final CustomerUserRepository customerUserRepository;
+    private final com.ikonex.ibs_api.platform.tenancy.CompanyAccess companyAccess;
 
     private Optional<PppoeSubscription> getActiveSubscription(UUID customerId) {
         List<PppoeSubscription> subscriptions = pppoeSubscriptionRepository.findByCustomerIdAndStatus(customerId, PppoeSubscriptionStatus.ACTIVE);
@@ -54,10 +55,15 @@ public class SubscriptionService {
 
         CustomerUser customer = customerUserRepository.findByUserid(request.getCustomerId().toString())
                 .orElseThrow(() -> new ApiException("Customer not found", HttpStatus.NOT_FOUND));
+        companyAccess.requireOrNotFound(customer.getCompanyId(), "Customer not found");
         Long customerIdxno = customer.getIdxno();
 
         PppoePackage pppoePackage = pppoePackageRepository.findById(request.getPackageId())
                 .orElseThrow(() -> new ApiException("Package not found", HttpStatus.NOT_FOUND));
+        // the package must be one of the customer's own company (also enforced by the database)
+        if (pppoePackage.getTenantId() != null) {
+            companyAccess.requireTenantOrNotFound(pppoePackage.getTenantId(), "Package not found");
+        }
 
         LocalDate startDate = LocalDate.now();
         LocalDate expiryDate = startDate.plusDays(resolveDurationDays(pppoePackage));
@@ -138,6 +144,7 @@ public class SubscriptionService {
 
     @Transactional
     public void renewSubscription(UUID customerId, UUID accountId) {
+        requireCustomerInCallerCompany(customerId);
         renewOrReactivateSubscription(customerId, accountId);
     }
 
@@ -252,7 +259,15 @@ public class SubscriptionService {
                 .orElse(true);
     }
 
+    /** Dashboard entry points check the customer's company; payment settlement calls the methods below directly. */
+    private void requireCustomerInCallerCompany(UUID customerId) {
+        CustomerUser customer = customerUserRepository.findByUserid(String.valueOf(customerId))
+                .orElseThrow(() -> new ApiException("Customer not found", HttpStatus.NOT_FOUND));
+        companyAccess.requireOrNotFound(customer.getCompanyId(), "Customer not found");
+    }
+
     public List<PppoeSubscriptionResponse> getSubscriptionsByCustomerId(UUID customerId) {
+        requireCustomerInCallerCompany(customerId);
         validatePppoeCustomer(customerId);
         return pppoeSubscriptionRepository.findByCustomerId(customerId).stream()
                 .map(this::toResponse)

@@ -28,6 +28,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import com.ikonex.ibs_api.platform.tenancy.TenantTaskDecorator;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -64,6 +65,14 @@ public class RemoteAccessTunnelService {
     private final NetworkDeviceRepository deviceRepository;
     private final TunnelSettings settings;
     private final ExecutorService relayExecutor = Executors.newCachedThreadPool();
+
+    /**
+     * Relay threads forward raw TCP to routers of any company and outlive the request
+     * that opened the tunnel: they run with platform scope, never the opener's company.
+     */
+    private Future<?> submitRelay(Runnable task) {
+        return relayExecutor.submit(TenantTaskDecorator.asPlatform("system:tunnel-relay", task));
+    }
 
     /** Live WinBox relays keyed by the bound public port. */
     private final Map<Integer, WinBoxRelay> activeWinboxRelays = new ConcurrentHashMap<>();
@@ -170,7 +179,7 @@ public class RemoteAccessTunnelService {
                         socket, deviceId, vpnIp, settings.getWinboxTargetPort(), authorizedClientIp);
                 activeWinboxRelays.put(port, relay);
                 deviceToPort.put(deviceId, port);
-                relayExecutor.submit(() -> serveWinBoxRelay(relay));
+                submitRelay(() -> serveWinBoxRelay(relay));
                 log.info("WinBox relay started for device {} on 0.0.0.0:{} → {}:{}",
                         deviceId, port, vpnIp, settings.getWinboxTargetPort());
                 return port;
@@ -216,7 +225,7 @@ public class RemoteAccessTunnelService {
             }
 
             Socket finalTarget = target;
-            relayExecutor.submit(() -> forwardBidirectional(relay, client, finalTarget));
+            submitRelay(() -> forwardBidirectional(relay, client, finalTarget));
         }
     }
 
@@ -228,8 +237,8 @@ public class RemoteAccessTunnelService {
         relay.activeSockets.add(a);
         relay.activeSockets.add(b);
         relay.touch();
-        Future<?> aToB = relayExecutor.submit(() -> pump(relay, a, b));
-        Future<?> bToA = relayExecutor.submit(() -> pump(relay, b, a));
+        Future<?> aToB = submitRelay(() -> pump(relay, a, b));
+        Future<?> bToA = submitRelay(() -> pump(relay, b, a));
         try {
             aToB.get();
         } catch (Exception ignored) {
@@ -270,7 +279,7 @@ public class RemoteAccessTunnelService {
             socket.setReuseAddress(false);
             socket.bind(new InetSocketAddress("127.0.0.1", settings.getWebfigLoopbackPort()), 64);
             this.webfigMultiplexer = socket;
-            relayExecutor.submit(this::serveWebfigMultiplexer);
+            submitRelay(this::serveWebfigMultiplexer);
             log.info("WebFig multiplexer listening on 127.0.0.1:{}", settings.getWebfigLoopbackPort());
         } catch (IOException e) {
             log.error("Failed to bind WebFig multiplexer on 127.0.0.1:{} — {}", settings.getWebfigLoopbackPort(), e.getMessage());
@@ -290,7 +299,7 @@ public class RemoteAccessTunnelService {
                 if (!socket.isClosed()) log.error("WebFig multiplexer accept error: {}", e.getMessage());
                 break;
             }
-            relayExecutor.submit(() -> handleWebfigConnection(client));
+            submitRelay(() -> handleWebfigConnection(client));
         }
     }
 
@@ -334,8 +343,8 @@ public class RemoteAccessTunnelService {
     }
 
     private void forwardWebfig(Socket client, Socket target) {
-        Future<?> a = relayExecutor.submit(() -> pumpRaw(client, target));
-        Future<?> b = relayExecutor.submit(() -> pumpRaw(target, client));
+        Future<?> a = submitRelay(() -> pumpRaw(client, target));
+        Future<?> b = submitRelay(() -> pumpRaw(target, client));
         try {
             a.get();
         } catch (Exception ignored) {

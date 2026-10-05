@@ -181,6 +181,59 @@ New behaviour users may notice: a SYSADMIN viewing **all companies** who creates
 
 ---
 
+## Part F — Hotspot router identity (deployed 2026-10-05)
+
+Each router gets its own login page carrying a signed router id; the purchase page then knows the router and its company for certain and shows that company's name. Routers that still have the old page keep working and are logged.
+
+**F1. Server settings (done at deploy)**
+`HOTSPOT_ROUTER_SIGNING_KEY` in `.env` (keep a copy in the password store: if it is lost or changed, every router page must be issued again), and in `docker-compose.yml` under `ibs-api: → environment:` the lines for `HOTSPOT_ROUTER_SIGNING_KEY`, `HOTSPOT_ROUTER_ID_MODE` (default `ACCEPT`), `HOTSPOT_ROUTER_HOST_CHECK` (default `LOG`), `HOTSPOT_PORTAL_BASE_URL`.
+```bash
+docker logs --since 10m ibs-api 2>&1 | grep "hotspot.router-id.mode"
+# [Hotspot] hotspot.router-id.mode=ACCEPT signingKey=set
+```
+
+**F2. Per router (one at a time, a quiet hour)**
+- [ ] In the dashboard open the router and download its hotspot login page (or `GET /api/v1/network-devices/{id}/hotspot-login-page` with an admin token). The file is valid for that router only.
+- [ ] Keep a copy of the router's current `hotspot/login.html`, then upload the new file in its place (WinBox → Files), or run the maintenance action "Sync hotspot files" if `HOTSPOT_BRANDING_BASE_URL` is set.
+- [ ] Connect a phone to that hotspot: the purchase page must show the company's name and its packages. Buy the cheapest package once.
+
+**F3. Watch**
+```bash
+docker logs --since 24h ibs-api 2>&1 | grep -E "HOTSPOT_LEGACY_ROUTER_RESOLUTION|HOTSPOT_HOST_MISMATCH|Refused portal request" | sed -E 's/^.{60}//' | sort | uniq -c
+```
+- `HOTSPOT_LEGACY_ROUTER_RESOLUTION router=…`: that router still serves the old page.
+- `HOTSPOT_HOST_MISMATCH`: a customer's address is outside the hotspot subnet recorded for the router. Usually the recorded subnet is wrong: correct it on the router's record.
+- `Refused portal request`: a wrong or copied router id. Send it if it repeats.
+
+**F4. Later, only when the legacy line has not appeared for a week:** set `HOTSPOT_ROUTER_ID_MODE=REQUIRE` and, if F3 showed no mismatches, `HOTSPOT_ROUTER_HOST_CHECK=ENFORCE`, then recreate the app as in C2. To go back, set `ACCEPT` / `LOG`.
+
+Accepted values: mode `OFF`, `ACCEPT`, `REQUIRE`; host check `OFF`, `LOG`, `ENFORCE`. **Any other mode value stops the app at startup**, as does `REQUIRE` without a key.
+
+---
+
+## Part G — Payment accounts
+
+**G1. Right after a deploy: are the companies ready?**
+```bash
+docker logs --since 10m ibs-api 2>&1 | grep -E "Payment-account startup validation|PAYMENT_ACCOUNT_NOT_READY"
+```
+Expected: `… CMP-BDK-001 ready (MPESA PAYBILL 4328053)`, the same for Adrinold, and `finished: N of M active companies ready`.
+- `PAYMENT_ACCOUNT_NOT_READY company=CMP-BST-001 problem="No default active PAYBILL or TILL payment account"` is expected until BeeSmart's account is added (G2).
+- `problem="The … is missing or cannot be read"` for Bedak or Adrinold means `ENCRYPTION_SECRET_KEY` on the server is not the key the credentials were saved with. **Do not continue; send the line.** Customers of that company cannot pay until it is fixed.
+- If the deploy itself fails with `active short codes used more than once`, two active accounts share a paybill / till number: send the message.
+
+The same answer is available at `GET /api/v1/companies/payment-readiness`.
+
+**G2. Give a company its payment account (BeeSmart now, any new company later)**
+- [ ] Dashboard → System → Companies → the company → Add payment account. Enter the paybill (or till) number, **consumer key, consumer secret and passkey** from Safaricom's Daraja portal. The first account becomes the default.
+- [ ] Press "Test" on the company: it asks Safaricom for a token with those credentials.
+- [ ] Run G1's readiness check again: the company must now be `ready`.
+- [ ] Buy the cheapest package once on one of that company's hotspots.
+
+No environment variable and no restart is needed. To replace a credential later, edit the account and enter only the value that changed.
+
+---
+
 ## Part D — What to send back
 
 - [ ] Day 1: output of Part 0 and the first `verify_state` file.

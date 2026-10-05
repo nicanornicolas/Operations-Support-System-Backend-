@@ -24,7 +24,9 @@ import java.io.IOException;
  * request: staff and customers their own company, investors their investor scope,
  * SYSADMIN the platform scope. For SYSADMIN only, {@code X-Company-Context} (header) or
  * {@code ibs_company_context} (cookie) narrows the request to one company; {@code ALL} or
- * an absent value means "union across companies" (the historical SYSADMIN default).
+ * an absent value means "union across companies" (the historical SYSADMIN default). A
+ * company that does not exist is refused (400) and every change of selection is written
+ * to the platform audit log.
  * Non-sysadmin principals can never switch context — an attempt is logged and ignored.
  * Anonymous requests (hotspot portal, payment callbacks) get no binding.
  * </p>
@@ -36,8 +38,11 @@ public class CompanyContextFilter extends OncePerRequestFilter {
 
     public static final String HEADER_COMPANY_CONTEXT = "X-Company-Context";
     public static final String COOKIE_COMPANY_CONTEXT = "ibs_company_context";
+    /** Error code of the 400 sent for a selected company that does not exist; the dashboard resets its selection on it. */
+    public static final String ERROR_UNKNOWN_COMPANY = "UNKNOWN_COMPANY_CONTEXT";
 
     private final TenantBindingResolver bindingResolver;
+    private final CompanyContextSwitchLog switchLog;
 
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
@@ -52,7 +57,21 @@ public class CompanyContextFilter extends OncePerRequestFilter {
                             HEADER_COMPANY_CONTEXT, attempted, principal.getUsername());
                 }
             }
-            TenantContext.bind(bindingResolver.resolve(principal, sysadmin ? resolveRequestedCompany(request) : null));
+            String requested = sysadmin ? resolveRequestedCompany(request) : null;
+            TenantContext.Binding binding = bindingResolver.resolve(principal, requested);
+            if (sysadmin && binding.scope() == TenantContext.Scope.TENANT && binding.tenantId() == null) {
+                // a company that does not exist is refused, never treated as "no company"
+                log.warn("Refusing unknown {}={} for {}", HEADER_COMPANY_CONTEXT, requested, principal.getUsername());
+                response.setStatus(HttpServletResponse.SC_BAD_REQUEST);
+                response.setContentType("application/json");
+                response.getWriter().write(
+                        "{\"success\":false,\"code\":\"" + ERROR_UNKNOWN_COMPANY + "\",\"message\":\"Unknown company selected.\"}");
+                return;
+            }
+            TenantContext.bind(binding);
+            if (sysadmin) {
+                switchLog.record(principal.getUsername(), binding.legacyCompanyCode(), request.getRequestURI());
+            }
             chain.doFilter(request, response);
         } finally {
             TenantContext.clear();

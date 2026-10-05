@@ -27,6 +27,11 @@ import java.util.Optional;
 public class ThreeWayReconciliationController {
 
     private final JdbcTemplate jdbcTemplate;
+    private final com.ikonex.ibs_api.security.service.ScopedQueryService scopedQueryService;
+    private final com.ikonex.ibs_api.platform.tenancy.TenantRegistry tenantRegistry;
+
+    /** No company matches this id: an unknown company sees zero, never every company. */
+    private static final java.util.UUID NO_COMPANY = new java.util.UUID(0L, 0L);
 
     @Data
     @Builder
@@ -44,30 +49,29 @@ public class ThreeWayReconciliationController {
     @GetMapping("/three-way")
     @Operation(summary = "Calculate 3-way variance report between Gateway, Ledger, and Service Delivery")
     public ResponseEntity<ApiResponse<ThreeWayReportResponse>> getThreeWayReport() {
-        // Gateway inflows (from actual payment tables: trigger_payment + pppoe_payment)
-        String mpesaSql = """
-            SELECT COALESCE(SUM(amount), 0) FROM (
-                SELECT amount FROM trigger_payments WHERE issuccessfull = true AND status = 'COMPLETED'
-                UNION ALL
-                SELECT amount FROM pppoe_payments WHERE status = 'COMPLETED'
-            ) AS combined
-            """;
-        BigDecimal totalMpesa = Optional.ofNullable(jdbcTemplate.queryForObject(mpesaSql, BigDecimal.class)).orElse(BigDecimal.ZERO);
+        // The caller's company; a SYSADMIN with no company selected sees every company.
+        String scope = scopedQueryService.resolveEffectiveCompanyScope(null);
+        java.util.UUID tenant = scope == null ? null
+                : java.util.Optional.ofNullable(tenantRegistry.getId(scope)).orElse(NO_COMPANY);
+        String company = tenant == null ? "" : " AND tenant_id = ?";      // a fixed fragment, never caller input
+        Object[] one = tenant == null ? new Object[0] : new Object[] {tenant};
+        Object[] two = tenant == null ? new Object[0] : new Object[] {tenant, tenant};
 
-        // Matched orders (from actual payment tables)
-        String ordersSql = """
-            SELECT COALESCE(SUM(amount), 0) FROM (
-                SELECT amount FROM trigger_payments WHERE issuccessfull = true AND status = 'COMPLETED'
-                UNION ALL
-                SELECT amount FROM pppoe_payments WHERE status = 'COMPLETED'
-            ) AS combined
-            """;
-        BigDecimal matchedOrders = Optional.ofNullable(jdbcTemplate.queryForObject(ordersSql, BigDecimal.class)).orElse(BigDecimal.ZERO);
+        // Gateway inflows (from actual payment tables: trigger_payment + pppoe_payment)
+        String paymentsSql = "SELECT COALESCE(SUM(amount), 0) FROM ("
+                + " SELECT amount FROM trigger_payments WHERE issuccessfull = true AND status = 'COMPLETED'" + company
+                + " UNION ALL"
+                + " SELECT amount FROM pppoe_payments WHERE status = 'COMPLETED'" + company
+                + " ) AS combined";
+        BigDecimal totalMpesa = Optional.ofNullable(jdbcTemplate.queryForObject(paymentsSql, BigDecimal.class, two)).orElse(BigDecimal.ZERO);
+
+        // Matched orders (from the same payment tables)
+        BigDecimal matchedOrders = Optional.ofNullable(jdbcTemplate.queryForObject(paymentsSql, BigDecimal.class, two)).orElse(BigDecimal.ZERO);
 
         // Delivered service value (ledger postings to revenue accounts)
         // Note: amount < 0 for revenue credits (negative amount = revenue)
-        String deliveredSql = "SELECT COALESCE(SUM(ABS(amount)), 0) FROM account_postings WHERE account_code IN ('4100', '4200', '4130', 'HOTSPOT_REVENUE', 'PPPOE_REVENUE') AND amount < 0";
-        BigDecimal delivered = Optional.ofNullable(jdbcTemplate.queryForObject(deliveredSql, BigDecimal.class)).orElse(BigDecimal.ZERO);
+        String deliveredSql = "SELECT COALESCE(SUM(ABS(amount)), 0) FROM account_postings WHERE account_code IN ('4100', '4200', '4130', 'HOTSPOT_REVENUE', 'PPPOE_REVENUE') AND amount < 0" + company;
+        BigDecimal delivered = Optional.ofNullable(jdbcTemplate.queryForObject(deliveredSql, BigDecimal.class, one)).orElse(BigDecimal.ZERO);
 
         // Disruption credits (not implemented yet, return 0)
         BigDecimal credits = BigDecimal.ZERO;

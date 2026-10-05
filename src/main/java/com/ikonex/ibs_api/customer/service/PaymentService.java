@@ -47,6 +47,7 @@ public class PaymentService {
     private final PppoePackageRepository pppoePackageRepository;
     private final AesEncryptionUtil aesEncryptionUtil;
     private final CustomerRepository customerRepository;
+    private final com.ikonex.ibs_api.platform.tenancy.CompanyAccess companyAccess;
 
     @Transactional
     public void initiateStkPush(PppoePaymentRequest request) {
@@ -60,6 +61,8 @@ public class PaymentService {
 
         CustomerUser customer = customerUserRepository.findByUserid(request.getCustomerId().toString())
                 .orElseThrow(() -> new ApiException("Customer not found", HttpStatus.NOT_FOUND));
+        // a payment request can only be raised for a customer of the caller's company
+        companyAccess.requireOrNotFound(customer.getCompanyId(), "Customer not found");
         Long customerIdxno = customer.getIdxno();
 
         PppoeAccount account = null;

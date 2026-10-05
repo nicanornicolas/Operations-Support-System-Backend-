@@ -9,6 +9,7 @@ import com.ikonex.ibs_api.customer.repository.PppoeSubscriptionRepository;
 import com.ikonex.ibs_api.customer.service.MikrotikService;
 import com.ikonex.ibs_api.radius.coa.CoaResult;
 import com.ikonex.ibs_api.radius.coa.RadiusCoaService;
+import com.ikonex.ibs_api.platform.tenancy.TenantRunner;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -18,6 +19,7 @@ import org.springframework.stereotype.Component;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
 
 @Slf4j
 @Component
@@ -31,6 +33,7 @@ public class ExpiryScheduler {
     private final RadiusCoaService radiusCoaService;
     private final com.ikonex.ibs_api.customer.service.RadiusUserService radiusUserService;
     private final JdbcTemplate jdbcTemplate;
+    private final TenantRunner tenantRunner;
 
     @Scheduled(cron = "0 0 0 * * *")
     public void markExpiredUsers() {
@@ -40,32 +43,37 @@ public class ExpiryScheduler {
         }
         log.info("[Scheduler] Marking expired PPPoE subscriptions...");
         try {
-            List<PppoeAccount> accountsToDisconnect = new ArrayList<>();
             LocalDate today = LocalDate.now();
-            pppoeSubscriptionRepository.findByExpiryDateLessThanEqualAndStatus(today, PppoeSubscriptionStatus.ACTIVE).forEach(subscription -> {
-                subscription.setStatus(PppoeSubscriptionStatus.EXPIRED);
-                subscription.setIsActive(false);
-                pppoeSubscriptionRepository.save(subscription);
-                List<PppoeAccount> accountsToProcess;
-                if (subscription.getAccount() != null && subscription.getAccount().getId() != null) {
-                    accountsToProcess = pppoeAccountRepository.findById(subscription.getAccount().getId())
-                            .map(java.util.Collections::singletonList)
-                            .orElse(java.util.Collections.emptyList());
-                } else {
-                    accountsToProcess = pppoeAccountRepository.findByCustomerId(subscription.getCustomerId());
-                }
-                accountsToProcess.forEach(account -> {
-                    account.setStatus(PppoeAccountStatus.SUSPENDED);
-                    account.setIsActive(false);
-                    pppoeAccountRepository.save(account);
-                    radiusUserService.disableUser(account.getUsername());
-                    accountsToDisconnect.add(account);
-                });
-            });
-            accountsToDisconnect.forEach(this::disconnectWithCoaFallback);
+            tenantRunner.forEachTenant("job:pppoe-expiry", company -> markExpiredUsers(company.getId(), today));
         } finally {
             unlock();
         }
+    }
+
+    private void markExpiredUsers(UUID tenantId, LocalDate today) {
+        List<PppoeAccount> accountsToDisconnect = new ArrayList<>();
+        pppoeSubscriptionRepository.findByExpiryDateLessThanEqualAndStatusAndTenantId(
+                today, PppoeSubscriptionStatus.ACTIVE, tenantId).forEach(subscription -> {
+            subscription.setStatus(PppoeSubscriptionStatus.EXPIRED);
+            subscription.setIsActive(false);
+            pppoeSubscriptionRepository.save(subscription);
+            List<PppoeAccount> accountsToProcess;
+            if (subscription.getAccount() != null && subscription.getAccount().getId() != null) {
+                accountsToProcess = pppoeAccountRepository.findById(subscription.getAccount().getId())
+                        .map(java.util.Collections::singletonList)
+                        .orElse(java.util.Collections.emptyList());
+            } else {
+                accountsToProcess = pppoeAccountRepository.findByCustomerId(subscription.getCustomerId());
+            }
+            accountsToProcess.forEach(account -> {
+                account.setStatus(PppoeAccountStatus.SUSPENDED);
+                account.setIsActive(false);
+                pppoeAccountRepository.save(account);
+                radiusUserService.disableUser(account.getUsername());
+                accountsToDisconnect.add(account);
+            });
+        });
+        accountsToDisconnect.forEach(this::disconnectWithCoaFallback);
     }
 
     private void disconnectWithCoaFallback(PppoeAccount account) {

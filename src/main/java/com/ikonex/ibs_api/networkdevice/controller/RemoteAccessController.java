@@ -36,6 +36,7 @@ import java.util.Map;
 public class RemoteAccessController {
 
     private final RemoteAccessTunnelService tunnelService;
+    private final com.ikonex.ibs_api.networkdevice.service.NetworkDeviceService deviceService;
     private final AuditLogService auditLogService;
 
     @Operation(summary = "Allocate a remote access tunnel for a device (WinBox relay + WebFig lease)",
@@ -44,6 +45,8 @@ public class RemoteAccessController {
     public ResponseEntity<ApiResponse<Map<String, Object>>> allocate(
             @PathVariable Long id,
             HttpServletRequest request) {
+        // a tunnel reaches into the router: only for a router of the caller's company
+        deviceService.findById(id);
         Map<String, Object> result = tunnelService.allocate(id, resolveClientIp(request));
         auditLogService.log("anonymous", AuditModules.SYSTEM_SETUP, "Allocate Remote Access Tunnel",
                 AuditModules.Action.POST, "Allocated remote access tunnel for device ID: " + id
@@ -56,6 +59,7 @@ public class RemoteAccessController {
             security = @SecurityRequirement(name = "bearerAuth"))
     @PostMapping("/{id}/tunnel/deallocate")
     public ResponseEntity<ApiResponse<Map<String, Object>>> deallocate(@PathVariable Long id) {
+        deviceService.findById(id);
         Map<String, Object> result = tunnelService.deallocate(id);
         auditLogService.log("anonymous", AuditModules.SYSTEM_SETUP, "Deallocate Remote Access Tunnel",
                 AuditModules.Action.POST, "Deallocated remote access tunnel for device ID: " + id,

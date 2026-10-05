@@ -71,6 +71,24 @@ public class DarajaPullRegistrationService {
      * back -- a rolled-back registration record would make the next boot retry blindly.
      */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
+    /**
+     * {@link #register} for a dashboard caller. {@code companyScope} is the caller's company
+     * (null for a SYSADMIN viewing all companies). An account of another company gets the
+     * same "not found" answer as one that does not exist, and nothing is sent or recorded.
+     */
+    public RegistrationResult registerWithinCompany(UUID paymentAccountId, String actor, String companyScope) {
+        if (companyScope != null) {
+            boolean own = paymentAccountRepository.findById(paymentAccountId)
+                    .map(account -> account.getCompany() != null
+                            && companyScope.equalsIgnoreCase(account.getCompany().getCode()))
+                    .orElse(false);
+            if (!own) {
+                return new RegistrationResult(STATUS_FAILED, null, "Payment account " + paymentAccountId + " not found");
+            }
+        }
+        return register(paymentAccountId, actor);
+    }
+
     public RegistrationResult register(UUID paymentAccountId, String actor) {
         Optional<PaymentAccount> found = paymentAccountRepository.findById(paymentAccountId);
         if (found.isEmpty()) {

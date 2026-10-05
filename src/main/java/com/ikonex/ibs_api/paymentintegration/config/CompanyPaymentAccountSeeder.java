@@ -112,10 +112,21 @@ public class CompanyPaymentAccountSeeder implements ApplicationRunner {
     }
 
     private void upsertPaybillAccount(Company company, CompanyMpesaCredentialsResolver.EnvMpesaCredentials c) {
-        PaymentAccount account = paymentAccountRepository
+        // Create only. The database is the source of truth for payment accounts: one that
+        // exists (seeded earlier, or added / re-keyed through the API) is never overwritten
+        // from environment values at restart.
+        if (paymentAccountRepository
                 .findByCompany_CodeAndAccountTypeAndIsDefaultTrueAndIsActiveTrue(
                         company.getCode(), PaymentAccountType.PAYBILL)
-                .orElseGet(PaymentAccount::new);
+                .isPresent()) {
+            return;
+        }
+        if (!paymentAccountRepository.findByProviderAndShortCodeAndIsActiveTrue("MPESA", c.shortCode()).isEmpty()) {
+            log.error("Seeder: short code {} from the environment is already used by an active payment account; "
+                    + "no account seeded for {}.", c.shortCode(), company.getCode());
+            return;
+        }
+        PaymentAccount account = new PaymentAccount();
 
         account.setCompany(company);
         account.setProvider("MPESA");

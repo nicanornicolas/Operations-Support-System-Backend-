@@ -69,6 +69,32 @@ public class CompanyController {
                 companyService.createPaymentAccount(code, request));
     }
 
+    @Operation(summary = "Change a payment account: replace credentials, make it the default, activate or deactivate it",
+               description = "Only the fields sent are changed. The short code cannot be changed: add a new account instead. "
+                       + "An active company's last default account cannot be switched off or demoted.",
+               security = @SecurityRequirement(name = "bearerAuth"))
+    @PutMapping("/{code}/payment-accounts/{accountId}")
+    @PreAuthorize("hasRole('SYSADMIN')")
+    @RequireStepUp
+    public ResponseEntity<ApiResponse<PaymentAccountResponse>> updatePaymentAccount(
+            @PathVariable String code,
+            @PathVariable java.util.UUID accountId,
+            @Valid @RequestBody com.ikonex.ibs_api.domain.company.dto.PaymentAccountUpdateRequest request) {
+        return ResponseFactory.success("Payment account updated successfully",
+                companyService.updatePaymentAccount(code, accountId, request));
+    }
+
+    @Operation(summary = "Can each active company take mobile-money payments?",
+               description = "One line per active company: ready, or what is missing (no default account, a credential "
+                       + "missing or unreadable). SYSADMIN sees every company, others their own. Reads stored data only; "
+                       + "use the payment-account test to check the provider accepts the credentials.",
+               security = @SecurityRequirement(name = "bearerAuth"))
+    @GetMapping("/payment-readiness")
+    @PreAuthorize("hasAnyRole('SYSADMIN','ADMIN','01','02')")
+    public ResponseEntity<ApiResponse<List<com.ikonex.ibs_api.domain.company.dto.PaymentReadinessResponse>>> paymentReadiness() {
+        return ResponseFactory.success("Payment readiness loaded successfully", companyService.getPaymentReadiness());
+    }
+
     @Operation(summary = "Get masked payment accounts for a company",
                security = @SecurityRequirement(name = "bearerAuth"))
     @GetMapping("/{code}/payment-accounts")

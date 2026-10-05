@@ -14,12 +14,13 @@ import com.ikonex.ibs_api.domain.company.entity.Company;
 import com.ikonex.ibs_api.domain.company.repository.CompanyRepository;
 import com.ikonex.ibs_api.finance.coa.dto.FinancialDimensions;
 import com.ikonex.ibs_api.finance.coa.service.AccountingService;
+import com.ikonex.ibs_api.platform.tenancy.TenantRunner;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
@@ -46,9 +47,10 @@ public class InvestorBillingScheduler {
     private final AccountingService accountingService;
     private final JdbcTemplate jdbcTemplate;
     private final CompanyRepository companyRepository;
+    private final TenantRunner tenantRunner;
+    private final TransactionTemplate transactionTemplate;
 
     @Scheduled(cron = "0 0 1 1 * *")
-    @Transactional
     public void runMonthEndBilling() {
         YearMonth previousMonth = YearMonth.now().minusMonths(1);
         log.info("Starting month-end billing for period: {}", previousMonth);
@@ -60,13 +62,16 @@ public class InvestorBillingScheduler {
 
         log.info("Found {} active agreements for period {}", activeAgreements.size(), previousMonth);
 
-        for (InvestorAgreement agreement : activeAgreements) {
-            try {
-                processAgreement(agreement, previousMonth);
-            } catch (Exception e) {
-                log.error("Failed to process agreement {}: {}", agreement.getAgreementCode(), e.getMessage(), e);
-            }
-        }
+        // each agreement is billed under its own company, in its own transaction: the
+        // snapshot and its postings are saved together or not at all
+        tenantRunner.forEachByTenantId("job:investor-billing", activeAgreements, InvestorAgreement::getCompanyId,
+                agreement -> {
+                    try {
+                        transactionTemplate.executeWithoutResult(status -> processAgreement(agreement, previousMonth));
+                    } catch (Exception e) {
+                        log.error("Failed to process agreement {}: {}", agreement.getAgreementCode(), e.getMessage(), e);
+                    }
+                });
 
         log.info("Month-end billing completed for period: {}", previousMonth);
     }

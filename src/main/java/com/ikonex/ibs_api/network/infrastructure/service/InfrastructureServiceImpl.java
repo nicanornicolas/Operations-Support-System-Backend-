@@ -37,6 +37,8 @@ public class InfrastructureServiceImpl implements InfrastructureService {
     private final NetworkDeviceRepository networkDeviceRepository;
     private final RouterNamingService routerNamingService;
     private final CompanyAssignmentCascade companyAssignmentCascade;
+    private final StationScopeGuard stationScopeGuard;
+    private final com.ikonex.ibs_api.platform.tenancy.CompanyAssignment companyAssignment;
 
     @Override
     public RegionResponse createRegion(RegionRequest request) {
@@ -90,6 +92,8 @@ public class InfrastructureServiceImpl implements InfrastructureService {
                 .orElseThrow(() -> new ApiException("Target Region not found with ID: " + request.getRegionIdxno(), HttpStatus.NOT_FOUND));
 
         Location location = Location.builder()
+                // a location belongs to one company: the caller's, or the one a SYSADMIN has selected
+                .companyId(companyAssignment.resolveForNewRecord(null))
                 .region(region)
                 .name(request.getName().trim())
                 .latitude(request.getLatitude())
@@ -114,8 +118,7 @@ public class InfrastructureServiceImpl implements InfrastructureService {
 
     @Override
     public void deleteLocation(Long id) {
-        Location location = locationRepository.findById(id)
-                .orElseThrow(() -> new ApiException("Location not found", HttpStatus.NOT_FOUND));
+        Location location = stationScopeGuard.requireLocation(id, "Location not found");
         if (!location.getStations().isEmpty()) {
             throw new ApiException("Cannot delete location. It contains active stations.", HttpStatus.CONFLICT);
         }
@@ -124,8 +127,9 @@ public class InfrastructureServiceImpl implements InfrastructureService {
 
     @Override
     public StationResponse createStation(StationRequest request) {
-        Location location = locationRepository.findById(request.getLocationIdxno())
-                .orElseThrow(() -> new ApiException("Target Location not found with ID: " + request.getLocationIdxno(), HttpStatus.NOT_FOUND));
+        // a station can only be added under a location of the caller's company
+        Location location = stationScopeGuard.requireLocation(request.getLocationIdxno(),
+                "Target Location not found with ID: " + request.getLocationIdxno());
 
         Station station = Station.builder()
                 .location(location)
@@ -154,8 +158,7 @@ public class InfrastructureServiceImpl implements InfrastructureService {
 
     @Override
     public void deleteStation(Long id) {
-        Station station = stationRepository.findById(id)
-                .orElseThrow(() -> new ApiException("Station not found", HttpStatus.NOT_FOUND));
+        Station station = stationScopeGuard.requireStation(id);
         stationRepository.delete(station);
     }
 

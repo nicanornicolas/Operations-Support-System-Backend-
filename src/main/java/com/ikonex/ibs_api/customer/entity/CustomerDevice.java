@@ -26,6 +26,10 @@ import lombok.NoArgsConstructor;
 @AllArgsConstructor
 public class CustomerDevice {
 
+    /** Owning company; filled by the database from the customer, never by the application. */
+    @Column(name = "tenant_id", insertable = false, updatable = false)
+    private java.util.UUID tenantId;
+
     @Id
     @GeneratedValue(strategy = GenerationType.SEQUENCE, generator = "customer_devices_seq")
     @SequenceGenerator(name = "customer_devices_seq", sequenceName = "customer_devices_idxno_seq", allocationSize = 1)
