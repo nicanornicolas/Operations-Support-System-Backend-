@@ -15,6 +15,7 @@ import org.springframework.web.bind.annotation.*;
 import java.time.LocalDateTime;
 import java.util.List;
 
+@com.ikonex.ibs_api.platform.tenancy.PlatformWrite("Notification providers are shared by every company")
 @RestController
 @RequestMapping("/api/v1/notification-providers")
 public class NotificationProviderController {
