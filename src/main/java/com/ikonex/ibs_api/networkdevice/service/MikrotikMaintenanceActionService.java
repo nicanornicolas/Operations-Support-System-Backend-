@@ -82,6 +82,18 @@ public class MikrotikMaintenanceActionService {
      * API client cannot upload). Requires the branding base URL to be set.
      */
     public void syncHotspotFiles(String companyCode) {
+        syncHotspotFiles(companyCode, null);
+    }
+
+    /**
+     * @param routerPageUrl address of this router's own signed login page; when null the
+     *                      older per-company page (no signed router id) is fetched
+     */
+    public void syncHotspotFiles(String companyCode, String routerPageUrl) {
+        if (routerPageUrl != null && !routerPageUrl.isBlank()) {
+            runScript("/tool fetch mode=http url=\"" + routerPageUrl + "\" dst-path=hotspot/login.html");
+            return;
+        }
         String base = brandingBaseUrl == null ? "" : brandingBaseUrl.trim();
         if (base.isBlank()) {
             throw new RuntimeException("Hotspot branding base URL is not configured");

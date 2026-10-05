@@ -76,9 +76,18 @@ public class InvoiceService {
         }
         CustomerUser customer = customerUserRepository.findById(customerIdxno)
                 .orElseThrow(() -> new ApiException("Customer not found: " + customerIdxno, HttpStatus.NOT_FOUND));
+        if (!inCallerCompany(customer.getCompanyId())) {
+            throw new ApiException("Customer not found: " + customerIdxno, HttpStatus.NOT_FOUND);
+        }
 
         PppoeSubscription subscription = resolveSubscription(request, customer);
         String companyId = resolveCompany(customer, subscription, request);
+        // the invoice takes the customer's company; a subscription of another company cannot be billed to them
+        if (companyId == null || companyId.isBlank()
+                || (customer.getCompanyId() != null && !customer.getCompanyId().isBlank()
+                        && !companyId.equalsIgnoreCase(customer.getCompanyId()))) {
+            throw new ApiException("The subscription does not belong to this customer's company.", HttpStatus.BAD_REQUEST);
+        }
 
         if (companyId == null || companyId.isBlank()) {
             throw new ApiException("No company scope", HttpStatus.BAD_REQUEST);
@@ -234,9 +243,20 @@ public class InvoiceService {
         return "INV-" + companyId + "-" + year + "-" + rnd;
     }
 
+    /** An invoice of another company is "not found", the same answer as one that does not exist (D-11). */
     private Invoice findInvoice(Long id) {
-        return invoiceRepository.findById(id)
+        Invoice invoice = invoiceRepository.findById(id)
                 .orElseThrow(() -> new ApiException("Invoice not found: " + id, HttpStatus.NOT_FOUND));
+        if (!inCallerCompany(invoice.getCompanyId())) {
+            throw new ApiException("Invoice not found: " + id, HttpStatus.NOT_FOUND);
+        }
+        return invoice;
+    }
+
+    /** True for SYSADMIN viewing all companies; otherwise the record must belong to the caller's company. */
+    private boolean inCallerCompany(String recordCompany) {
+        String scope = scopedQueryService.resolveEffectiveCompanyScope(null);
+        return scope == null || scope.equalsIgnoreCase(recordCompany);
     }
 
     private InvoiceResponse toResponse(Invoice invoice) {

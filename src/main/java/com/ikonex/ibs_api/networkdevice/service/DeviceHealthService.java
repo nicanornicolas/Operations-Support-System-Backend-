@@ -6,6 +6,7 @@ import com.ikonex.ibs_api.networkdevice.dto.DeviceCacheData;
 import com.ikonex.ibs_api.networkdevice.entity.NetworkDevice;
 import com.ikonex.ibs_api.networkdevice.repository.NetworkDeviceRepository;
 import com.ikonex.ibs_api.networkdevice.util.AesEncryptionUtil;
+import com.ikonex.ibs_api.platform.tenancy.TenantRunner;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
@@ -29,14 +30,16 @@ public class DeviceHealthService {
     private final AesEncryptionUtil aesEncryptionUtil;
     private final MikrotikClient mikrotikClient;
     private final ObjectMapper objectMapper;
+    private final TenantRunner tenantRunner;
 
     @Value("${network-device.health.connect-timeout-ms:3000}")
     private int connectTimeoutMs;
 
     public void refreshAllActiveMikrotikDevices() {
-        deviceRepository.findByActiveTrue().stream()
+        List<NetworkDevice> mikrotiks = deviceRepository.findByActiveTrue().stream()
                 .filter(device -> "MIKROTIK".equalsIgnoreCase(device.getDeviceType()))
-                .forEach(this::refresh);
+                .toList();
+        tenantRunner.forEachByCompany("job:device-health", mikrotiks, NetworkDevice::getCompanyId, this::refresh);
     }
 
     public boolean refresh(NetworkDevice device) {

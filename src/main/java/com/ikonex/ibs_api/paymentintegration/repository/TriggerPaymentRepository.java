@@ -200,6 +200,30 @@ public interface TriggerPaymentRepository extends JpaRepository<TriggerPayment, 
                                            @Param("end") LocalDateTime end);
 
     @Query(value = """
+            SELECT COALESCE(SUM(np.price), 0)
+            FROM trigger_payments tp
+            JOIN net_packages np ON np.idxno = tp.package_id
+            WHERE tp.tenant_id = :tenantId
+            AND tp.issuccessfull = TRUE
+            AND tp.datecreated BETWEEN :start AND :end
+            """, nativeQuery = true)
+    BigDecimal sumSuccessfulRevenueForTenant(@Param("tenantId") UUID tenantId,
+                                             @Param("start") LocalDateTime start,
+                                             @Param("end") LocalDateTime end);
+
+    @Query(value = """
+            SELECT COUNT(*)
+            FROM trigger_payments tp
+            WHERE tp.tenant_id = :tenantId
+            AND tp.issuccessfull = :successful
+            AND tp.datecreated BETWEEN :start AND :end
+            """, nativeQuery = true)
+    long countBySuccessForTenant(@Param("tenantId") UUID tenantId,
+                                 @Param("successful") boolean successful,
+                                 @Param("start") LocalDateTime start,
+                                 @Param("end") LocalDateTime end);
+
+    @Query(value = """
             SELECT COUNT(*)
             FROM trigger_payments tp
             WHERE tp.issuccessfull = :successful

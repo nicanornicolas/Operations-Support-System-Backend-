@@ -7,16 +7,18 @@ import com.ikonex.ibs_api.domain.entitlement.repository.ServiceEntitlementReposi
 import com.ikonex.ibs_api.networkdevice.entity.NetworkDevice;
 import com.ikonex.ibs_api.networkdevice.repository.NetworkDeviceRepository;
 import com.ikonex.ibs_api.radius.coa.RadiusCoaService;
+import com.ikonex.ibs_api.platform.tenancy.TenantRunner;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
+import java.util.UUID;
 
 /**
  * Entitlement lifecycle sweeper (finding F5).
@@ -25,8 +27,9 @@ import java.util.Optional;
  * issues an RFC 5176 CoA disconnect to the serving NAS, and revokes the MAC's
  * FreeRADIUS radcheck/radreply rows so a lapsed TV/MAB session cannot rejoin.
  *
- * A single-instance PostgreSQL advisory lock guards concurrent sweeps across
- * app replicas. The live hotspot path keeps its own session/Expiration expiry
+ * The sweep runs once per company, each in its own transaction. A transaction-scoped
+ * PostgreSQL advisory lock per company guards concurrent sweeps across app replicas
+ * and is released at commit, so one company never waits for another. The live hotspot path keeps its own session/Expiration expiry
  * (same package validity source), so session expiry and entitlement expiry
  * stay in lockstep.
  */
@@ -35,44 +38,41 @@ import java.util.Optional;
 @RequiredArgsConstructor
 public class EntitlementExpiryScheduler {
 
-    private static final long SWEEP_LOCK_ID = 2026091701L;
+    private static final int SWEEP_LOCK_KEY = 2026091701;
 
     private final ServiceEntitlementRepository entitlementRepository;
     private final NetworkDeviceRepository networkDeviceRepository;
     private final RadiusCoaService radiusCoaService;
     private final JdbcTemplate jdbcTemplate;
+    private final TenantRunner tenantRunner;
+    private final TransactionTemplate transactionTemplate;
 
     @Scheduled(fixedDelay = 60000)
-    @Transactional
     public void sweepExpiredEntitlements() {
+        // the transaction starts inside the company binding, so its connection carries that company
+        tenantRunner.forEachTenant("job:entitlement-expiry", company -> transactionTemplate
+                .executeWithoutResult(status -> sweepExpiredEntitlements(company.getId())));
+    }
+
+    private void sweepExpiredEntitlements(UUID tenantId) {
         Boolean lockAcquired = jdbcTemplate.queryForObject(
-                "SELECT pg_try_advisory_lock(" + SWEEP_LOCK_ID + ")", Boolean.class);
-        if (Boolean.FALSE.equals(lockAcquired)) {
+                "SELECT pg_try_advisory_xact_lock(?, hashtext(?))", Boolean.class, SWEEP_LOCK_KEY, tenantId.toString());
+        if (!Boolean.TRUE.equals(lockAcquired)) {
             return;
         }
 
-        try {
-            // Entitlements are EAT-stamped (BusinessTime.nowEat()); evaluate the
-            // cutoff with the same clock so revocation is not skewed by the
-            // app server's local timezone.
-            List<ServiceEntitlement> expired = entitlementRepository
-                    .findByStatusAndExpiresAtBefore(EntitlementStatus.ACTIVE, BusinessTime.nowEat());
-            if (expired.isEmpty()) {
-                return;
-            }
+        // Entitlements are EAT-stamped (BusinessTime.nowEat()); evaluate the
+        // cutoff with the same clock so revocation is not skewed by the
+        // app server's local timezone.
+        List<ServiceEntitlement> expired = entitlementRepository
+                .findByStatusAndExpiresAtBeforeAndCompanyId(EntitlementStatus.ACTIVE, BusinessTime.nowEat(), tenantId);
 
-            for (ServiceEntitlement entitlement : expired) {
-                try {
-                    revokeEntitlement(entitlement);
-                } catch (Exception e) {
-                    log.error("[ENT-EXPIRY] Failed to revoke entitlement {}: {}",
-                            entitlement.getEntitlementCode(), e.getMessage(), e);
-                }
-            }
-        } finally {
+        for (ServiceEntitlement entitlement : expired) {
             try {
-                jdbcTemplate.execute("SELECT pg_advisory_unlock(" + SWEEP_LOCK_ID + ")");
-            } catch (Exception ignore) {
+                revokeEntitlement(entitlement);
+            } catch (Exception e) {
+                log.error("[ENT-EXPIRY] Failed to revoke entitlement {}: {}",
+                        entitlement.getEntitlementCode(), e.getMessage(), e);
             }
         }
     }

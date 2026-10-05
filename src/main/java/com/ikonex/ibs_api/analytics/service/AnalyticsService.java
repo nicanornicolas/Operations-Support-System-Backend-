@@ -38,6 +38,8 @@ public class AnalyticsService {
     private final PppoePaymentRepository pppoePaymentRepository;
     private final TriggerPaymentRepository triggerPaymentRepository;
     private final ExpenseRepository expenseRepository;
+    private final com.ikonex.ibs_api.security.service.ScopedQueryService scopedQueryService;
+    private final com.ikonex.ibs_api.platform.tenancy.TenantRegistry tenantRegistry;
     private final AccountPostingRepository accountPostingRepository;
 
     @Transactional(readOnly = true)
@@ -46,13 +48,18 @@ public class AnalyticsService {
         LocalDateTime start = startDate.atStartOfDay();
         LocalDateTime end = endDate.atTime(LocalTime.MAX);
 
-        BigDecimal pppoeRevenue = scale(pppoePaymentRepository.sumAmountByStatusAndCreatedAtBetween(PppoePaymentStatus.COMPLETED, start, end));
-        BigDecimal triggerRevenue = scale(triggerPaymentRepository.sumSuccessfulRevenueBetween(start, end));
-        long pppoeSuccessful = pppoePaymentRepository.countByStatusAndCreatedAtBetween(PppoePaymentStatus.COMPLETED, start, end);
-        long pppoeFailed = pppoePaymentRepository.countByStatusAndCreatedAtBetween(PppoePaymentStatus.FAILED, start, end)
-                + pppoePaymentRepository.countByStatusAndCreatedAtBetween(PppoePaymentStatus.CANCELLED, start, end);
-        long triggerSuccessful = triggerPaymentRepository.countBySuccessAndDatecreatedBetween(true, start, end);
-        long triggerFailed = triggerPaymentRepository.countBySuccessAndDatecreatedBetween(false, start, end);
+        UUID tenant = callerTenant();
+        BigDecimal pppoeRevenue = scale(tenant == null
+                ? pppoePaymentRepository.sumAmountByStatusAndCreatedAtBetween(PppoePaymentStatus.COMPLETED, start, end)
+                : pppoePaymentRepository.sumAmountForTenant(tenant, PppoePaymentStatus.COMPLETED, start, end));
+        BigDecimal triggerRevenue = scale(tenant == null
+                ? triggerPaymentRepository.sumSuccessfulRevenueBetween(start, end)
+                : triggerPaymentRepository.sumSuccessfulRevenueForTenant(tenant, start, end));
+        long pppoeSuccessful = countPppoe(tenant, PppoePaymentStatus.COMPLETED, start, end);
+        long pppoeFailed = countPppoe(tenant, PppoePaymentStatus.FAILED, start, end)
+                + countPppoe(tenant, PppoePaymentStatus.CANCELLED, start, end);
+        long triggerSuccessful = countHotspot(tenant, true, start, end);
+        long triggerFailed = countHotspot(tenant, false, start, end);
 
         long successfulPayments = pppoeSuccessful + triggerSuccessful;
         long failedPayments = pppoeFailed + triggerFailed;
@@ -94,8 +101,12 @@ public class AnalyticsService {
         validateDateRange(startDate, endDate);
         int safeLimit = limit <= 0 ? 10 : Math.min(limit, 100);
         List<TopCustomerPayment> result = new ArrayList<>();
-        for (Object[] row : pppoePaymentRepository.findTopCustomersByCompletedPayments(
-                startDate.atStartOfDay(), endDate.atTime(LocalTime.MAX), PageRequest.of(0, safeLimit))) {
+        UUID tenant = callerTenant();
+        LocalDateTime start = startDate.atStartOfDay();
+        LocalDateTime end = endDate.atTime(LocalTime.MAX);
+        for (Object[] row : tenant == null
+                ? pppoePaymentRepository.findTopCustomersByCompletedPayments(start, end, PageRequest.of(0, safeLimit))
+                : pppoePaymentRepository.findTopCustomersByCompletedPaymentsForTenant(tenant, start, end, PageRequest.of(0, safeLimit))) {
             result.add(TopCustomerPayment.builder()
                     .customerId((UUID) row[0])
                     .totalPaid(scale((BigDecimal) row[1]))
@@ -111,11 +122,16 @@ public class AnalyticsService {
         for (PppoePaymentStatus status : PppoePaymentStatus.values()) {
             result.put("PPPOE_" + status.name(), 0L);
         }
-        for (Object[] row : pppoePaymentRepository.countGroupedByStatus(startDate.atStartOfDay(), endDate.atTime(LocalTime.MAX))) {
+        UUID tenant = callerTenant();
+        LocalDateTime start = startDate.atStartOfDay();
+        LocalDateTime end = endDate.atTime(LocalTime.MAX);
+        for (Object[] row : tenant == null
+                ? pppoePaymentRepository.countGroupedByStatus(start, end)
+                : pppoePaymentRepository.countGroupedByStatusForTenant(tenant, start, end)) {
             result.put("PPPOE_" + row[0], (Long) row[1]);
         }
-        result.put("HOTSPOT_SUCCESSFUL", triggerPaymentRepository.countBySuccessAndDatecreatedBetween(true, startDate.atStartOfDay(), endDate.atTime(LocalTime.MAX)));
-        result.put("HOTSPOT_FAILED", triggerPaymentRepository.countBySuccessAndDatecreatedBetween(false, startDate.atStartOfDay(), endDate.atTime(LocalTime.MAX)));
+        result.put("HOTSPOT_SUCCESSFUL", countHotspot(tenant, true, start, end));
+        result.put("HOTSPOT_FAILED", countHotspot(tenant, false, start, end));
         return result;
     }
 
@@ -125,21 +141,24 @@ public class AnalyticsService {
         LocalDateTime start = startDate.atStartOfDay();
         LocalDateTime end = endDate.atTime(LocalTime.MAX);
         
+        // the caller's company (SYSADMIN: the selected one, or all companies)
+        String companyScope = scopedQueryService.resolveEffectiveCompanyScope(null);
+
         // Revenue from account postings (account codes starting with 4)
-        List<Object[]> revenuePostings = accountPostingRepository.sumByAccountPrefixAndDateRange("4%", start, end);
+        List<Object[]> revenuePostings = accountPostingRepository.sumByAccountPrefixAndDateRangeScoped(companyScope, "4%", start, end);
         BigDecimal totalRevenue = revenuePostings.stream()
             .map(row -> (BigDecimal) row[1])
             .reduce(BigDecimal.ZERO, BigDecimal::add)
             .setScale(2, RoundingMode.HALF_UP);
         
         // Expenses from account postings (account codes starting with 5,6,7)
-        BigDecimal totalExpenses = accountPostingRepository.sumByAccountPrefixAndDateRange("5%", start, end).stream()
+        BigDecimal totalExpenses = accountPostingRepository.sumByAccountPrefixAndDateRangeScoped(companyScope, "5%", start, end).stream()
             .map(row -> (BigDecimal) row[1])
             .reduce(BigDecimal.ZERO, BigDecimal::add)
-            .add(accountPostingRepository.sumByAccountPrefixAndDateRange("6%", start, end).stream()
+            .add(accountPostingRepository.sumByAccountPrefixAndDateRangeScoped(companyScope, "6%", start, end).stream()
                 .map(row -> (BigDecimal) row[1])
                 .reduce(BigDecimal.ZERO, BigDecimal::add))
-            .add(accountPostingRepository.sumByAccountPrefixAndDateRange("7%", start, end).stream()
+            .add(accountPostingRepository.sumByAccountPrefixAndDateRangeScoped(companyScope, "7%", start, end).stream()
                 .map(row -> (BigDecimal) row[1])
                 .reduce(BigDecimal.ZERO, BigDecimal::add))
             .setScale(2, RoundingMode.HALF_UP);
@@ -193,12 +212,42 @@ public class AnalyticsService {
         return widgets;
     }
 
+    /** No company for everyone except a SYSADMIN viewing all companies; an unknown company matches nothing. */
+    private static final UUID NO_COMPANY = new UUID(0L, 0L);
+
+    /**
+     * The company whose figures the caller may see: null for a SYSADMIN viewing all
+     * companies, otherwise the caller's (or the SYSADMIN-selected) company.
+     */
+    private UUID callerTenant() {
+        String scope = scopedQueryService.resolveEffectiveCompanyScope(null);
+        if (scope == null) {
+            return null;
+        }
+        UUID tenant = tenantRegistry.getId(scope);
+        return tenant != null ? tenant : NO_COMPANY;
+    }
+
+    private long countPppoe(UUID tenant, PppoePaymentStatus status, LocalDateTime start, LocalDateTime end) {
+        return tenant == null
+                ? pppoePaymentRepository.countByStatusAndCreatedAtBetween(status, start, end)
+                : pppoePaymentRepository.countByTenantIdAndStatusAndCreatedAtBetween(tenant, status, start, end);
+    }
+
+    private long countHotspot(UUID tenant, boolean successful, LocalDateTime start, LocalDateTime end) {
+        return tenant == null
+                ? triggerPaymentRepository.countBySuccessAndDatecreatedBetween(successful, start, end)
+                : triggerPaymentRepository.countBySuccessForTenant(tenant, successful, start, end);
+    }
+
     private Map<ExpenseCategory, BigDecimal> getExpenseBreakdown(LocalDate startDate, LocalDate endDate) {
         Map<ExpenseCategory, BigDecimal> result = new EnumMap<>(ExpenseCategory.class);
         for (ExpenseCategory category : ExpenseCategory.values()) {
             result.put(category, BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP));
         }
-        for (Object[] row : expenseRepository.sumByCategoryBetween(startDate, endDate)) {
+        // the caller's company (SYSADMIN: the selected one, or all companies)
+        String companyScope = scopedQueryService.resolveEffectiveCompanyScope(null);
+        for (Object[] row : expenseRepository.sumByCategoryBetweenScoped(companyScope, startDate, endDate)) {
             ExpenseCategory category = parseCategory(row[0]);
             result.put(category, result.get(category).add(scale((BigDecimal) row[1])));
         }

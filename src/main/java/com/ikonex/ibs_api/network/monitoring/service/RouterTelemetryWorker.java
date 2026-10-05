@@ -7,6 +7,7 @@ import com.ikonex.ibs_api.networkdevice.client.MikrotikConnection;
 import com.ikonex.ibs_api.networkdevice.client.RouterOsReplies;
 import com.ikonex.ibs_api.networkdiscovery.entity.NetworkRouter;
 import com.ikonex.ibs_api.networkdiscovery.repository.NetworkRouterRepository;
+import com.ikonex.ibs_api.platform.tenancy.TenantRunner;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.PageRequest;
@@ -26,6 +27,7 @@ public class RouterTelemetryWorker {
     private final RouterHealthSnapshotRepository snapshotRepository;
     private final MikrotikClientManager mikrotikClientManager;
     private final RouterTelemetryBroker telemetryBroker;
+    private final TenantRunner tenantRunner;
 
     @Async("taskExecutor")
     public void collectTelemetryForRouter(NetworkRouter router) {
@@ -101,9 +103,8 @@ public class RouterTelemetryWorker {
                 .filter(r -> "AUTHENTICATED".equalsIgnoreCase(r.getAuthenticationStatus()))
                 .toList();
 
-        for (NetworkRouter router : routers) {
-            collectTelemetryForRouter(router);
-        }
+        tenantRunner.forEachByCompany("job:router-telemetry", routers, NetworkRouter::getCompanyId,
+                this::collectTelemetryForRouter);
         log.info("Telemetry collection dispatched for {} authenticated routers with valid credentials", routers.size());
     }
 

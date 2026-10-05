@@ -18,7 +18,9 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import com.ikonex.ibs_api.platform.tenancy.TenantTaskDecorator;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ThreadFactory;
@@ -62,6 +64,10 @@ public class OmniSearchService {
         }
     });
 
+    /** The searches run for the company of the request that started them. */
+    private final Executor boundSearchExecutor =
+            task -> searchExecutor.execute(TenantTaskDecorator.propagating().decorate(task));
+
     @PreDestroy
     public void shutdown() {
         searchExecutor.shutdownNow();
@@ -89,27 +95,27 @@ public class OmniSearchService {
             if (byCategory.containsKey(SearchResultItem.CATEGORY_SUBSCRIBER)) {
                 futures.add(CompletableFuture.runAsync(() -> byCategory.put(
                         SearchResultItem.CATEGORY_SUBSCRIBER,
-                        querySubscribers(companyScope, stationId, normalized)), searchExecutor));
+                        querySubscribers(companyScope, stationId, normalized)), boundSearchExecutor));
             }
             if (byCategory.containsKey(SearchResultItem.CATEGORY_ROUTER)) {
                 futures.add(CompletableFuture.runAsync(() -> byCategory.put(
                         SearchResultItem.CATEGORY_ROUTER,
-                        queryRouters(companyScope, stationId, normalized)), searchExecutor));
+                        queryRouters(companyScope, stationId, normalized)), boundSearchExecutor));
             }
             if (byCategory.containsKey(SearchResultItem.CATEGORY_CPE)) {
                 futures.add(CompletableFuture.runAsync(() -> byCategory.put(
                         SearchResultItem.CATEGORY_CPE,
-                        queryCpes(companyScope, stationId, normalized)), searchExecutor));
+                        queryCpes(companyScope, stationId, normalized)), boundSearchExecutor));
             }
             if (byCategory.containsKey(SearchResultItem.CATEGORY_PAYMENT)) {
                 futures.add(CompletableFuture.runAsync(() -> byCategory.put(
                         SearchResultItem.CATEGORY_PAYMENT,
-                        queryPayments(companyScope, normalized)), searchExecutor));
+                        queryPayments(companyScope, normalized)), boundSearchExecutor));
             }
             if (byCategory.containsKey(SearchResultItem.CATEGORY_TICKET)) {
                 futures.add(CompletableFuture.runAsync(() -> byCategory.put(
                         SearchResultItem.CATEGORY_TICKET,
-                        queryTickets(companyScope, stationId, normalized)), searchExecutor));
+                        queryTickets(companyScope, stationId, normalized)), boundSearchExecutor));
             }
             CompletableFuture.allOf(futures.toArray(new CompletableFuture[0])).join();
 
