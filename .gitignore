@@ -135,3 +135,6 @@ src/test/resources/application-test.yml
 .env.*
 *.log
 *.tmp
+docs/multitenancy/tier2-ops-guide.md
+src/test/java/com/ikonex/ibs_api/config/CompanyContextFilterTest.java
+src/test/java/com/ikonex/ibs_api/platform/tenancy/TenantBindingTest.java
