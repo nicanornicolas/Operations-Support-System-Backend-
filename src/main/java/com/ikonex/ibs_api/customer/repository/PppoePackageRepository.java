@@ -9,4 +9,8 @@ import java.util.UUID;
 @Repository
 public interface PppoePackageRepository extends JpaRepository<PppoePackage, UUID> {
     Optional<PppoePackage> findByName(String name);
+
+    Optional<PppoePackage> findByNameAndTenantId(String name, UUID tenantId);
+
+    java.util.List<PppoePackage> findByTenantId(UUID tenantId);
 }

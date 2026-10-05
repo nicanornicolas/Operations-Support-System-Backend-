@@ -139,6 +139,7 @@ public class RouterOnboardingController {
             @PathVariable Long routerIdxno,
             @Valid @RequestBody ServicePlaneProvisioningRequest request) {
 
+        routerScopeGuard.require(routerIdxno);
         servicePlaneOrchestrator.provisionAaaServicePlane(routerIdxno, request.getTargetLanInterface());
 
         auditLogService.log("anonymous", AuditModules.SYSTEM_SETUP, "Provision Service Plane",
@@ -155,8 +156,8 @@ public class RouterOnboardingController {
     public ResponseEntity<ApiResponse<Void>> deleteRouter(@PathVariable Long idxno) {
         log.info("Deleting edge router with idxno: {}", idxno);
 
-        NetworkRouter router = networkRouterRepository.findById(idxno)
-                .orElseThrow(() -> new ApiException("Router not found with id: " + idxno, HttpStatus.NOT_FOUND));
+        // a router of another company is "not found" and can never be deleted
+        NetworkRouter router = routerScopeGuard.require(idxno);
 
         // Deactivate the parallel monitoring row so discovery does not re-create this router.
         networkDeviceRepository.findByIpAddress(router.getIpAddress())
