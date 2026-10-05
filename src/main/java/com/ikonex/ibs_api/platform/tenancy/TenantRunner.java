@@ -22,7 +22,8 @@ import java.util.function.Supplier;
  * Runs background work for one company at a time (blueprint 13.8). Each transaction opened
  * inside the callback belongs to that company; the previous binding is restored afterwards.
  * Open transactions INSIDE the callback: a transaction that is already running holds its
- * connection and keeps the company it started with.
+ * connection and keeps the company it started with. In a web request the same is true from
+ * the request's first query onwards; {@link TenantSwitchGuard} refuses a switch made later.
  */
 @Slf4j
 @Component
@@ -116,6 +117,8 @@ public class TenantRunner {
     }
 
     private static <T> T with(Binding binding, Supplier<T> work) {
+        // on a web thread whose connection is already taken, a switch would silently not happen
+        TenantSwitchGuard.beforeSwitch(binding);
         Binding previous = TenantContext.current().orElse(null);
         TenantContext.bind(binding);
         try {
