@@ -46,6 +46,7 @@ import lombok.RequiredArgsConstructor;
 @RequiredArgsConstructor
 public class PppoeController {
     private final PppoeAccountService pppoeAccountService;
+    private final com.ikonex.ibs_api.paymentintegration.service.PaymentCallbackGateway paymentCallbackGateway;
     private final SubscriptionService subscriptionService;
     private final PaymentService paymentService;
     private final RadiusService radiusService;
@@ -170,7 +171,7 @@ public class PppoeController {
     @PublicEndpoint("M-Pesa PPPoE payment callback (IP/token gated in SecurityConfig)")
     @PostMapping("/payments/callback")
     public ResponseEntity<String> mpesaCallback(@RequestBody MpesaCallbackDto callbackDto) {
-        paymentService.handleCallback(callbackDto);
+        paymentCallbackGateway.processPppoe(callbackDto);
         return ResponseEntity.ok("OK");
     }
 

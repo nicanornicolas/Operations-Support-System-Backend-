@@ -33,13 +33,14 @@ public class MpesaPullTriggerController {
 
     private final DarajaReconciliationService darajaReconciliationService;
     private final DarajaPullRegistrationService darajaPullRegistrationService;
+    private final com.ikonex.ibs_api.paymentintegration.service.DarajaPullReconciliationService darajaPullReconciliationService;
 
     @PostMapping("/trigger")
     @Operation(summary = "Run the Daraja PullTransactions sweep for a target date (auto-heals orphaned intents best-effort)")
     public ResponseEntity<?> triggerPull(
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate targetDate) {
         LocalDate day = targetDate != null ? targetDate : BusinessTime.nowEat().toLocalDate();
-        DarajaReconciliationService.ReconciliationSummary summary = darajaReconciliationService.reconcileWindow(day);
+        DarajaReconciliationService.ReconciliationSummary summary = darajaPullReconciliationService.reconcileDayForCaller(day);
         return ResponseFactory.success("Daraja PullTransactions sweep completed", Map.of(
                 "targetDate", day,
                 "healedCount", summary.autoHealedCount(),
