@@ -26,6 +26,11 @@ public interface PaymentAccountRepository extends JpaRepository<PaymentAccount, 
 
     List<PaymentAccount> findByIsActiveTrue();
 
+    /** Who already uses this paybill / till number (one company per active short code). */
+    List<PaymentAccount> findByProviderAndShortCodeAndIsActiveTrue(String provider, String shortCode);
+
+    Optional<PaymentAccount> findByIdAndCompany_Id(UUID id, UUID companyId);
+
     /**
      * Active accounts that are not registered for Daraja Transaction Pull, i.e. the
      * startup validator's "still needs an operator" set. NULL status (never attempted)

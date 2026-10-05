@@ -16,4 +16,7 @@ public class PaymentAccountResponse {
     private final String accountReference;
     private final Boolean isDefault;
     private final Boolean isActive;
+    private final String provider;
+    /** Key, secret and passkey are all stored: the account can request payments. */
+    private final Boolean credentialsComplete;
 }
