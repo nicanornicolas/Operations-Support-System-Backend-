@@ -29,6 +29,7 @@ public class NetworkDeviceController {
 
     private final NetworkDeviceService deviceService;
     private final AuditLogService auditLogService;
+    private final com.ikonex.ibs_api.networkdevice.portal.HotspotLoginPageService hotspotLoginPageService;
 
     @Operation(summary = "Add a new Network device", security = @SecurityRequirement(name = "bearerAuth"))
     @PostMapping
@@ -108,6 +109,24 @@ public class NetworkDeviceController {
     	            status
     	    );
     	}
+
+    @Operation(summary = "Download the hotspot login page issued for this router",
+            description = "The login.html to upload to the router's hotspot folder. It carries the router's signed id "
+                    + "and the owning company's name; it is valid for this router only.",
+            security = @SecurityRequirement(name = "bearerAuth"))
+    @GetMapping(value = "/{id}/hotspot-login-page", produces = org.springframework.http.MediaType.TEXT_HTML_VALUE)
+    @org.springframework.security.access.prepost.PreAuthorize("hasAnyRole('SYSADMIN','ADMIN','01','02')")
+    public ResponseEntity<String> downloadHotspotLoginPage(@PathVariable Long id) {
+        // findById refuses a router of another company
+        String page = hotspotLoginPageService.render(deviceService.findById(id));
+        auditLogService.log("anonymous", AuditModules.SYSTEM_SETUP, "Hotspot Login Page", AuditModules.Action.GET,
+                "Downloaded the hotspot login page for device ID: " + id,
+                "/api/v1/network-devices/" + id + "/hotspot-login-page", true);
+        return ResponseEntity.ok()
+                .header(org.springframework.http.HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"login.html\"")
+                .contentType(org.springframework.http.MediaType.TEXT_HTML)
+                .body(page);
+    }
 
     @Operation(summary = "Get interfaces and connected neighbors for a device",security = @SecurityRequirement(name = "bearerAuth"))
     @GetMapping("/{id}/interfaces")

@@ -53,6 +53,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import com.ikonex.ibs_api.networkdevice.portal.PortalRouterContext;
 import com.ikonex.ibs_api.platform.tenancy.TenantTaskDecorator;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -88,6 +89,12 @@ public class HotspotSessionService {
 
     @Value("${hotspot.radius.only:true}")
     private boolean radiusOnlyMode;
+
+    /** OFF | LOG | ENFORCE: is a client naming a signed router really on that router's hotspot network? */
+    @Value("${hotspot.router-id.host-check:LOG}")
+    private String portalHostCheck = "LOG";
+
+    private static final java.util.Set<String> LEGACY_RESOLUTIONS = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
     /** Emergency switch: restore the legacy "lowest-id MikroTik" guess when the router can't be identified. */
     @Value("${hotspot.device-resolution.allow-first-active-fallback:false}")
@@ -2188,6 +2195,11 @@ public class HotspotSessionService {
         if (clientIp == null || clientIp.isBlank()) {
             return Optional.empty();
         }
+        Optional<NetworkDevice> signed = signedPortalRouter();
+        if (signed.isPresent()) {
+            // the caller must still be a client of that router
+            return signed.filter(device -> isHotspotClientOf(device, clientIp));
+        }
         List<NetworkDevice> candidates =
                 deviceRepository.findActiveMikrotikCandidatesByIpPrefix(subnetPrefix(clientIp));
         for (NetworkDevice d : candidates) {
@@ -2245,7 +2257,56 @@ public class HotspotSessionService {
         return resolveServingDevice(routerIdentity, clientIp);
     }
 
+    /** The router proven by the portal's signed router id (PortalRouterFilter), when one was sent. */
+    private Optional<NetworkDevice> signedPortalRouter() {
+        return PortalRouterContext.current().flatMap(router -> deviceRepository.findById(router.deviceId()));
+    }
+
+    private boolean isHotspotClientOf(NetworkDevice device, String clientIp) {
+        return (device.getHotspotSubnet() != null && isIpInSubnet(clientIp, device.getHotspotSubnet()))
+                || subnetPrefix(clientIp).equals(subnetPrefix(device.getIpAddress()));
+    }
+
+    /**
+     * Host check (blueprint 6.4): a client that names a router must be on that router's
+     * hotspot network. LOG records a mismatch, ENFORCE refuses it. A request without a
+     * client IP (stripped by the phone's captive-portal browser) cannot be checked.
+     */
+    private void checkPortalHost(NetworkDevice router, String clientIp) {
+        if ("OFF".equalsIgnoreCase(portalHostCheck) || clientIp == null || clientIp.isBlank()
+                || isHotspotClientOf(router, clientIp)) {
+            return;
+        }
+        log.warn("HOTSPOT_HOST_MISMATCH router={} (id={}) subnet={} clientIp={}", router.getName(), router.getId(),
+                router.getHotspotSubnet(), clientIp);
+        if ("ENFORCE".equalsIgnoreCase(portalHostCheck)) {
+            throw new ApiException("Your device is not connected to this Wi-Fi hotspot. Please reconnect and try again.",
+                    HttpStatus.FORBIDDEN);
+        }
+    }
+
+    /** One line per distinct router/reason: the routers that still need their signed login page. */
+    private void logLegacyRouterResolution(String via, NetworkDevice device) {
+        String key = via + ":" + (device == null ? "none" : device.getId());
+        if (LEGACY_RESOLUTIONS.size() < 500 && LEGACY_RESOLUTIONS.add(key)) {
+            log.info("HOTSPOT_LEGACY_ROUTER_RESOLUTION via={} router={} company={}", via,
+                    device == null ? null : device.getName(), device == null ? null : device.getCompanyId());
+        }
+    }
+
     private NetworkDevice resolveServingDevice(String routerIdentity, String clientIp) {
+        Optional<NetworkDevice> signed = signedPortalRouter();
+        if (signed.isPresent()) {
+            checkPortalHost(signed.get(), clientIp);
+            return signed.get();
+        }
+        NetworkDevice legacy = resolveServingDeviceLegacy(routerIdentity, clientIp);
+        logLegacyRouterResolution(routerIdentity != null && !routerIdentity.isBlank() ? "identity" : "client-ip", legacy);
+        return legacy;
+    }
+
+    /** Before the signed router id: RouterOS identity name, then client IP. Retired with hotspot.router-id.mode=REQUIRE. */
+    private NetworkDevice resolveServingDeviceLegacy(String routerIdentity, String clientIp) {
         if (routerIdentity != null && !routerIdentity.isBlank()) {
             List<NetworkDevice> byIdentity = deviceRepository
                     .findByActiveTrueAndDeviceTypeIgnoreCaseAndNameIgnoreCase("MIKROTIK", routerIdentity.trim());
@@ -2352,8 +2413,10 @@ public class HotspotSessionService {
      */
     @Transactional(readOnly = true)
     public Optional<String> resolvePortalCompanyId(String routerIdentity, String clientIp, String requestedCompanyId) {
-        String deviceCompany = null;
-        if (routerIdentity != null && !routerIdentity.isBlank()) {
+        String deviceCompany = PortalRouterContext.current()
+                .map(router -> blankToNull(router.companyCode()))
+                .orElse(null);
+        if (deviceCompany == null && routerIdentity != null && !routerIdentity.isBlank()) {
             List<NetworkDevice> byIdentity = deviceRepository
                     .findByActiveTrueAndDeviceTypeIgnoreCaseAndNameIgnoreCase("MIKROTIK", routerIdentity.trim());
             if (byIdentity.size() == 1) {

@@ -1,5 +1,18 @@
 package com.ikonex.ibs_api.networkdevice.controller;
 
+import com.ikonex.ibs_api.common.exception.ApiException;
+import com.ikonex.ibs_api.common.response.ApiResponse;
+import com.ikonex.ibs_api.common.response.ResponseFactory;
+import com.ikonex.ibs_api.domain.company.entity.Company;
+import com.ikonex.ibs_api.domain.company.repository.CompanyRepository;
+import com.ikonex.ibs_api.networkdevice.portal.HotspotLoginPageService;
+import com.ikonex.ibs_api.networkdevice.portal.PortalContextResponse;
+import com.ikonex.ibs_api.networkdevice.portal.PortalRouterContext;
+import com.ikonex.ibs_api.networkdevice.portal.RouterIdSigner;
+import com.ikonex.ibs_api.networkdevice.repository.NetworkDeviceRepository;
+import com.ikonex.ibs_api.networkdevice.service.HotspotSessionService;
+import com.ikonex.ibs_api.platform.tenancy.TenantRunner;
+import org.springframework.web.bind.annotation.RequestParam;
 import com.ikonex.ibs_api.networkdevice.service.TunnelSettings;
 import com.ikonex.ibs_api.security.permission.PublicEndpoint;
 import io.swagger.v3.oas.annotations.Operation;
@@ -32,7 +45,23 @@ public class HotspotBrandingController {
     private final TunnelSettings tunnelSettings;
     private final String defaultTemplate;
 
-    public HotspotBrandingController(TunnelSettings tunnelSettings) {
+    private final RouterIdSigner routerIdSigner;
+    private final HotspotLoginPageService loginPageService;
+    private final NetworkDeviceRepository deviceRepository;
+    private final CompanyRepository companyRepository;
+    private final HotspotSessionService hotspotSessionService;
+    private final TenantRunner tenantRunner;
+
+    public HotspotBrandingController(TunnelSettings tunnelSettings, RouterIdSigner routerIdSigner,
+                                     HotspotLoginPageService loginPageService, NetworkDeviceRepository deviceRepository,
+                                     CompanyRepository companyRepository, HotspotSessionService hotspotSessionService,
+                                     TenantRunner tenantRunner) {
+        this.routerIdSigner = routerIdSigner;
+        this.loginPageService = loginPageService;
+        this.deviceRepository = deviceRepository;
+        this.companyRepository = companyRepository;
+        this.hotspotSessionService = hotspotSessionService;
+        this.tenantRunner = tenantRunner;
         this.tunnelSettings = tunnelSettings;
         this.defaultTemplate = loadTemplate();
     }
@@ -47,6 +76,41 @@ public class HotspotBrandingController {
         return ResponseEntity.ok()
                 .contentType(MediaType.TEXT_HTML)
                 .body(render(company));
+    }
+
+    @Operation(summary = "Serve one router's hotspot login page (signed router id; fetched by RouterOS /tool fetch)")
+    @GetMapping(value = "/router/{rid}/login.html", produces = MediaType.TEXT_HTML_VALUE)
+    public ResponseEntity<String> routerLoginPage(@PathVariable String rid, @RequestParam(required = false) String sig) {
+        // the signature in the address proves the caller already holds this router's id
+        return routerIdSigner.verify(rid, sig)
+                .flatMap(id -> tenantRunner.callAsPlatform("portal:login-page", () -> deviceRepository.findByPublicId(id)))
+                .filter(device -> Boolean.TRUE.equals(device.getActive()))
+                .map(device -> ResponseEntity.ok().contentType(MediaType.TEXT_HTML)
+                        .body(tenantRunner.callAsPlatform("portal:login-page", () -> loginPageService.render(device))))
+                .orElseGet(() -> ResponseEntity.status(HttpStatus.NOT_FOUND).body("Not found"));
+    }
+
+    @Operation(summary = "Company shown on the hotspot purchase page",
+            description = """
+                    Name, logo, colours and support contacts of the company whose router served the
+                    customer. The company comes from the signed router id (X-Hotspot-Router /
+                    X-Hotspot-Router-Sig, or rid / sig); until every router has its signed login page,
+                    routerIdentity, clientIp and company are accepted with the same rules as the package
+                    list. 404 when no company can be resolved: the page then shows a neutral name.
+                    """)
+    @GetMapping("/portal-context")
+    public ResponseEntity<ApiResponse<PortalContextResponse>> portalContext(
+            @RequestParam(required = false) String routerIdentity,
+            @RequestParam(required = false) String clientIp,
+            @RequestParam(required = false) String company) {
+        boolean verified = PortalRouterContext.current().isPresent();
+        Company owner = hotspotSessionService.resolvePortalCompanyId(routerIdentity, clientIp, company)
+                .flatMap(code -> tenantRunner.callAsPlatform("portal:context", () -> companyRepository.findByCode(code)))
+                .filter(c -> Boolean.TRUE.equals(c.getIsActive()))
+                .orElseThrow(() -> new ApiException("Unknown hotspot", HttpStatus.NOT_FOUND));
+        return ResponseFactory.success("Hotspot portal context resolved", new PortalContextResponse(
+                owner.getCode(), owner.getName(), owner.getLogoUrl(), owner.getPrimaryColor(),
+                owner.getSecondaryColor(), owner.getSupportPhone(), owner.getSupportEmail(), verified));
     }
 
     private String render(String company) {
