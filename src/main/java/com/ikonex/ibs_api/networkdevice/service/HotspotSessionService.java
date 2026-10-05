@@ -979,14 +979,30 @@ public class HotspotSessionService {
                         + mpesaReceipt.trim().toUpperCase(), HttpStatus.NOT_FOUND));
     }
 
-    /** Platform admins act on any tenant; everyone else only on their own company. */
+    /**
+     * A SYSADMIN acts on any company, or only on the selected one; everyone else only on
+     * their own. Work with no signed-in user (scheduled jobs) acts on the company it is
+     * bound to. Same rule as {@code platform.tenancy.CompanyAccess}, kept static here
+     * because this class is also built by hand in tests.
+     */
     private void assertOperatorOwnsCompany(String companyId) {
         com.ikonex.ibs_api.security.jwt.UserPrincipal user = com.ikonex.ibs_api.security.SecurityUtils.getCurrentUser();
-        if (user == null || com.ikonex.ibs_api.network.infrastructure.service.CompanyAssignmentCascade.isPlatformAdmin(user)) {
-            return;
+        java.util.UUID record = com.ikonex.ibs_api.platform.tenancy.TenantRegistry.lookupId(companyId);
+        boolean allowed;
+        if (user == null) {
+            var binding = com.ikonex.ibs_api.platform.tenancy.TenantContext.current().orElse(null);
+            allowed = binding == null     // direct calls from tests and legacy unbound callers keep working
+                    || binding.scope() == com.ikonex.ibs_api.platform.tenancy.TenantContext.Scope.PLATFORM
+                    || (record != null && record.equals(binding.tenantId()));
+        } else if (com.ikonex.ibs_api.network.infrastructure.service.CompanyAssignmentCascade.isPlatformAdmin(user)) {
+            String selected = com.ikonex.ibs_api.security.context.TenantContext.getCompanyCode();
+            allowed = selected == null || selected.isBlank()
+                    || (record != null && record.equals(com.ikonex.ibs_api.platform.tenancy.TenantRegistry.lookupId(selected)));
+        } else {
+            String operatorCompany = user.getCompanyScope() != null ? user.getCompanyScope() : user.getCompanyId();
+            allowed = operatorCompany != null && companyId != null && operatorCompany.equalsIgnoreCase(companyId);
         }
-        String operatorCompany = user.getCompanyScope() != null ? user.getCompanyScope() : user.getCompanyId();
-        if (operatorCompany == null || companyId == null || !operatorCompany.equalsIgnoreCase(companyId)) {
+        if (!allowed) {
             throw new ApiException("This payment belongs to another company.", HttpStatus.FORBIDDEN);
         }
     }
@@ -1359,9 +1375,16 @@ public class HotspotSessionService {
 
     // ── Get saved devices for quick-select ────────────────────────────────
     public List<SavedDeviceResponse> getSavedDevices(String phoneNumber) {
+        // When the request is bound to a company (signed router id, or a signed-in user), only
+        // devices seen in that company are offered: a phone number is not unique across companies.
+        java.util.UUID company = com.ikonex.ibs_api.platform.tenancy.TenantContext.current()
+                .filter(binding -> binding.scope() == com.ikonex.ibs_api.platform.tenancy.TenantContext.Scope.TENANT)
+                .map(com.ikonex.ibs_api.platform.tenancy.TenantContext.Binding::tenantId)
+                .orElse(null);
         return macHistoryRepository
                 .findByPhoneNumberOrderByLastUsedAtDesc(PhoneUtil.normalizePhone(phoneNumber))
                 .stream()
+                .filter(device -> company == null || company.equals(device.getTenantId()))
                 .map(this::toSavedDeviceResponse)
                 .collect(Collectors.toList());
     }
