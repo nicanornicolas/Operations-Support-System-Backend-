@@ -70,6 +70,7 @@ public class PaymentController {
         return darajaReconciliationService.forcePostReceipt(date, receiptNo, actor);
     }
 
+    @com.ikonex.ibs_api.platform.tenancy.PlatformWrite("With no company selected this reconciles every company in turn, each under its own company")
     @PostMapping("/reconciliation/trigger")
     @PreAuthorize("hasAnyRole('SYSADMIN','ADMIN','01','02')")
     public DarajaReconciliationService.ReconciliationSummary triggerReconciliation(

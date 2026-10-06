@@ -13,5 +13,7 @@ public interface RevenueShareRuleRepository extends JpaRepository<RevenueShareRu
 
     List<RevenueShareRule> findByAgreementIdAndIsActiveTrue(UUID agreementId);
 
+    List<RevenueShareRule> findByAgreementIdInAndIsActiveTrue(java.util.Collection<UUID> agreementIds);
+
     List<RevenueShareRule> findByAgreementIdAndServiceTypeAndIsActiveTrue(UUID agreementId, RevenueShareServiceType serviceType);
 }

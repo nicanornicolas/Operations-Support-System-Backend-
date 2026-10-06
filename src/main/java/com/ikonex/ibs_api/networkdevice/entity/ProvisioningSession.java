@@ -49,5 +49,6 @@ public class ProvisioningSession {
     public String getEncryptedWireguardPrivateKey() { return encryptedWireguardPrivateKey; } public void setEncryptedWireguardPrivateKey(String v) { encryptedWireguardPrivateKey = v; }
     public String getVpnIp() { return vpnIp; } public void setVpnIp(String v) { vpnIp = v; }
     public LocalDateTime getExpiresAt() { return expiresAt; } public void setExpiresAt(LocalDateTime v) { expiresAt = v; }
+    public LocalDateTime getCreatedAt() { return createdAt; }
     public LocalDateTime getDeliveredAt() { return deliveredAt; } public void setDeliveredAt(LocalDateTime v) { deliveredAt = v; }
 }

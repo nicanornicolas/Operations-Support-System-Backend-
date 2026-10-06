@@ -1,0 +1,195 @@
+package com.ikonex.ibs_api.networkdevice.service;
+
+import com.ikonex.ibs_api.common.exception.ApiException;
+import com.ikonex.ibs_api.domain.company.repository.CompanyRepository;
+import com.ikonex.ibs_api.network.infrastructure.repository.StationRepository;
+import com.ikonex.ibs_api.networkdevice.dto.BootstrapTokenRequest;
+import com.ikonex.ibs_api.networkdevice.dto.BootstrapTokenResponse;
+import com.ikonex.ibs_api.networkdevice.entity.NetworkDevice;
+import com.ikonex.ibs_api.networkdevice.entity.ProvisioningSession;
+import com.ikonex.ibs_api.networkdevice.entity.ProvisioningSessionStatus;
+import com.ikonex.ibs_api.networkdevice.portal.HotspotLoginPageService;
+import com.ikonex.ibs_api.networkdevice.repository.NetworkDeviceRepository;
+import com.ikonex.ibs_api.networkdevice.repository.ProvisioningSessionRepository;
+import com.ikonex.ibs_api.networkdevice.util.AesEncryptionUtil;
+import com.ikonex.ibs_api.networkdevice.util.TunnelIpAllocator;
+import com.ikonex.ibs_api.networkdiscovery.entity.NetworkRouter;
+import com.ikonex.ibs_api.networkdiscovery.repository.NetworkRouterRepository;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.test.util.ReflectionTestUtils;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Optional;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+class RouterProvisioningServiceTest {
+
+    private static final String COMPANY = "CMP-ADR-001";
+    private static final String BASE = "https://api.example.test";
+
+    private NetworkDeviceRepository devices;
+    private NetworkRouterRepository routers;
+    private ProvisioningSessionRepository sessions;
+    private WireGuardService wireGuard;
+    private TunnelIpAllocator allocator;
+    private HotspotLoginPageService loginPages;
+    private RouterProvisioningService service;
+    private final List<ProvisioningSession> savedSessions = new ArrayList<>();
+    private NetworkDevice storedDevice;
+    private NetworkRouter storedRouter;
+
+    @BeforeEach
+    void setUp() {
+        devices = mock(NetworkDeviceRepository.class);
+        routers = mock(NetworkRouterRepository.class);
+        sessions = mock(ProvisioningSessionRepository.class);
+        wireGuard = mock(WireGuardService.class);
+        allocator = mock(TunnelIpAllocator.class);
+        loginPages = mock(HotspotLoginPageService.class);
+        AesEncryptionUtil encryption = mock(AesEncryptionUtil.class);
+        when(encryption.encrypt(anyString())).thenAnswer(call -> "enc:" + call.getArgument(0));
+        when(encryption.decrypt(anyString())).thenAnswer(call -> ((String) call.getArgument(0)).substring(4));
+        when(allocator.allocate(anyString())).thenReturn("10.8.16.1");
+        when(devices.save(any())).thenAnswer(call -> {
+            storedDevice = call.getArgument(0);
+            if (storedDevice.getId() == null) ReflectionTestUtils.setField(storedDevice, "id", 77L);
+            return storedDevice;
+        });
+        when(devices.findById(77L)).thenAnswer(call -> Optional.ofNullable(storedDevice));
+        when(routers.save(any())).thenAnswer(call -> {
+            storedRouter = call.getArgument(0);
+            if (storedRouter.getIdxno() == null) storedRouter.setIdxno(900L);
+            return storedRouter;
+        });
+        when(routers.findByVpnIpAndCompanyId(anyString(), anyString()))
+                .thenAnswer(call -> storedRouter == null ? List.of() : List.of(storedRouter));
+        when(sessions.save(any())).thenAnswer(call -> {
+            savedSessions.add(call.getArgument(0));
+            return call.getArgument(0);
+        });
+        when(sessions.findBySessionTokenId(anyString())).thenAnswer(call -> savedSessions.stream()
+                .filter(session -> session.getSessionTokenId().equals(call.getArgument(0))).findFirst());
+        when(loginPages.fetchUrl(any())).thenReturn(Optional.of(BASE + "/api/v1/hotspot/branding/router/rid/login.html?sig=s"));
+
+        ScriptTemplateEngine engine = new ScriptTemplateEngine();
+        ReflectionTestUtils.setField(engine, "jwtSecret", "TestOnlyJwtSigningSecretMustHaveAtLeastThirtyTwoCharacters");
+        ReflectionTestUtils.setField(engine, "radiusSecret", "radius-secret");
+        ReflectionTestUtils.setField(engine, "serverPublicKey", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=");
+        ReflectionTestUtils.setField(engine, "serverEndpoint", "198.51.100.10:51820");
+        ReflectionTestUtils.setField(engine, "tunnelCidr", "10.8.0.0/16");
+        ReflectionTestUtils.setField(engine, "controllerTunnelIp", "10.8.0.1");
+
+        service = new RouterProvisioningService(devices, routers, sessions, mock(StationRepository.class),
+                mock(CompanyRepository.class), engine, wireGuard, loginPages, encryption, allocator,
+                BASE, "https://portal.example.test/hotspot", 60, false);
+    }
+
+    private static BootstrapTokenRequest request(String identity) {
+        BootstrapTokenRequest request = new BootstrapTokenRequest();
+        request.setIdentity(identity);
+        request.setAcknowledgeDestructiveReset(true);
+        return request;
+    }
+
+    private static String tokenOf(BootstrapTokenResponse response) {
+        String command = response.fetchCommand();
+        int start = command.indexOf("token=") + 6;
+        return command.substring(start, command.indexOf('"', start));
+    }
+
+    @Test
+    void registrationNeedsOnlyANameAndUsesTheTunnelAddressEverywhere() {
+        BootstrapTokenRequest request = request("westlands-02");
+        request.setIpAddress("192.168.88.1");
+
+        BootstrapTokenResponse response = service.createBootstrapToken(request, COMPANY, null);
+
+        assertEquals("10.8.16.1", response.allocatedVpnIp());
+        assertEquals("10.8.16.1", storedDevice.getIpAddress(), "the router's own LAN address is never stored");
+        assertEquals(COMPANY, storedDevice.getCompanyId());
+        assertEquals("ibs-api", storedDevice.getUsername());
+        assertTrue(storedDevice.getPassword().length() > 20);
+        assertTrue(storedDevice.getSnmpCommunity().startsWith("ibs-"));
+        assertEquals(77L, response.routerId());
+        assertEquals(900L, response.routerIdxno());
+        assertEquals("10.8.16.1", storedRouter.getVpnIp());
+        assertEquals(storedDevice.getPassword(), storedRouter.getRouterPassword());
+        assertTrue(response.fetchCommand().startsWith("/tool fetch url=\"" + BASE + "/api/v1/provision/bootstrap?token="));
+    }
+
+    @Test
+    void aRouterSetUpByHandIsNeverTakenOverByName() {
+        NetworkDevice live = new NetworkDevice();
+        ReflectionTestUtils.setField(live, "id", 54L);
+        live.setName("ADRINOLD-WESTLANDS");
+        live.setIpAddress("10.8.1.11");
+        when(devices.findByNameAndCompanyId("ADRINOLD-WESTLANDS", COMPANY)).thenReturn(Optional.of(live));
+
+        assertThrows(ApiException.class, () -> service.createBootstrapToken(request("ADRINOLD-WESTLANDS"), COMPANY, null));
+        verify(devices, never()).save(any());
+        verify(allocator, never()).allocate(anyString());
+    }
+
+    @Test
+    void theScriptIsServedUntilTheRouterReportsBackAndNeverAfter() {
+        String token = tokenOf(service.createBootstrapToken(request("westlands-02"), COMPANY, null));
+
+        String script = service.deliverProvisioningScript(token);
+        assertTrue(script.contains("/system identity set name=\"westlands-02\""));
+        assertTrue(script.contains("src-address=\"10.8.16.1\""));
+        assertTrue(script.contains("bootstrap/complete?token=" + token));
+        assertEquals(ProvisioningSessionStatus.DELIVERED, savedSessions.get(0).getStatus());
+        assertEquals("PROVISIONED", storedDevice.getWireguardStatus());
+        verify(wireGuard).registerZtpPeer(storedDevice.getWireguardPublicKey(), "10.8.16.1");
+
+        // a retry before completion gets the same key pair
+        String again = service.deliverProvisioningScript(token);
+        assertEquals(script, again);
+
+        assertTrue(service.completeProvisioning(token));
+        assertEquals(ProvisioningSessionStatus.COMPLETED, savedSessions.get(0).getStatus());
+        assertNull(savedSessions.get(0).getEncryptedWireguardPrivateKey());
+        assertEquals("CONNECTED", storedDevice.getWireguardStatus());
+        assertEquals("ONLINE", storedRouter.getNodeStatus());
+
+        assertFalse(service.completeProvisioning(token));
+        assertFalse(service.deliverProvisioningScript(token).contains("private-key"), "a spent token serves no keys");
+    }
+
+    @Test
+    void aPeerThatCannotBeRegisteredServesNoScript() {
+        String token = tokenOf(service.createBootstrapToken(request("westlands-02"), COMPANY, null));
+        org.mockito.Mockito.doThrow(new IllegalStateException("address already held"))
+                .when(wireGuard).registerZtpPeer(anyString(), anyString());
+
+        String script = service.deliverProvisioningScript(token);
+
+        assertFalse(script.contains("private-key"));
+        assertTrue(script.contains("rejected"));
+    }
+
+    @Test
+    void tokensOfAnotherPurposeOrCompanyAreRefused() {
+        assertNull(service.companyOf("not-a-token"));
+        String token = tokenOf(service.createBootstrapToken(request("westlands-02"), COMPANY, null));
+        assertEquals(COMPANY, service.companyOf(token));
+        assertNotNull(savedSessions.get(0));
+        savedSessions.get(0).setCompanyId("CMP-BDK-001");
+
+        assertFalse(service.deliverProvisioningScript(token).contains("private-key"));
+    }
+}

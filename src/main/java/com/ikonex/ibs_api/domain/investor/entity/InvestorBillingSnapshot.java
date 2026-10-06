@@ -28,6 +28,9 @@ public class InvestorBillingSnapshot {
     @Column(name = "investor_id", nullable = false)
     private UUID investorId;
 
+    @Column(name = "agreement_id", nullable = false)
+    private UUID agreementId;
+
     @Column(name = "period_year_month", nullable = false, length = 7)
     private String periodYearMonth;
 

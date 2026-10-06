@@ -16,6 +16,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
+@com.ikonex.ibs_api.platform.tenancy.PlatformWrite("Tunnel peers on the shared management hub belong to the platform")
 @RestController
 @RequestMapping("/api/v1/network-devices/wireguard")
 @RequiredArgsConstructor
