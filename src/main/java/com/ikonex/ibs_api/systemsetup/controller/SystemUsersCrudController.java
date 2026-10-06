@@ -22,6 +22,7 @@ import org.springframework.web.bind.annotation.*;
 import java.time.LocalDateTime;
 
 /** The single canonical staff user API. Tenant scope is enforced by the service. */
+@com.ikonex.ibs_api.platform.tenancy.PlatformWrite("Accounts of investors and administrators belong to no company; staff accounts are checked per record by SystemUserService")
 @RestController
 @RequestMapping("/api/system-users")
 @RequiredArgsConstructor

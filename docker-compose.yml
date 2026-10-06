@@ -39,8 +39,13 @@ services:
       SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-prod}
       SERVER_PORT: ${SERVER_PORT:-8381}
       SPRING_DATASOURCE_URL: ${SPRING_DATASOURCE_URL:-jdbc:postgresql://127.0.0.1:5433/ibsdb}
-      SPRING_DATASOURCE_USERNAME: ${DB_USERNAME:?DB_USERNAME is required}
-      SPRING_DATASOURCE_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD is required}
+      # The application reads and writes rows as DB_APP_USERNAME (ibs_app); migrations run as
+      # DB_MIGRATOR_USERNAME (ibs_migrator). Both fall back to DB_USERNAME while unset.
+      SPRING_DATASOURCE_USERNAME: ${DB_APP_USERNAME:-${DB_USERNAME:?DB_USERNAME is required}}
+      SPRING_DATASOURCE_PASSWORD: ${DB_APP_PASSWORD:-${DB_PASSWORD:?DB_PASSWORD is required}}
+      SPRING_FLYWAY_URL: ${SPRING_DATASOURCE_URL:-jdbc:postgresql://127.0.0.1:5433/ibsdb}
+      SPRING_FLYWAY_USER: ${DB_MIGRATOR_USERNAME:-${DB_USERNAME}}
+      SPRING_FLYWAY_PASSWORD: ${DB_MIGRATOR_PASSWORD:-${DB_PASSWORD}}
       JWT_SECRET: ${JWT_SECRET}
       JWT_EXPIRATION_MS: ${JWT_EXPIRATION_MS:-28800000}
       TZ: Africa/Nairobi
@@ -91,6 +96,7 @@ services:
       RBAC_ENFORCE_MODULES: ${RBAC_ENFORCE_MODULES:-}
       # Tenancy R2: OFF | LOG | ENFORCE. LOG sends the company to the database and records unbound work.
       TENANCY_STRICT_BINDING: ${TENANCY_STRICT_BINDING:-LOG}
+      TENANCY_COMPANY_REQUIRED_WRITES: ${TENANCY_COMPANY_REQUIRED_WRITES:-LOG}
     volumes:
       - /etc/localtime:/etc/localtime:ro
       - /etc/timezone:/etc/timezone:ro

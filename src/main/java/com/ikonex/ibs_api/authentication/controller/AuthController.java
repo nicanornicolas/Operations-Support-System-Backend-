@@ -47,6 +47,7 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.RequestParam;
 
+@com.ikonex.ibs_api.platform.tenancy.PlatformWrite("Sign-in, session and administrator account actions belong to no company")
 @RestController
 @RequestMapping("/api/v1/auth")
 @RequiredArgsConstructor

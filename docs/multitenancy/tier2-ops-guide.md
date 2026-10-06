@@ -234,6 +234,115 @@ No environment variable and no restart is needed. To replace a credential later,
 
 ---
 
+## Part H — The application stops connecting as a privileged database user (deploy alone)
+
+Checked on production 2026-10-05: the application connects as `postgres`, a superuser. Nothing is wrong today, but database row security cannot protect anything while that is so. After this part the application connects as `ibs_app` (may only read and write rows) and migrations run as `ibs_migrator`.
+
+Rehearsed on the local production copy: the application started and served every screen, payment callback and RADIUS request as `ibs_app` with no permission error. Not rehearsed: the scheduled jobs (they are switched off on the copy), so watch the log for the first day (H5).
+
+Nothing here changes data. Each step can be undone (H6). All commands are run from your laptop, in `~/Desktop/internet-billing-systemb`, exactly as written.
+
+**How the scripts get run.** The two SQL scripts (`scripts/db/r0_create_roles.sql`, `scripts/db/d3_transfer_ownership.sql`) are not migrations: a deploy never runs them. The commands in H2 and H3 send each script from your laptop straight into the production database over SSH (`< scripts/db/…` at the end of the line); nothing is copied to the server. So before you start:
+```bash
+cd ~/Desktop/internet-billing-systemb && ls scripts/db/r0_create_roles.sql scripts/db/d3_transfer_ownership.sql && ssh ibsadmin@92.205.59.234 'docker ps --filter name=ibs-postgres --format "{{.Names}} {{.Status}}"'
+```
+Expected: the two file names, then `ibs-postgres Up …`. Do H1 to H5 in one sitting, in order; do not deploy anything else in between.
+
+**H1. Passwords for the new users (kept only in the server's `.env`)**
+```bash
+ssh ibsadmin@92.205.59.234 'cd /home/ibsadmin/ibs-api && cp .env .env.bak-d3 && for v in DB_APP_PASSWORD DB_MIGRATOR_PASSWORD IBS_RADIUS_PASSWORD IBS_READONLY_PASSWORD; do grep -q "^$v=" .env || echo "$v=$(openssl rand -hex 24)" >> .env; done; grep -c "_PASSWORD=" .env'
+```
+
+**H2. Create the users** (safe to run again)
+```bash
+ssh ibsadmin@92.205.59.234 'cd /home/ibsadmin/ibs-api && p(){ grep "^$1=" .env | cut -d= -f2-; } && docker exec -i ibs-postgres psql -U postgres -d ibsdb -X -v ON_ERROR_STOP=1 -v app_password="$(p DB_APP_PASSWORD)" -v migrator_password="$(p DB_MIGRATOR_PASSWORD)" -v radius_password="$(p IBS_RADIUS_PASSWORD)" -v readonly_password="$(p IBS_READONLY_PASSWORD)" -v db_name=ibsdb' < scripts/db/r0_create_roles.sql
+```
+Expected last lines: `ibs_app | f | f | t` and `ibs_migrator | f | t | t`.
+
+**H3. Keep a copy of the structure, then hand the tables to `ibs_owner`** (safe to run again; owners and grants only)
+```bash
+ssh ibsadmin@92.205.59.234 'docker exec ibs-postgres pg_dump -U postgres -d ibsdb --schema-only > ~/ibsdb-structure-before-d3.sql && ls -la ~/ibsdb-structure-before-d3.sql'
+```
+```bash
+ssh ibsadmin@92.205.59.234 "docker exec -i ibs-postgres psql -U postgres -d ibsdb -X -v ON_ERROR_STOP=1" < scripts/db/d3_transfer_ownership.sql
+```
+Expected: `NOTICE:  D3: … object(s) now owned by ibs_owner`. The application keeps running as before: a superuser is not affected by who owns the tables.
+
+**H4. Switch the application** (about one minute of restart; choose a quiet hour)
+- [ ] In the server's `docker-compose.yml`, under `ibs-api: → environment:`, replace the two lines `SPRING_DATASOURCE_USERNAME` and `SPRING_DATASOURCE_PASSWORD` with these five (same indentation):
+  ```yaml
+        SPRING_DATASOURCE_USERNAME: ${DB_APP_USERNAME:-${DB_USERNAME}}
+        SPRING_DATASOURCE_PASSWORD: ${DB_APP_PASSWORD:-${DB_PASSWORD}}
+        SPRING_FLYWAY_URL: ${SPRING_DATASOURCE_URL:-jdbc:postgresql://127.0.0.1:5433/ibsdb}
+        SPRING_FLYWAY_USER: ${DB_MIGRATOR_USERNAME:-${DB_USERNAME}}
+        SPRING_FLYWAY_PASSWORD: ${DB_MIGRATOR_PASSWORD:-${DB_PASSWORD}}
+  ```
+  If the server's `SPRING_DATASOURCE_URL` line shows a different address, use that same address in `SPRING_FLYWAY_URL`.
+- [ ] Name the two users and restart the application only:
+  ```bash
+  ssh ibsadmin@92.205.59.234 'cd /home/ibsadmin/ibs-api && grep -q "^DB_APP_USERNAME=" .env || printf "DB_APP_USERNAME=ibs_app\nDB_MIGRATOR_USERNAME=ibs_migrator\n" >> .env; docker compose up -d --no-deps ibs-api'
+  ```
+
+**H5. Confirm**
+```bash
+ssh ibsadmin@92.205.59.234 'sleep 90; docker logs --since 3m ibs-api 2>&1 | grep -E "Started IbsApiApplication|APPLICATION FAILED|permission denied|must be owner|is superuser|has BYPASSRLS"'
+```
+Expected: one line, `Started IbsApiApplication`. Then in pgAdmin:
+```sql
+SELECT a.usename AS connects_as, r.rolsuper AS is_superuser, r.rolbypassrls AS bypasses_row_security, count(*) AS connections
+  FROM pg_stat_activity a JOIN pg_roles r ON r.rolname = a.usename
+ WHERE a.datname = current_database() AND a.application_name ILIKE '%JDBC%'
+ GROUP BY 1, 2, 3;
+```
+Expected: `ibs_app | false | false`. For the first day, twice:
+```bash
+ssh ibsadmin@92.205.59.234 'docker logs --since 12h ibs-api 2>&1 | grep -ciE "permission denied|must be owner"'
+```
+Expected: `0`. Any other number: run it without `-c` and send the lines.
+
+**H6. Going back** (if the application does not start, or permission errors appear)
+```bash
+ssh ibsadmin@92.205.59.234 'cd /home/ibsadmin/ibs-api && sed -i "s/^DB_APP_/#DB_APP_/; s/^DB_MIGRATOR_/#DB_MIGRATOR_/" .env && docker compose up -d --no-deps ibs-api'
+```
+This switches off all four new settings (both user names and both passwords: they only work together), so the application connects as before. The users and the ownership change can stay; they harm nothing. To switch on again later:
+```bash
+ssh ibsadmin@92.205.59.234 'cd /home/ibsadmin/ibs-api && sed -i "s/^#DB_APP_/DB_APP_/; s/^#DB_MIGRATOR_/DB_MIGRATOR_/" .env && docker compose up -d --no-deps ibs-api'
+```
+
+---
+
+## Part I — "All companies" becomes read-only for company data
+
+A system administrator viewing all companies may read everything, but must select a company before changing a company's data. The dashboard asks for the company; the backend refuses a change that arrives without one. It ships switched to `LOG`: nothing is refused yet.
+
+**I1. After the deploy** — add this line to the server's `docker-compose.yml` under `ibs-api: → environment:` (next to `TENANCY_STRICT_BINDING`), then confirm the mode:
+```yaml
+      TENANCY_COMPANY_REQUIRED_WRITES: ${TENANCY_COMPANY_REQUIRED_WRITES:-LOG}
+```
+```bash
+ssh ibsadmin@92.205.59.234 'docker logs --since 10m ibs-api 2>&1 | grep "company-required-writes"'
+```
+Expected: `[Tenancy] tenancy.company-required-writes=LOG`.
+
+**I2. Watch for a few days of normal use** (create, edit and delete things as a system administrator, both with a company selected and on "all companies"):
+```bash
+ssh ibsadmin@92.205.59.234 'docker logs --since 72h ibs-api 2>&1 | grep "COMPANY_REQUIRED would-refuse" | sed -E "s/.*would-refuse //; s/ user=.*//" | sort | uniq -c'
+```
+Each line is an action that would be refused. Send the list: every line is either a form that still needs the "choose a company" prompt, or a platform action that must be marked as one.
+
+**I3. Switch on, only when I2 has printed nothing for three days**
+```bash
+ssh ibsadmin@92.205.59.234 'cd /home/ibsadmin/ibs-api && (grep -q "^TENANCY_COMPANY_REQUIRED_WRITES=" .env && sed -i "s/^TENANCY_COMPANY_REQUIRED_WRITES=.*/TENANCY_COMPANY_REQUIRED_WRITES=ENFORCE/" .env || echo "TENANCY_COMPANY_REQUIRED_WRITES=ENFORCE" >> .env) && docker compose up -d --no-deps ibs-api && sleep 90 && docker logs --since 3m ibs-api 2>&1 | grep -E "company-required-writes|Started IbsApiApplication|APPLICATION FAILED"'
+```
+Expected: `tenancy.company-required-writes=ENFORCE` and `Started IbsApiApplication`.
+
+**I4. Going back**
+```bash
+ssh ibsadmin@92.205.59.234 'cd /home/ibsadmin/ibs-api && sed -i "s/^TENANCY_COMPANY_REQUIRED_WRITES=.*/TENANCY_COMPANY_REQUIRED_WRITES=LOG/" .env && docker compose up -d --no-deps ibs-api'
+```
+
+---
+
 ## Part D — What to send back
 
 - [ ] Day 1: output of Part 0 and the first `verify_state` file.

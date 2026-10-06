@@ -28,6 +28,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
 
+@com.ikonex.ibs_api.platform.tenancy.PlatformWrite("Companies and their payment accounts are administered by the platform; the company is named in the path")
 @RestController
 @RequestMapping("/api/v1/companies")
 @RequiredArgsConstructor

@@ -79,6 +79,7 @@ public class SystemSetupController {
 //  2. Roles 
 	    
 	    @Operation(summary = "Create Role",security = @SecurityRequirement(name = "bearerAuth"))
+	    @com.ikonex.ibs_api.platform.tenancy.PlatformWrite("Roles and menu permissions are one catalogue shared by every company")
 	    @PostMapping("/add-role")
 	    @PreAuthorize("hasRole('SYSADMIN')")
 	    @RequiresPermission(menu = "SYSTEM_ACCESS", action = Action.CREATE)
@@ -101,6 +102,7 @@ public class SystemSetupController {
 	    }
 
 	    @Operation(summary = "Update Role",security = @SecurityRequirement(name = "bearerAuth"))
+	    @com.ikonex.ibs_api.platform.tenancy.PlatformWrite("Roles and menu permissions are one catalogue shared by every company")
 	    @PutMapping("update-role/{id}")
 	    @PreAuthorize("hasRole('SYSADMIN')")
 	    @RequiresPermission(menu = "SYSTEM_ACCESS", action = Action.EDIT)
@@ -136,6 +138,7 @@ public class SystemSetupController {
 	    
 
 	    @Operation(summary = "Assign Menu To RoleCode",security = @SecurityRequirement(name = "bearerAuth"))
+	    @com.ikonex.ibs_api.platform.tenancy.PlatformWrite("Roles and menu permissions are one catalogue shared by every company")
 	    @PostMapping("/{roleCode}/menus")
 	    @PreAuthorize("hasRole('SYSADMIN')")
 	    @RequiresPermission(menu = "SYSTEM_ACCESS", action = Action.EDIT)
