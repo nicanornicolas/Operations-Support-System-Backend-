@@ -29,12 +29,11 @@ class SystemUserServiceTest {
     @Mock RoleRepository roles;
     @Mock com.ikonex.ibs_api.systemsetup.repository.RoleAssignableRepository assignableRoles;
     @Mock CompanyAssignment companyAssignment;
-    @Mock com.ikonex.ibs_api.domain.investor.repository.InvestorAgreementRepository investorAgreementRepository;
-    @Mock com.ikonex.ibs_api.domain.investor.repository.RouterOwnershipHistoryRepository routerOwnershipHistoryRepository;
+    @Mock com.ikonex.ibs_api.domain.investor.repository.InvestorRepository investorRepository;
     @Mock PasswordEncoder passwordEncoder;
     SystemUserService service;
 
-    @BeforeEach void setUp() { service = new SystemUserService(users, roles, assignableRoles, companyAssignment, investorAgreementRepository, routerOwnershipHistoryRepository, passwordEncoder); }
+    @BeforeEach void setUp() { service = new SystemUserService(users, roles, assignableRoles, companyAssignment, investorRepository, passwordEncoder); }
 
     @Test void duplicateUsernameReturnsConflictBeforeCreating() {
         when(users.existsByUsername("jane.doe")).thenReturn(true);
@@ -189,7 +188,7 @@ class SystemUserServiceTest {
         when(passwordEncoder.encode(anyString())).thenReturn("encoded");
         when(users.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
         java.util.UUID investorId = java.util.UUID.randomUUID();
-        when(investorAgreementRepository.existsByInvestorId(investorId)).thenReturn(true);
+        when(investorRepository.existsByIdAndStatus(investorId, "ACTIVE")).thenReturn(true);
         var investorRequest = request("company-a", null);
         investorRequest.setRole("NETWORK_PARTNER");
         investorRequest.setInvestorId(investorId);
@@ -223,7 +222,7 @@ class SystemUserServiceTest {
         when(passwordEncoder.encode(anyString())).thenReturn("encoded");
         when(users.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
         java.util.UUID investorId = java.util.UUID.randomUUID();
-        when(investorAgreementRepository.existsByInvestorId(investorId)).thenReturn(true);
+        when(investorRepository.existsByIdAndStatus(investorId, "ACTIVE")).thenReturn(true);
         var investorRequest = request(null, null);
         investorRequest.setRole("NETWORK_PARTNER");
         investorRequest.setInvestorId(investorId);

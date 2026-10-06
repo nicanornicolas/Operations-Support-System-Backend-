@@ -361,6 +361,49 @@ ssh ibsadmin@92.205.59.234 'cd /home/ibsadmin/ibs-api && sed -i "s/^TENANCY_COMP
 - [ ] Weekly (SHADOW): the denial summary from C3.
 - [ ] Anything unexpected: the exact command and its output.
 
+## Part J — Setting up an investor
+
+Needs backend with `V2026100601` and `V2026100602`, and the frontend with Finance > Investors. Deploy the backend alone first (it touches where ledger entries are written); with no investor set up it changes no figure.
+
+After the backend deploy, check once:
+
+```bash
+docker logs --since 10m ibs-api 2>&1 | grep -E "Successfully applied|investor register|Migration .* failed"
+```
+
+Expected: `Successfully applied 2 migrations … now at version v2026100602` (three if `2026100504` was still pending). A line saying the investor tables are not empty means somebody added rows by hand: stop and send it.
+
+Then, in the dashboard, for each investor:
+
+1. **Register** (SYSADMIN): Finance > Investors > Register investor. Name, contact, phone. The code (`INV-000001`) is issued automatically.
+2. **Choose the company** in the company switcher (top bar). Everything below belongs to one company.
+3. **Agreement** (SYSADMIN): open the investor > New agreement. Name it after the router group ("Westlands routers"), set the start date, and the monthly maintenance charge: hotspot as % of revenue (e.g. 3), PPPoE as KSh per active subscriber (e.g. 25). Routers on different terms get their own agreement.
+4. **Routers** (SYSADMIN, or that company's admin): open the investor > Assign router. Choose the agreement, the router and the date ownership starts. A router has one owner at a time; to hand it over, end the current ownership first, then assign it.
+5. **Login** (SYSADMIN): System > Users. For a new account choose the Network Partner role and pick the investor. For the two accounts that already exist (`STEFANO`, `inv_bedak_004`), open the account and link it. The investor must sign out and in again.
+
+What happens then:
+- Every payment through an owned router is credited to its owner from the start date. Payments before that date are not changed.
+- On the 1st of each month a statement is made per agreement for the month that ended. To make it earlier: Finance > Investors > Month-end statements (a month that has ended; an agreement that already has a statement is skipped).
+- The investor's login shows their routers, revenue, agreements and statements, and nothing of anyone else's.
+
+Check after the first assignment (pgAdmin, one statement):
+
+```sql
+SELECT i.code, i.legal_name, c.code AS company, a.agreement_code, nd.name AS router, o.start_date,
+       (SELECT count(*) FROM account_postings p WHERE p.investor_agreement_id = a.id) AS entries_credited
+  FROM router_ownership_history o
+  JOIN investors i ON i.id = o.investor_id
+  JOIN investor_agreements a ON a.id = o.agreement_id
+  JOIN companies c ON c.id = o.tenant_id
+  JOIN network_device nd ON nd.id = o.router_id
+ WHERE o.end_date IS NULL
+ ORDER BY i.code, nd.name;
+```
+
+One row per owned router. `entries_credited` starts at 0 and grows with each payment through that router.
+
+---
+
 ## Do not
 
 - Do not set `RBAC_ENFORCEMENT=ENFORCE` or fill `RBAC_ENFORCE_MODULES` during the soak.
