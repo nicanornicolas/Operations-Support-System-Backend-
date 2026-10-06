@@ -13,6 +13,7 @@ public class FinancialDimensions {
     private final Long stationId;
     private final Long routerId;
     private final UUID investorId;
+    private final UUID investorAgreementId;
     private final String serviceType;
     private final Long packageId;
     private final UUID pppoePackageId;

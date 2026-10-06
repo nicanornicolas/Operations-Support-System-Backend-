@@ -92,7 +92,8 @@ public class RouterNamingService {
     public String companyAbbreviation(String companyCode) {
         if (companyCode == null || companyCode.isBlank()) return "BDK";
         String normalized = companyCode.toUpperCase(Locale.ROOT);
-        if (normalized.contains("BSM") || normalized.contains("BEESMART")) return "BSM";
+        // CMP-BST-001 is BeeSmart's company code since the old CMP-BSM-001 was retired.
+        if (normalized.contains("BSM") || normalized.contains("BST") || normalized.contains("BEESMART")) return "BSM";
         if (normalized.contains("ADR") || normalized.contains("ADRINOLD")) return "ADR";
         if (normalized.contains("BDK") || normalized.contains("BEDAK")) return "BDK";
         String cleaned = normalized.replaceAll("[^A-Z0-9]", "");

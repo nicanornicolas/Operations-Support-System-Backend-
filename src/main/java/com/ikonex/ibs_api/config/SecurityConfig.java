@@ -69,6 +69,7 @@ public class SecurityConfig {
     private final JwtAuthenticationEntryPoint jwtAuthenticationEntryPoint;
     private final JwtAccessDeniedHandler jwtAccessDeniedHandler;
     private final CompanyContextFilter companyContextFilter;
+    private final com.ikonex.ibs_api.networkdevice.portal.PortalRouterFilter portalRouterFilter;
     private final Environment environment;
 
     @Value("${spring.profiles.active:default}")
@@ -242,6 +243,7 @@ public class SecurityConfig {
                 // /api/v1system-setup/... got 401 instead of 404 and it looked like a token problem.
                 .dispatcherTypeMatchers(jakarta.servlet.DispatcherType.ERROR).permitAll()
                 .requestMatchers(HttpMethod.GET, "/api/v1/provision/bootstrap").permitAll()
+                .requestMatchers(HttpMethod.GET, "/api/v1/provision/bootstrap/complete").permitAll()
                 .requestMatchers(HttpMethod.POST, "/api/v1/provision/bootstrap-tokens").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
                 .requestMatchers(HttpMethod.GET, "/api/v1/hotspot/packages").permitAll()
                 .requestMatchers(HttpMethod.GET, "/api/v1/hotspot/nearby-devices").permitAll()
@@ -363,7 +365,9 @@ public class SecurityConfig {
                 .requestMatchers(HttpMethod.POST, "/api/v1/tv/devices/verify", "/api/v1/tv/payments/initiate").permitAll()
                 .requestMatchers(HttpMethod.GET, "/api/v1/tv/packages/eligible", "/api/v1/tv/payments/*/status").permitAll()
                 .requestMatchers("/api/v1/tv/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "03", "CUSTOMER", "05")
-                .requestMatchers("/api/v1/investor/**").hasAnyRole("SYSADMIN", "ADMIN", "04")
+                .requestMatchers("/api/v1/investor/**").hasAnyRole("SYSADMIN", "01", "02", "03", "04")
+                // investor set-up: SYSADMIN, and company admin for router assignment (method rules narrow it)
+                .requestMatchers("/api/v1/investors/**").hasAnyRole("SYSADMIN", "01")
                 // Network monitor: role 03 can read (GET) but never write
                 .requestMatchers(HttpMethod.GET, "/api/v1/network/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "03")
                 .requestMatchers(HttpMethod.GET, "/api/v1/network-devices/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "03")
@@ -421,6 +425,8 @@ public class SecurityConfig {
             )
             .addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class)
             .addFilterBefore(companyContextFilter, UsernamePasswordAuthenticationFilter.class)
+            // after the company filter: anonymous hotspot-portal calls take the company of their signed router
+            .addFilterBefore(portalRouterFilter, UsernamePasswordAuthenticationFilter.class)
             .formLogin(form -> form.disable());
 
         return http.build();

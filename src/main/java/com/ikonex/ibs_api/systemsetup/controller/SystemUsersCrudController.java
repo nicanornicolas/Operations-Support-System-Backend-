@@ -22,6 +22,7 @@ import org.springframework.web.bind.annotation.*;
 import java.time.LocalDateTime;
 
 /** The single canonical staff user API. Tenant scope is enforced by the service. */
+@com.ikonex.ibs_api.platform.tenancy.PlatformWrite("Accounts of investors and administrators belong to no company; staff accounts are checked per record by SystemUserService")
 @RestController
 @RequestMapping("/api/system-users")
 @RequiredArgsConstructor
@@ -85,6 +86,15 @@ public class SystemUsersCrudController {
     public ResponseEntity<Void> delete(@PathVariable Long id) {
         service.deleteUser(id);
         return ResponseEntity.noContent().build();
+    }
+
+    @PutMapping("/{id}/investor")
+    @PreAuthorize("hasRole('SYSADMIN')")
+    @RequiresPermission(menu = "SYSTEM_USERS")
+    @Operation(summary = "Link a Network Partner (INVESTOR) user to an investor party")
+    public ResponseEntity<ApiResponse<SystemUserResponse>> linkInvestor(
+            @PathVariable Long id, @Valid @RequestBody com.ikonex.ibs_api.systemsetup.dto.LinkInvestorRequest request) {
+        return ResponseEntity.ok(response(200, "Investor linked", service.linkInvestor(id, request)));
     }
 
     private static <T> ApiResponse<T> response(int status, String message, T data) {

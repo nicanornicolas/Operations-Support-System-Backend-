@@ -31,6 +31,10 @@ public class PppoeSubscription {
     @JoinColumn(name = "account_id")
     private PppoeAccount account;
 
+    /** Owning company; filled by the database from the account, never by the application. */
+    @Column(name = "tenant_id", insertable = false, updatable = false)
+    private UUID tenantId;
+
     @Column(name = "package_id", nullable = false)
     private UUID packageId;
 

@@ -7,6 +7,7 @@ import com.ikonex.ibs_api.networkdiscovery.entity.NetworkRouter;
 import com.ikonex.ibs_api.networkdiscovery.notification.RouterNotificationService;
 import com.ikonex.ibs_api.networkdiscovery.repository.NetworkRouterRepository;
 import com.ikonex.ibs_api.networkdevice.util.RouterCredentialService;
+import com.ikonex.ibs_api.platform.tenancy.TenantRunner;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -25,6 +26,7 @@ public class RouterDiscoveryService {
     private final RouterNotificationService routerNotificationService;
     private final RouterCredentialService routerCredentialService;
     private final MikrotikClient mikrotikClient;
+    private final TenantRunner tenantRunner;
 
     public void discoverRouters() {
 
@@ -41,7 +43,8 @@ public class RouterDiscoveryService {
 
         log.info("Starting router discovery for {} MikroTik(s)", mikrotiks.size());
 
-        for (NetworkDevice mikrotik : mikrotiks) {
+        // each MikroTik is scanned under its own company: discovered routers are filed there
+        tenantRunner.forEachByCompany("job:router-discovery", mikrotiks, NetworkDevice::getCompanyId, mikrotik -> {
 
             try {
 
@@ -107,7 +110,7 @@ public class RouterDiscoveryService {
                 } catch (Exception ignored) {
                 }
             }
-        }
+        });
         log.info("Router discovery cycle completed.");
     }
 

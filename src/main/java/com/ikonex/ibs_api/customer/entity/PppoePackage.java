@@ -20,7 +20,12 @@ public class PppoePackage {
     @GeneratedValue(strategy = GenerationType.UUID)
     private UUID id;
 
-    @Column(nullable = false, unique = true, length = 100)
+    /** Owning company (blueprint D-13). Set once at creation; a package never moves between companies. */
+    @Column(name = "tenant_id", updatable = false)
+    private UUID tenantId;
+
+    /** Unique within the company (uq_pppoe_packages_tenant_name), not across the platform. */
+    @Column(nullable = false, length = 100)
     private String name;
 
     @Column(name = "upload_speed", nullable = false)

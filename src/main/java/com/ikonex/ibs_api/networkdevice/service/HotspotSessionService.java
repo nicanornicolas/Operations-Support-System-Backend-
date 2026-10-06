@@ -53,6 +53,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import com.ikonex.ibs_api.networkdevice.portal.PortalRouterContext;
+import com.ikonex.ibs_api.platform.tenancy.TenantTaskDecorator;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.stream.Collectors;
@@ -87,6 +89,12 @@ public class HotspotSessionService {
 
     @Value("${hotspot.radius.only:true}")
     private boolean radiusOnlyMode;
+
+    /** OFF | LOG | ENFORCE: is a client naming a signed router really on that router's hotspot network? */
+    @Value("${hotspot.router-id.host-check:LOG}")
+    private String portalHostCheck = "LOG";
+
+    private static final java.util.Set<String> LEGACY_RESOLUTIONS = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
     /** Emergency switch: restore the legacy "lowest-id MikroTik" guess when the router can't be identified. */
     @Value("${hotspot.device-resolution.allow-first-active-fallback:false}")
@@ -971,14 +979,30 @@ public class HotspotSessionService {
                         + mpesaReceipt.trim().toUpperCase(), HttpStatus.NOT_FOUND));
     }
 
-    /** Platform admins act on any tenant; everyone else only on their own company. */
+    /**
+     * A SYSADMIN acts on any company, or only on the selected one; everyone else only on
+     * their own. Work with no signed-in user (scheduled jobs) acts on the company it is
+     * bound to. Same rule as {@code platform.tenancy.CompanyAccess}, kept static here
+     * because this class is also built by hand in tests.
+     */
     private void assertOperatorOwnsCompany(String companyId) {
         com.ikonex.ibs_api.security.jwt.UserPrincipal user = com.ikonex.ibs_api.security.SecurityUtils.getCurrentUser();
-        if (user == null || com.ikonex.ibs_api.network.infrastructure.service.CompanyAssignmentCascade.isPlatformAdmin(user)) {
-            return;
+        java.util.UUID record = com.ikonex.ibs_api.platform.tenancy.TenantRegistry.lookupId(companyId);
+        boolean allowed;
+        if (user == null) {
+            var binding = com.ikonex.ibs_api.platform.tenancy.TenantContext.current().orElse(null);
+            allowed = binding == null     // direct calls from tests and legacy unbound callers keep working
+                    || binding.scope() == com.ikonex.ibs_api.platform.tenancy.TenantContext.Scope.PLATFORM
+                    || (record != null && record.equals(binding.tenantId()));
+        } else if (com.ikonex.ibs_api.network.infrastructure.service.CompanyAssignmentCascade.isPlatformAdmin(user)) {
+            String selected = com.ikonex.ibs_api.security.context.TenantContext.getCompanyCode();
+            allowed = selected == null || selected.isBlank()
+                    || (record != null && record.equals(com.ikonex.ibs_api.platform.tenancy.TenantRegistry.lookupId(selected)));
+        } else {
+            String operatorCompany = user.getCompanyScope() != null ? user.getCompanyScope() : user.getCompanyId();
+            allowed = operatorCompany != null && companyId != null && operatorCompany.equalsIgnoreCase(companyId);
         }
-        String operatorCompany = user.getCompanyScope() != null ? user.getCompanyScope() : user.getCompanyId();
-        if (operatorCompany == null || companyId == null || !operatorCompany.equalsIgnoreCase(companyId)) {
+        if (!allowed) {
             throw new ApiException("This payment belongs to another company.", HttpStatus.FORBIDDEN);
         }
     }
@@ -1351,9 +1375,16 @@ public class HotspotSessionService {
 
     // ── Get saved devices for quick-select ────────────────────────────────
     public List<SavedDeviceResponse> getSavedDevices(String phoneNumber) {
+        // When the request is bound to a company (signed router id, or a signed-in user), only
+        // devices seen in that company are offered: a phone number is not unique across companies.
+        java.util.UUID company = com.ikonex.ibs_api.platform.tenancy.TenantContext.current()
+                .filter(binding -> binding.scope() == com.ikonex.ibs_api.platform.tenancy.TenantContext.Scope.TENANT)
+                .map(com.ikonex.ibs_api.platform.tenancy.TenantContext.Binding::tenantId)
+                .orElse(null);
         return macHistoryRepository
                 .findByPhoneNumberOrderByLastUsedAtDesc(PhoneUtil.normalizePhone(phoneNumber))
                 .stream()
+                .filter(device -> company == null || company.equals(device.getTenantId()))
                 .map(this::toSavedDeviceResponse)
                 .collect(Collectors.toList());
     }
@@ -1838,20 +1869,25 @@ public class HotspotSessionService {
     @Transactional
     public void expireOldSessions() {
         LocalDateTime now = BusinessTime.nowEat();
-        sessionRepository.findSessionsExpiringSoon(now)
-                .forEach(session -> {
-                    session.setSessionStatus("EXPIRED");
-                    session.setEndedAt(now);
-                    sessionRepository.save(session);
-                    
-                    // Delete RADIUS user
-                    if (session.getVoucherCode() != null) {
-                        hotspotRadiusService.deleteHotspotUser(session.getVoucherCode(), session.getMacAddress(), session.getClientPhone());
-                    }
-                    
-                    queueMikrotikUserRemoval(session);
-                    log.info("[Hotspot] EXPIRED — MAC: {}", session.getMacAddress());
-                });
+        findSessionsToExpire(now).forEach(session -> expireSession(session, now));
+    }
+
+    public List<HotspotSession> findSessionsToExpire(LocalDateTime now) {
+        return sessionRepository.findSessionsExpiringSoon(now);
+    }
+
+    public void expireSession(HotspotSession session, LocalDateTime now) {
+        session.setSessionStatus("EXPIRED");
+        session.setEndedAt(now);
+        sessionRepository.save(session);
+
+        // Delete RADIUS user
+        if (session.getVoucherCode() != null) {
+            hotspotRadiusService.deleteHotspotUser(session.getVoucherCode(), session.getMacAddress(), session.getClientPhone());
+        }
+
+        queueMikrotikUserRemoval(session);
+        log.info("[Hotspot] EXPIRED — MAC: {}", session.getMacAddress());
     }
 
     @Transactional
@@ -2068,7 +2104,9 @@ public class HotspotSessionService {
     }
 
     private void queueMikrotikUserRemoval(HotspotSession session) {
-        mikrotikCleanupExecutor.submit(() -> removeMikrotikUser(session));
+        // runs for the session's company, whoever expired it (scheduler, portal, staff)
+        mikrotikCleanupExecutor.submit(TenantTaskDecorator.forCompany(
+                session.getCompanyId(), "job:hotspot-mikrotik-cleanup", () -> removeMikrotikUser(session)));
     }
 
     // ── Connect to MikroTik device ────────────────────────────────────────
@@ -2180,6 +2218,11 @@ public class HotspotSessionService {
         if (clientIp == null || clientIp.isBlank()) {
             return Optional.empty();
         }
+        Optional<NetworkDevice> signed = signedPortalRouter();
+        if (signed.isPresent()) {
+            // the caller must still be a client of that router
+            return signed.filter(device -> isHotspotClientOf(device, clientIp));
+        }
         List<NetworkDevice> candidates =
                 deviceRepository.findActiveMikrotikCandidatesByIpPrefix(subnetPrefix(clientIp));
         for (NetworkDevice d : candidates) {
@@ -2237,7 +2280,56 @@ public class HotspotSessionService {
         return resolveServingDevice(routerIdentity, clientIp);
     }
 
+    /** The router proven by the portal's signed router id (PortalRouterFilter), when one was sent. */
+    private Optional<NetworkDevice> signedPortalRouter() {
+        return PortalRouterContext.current().flatMap(router -> deviceRepository.findById(router.deviceId()));
+    }
+
+    private boolean isHotspotClientOf(NetworkDevice device, String clientIp) {
+        return (device.getHotspotSubnet() != null && isIpInSubnet(clientIp, device.getHotspotSubnet()))
+                || subnetPrefix(clientIp).equals(subnetPrefix(device.getIpAddress()));
+    }
+
+    /**
+     * Host check (blueprint 6.4): a client that names a router must be on that router's
+     * hotspot network. LOG records a mismatch, ENFORCE refuses it. A request without a
+     * client IP (stripped by the phone's captive-portal browser) cannot be checked.
+     */
+    private void checkPortalHost(NetworkDevice router, String clientIp) {
+        if ("OFF".equalsIgnoreCase(portalHostCheck) || clientIp == null || clientIp.isBlank()
+                || isHotspotClientOf(router, clientIp)) {
+            return;
+        }
+        log.warn("HOTSPOT_HOST_MISMATCH router={} (id={}) subnet={} clientIp={}", router.getName(), router.getId(),
+                router.getHotspotSubnet(), clientIp);
+        if ("ENFORCE".equalsIgnoreCase(portalHostCheck)) {
+            throw new ApiException("Your device is not connected to this Wi-Fi hotspot. Please reconnect and try again.",
+                    HttpStatus.FORBIDDEN);
+        }
+    }
+
+    /** One line per distinct router/reason: the routers that still need their signed login page. */
+    private void logLegacyRouterResolution(String via, NetworkDevice device) {
+        String key = via + ":" + (device == null ? "none" : device.getId());
+        if (LEGACY_RESOLUTIONS.size() < 500 && LEGACY_RESOLUTIONS.add(key)) {
+            log.info("HOTSPOT_LEGACY_ROUTER_RESOLUTION via={} router={} company={}", via,
+                    device == null ? null : device.getName(), device == null ? null : device.getCompanyId());
+        }
+    }
+
     private NetworkDevice resolveServingDevice(String routerIdentity, String clientIp) {
+        Optional<NetworkDevice> signed = signedPortalRouter();
+        if (signed.isPresent()) {
+            checkPortalHost(signed.get(), clientIp);
+            return signed.get();
+        }
+        NetworkDevice legacy = resolveServingDeviceLegacy(routerIdentity, clientIp);
+        logLegacyRouterResolution(routerIdentity != null && !routerIdentity.isBlank() ? "identity" : "client-ip", legacy);
+        return legacy;
+    }
+
+    /** Before the signed router id: RouterOS identity name, then client IP. Retired with hotspot.router-id.mode=REQUIRE. */
+    private NetworkDevice resolveServingDeviceLegacy(String routerIdentity, String clientIp) {
         if (routerIdentity != null && !routerIdentity.isBlank()) {
             List<NetworkDevice> byIdentity = deviceRepository
                     .findByActiveTrueAndDeviceTypeIgnoreCaseAndNameIgnoreCase("MIKROTIK", routerIdentity.trim());
@@ -2344,8 +2436,10 @@ public class HotspotSessionService {
      */
     @Transactional(readOnly = true)
     public Optional<String> resolvePortalCompanyId(String routerIdentity, String clientIp, String requestedCompanyId) {
-        String deviceCompany = null;
-        if (routerIdentity != null && !routerIdentity.isBlank()) {
+        String deviceCompany = PortalRouterContext.current()
+                .map(router -> blankToNull(router.companyCode()))
+                .orElse(null);
+        if (deviceCompany == null && routerIdentity != null && !routerIdentity.isBlank()) {
             List<NetworkDevice> byIdentity = deviceRepository
                     .findByActiveTrueAndDeviceTypeIgnoreCaseAndNameIgnoreCase("MIKROTIK", routerIdentity.trim());
             if (byIdentity.size() == 1) {

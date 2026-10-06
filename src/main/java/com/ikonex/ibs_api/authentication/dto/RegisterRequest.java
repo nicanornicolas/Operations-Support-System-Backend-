@@ -34,4 +34,7 @@ public class RegisterRequest {
 
     private String stationId;
     private String companyId;
+
+    /** Investor party id; SYSADMIN-only, required when the role is INVESTOR. */
+    private java.util.UUID investorId;
 }

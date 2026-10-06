@@ -17,11 +17,12 @@ import org.springframework.web.bind.annotation.RestController;
 public class LegacyPaymentController {
 
     private final UnifiedPaymentCallbackService unifiedPaymentCallbackService;
+    private final com.ikonex.ibs_api.paymentintegration.service.PaymentCallbackGateway paymentCallbackGateway;
 
     @PostMapping("/mpesa/callback")
     public ResponseEntity<String> legacyMpesaCallback(@RequestBody MpesaCallbackDto callbackDto) {
         log.info("M-Pesa callback received on LEGACY endpoint /api/payments/mpesa/callback - forwarding to unified service");
-        unifiedPaymentCallbackService.processCallback(callbackDto);
+        paymentCallbackGateway.process(callbackDto);
         return ResponseEntity.ok("OK");
     }
 }

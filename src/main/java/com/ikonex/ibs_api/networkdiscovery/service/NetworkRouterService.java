@@ -37,6 +37,7 @@ public class NetworkRouterService {
     private final AesEncryptionUtil aesEncryptionUtil;
     private final MikrotikClient mikrotikClient;
     private final MikrotikMaintenanceActionService maintenanceActionService;
+    private final com.ikonex.ibs_api.networkdevice.portal.HotspotLoginPageService hotspotLoginPageService;
     private final StepUpTokenVerifier stepUpTokenVerifier;
     private final RouterScopeGuard routerScopeGuard;
     private final RouterTelemetryWorker routerTelemetryWorker;
@@ -445,7 +446,8 @@ public class NetworkRouterService {
 
                 case SYNC_HOTSPOT_FILES:
 
-                    maintenanceActionService.syncHotspotFiles(router.getCompanyId());
+                    maintenanceActionService.syncHotspotFiles(router.getCompanyId(),
+                            hotspotLoginPageService.fetchUrlForAddress(router.getVpnIp(), router.getIpAddress()).orElse(null));
 
                     message = "Hotspot branding files synchronized";
 

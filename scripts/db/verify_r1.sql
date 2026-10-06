@@ -20,7 +20,8 @@ WITH checks(n, check_name, expected, actual) AS (
            WHERE b.without_tenant > 0 AND b.table_name NOT IN ('audit_log', 'users', 'pppoe_packages'))
   UNION ALL SELECT 5, 'users without a company are only retired accounts or investors', '0',
          (SELECT count(*)::text FROM users
-           WHERE tenant_id IS NULL AND role <> 'INVESTOR' AND (isactive IS NOT FALSE OR can_login IS NOT FALSE))
+           WHERE tenant_id IS NULL AND deleted_at IS NULL AND role_key IS DISTINCT FROM 'INVESTOR'
+             AND (isactive IS NOT FALSE OR can_login IS NOT FALSE))
   UNION ALL SELECT 6, 'every company has a slug and a tenant_settings row', 'true',
          (SELECT (count(*) = count(c.slug) AND count(*) = count(ts.tenant_id))::text
             FROM companies c LEFT JOIN tenant_settings ts ON ts.tenant_id = c.id)

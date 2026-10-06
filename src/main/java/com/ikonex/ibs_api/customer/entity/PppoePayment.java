@@ -24,6 +24,10 @@ public class PppoePayment {
     @Column(name = "customer_id", nullable = false)
     private UUID customerId;
 
+    /** Owning company; filled by the database from the subscription, never by the application. */
+    @Column(name = "tenant_id", insertable = false, updatable = false)
+    private UUID tenantId;
+
     @Column(name = "customer_idxno")
     private Long customerIdxno;
 

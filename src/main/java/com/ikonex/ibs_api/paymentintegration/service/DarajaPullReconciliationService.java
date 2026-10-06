@@ -1,5 +1,7 @@
 package com.ikonex.ibs_api.paymentintegration.service;
 
+import com.ikonex.ibs_api.platform.tenancy.TenantRunner;
+import com.ikonex.ibs_api.security.service.ScopedQueryService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
@@ -17,15 +19,27 @@ public class DarajaPullReconciliationService {
     private final DarajaReconciliationService darajaReconciliationService;
     private final Clock clock;
 
+    /** null in unit tests of the day logic: the sweep then runs once for all companies, as it used to. */
+    private final TenantRunner tenantRunner;
+    private final ScopedQueryService scopedQueryService;
+
     @Autowired
-    public DarajaPullReconciliationService(DarajaReconciliationService darajaReconciliationService) {
-        this(darajaReconciliationService, Clock.system(EAT_ZONE));
+    public DarajaPullReconciliationService(DarajaReconciliationService darajaReconciliationService,
+                                           TenantRunner tenantRunner, ScopedQueryService scopedQueryService) {
+        this(darajaReconciliationService, Clock.system(EAT_ZONE), tenantRunner, scopedQueryService);
     }
 
     /** Test seam: a fixed clock makes the "which calendar day" assertion deterministic. */
     DarajaPullReconciliationService(DarajaReconciliationService darajaReconciliationService, Clock clock) {
+        this(darajaReconciliationService, clock, null, null);
+    }
+
+    DarajaPullReconciliationService(DarajaReconciliationService darajaReconciliationService, Clock clock,
+                                    TenantRunner tenantRunner, ScopedQueryService scopedQueryService) {
         this.darajaReconciliationService = darajaReconciliationService;
         this.clock = clock;
+        this.tenantRunner = tenantRunner;
+        this.scopedQueryService = scopedQueryService;
     }
 
     /**
@@ -70,15 +84,58 @@ public class DarajaPullReconciliationService {
         }
     }
 
+    /** One day, one company at a time. Returns the first failure; the other companies still run. */
     private Exception reconcileOneDay(LocalDate day) {
-        try {
-            var summary = darajaReconciliationService.reconcileWindow(day);
-            log.info("[Daraja] Pull reconciliation completed for {}: {}", day, summary);
-            return null;
-        } catch (Exception e) {
-            log.error("[Daraja] Pull reconciliation failed for {}: {}", day, e.getMessage());
-            return e;
+        if (tenantRunner == null) {
+            try {
+                var summary = darajaReconciliationService.reconcileWindow(day);
+                log.info("[Daraja] Pull reconciliation completed for {}: {}", day, summary);
+                return null;
+            } catch (Exception e) {
+                log.error("[Daraja] Pull reconciliation failed for {}: {}", day, e.getMessage());
+                return e;
+            }
         }
+        Exception[] firstFailure = new Exception[1];
+        // each company's transaction starts inside its own binding
+        tenantRunner.forEachTenant("job:daraja-pull", company -> {
+            try {
+                var summary = darajaReconciliationService.reconcileWindow(day, company.getCode());
+                log.info("[Daraja] Pull reconciliation completed for {} {}: {}", company.getCode(), day, summary);
+            } catch (Exception e) {
+                log.error("[Daraja] Pull reconciliation failed for {} {}: {}", company.getCode(), day, e.getMessage());
+                if (firstFailure[0] == null) {
+                    firstFailure[0] = e;
+                }
+            }
+        });
+        return firstFailure[0];
+    }
+
+    /**
+     * The dashboard's "reconcile this day" action. Staff reconcile their own company only;
+     * a SYSADMIN the selected company, or every company one at a time when none is selected.
+     * The figures returned are the totals of the companies reconciled.
+     */
+    public DarajaReconciliationService.ReconciliationSummary reconcileDayForCaller(LocalDate day) {
+        String scope = scopedQueryService.resolveEffectiveCompanyScope(null);
+        if (scope != null) {
+            return darajaReconciliationService.reconcileWindow(day, scope);
+        }
+        // Off the request thread: a web request keeps one database connection, and the company
+        // bound to it, from its first query to its end. Each company's run must take its own
+        // connection under its own binding, which a separate thread does.
+        int[] t = new int[7];
+        try {
+            java.util.concurrent.CompletableFuture.runAsync(() -> tenantRunner.forEachTenant("daraja-pull:manual", company -> {
+                var s = darajaReconciliationService.reconcileWindow(day, company.getCode());
+                t[0] += s.totalDaraja(); t[1] += s.totalIbs(); t[2] += s.matched(); t[3] += s.unmatchedInIbs();
+                t[4] += s.unmatchedInDaraja(); t[5] += s.ambiguous(); t[6] += s.autoHealedCount();
+            })).join();
+        } catch (java.util.concurrent.CompletionException ex) {
+            throw ex.getCause() instanceof RuntimeException cause ? cause : ex;
+        }
+        return new DarajaReconciliationService.ReconciliationSummary(day, t[0], t[1], t[2], t[3], t[4], t[5], t[6]);
     }
 
     public void reconcileSpecificTransaction(String transactionId) {

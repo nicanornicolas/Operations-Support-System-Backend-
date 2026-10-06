@@ -15,6 +15,10 @@ public class NetworkDevice {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
+    /** Identifies the router to the hotspot portal (signed, see RouterIdSigner). Never changes. */
+    @Column(name = "public_id", nullable = false, updatable = false, unique = true)
+    private java.util.UUID publicId = java.util.UUID.randomUUID();
+
     @Column(nullable = false, length = 100)
     private String name;
 
@@ -124,6 +128,7 @@ public class NetworkDevice {
    private LocalDateTime lastStatusUpdate;
 
     public Long getId() { return id; }
+    public java.util.UUID getPublicId() { return publicId; }
     public void setId(Long id) { this.id = id; }
 
     public String getName() { return name; }

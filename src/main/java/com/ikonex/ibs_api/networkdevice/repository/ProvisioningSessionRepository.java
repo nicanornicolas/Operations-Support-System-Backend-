@@ -12,6 +12,8 @@ import java.util.UUID;
 public interface ProvisioningSessionRepository extends JpaRepository<ProvisioningSession, UUID> {
     Optional<ProvisioningSession> findBySessionTokenId(String sessionTokenId);
     List<ProvisioningSession> findByDeviceIdAndStatusIn(Long deviceId, List<ProvisioningSessionStatus> statuses);
+    boolean existsByWireguardPublicKey(String wireguardPublicKey);
+    Optional<ProvisioningSession> findFirstByDeviceIdOrderByCreatedAtDesc(Long deviceId);
     @Modifying
     void deleteByDeviceId(Long deviceId);
 }

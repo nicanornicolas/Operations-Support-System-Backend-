@@ -26,4 +26,7 @@ public interface ServiceEntitlementRepository extends JpaRepository<ServiceEntit
             String macAddress, ServiceType serviceType, EntitlementStatus status, UUID companyId);
     long countByMacAddressAndStatus(String macAddress, EntitlementStatus status);
     List<ServiceEntitlement> findByStatusAndExpiresAtBefore(EntitlementStatus status, LocalDateTime cutoffTime);
+
+    List<ServiceEntitlement> findByStatusAndExpiresAtBeforeAndCompanyId(
+            EntitlementStatus status, LocalDateTime cutoffTime, UUID companyId);
 }

@@ -63,7 +63,7 @@ public class StatementService {
     @Transactional
     public StatementResponse generateStatement(UUID customerId, LocalDate startDate, LocalDate endDate) {
         validateDateRange(startDate, endDate);
-        validateCustomerExists(customerId);
+        String customerCompany = requireCustomerInCallerCompany(customerId);
 
         List<StatementLineItem> lineItems = buildLineItems(customerId, startDate, endDate);
         BigDecimal totalPayments = lineItems.stream()
@@ -85,7 +85,8 @@ public class StatementService {
                 .totalPayments(totalPayments)
                 .balanceDue(totalCharges.subtract(totalPayments).setScale(2, RoundingMode.HALF_UP))
                 .stationId(currentUser != null ? currentUser.getStationId() : null)
-                .companyId(currentUser != null ? currentUser.getCompanyId() : null)
+                // the statement belongs to the customer's company, whoever generates it
+                .companyId(customerCompany)
                 .build();
 
         Statement saved = statementRepository.save(statement);
@@ -119,7 +120,7 @@ public class StatementService {
 
     @Transactional(readOnly = true)
     public Page<StatementResponse> getStatementsByCustomer(UUID customerId, Specification<Statement> rlsSpec, Pageable pageable) {
-        validateCustomerExists(customerId);
+        requireCustomerInCallerCompany(customerId);
         Specification<Statement> customerSpec = (root, query, cb) -> cb.equal(root.get("customerId"), customerId);
         Specification<Statement> combined = Specification.where(rlsSpec).and(customerSpec);
         return statementRepository.findAll(combined, pageable).map(statement -> toResponse(statement, null));
@@ -267,13 +268,26 @@ public class StatementService {
         }
     }
 
-    private void validateCustomerExists(UUID customerId) {
+    /**
+     * The company of the customer's PPPoE account(s). A customer of another company is
+     * "not found", the same answer as one that does not exist (D-11): a statement lists
+     * payments, refunds and write-offs, so it must never be built for another company.
+     */
+    private String requireCustomerInCallerCompany(UUID customerId) {
         if (customerId == null) {
             throw new ApiException("customerId is required", HttpStatus.BAD_REQUEST);
         }
-        if (!pppoeAccountRepository.existsByCustomerId(customerId)) {
+        List<String> companies = pppoeAccountRepository.findByCustomerId(customerId).stream()
+                .map(account -> account.getCompanyId())
+                .filter(company -> company != null && !company.isBlank())
+                .map(String::toUpperCase)
+                .distinct()
+                .toList();
+        String scope = scopedQueryService.resolveEffectiveCompanyScope(null);
+        if (companies.size() != 1 || (scope != null && !scope.equalsIgnoreCase(companies.get(0)))) {
             throw new ApiException("Customer not found for statement: " + customerId, HttpStatus.NOT_FOUND);
         }
+        return companies.get(0);
     }
 
     private BigDecimal scale(BigDecimal value) {

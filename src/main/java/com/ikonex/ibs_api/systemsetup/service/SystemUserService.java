@@ -35,6 +35,7 @@ public class SystemUserService {
     private final RoleRepository roleRepository;
     private final com.ikonex.ibs_api.systemsetup.repository.RoleAssignableRepository roleAssignableRepository;
     private final com.ikonex.ibs_api.platform.tenancy.CompanyAssignment companyAssignment;
+    private final com.ikonex.ibs_api.domain.investor.repository.InvestorRepository investorRepository;
     private final PasswordEncoder passwordEncoder;
 
     @Transactional(readOnly = true)
@@ -81,8 +82,14 @@ public class SystemUserService {
         Role role = roleRepository.findByRoleCode(canonicalRole).orElseThrow(() -> new ApiException("Role not found", HttpStatus.BAD_REQUEST));
         var caller = com.ikonex.ibs_api.security.SecurityUtils.getCurrentUser();
         if (caller == null) throw coded(com.ikonex.ibs_api.systemsetup.SystemUserErrorCode.ACCESS_DENIED, "Authentication required", HttpStatus.FORBIDDEN);
-        String companyId = resolveCompanyAssignment(request.getCompanyId());
-        assertCompanyAssignmentAllowed(companyId);
+        String companyId;
+        // Investors are global parties (OQ-V4): a SYSADMIN may create one without a company.
+        if ("04".equals(canonicalRole) && (request.getCompanyId() == null || request.getCompanyId().isBlank())) {
+            companyId = null;
+        } else {
+            companyId = resolveCompanyAssignment(request.getCompanyId());
+            assertCompanyAssignmentAllowed(companyId);
+        }
         String stationId = request.getStationId();
         if (!com.ikonex.ibs_api.security.SecurityUtils.ROLE_SYSADMIN.equalsIgnoreCase(caller.getRole())) {
             if (!java.util.Objects.equals(companyId, caller.getCompanyId())) throw coded(com.ikonex.ibs_api.systemsetup.SystemUserErrorCode.CROSS_COMPANY_FORBIDDEN, "Cannot create a user in another company", HttpStatus.FORBIDDEN);
@@ -94,11 +101,13 @@ public class SystemUserService {
         } else {
             assertRoleAssignable(caller.getRole(), role.getRoleCode());
         }
+        java.util.UUID investorId = resolveInvestorLinkage(canonicalRole, request.getInvestorId());
         CustomerUser user = CustomerUser.builder().username(request.getUsername().trim()).userid(java.util.UUID.randomUUID().toString().replace("-", "").substring(0, 20))
                 .password(passwordEncoder.encode(request.getPassword())).role(role.getRoleCode()).firstname(request.getFname().trim())
                 .middleName(clean(request.getMiddleName())).otherName(clean(request.getOtherName())).email(clean(request.getEmail()))
                 .phoneNumber(clean(request.getPhoneNumber())).isActive(request.getIsactive() == null || request.getIsactive())
-                .canLogin(request.getCanLogin() == null || request.getCanLogin()).stationId(clean(stationId)).companyId(companyId).build();
+                .canLogin(request.getCanLogin() == null || request.getCanLogin()).stationId(clean(stationId)).companyId(companyId)
+                .investorId(investorId).build();
         return mapToResponse(systemUserRepository.save(user), role);
     }
 
@@ -253,8 +262,59 @@ public class SystemUserService {
         assertRoleAssignable(caller.getRole(), canonicalRole);
 
         user.setRole(canonicalRole);
+        // an account that stops being an investor's login must not keep that investor's scope
+        if (!"04".equals(canonicalRole)) {
+            user.setInvestorId(null);
+        }
         CustomerUser savedUser = systemUserRepository.save(user);
         return mapToResponse(savedUser, role);
+    }
+
+    /**
+     * OQ-V4: SYSADMIN-only relink of a Network Partner (role 04) user to an investor party.
+     * The investor must already exist in an agreement or router-ownership row.
+     */
+    @Transactional
+    public SystemUserResponse linkInvestor(Long idxno, com.ikonex.ibs_api.systemsetup.dto.LinkInvestorRequest request) {
+        var caller = com.ikonex.ibs_api.security.SecurityUtils.getCurrentUser();
+        if (caller == null || !com.ikonex.ibs_api.security.SecurityUtils.ROLE_SYSADMIN.equalsIgnoreCase(caller.getRole())) {
+            throw coded(com.ikonex.ibs_api.systemsetup.SystemUserErrorCode.ACCESS_DENIED, "Only SYSADMIN may link investors", HttpStatus.FORBIDDEN);
+        }
+        CustomerUser user = systemUserRepository.findById(idxno)
+                .orElseThrow(() -> coded(com.ikonex.ibs_api.systemsetup.SystemUserErrorCode.ENTITY_NOT_FOUND, "System user not found", HttpStatus.NOT_FOUND));
+        assertStaffTarget(user);
+        if (!"04".equals(user.getRole()) && !"INVESTOR".equalsIgnoreCase(user.getRole())) {
+            throw new ApiException("Investor linkage only applies to the INVESTOR role", HttpStatus.BAD_REQUEST);
+        }
+        assertInvestorExists(request.investorId());
+        user.setInvestorId(request.investorId());
+        CustomerUser saved = systemUserRepository.save(user);
+        return mapToResponse(saved, roleRepository.findByRoleCode(saved.getRole()).orElse(null));
+    }
+
+    /** Investor linkage (OQ-V4): only the INVESTOR role carries it, and the party must exist. */
+    private java.util.UUID resolveInvestorLinkage(String canonicalRole, java.util.UUID requestedInvestorId) {
+        boolean investorRole = "04".equals(canonicalRole) || "INVESTOR".equalsIgnoreCase(canonicalRole);
+        if (!investorRole) {
+            if (requestedInvestorId != null) {
+                throw coded(com.ikonex.ibs_api.systemsetup.SystemUserErrorCode.ROLE_ELEVATION_FORBIDDEN,
+                        "Investor linkage only applies to the INVESTOR role", HttpStatus.FORBIDDEN);
+            }
+            return null;
+        }
+        if (requestedInvestorId == null) {
+            throw new ApiException("investorId is required when creating an INVESTOR user", HttpStatus.BAD_REQUEST);
+        }
+        assertInvestorExists(requestedInvestorId);
+        return requestedInvestorId;
+    }
+
+    private void assertInvestorExists(java.util.UUID investorId) {
+        // the register decides; an investor needs no agreement or router yet to get a login
+        if (!investorRepository.existsByIdAndStatus(investorId, com.ikonex.ibs_api.domain.investor.entity.Investor.ACTIVE)) {
+            throw coded(com.ikonex.ibs_api.systemsetup.SystemUserErrorCode.ENTITY_NOT_FOUND,
+                    "Investor not found in the register. Register the investor first (Finance > Investors).", HttpStatus.NOT_FOUND);
+        }
     }
 
     /**
@@ -351,6 +411,7 @@ public class SystemUserService {
                 .createdAt(user.getCreatedAt())
                 .stationId(user.getStationId())
                 .companyId(user.getCompanyId())
+                .investorId(user.getInvestorId())
                 .build();
     }
 }

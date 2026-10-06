@@ -7,6 +7,7 @@ import java.util.UUID;
 
 public record InvestorRevenueSummaryResponse(
     UUID investorId,
+    String companyId,
     YearMonth periodYearMonth,
     BigDecimal totalGrossRevenue,
     BigDecimal hotspotGrossRevenue,

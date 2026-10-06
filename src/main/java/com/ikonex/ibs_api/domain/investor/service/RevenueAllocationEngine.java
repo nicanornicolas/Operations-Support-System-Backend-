@@ -11,6 +11,11 @@ import java.util.Optional;
 import java.util.UUID;
 
 @Slf4j
+/**
+ * Answers "who owned this router at this moment?". Every ledger entry that names a router
+ * is stamped with the answer when it is posted ({@code AccountingService}), so a later
+ * change of owner never rewrites history.
+ */
 @Service
 @RequiredArgsConstructor
 public class RevenueAllocationEngine {

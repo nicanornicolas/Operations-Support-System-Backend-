@@ -4,6 +4,7 @@ import com.ikonex.ibs_api.domain.investor.entity.AgreementStatus;
 import com.ikonex.ibs_api.domain.investor.entity.InvestorAgreement;
 import com.ikonex.ibs_api.domain.investor.entity.InvestorBillingSnapshot;
 import com.ikonex.ibs_api.domain.investor.entity.RevenueShareRule;
+import com.ikonex.ibs_api.domain.investor.entity.RevenueShareServiceType;
 import com.ikonex.ibs_api.domain.investor.entity.SnapshotStatus;
 import com.ikonex.ibs_api.domain.investor.repository.InvestorAgreementRepository;
 import com.ikonex.ibs_api.domain.investor.repository.InvestorBillingSnapshotRepository;
@@ -14,12 +15,13 @@ import com.ikonex.ibs_api.domain.company.entity.Company;
 import com.ikonex.ibs_api.domain.company.repository.CompanyRepository;
 import com.ikonex.ibs_api.finance.coa.dto.FinancialDimensions;
 import com.ikonex.ibs_api.finance.coa.service.AccountingService;
+import com.ikonex.ibs_api.platform.tenancy.TenantRunner;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
@@ -46,9 +48,10 @@ public class InvestorBillingScheduler {
     private final AccountingService accountingService;
     private final JdbcTemplate jdbcTemplate;
     private final CompanyRepository companyRepository;
+    private final TenantRunner tenantRunner;
+    private final TransactionTemplate transactionTemplate;
 
     @Scheduled(cron = "0 0 1 1 * *")
-    @Transactional
     public void runMonthEndBilling() {
         YearMonth previousMonth = YearMonth.now().minusMonths(1);
         log.info("Starting month-end billing for period: {}", previousMonth);
@@ -60,13 +63,16 @@ public class InvestorBillingScheduler {
 
         log.info("Found {} active agreements for period {}", activeAgreements.size(), previousMonth);
 
-        for (InvestorAgreement agreement : activeAgreements) {
-            try {
-                processAgreement(agreement, previousMonth);
-            } catch (Exception e) {
-                log.error("Failed to process agreement {}: {}", agreement.getAgreementCode(), e.getMessage(), e);
-            }
-        }
+        // each agreement is billed under its own company, in its own transaction: the
+        // snapshot and its postings are saved together or not at all
+        tenantRunner.forEachByTenantId("job:investor-billing", activeAgreements, InvestorAgreement::getCompanyId,
+                agreement -> {
+                    try {
+                        transactionTemplate.executeWithoutResult(status -> processAgreement(agreement, previousMonth));
+                    } catch (Exception e) {
+                        log.error("Failed to process agreement {}: {}", agreement.getAgreementCode(), e.getMessage(), e);
+                    }
+                });
 
         log.info("Month-end billing completed for period: {}", previousMonth);
     }
@@ -86,24 +92,42 @@ public class InvestorBillingScheduler {
         return true;
     }
 
-    private void processAgreement(InvestorAgreement agreement, YearMonth period) {
-        String periodStr = period.format(DateTimeFormatter.ofPattern("yyyy-MM"));
-        UUID companyId = agreement.getCompanyId();
-        UUID investorId = agreement.getInvestorId();
+    /**
+     * Month-end statements of one company, on request. Runs inside the caller's own company
+     * (a SYSADMIN has that company selected), so it never crosses companies.
+     *
+     * @return {agreements looked at, statements created}
+     */
+    public int[] runForCompany(UUID companyId, YearMonth period) {
+        List<InvestorAgreement> agreements = agreementRepository
+                .findByCompanyIdAndStatus(companyId, AgreementStatus.ACTIVE).stream()
+                .filter(a -> isAgreementEffectiveInPeriod(a, period))
+                .toList();
+        int created = 0;
+        for (InvestorAgreement agreement : agreements) {
+            Boolean made = transactionTemplate.execute(status -> processAgreement(agreement, period));
+            if (Boolean.TRUE.equals(made)) {
+                created++;
+            }
+        }
+        return new int[]{agreements.size(), created};
+    }
 
-        if (snapshotRepository.existsByCompanyIdAndInvestorIdAndPeriodYearMonthAndStatus(
-                companyId, investorId, periodStr, SnapshotStatus.FINALIZED)) {
-            log.info("Snapshot already finalized for agreement {}, period {}. Skipping.", agreement.getAgreementCode(), periodStr);
-            return;
+    /** @return true when a statement was created, false when this agreement already has one for the month */
+    private boolean processAgreement(InvestorAgreement agreement, YearMonth period) {
+        String periodStr = period.format(DateTimeFormatter.ofPattern("yyyy-MM"));
+
+        // one statement per agreement and month (also a database rule)
+        if (snapshotRepository.existsByAgreementIdAndPeriodYearMonth(agreement.getId(), periodStr)) {
+            log.info("Snapshot already exists for agreement {}, period {}. Skipping.", agreement.getAgreementCode(), periodStr);
+            return false;
         }
 
-        BigDecimal hotspotGrossRevenue = queryHotspotGrossRevenue(companyId, investorId, period);
-        int activePppoeSubscribers = queryActivePppoeSubscribers(investorId, period);
+        BigDecimal hotspotGrossRevenue = queryHotspotGrossRevenue(agreement, period);
+        int activePppoeSubscribers = queryActivePppoeSubscribers(agreement, period);
 
-        List<RevenueShareRule> hotspotRules = ruleRepository.findByAgreementIdAndServiceTypeAndIsActiveTrue(
-                agreement.getId(), com.ikonex.ibs_api.domain.investor.entity.RevenueShareServiceType.HOTSPOT);
-        List<RevenueShareRule> pppoeRules = ruleRepository.findByAgreementIdAndServiceTypeAndIsActiveTrue(
-                agreement.getId(), com.ikonex.ibs_api.domain.investor.entity.RevenueShareServiceType.PPPOE);
+        List<RevenueShareRule> hotspotRules = rulesFor(agreement, RevenueShareServiceType.HOTSPOT);
+        List<RevenueShareRule> pppoeRules = rulesFor(agreement, RevenueShareServiceType.PPPOE);
 
         BigDecimal hotspotMaintenanceFee = chargeEngine.calculateMaintenanceFee(hotspotRules, hotspotGrossRevenue, 0);
         BigDecimal pppoeMaintenanceFee = chargeEngine.calculateMaintenanceFee(pppoeRules, BigDecimal.ZERO, activePppoeSubscribers);
@@ -118,42 +142,55 @@ public class InvestorBillingScheduler {
         if (totalMaintenanceDue.compareTo(BigDecimal.ZERO) > 0) {
             postAccountingEntries(snapshot, agreement, hotspotMaintenanceFee, pppoeMaintenanceFee);
         }
+        return true;
     }
 
-    private BigDecimal queryHotspotGrossRevenue(UUID companyId, UUID investorId, YearMonth period) {
+    private List<RevenueShareRule> rulesFor(InvestorAgreement agreement, RevenueShareServiceType serviceType) {
+        return ruleRepository.findByAgreementIdAndServiceTypeAndIsActiveTrue(agreement.getId(), serviceType);
+    }
+
+    /**
+     * Hotspot revenue the agreement's routers earned in the month: the revenue entries that
+     * were stamped with this agreement when they were posted.
+     */
+    private BigDecimal queryHotspotGrossRevenue(InvestorAgreement agreement, YearMonth period) {
         LocalDateTime start = period.atDay(1).atStartOfDay();
-        LocalDateTime end = period.atEndOfMonth().atTime(23, 59, 59);
+        LocalDateTime end = period.plusMonths(1).atDay(1).atStartOfDay();
 
         String sql = """
                 SELECT COALESCE(ABS(SUM(amount)), 0)
                 FROM account_postings
-                WHERE company_id = ?
-                  AND investor_id = ?
+                WHERE tenant_id = ?
+                  AND investor_agreement_id = ?
                   AND service_type = 'HOTSPOT'
                   AND account_code IN ('4100', '4110', '4120', '4130', 'HOTSPOT_REVENUE')
-                  AND occurred_at BETWEEN ? AND ?
+                  AND occurred_at >= ? AND occurred_at < ?
                 """;
 
-        return jdbcTemplate.queryForObject(sql, BigDecimal.class, companyId, investorId, start, end);
+        return jdbcTemplate.queryForObject(sql, BigDecimal.class, agreement.getCompanyId(), agreement.getId(), start, end);
     }
 
-    private int queryActivePppoeSubscribers(UUID investorId, YearMonth asOfDate) {
+    /** PPPoE subscribers active at month end on routers held under this agreement at that moment. */
+    private int queryActivePppoeSubscribers(InvestorAgreement agreement, YearMonth asOfDate) {
         LocalDateTime endOfMonth = asOfDate.atEndOfMonth().atTime(23, 59, 59);
 
         String sql = """
                 SELECT COUNT(DISTINCT ps.id)
                 FROM router_ownership_history roh
-                JOIN pppoe_accounts pa ON pa.network_device_id = roh.router_id
+                JOIN pppoe_accounts pa ON pa.network_device_id = roh.router_id AND pa.tenant_id = roh.tenant_id
                 JOIN pppoe_subscriptions ps ON ps.account_id = pa.id
-                WHERE roh.investor_id = ?
+                WHERE roh.agreement_id = ?
+                  AND roh.tenant_id = ?
                   AND ps.status = 'ACTIVE'
                   AND ps.start_date <= ?
                   AND (ps.expiry_date >= ? OR ps.expiry_date IS NULL)
                   AND roh.start_date <= ?
-                  AND (roh.end_date IS NULL OR roh.end_date >= ?)
+                  AND (roh.end_date IS NULL OR roh.end_date > ?)
                 """;
 
-        return jdbcTemplate.queryForObject(sql, Integer.class, investorId, endOfMonth, endOfMonth, endOfMonth, endOfMonth);
+        Integer count = jdbcTemplate.queryForObject(sql, Integer.class, agreement.getId(), agreement.getCompanyId(),
+                endOfMonth, endOfMonth, endOfMonth, endOfMonth);
+        return count == null ? 0 : count;
     }
 
     private InvestorBillingSnapshot buildSnapshot(InvestorAgreement agreement, String periodStr,
@@ -168,6 +205,7 @@ public class InvestorBillingScheduler {
                 .snapshotNumber(snapshotNumber)
                 .companyId(agreement.getCompanyId())
                 .investorId(agreement.getInvestorId())
+                .agreementId(agreement.getId())
                 .periodYearMonth(periodStr)
                 .hotspotGrossRevenue(hotspotGrossRevenue)
                 .hotspotMaintenanceFee(hotspotMaintenanceFee)
@@ -190,6 +228,7 @@ public class InvestorBillingScheduler {
         FinancialDimensions dimensions = FinancialDimensions.builder()
                 .companyId(companyCode)
                 .investorId(snapshot.getInvestorId())
+                .investorAgreementId(agreement.getId())
                 .serviceType(null)
                 .build();
 

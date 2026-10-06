@@ -59,6 +59,7 @@ public class TvOrphanCallbackMatcher {
     private final TriggerPaymentRepository triggerPaymentRepository;
     private final OrphanedMpesaCallbackRepository orphanRepository;
     private final UnifiedPaymentCallbackService callbackService;
+    private final com.ikonex.ibs_api.paymentintegration.service.PaymentCallbackGateway paymentCallbackGateway;
     private final MpesaService mpesaService;
 
     @Value("${tv.orphan-match.window-minutes:10}")
@@ -96,7 +97,7 @@ public class TvOrphanCallbackMatcher {
                 continue;
             }
             try {
-                callbackService.processCallback(synthesize(c));
+                paymentCallbackGateway.process(synthesize(c));
                 replayed++;
             } catch (Exception e) {
                 log.error("[TV-ORPHAN] Settlement replay for linked payment {} failed again",
@@ -177,7 +178,7 @@ public class TvOrphanCallbackMatcher {
         log.warn("[TV-ORPHAN] Linked orphaned callback {} to payment {} ({}); replaying settlement",
                 callback.getCheckoutRequestId(), payment.getId(), payment.getTransactionReference());
         try {
-            callbackService.processCallback(synthesize(callback));
+            paymentCallbackGateway.process(synthesize(callback));
         } catch (Exception e) {
             // The checkout id is stored now, so the STK-query sweep and support can finish it.
             log.error("[TV-ORPHAN] Settlement replay failed for payment {}", payment.getId(), e);

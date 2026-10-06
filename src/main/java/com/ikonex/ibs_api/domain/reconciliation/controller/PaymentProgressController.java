@@ -29,6 +29,7 @@ public class PaymentProgressController {
     private final PaymentIntentRepository intentRepository;
     private final ServiceEntitlementRepository entitlementRepository;
     private final JdbcTemplate jdbcTemplate;
+    private final com.ikonex.ibs_api.platform.tenancy.CompanyAccess companyAccess;
 
     @Data
     @Builder
@@ -49,6 +50,8 @@ public class PaymentProgressController {
         PaymentIntent intent = intentRepository.findById(id)
                 .orElseThrow(() -> new IllegalArgumentException("Payment intent not found: " + id));
 
+        // an intent of another company is "not found", like one that does not exist
+        companyAccess.requireTenantOrNotFound(intent.getCompanyId(), "Payment intent not found: " + id);
         PaymentIntentStatus intentStatus = intent.getStatus();
         String paymentStatus = mapPaymentStatus(intentStatus);
         String entitlementStatus = "PENDING_PAYMENT";

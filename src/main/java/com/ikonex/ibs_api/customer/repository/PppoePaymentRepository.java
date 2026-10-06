@@ -109,6 +109,48 @@ public interface PppoePaymentRepository extends JpaRepository<PppoePayment, UUID
                                                        @Param("end") LocalDateTime end,
                                                        Pageable pageable);
 
+    // ---- one company's figures (dashboards of company staff, or SYSADMIN inside a company) ----
+
+    @Query("""
+            SELECT COALESCE(SUM(p.amount), 0)
+            FROM PppoePayment p
+            WHERE p.tenantId = :tenantId
+            AND p.status = :status
+            AND p.createdAt BETWEEN :start AND :end
+            """)
+    BigDecimal sumAmountForTenant(@Param("tenantId") UUID tenantId,
+                                  @Param("status") PppoePaymentStatus status,
+                                  @Param("start") LocalDateTime start,
+                                  @Param("end") LocalDateTime end);
+
+    long countByTenantIdAndStatusAndCreatedAtBetween(UUID tenantId, PppoePaymentStatus status,
+                                                     LocalDateTime start, LocalDateTime end);
+
+    @Query("""
+            SELECT p.status, COUNT(p)
+            FROM PppoePayment p
+            WHERE p.tenantId = :tenantId
+            AND p.createdAt BETWEEN :start AND :end
+            GROUP BY p.status
+            """)
+    List<Object[]> countGroupedByStatusForTenant(@Param("tenantId") UUID tenantId,
+                                                 @Param("start") LocalDateTime start,
+                                                 @Param("end") LocalDateTime end);
+
+    @Query("""
+            SELECT p.customerId, COALESCE(SUM(p.amount), 0)
+            FROM PppoePayment p
+            WHERE p.tenantId = :tenantId
+            AND p.status = com.ikonex.ibs_api.customer.enums.PppoePaymentStatus.COMPLETED
+            AND p.createdAt BETWEEN :start AND :end
+            GROUP BY p.customerId
+            ORDER BY COALESCE(SUM(p.amount), 0) DESC
+            """)
+    List<Object[]> findTopCustomersByCompletedPaymentsForTenant(@Param("tenantId") UUID tenantId,
+                                                                @Param("start") LocalDateTime start,
+                                                                @Param("end") LocalDateTime end,
+                                                                Pageable pageable);
+
     @Query("""
             SELECT pp FROM PppoePayment pp 
             WHERE (:crid IS NOT NULL AND pp.checkoutRequestId = :crid)

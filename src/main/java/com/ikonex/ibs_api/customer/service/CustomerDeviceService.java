@@ -51,6 +51,7 @@ public class CustomerDeviceService {
     private final PppoeSubscriptionRepository pppoeSubscriptionRepository;
     private final PppoePackageRepository pppoePackageRepository;
     private final JdbcTemplate jdbcTemplate;
+    private final com.ikonex.ibs_api.platform.tenancy.CompanyAccess companyAccess;
 
     /**
      * MAB registration for captive-portal service types (TV / hotspot).
@@ -140,9 +141,9 @@ public class CustomerDeviceService {
     }
 
     public List<CustomerDeviceResponse> getCustomerDevices(Long customerIdxno) {
-        if (!customerRepository.existsById(customerIdxno)) {
-            throw new ApiException("Customer not found", HttpStatus.NOT_FOUND);
-        }
+        Customer customer = customerRepository.findById(customerIdxno)
+                .orElseThrow(() -> new ApiException("Customer not found", HttpStatus.NOT_FOUND));
+        companyAccess.requireOrNotFound(customer.getCompanyId(), "Customer not found");
         return customerDeviceRepository.findByCustomerIdxno(customerIdxno).stream()
                 .map(this::toResponse)
                 .toList();
@@ -158,6 +159,8 @@ public class CustomerDeviceService {
     private Customer findActiveCustomer(Long customerIdxno) {
         Customer customer = customerRepository.findById(customerIdxno)
                 .orElseThrow(() -> new ApiException("Customer not found", HttpStatus.NOT_FOUND));
+        // a device can only be registered for, or synced against, a customer of the caller's company
+        companyAccess.requireOrNotFound(customer.getCompanyId(), "Customer not found");
         if (!Boolean.TRUE.equals(customer.getIsActive()) || !Boolean.TRUE.equals(customer.getIsSubActive())) {
             throw new ApiException("Customer is not active", HttpStatus.BAD_REQUEST);
         }
@@ -212,36 +215,17 @@ public class CustomerDeviceService {
     }
 
     /**
-     * Track 2 (L4) — authorize-on-use for customer-device records by id.
-     * SYSADMIN/ADMIN/01/02 bypass; roles 03–05 must own the device through the
-     * effective company scope (SYSADMIN-selected TenantContext, else JWT claims).
+     * A device belongs to the company of its customer (customer_devices has no company code
+     * of its own). A device of another company is "not found". Works for the billing-sync
+     * job too, which has no signed-in user and runs bound to the device's company.
      */
     private void requireDeviceScope(CustomerDevice device) {
-        if (com.ikonex.ibs_api.security.SecurityUtils.isPlatformAdmin()) {
-            return;
-        }
-        com.ikonex.ibs_api.security.jwt.UserPrincipal user =
-                com.ikonex.ibs_api.security.SecurityUtils.getCurrentUser();
-        if (user == null) {
-            throw new ApiException("Not authenticated.", HttpStatus.FORBIDDEN);
-        }
-        String effectiveCompany = com.ikonex.ibs_api.security.context.TenantContext.getCompanyCode();
-        if (effectiveCompany == null || effectiveCompany.isBlank()) {
-            effectiveCompany = user.getCompanyId();
-        }
-        if (effectiveCompany == null || effectiveCompany.isBlank()) {
-            log.warn("[SECURITY] Device scope check without a company scope for user '{}'.", user.getUsername());
-            throw new ApiException("Access denied: no company scope", HttpStatus.FORBIDDEN);
-        }
-        // customer_devices has no denormalized company_id; the device inherits the
-        // company of the owning legacy customer (customers.idxno) — fail-closed when absent.
         String deviceCompany = customerRepository.findById(device.getCustomerIdxno())
                 .map(Customer::getCompanyId)
                 .orElse(null);
-        if (!effectiveCompany.equalsIgnoreCase(deviceCompany)) {
-            log.warn("[SECURITY] Cross-tenant customer-device access attempt on device {} by user '{}'.",
-                    device.getIdxno(), user.getUsername());
-            throw new ApiException("Access denied: device is not in your company scope", HttpStatus.FORBIDDEN);
+        if (!companyAccess.allows(deviceCompany)) {
+            log.warn("[SECURITY] Customer device {} is outside the caller's company.", device.getIdxno());
+            throw new ApiException("Customer device not found", HttpStatus.NOT_FOUND);
         }
     }
 

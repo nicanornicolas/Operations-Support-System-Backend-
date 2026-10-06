@@ -12,6 +12,12 @@ public class DeviceMacHistory {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
+    /** Owning company; filled by the database from the session, never by the application. */
+    @Column(name = "tenant_id", insertable = false, updatable = false)
+    private java.util.UUID tenantId;
+
+    public java.util.UUID getTenantId() { return tenantId; }
+
     @Column(name = "phone_number", nullable = false, length = 20)
     private String phoneNumber;
 

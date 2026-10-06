@@ -3,6 +3,8 @@ package com.ikonex.ibs_api.systemsetup.service;
 import com.ikonex.ibs_api.security.jwt.JwtUtil;
 import com.ikonex.ibs_api.systemsetup.dto.AuditLogDTO;
 import com.ikonex.ibs_api.systemsetup.entity.AuditLog;
+import com.ikonex.ibs_api.systemsetup.entity.PlatformAuditLog;
+import com.ikonex.ibs_api.systemsetup.repository.PlatformAuditLogRepository;
 import com.ikonex.ibs_api.systemsetup.repository.AuditLogRepository;
 import org.springframework.stereotype.Service;
 
@@ -14,11 +16,74 @@ import java.util.stream.Collectors;
 public class AuditLogService {
 
     private final AuditLogRepository auditLogRepository;
+    private final PlatformAuditLogRepository platformAuditLogRepository;
     private final JwtUtil jwtUtil;
 
-    public AuditLogService(AuditLogRepository auditLogRepository, JwtUtil jwtUtil) {
+    public AuditLogService(AuditLogRepository auditLogRepository,
+                           PlatformAuditLogRepository platformAuditLogRepository,
+                           JwtUtil jwtUtil) {
         this.auditLogRepository = auditLogRepository;
+        this.platformAuditLogRepository = platformAuditLogRepository;
         this.jwtUtil = jwtUtil;
+    }
+
+    /** Platform events (no company). SYSADMIN only. */
+    public List<AuditLogDTO> getPlatformAuditLogs() {
+        if (!com.ikonex.ibs_api.security.SecurityUtils.isPlatformAdmin()) {
+            throw new com.ikonex.ibs_api.common.exception.ApiException(
+                    "Only a system administrator can view the platform audit log.",
+                    org.springframework.http.HttpStatus.FORBIDDEN);
+        }
+        return platformAuditLogRepository.findAll().stream()
+                .map(entry -> new AuditLogDTO(entry.getIdxno(), entry.getUsername(), entry.getModule(),
+                        entry.getSubModule(), entry.getActionDescription(), entry.getAction(),
+                        entry.getAccessTime(), entry.getAccessTo(), entry.getStationId(), null))
+                .collect(Collectors.toList());
+    }
+
+    /** An event that belongs to no company, e.g. a SYSADMIN switching company. */
+    public void logPlatform(String username, String module, String subModule, String action,
+                            String actionDescription, String accessTo) {
+        save(username, module, subModule, action, actionDescription, accessTo, null, null, true);
+    }
+
+    /**
+     * Company events go to audit_log, filed under the caller's company or, for a SYSADMIN
+     * working inside a company, the selected one. Events with no company go to
+     * platform_audit_log, so audit_log never holds a company-less row.
+     */
+    private void save(String username, String module, String subModule, String action,
+                      String actionDescription, String accessTo, String stationId, String companyId,
+                      boolean platformEvent) {
+        String company = platformEvent ? null
+                : companyId != null && !companyId.isBlank()
+                ? companyId
+                : com.ikonex.ibs_api.security.context.TenantContext.getCompanyCode();
+        LocalDateTime now = LocalDateTime.now();
+        if (company == null || company.isBlank()) {
+            PlatformAuditLog entry = new PlatformAuditLog();
+            entry.setUsername(username != null ? username : "unknown");
+            entry.setModule(module);
+            entry.setSubModule(subModule);
+            entry.setAction(action);
+            entry.setActionDescription(actionDescription);
+            entry.setAccessTo(accessTo);
+            entry.setAccessTime(now);
+            entry.setStationId(stationId);
+            platformAuditLogRepository.save(entry);
+            return;
+        }
+        AuditLog entry = new AuditLog();
+        entry.setUsername(username != null ? username : "unknown");
+        entry.setModule(module);
+        entry.setSubModule(subModule);
+        entry.setAction(action);
+        entry.setActionDescription(actionDescription);
+        entry.setAccessTo(accessTo);
+        entry.setAccessTime(now);
+        entry.setStationId(stationId);
+        entry.setCompanyId(company);
+        auditLogRepository.save(entry);
     }
 
    
@@ -70,18 +135,7 @@ public class AuditLogService {
             }
         }
 
-        AuditLog entry = new AuditLog();
-        entry.setUsername(username);
-        entry.setModule(module);
-        entry.setSubModule(subModule);
-        entry.setAction(action);
-        entry.setActionDescription(actionDescription);
-        entry.setAccessTo(accessTo);
-        entry.setAccessTime(LocalDateTime.now());
-        entry.setStationId(stationId);
-        entry.setCompanyId(companyId);
-
-        auditLogRepository.save(entry);
+        save(username, module, subModule, action, actionDescription, accessTo, stationId, companyId, false);
     }
 
   
@@ -101,18 +155,7 @@ public class AuditLogService {
             companyId = currentUser.getCompanyId();
         }
 
-        AuditLog entry = new AuditLog();
-        entry.setUsername(username != null ? username : "unknown");
-        entry.setModule(module);
-        entry.setSubModule(subModule);
-        entry.setAction(action);
-        entry.setActionDescription(actionDescription);
-        entry.setAccessTo(accessTo);
-        entry.setAccessTime(LocalDateTime.now());
-        entry.setStationId(stationId);
-        entry.setCompanyId(companyId);
-
-        auditLogRepository.save(entry);
+        save(username, module, subModule, action, actionDescription, accessTo, stationId, companyId, false);
     }
 
 

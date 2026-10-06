@@ -1,0 +1,207 @@
+package com.ikonex.ibs_api.domain.investor.controller;
+
+import com.ikonex.ibs_api.domain.investor.dto.InvestorAdminDtos.AgreementRequest;
+import com.ikonex.ibs_api.domain.investor.dto.InvestorAdminDtos.AgreementUpdateRequest;
+import com.ikonex.ibs_api.domain.investor.dto.InvestorAdminDtos.AgreementView;
+import com.ikonex.ibs_api.domain.investor.dto.InvestorAdminDtos.AssignRouterRequest;
+import com.ikonex.ibs_api.domain.investor.dto.InvestorAdminDtos.AssignmentView;
+import com.ikonex.ibs_api.domain.investor.dto.InvestorAdminDtos.BillingRunResult;
+import com.ikonex.ibs_api.domain.investor.dto.InvestorAdminDtos.CompanyLinkRequest;
+import com.ikonex.ibs_api.domain.investor.dto.InvestorAdminDtos.EndAssignmentRequest;
+import com.ikonex.ibs_api.domain.investor.dto.InvestorAdminDtos.InvestorDetail;
+import com.ikonex.ibs_api.domain.investor.dto.InvestorAdminDtos.InvestorParty;
+import com.ikonex.ibs_api.domain.investor.dto.InvestorAdminDtos.InvestorRequest;
+import com.ikonex.ibs_api.domain.investor.dto.InvestorAdminDtos.InvestorSummary;
+import com.ikonex.ibs_api.domain.investor.dto.InvestorAdminDtos.RulesRequest;
+import com.ikonex.ibs_api.domain.investor.dto.InvestorAdminDtos.RunBillingRequest;
+import com.ikonex.ibs_api.domain.investor.scheduler.InvestorBillingScheduler;
+import com.ikonex.ibs_api.domain.investor.service.InvestorRegistryService;
+import com.ikonex.ibs_api.common.exception.ApiException;
+import com.ikonex.ibs_api.common.response.ApiResponse;
+import com.ikonex.ibs_api.platform.tenancy.CompanyAssignment;
+import com.ikonex.ibs_api.platform.tenancy.PlatformWrite;
+import com.ikonex.ibs_api.platform.tenancy.TenantRegistry;
+import com.ikonex.ibs_api.security.permission.Action;
+import com.ikonex.ibs_api.security.permission.RequiresPermission;
+import jakarta.validation.Valid;
+import lombok.RequiredArgsConstructor;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+
+import java.time.LocalDateTime;
+import java.time.YearMonth;
+import java.time.format.DateTimeParseException;
+import java.util.List;
+import java.util.UUID;
+
+/**
+ * Setting an investor up: register, company link, agreements and rules, router ownership.
+ * The investor's own read-only screens are served by {@link InvestorController}.
+ *
+ * <p>SYSADMIN does everything here. A company admin (01) may read the investors linked to
+ * their company and assign or release their company's routers; nothing else.</p>
+ */
+@RestController
+@RequestMapping("/api/v1/investors")
+@RequiredArgsConstructor
+public class InvestorRegistryController {
+
+    private final InvestorRegistryService registry;
+    private final InvestorBillingScheduler billingScheduler;
+    private final CompanyAssignment companyAssignment;
+    private final TenantRegistry tenantRegistry;
+
+    // ---- register ----
+
+    @GetMapping
+    @RequiresPermission(menu = "nav-finance_investors", action = Action.VIEW)
+    @PreAuthorize("hasAnyRole('SYSADMIN','01')")
+    public ResponseEntity<ApiResponse<List<InvestorSummary>>> list() {
+        return ok(registry.listInvestors());
+    }
+
+    /** The picker on the staff-account form (link an account to an investor). */
+    @GetMapping("/parties")
+    @RequiresPermission(menu = "nav-finance_investors", action = Action.VIEW)
+    @PreAuthorize("hasRole('SYSADMIN')")
+    public ResponseEntity<ApiResponse<List<InvestorParty>>> parties() {
+        return ok(registry.listParties());
+    }
+
+    @GetMapping("/{investorId}")
+    @RequiresPermission(menu = "nav-finance_investors", action = Action.VIEW)
+    @PreAuthorize("hasAnyRole('SYSADMIN','01')")
+    public ResponseEntity<ApiResponse<InvestorDetail>> get(@PathVariable UUID investorId) {
+        return ok(registry.getInvestor(investorId));
+    }
+
+    @PostMapping
+    @RequiresPermission(menu = "nav-finance_investors", action = Action.CREATE)
+    @PreAuthorize("hasRole('SYSADMIN')")
+    @PlatformWrite("The investor register belongs to the platform: one investor may work with several companies.")
+    public ResponseEntity<ApiResponse<InvestorDetail>> create(@Valid @RequestBody InvestorRequest request) {
+        return created(registry.createInvestor(request));
+    }
+
+    @PutMapping("/{investorId}")
+    @RequiresPermission(menu = "nav-finance_investors", action = Action.EDIT)
+    @PreAuthorize("hasRole('SYSADMIN')")
+    @PlatformWrite("The investor register belongs to the platform: one investor may work with several companies.")
+    public ResponseEntity<ApiResponse<InvestorDetail>> update(@PathVariable UUID investorId,
+                                                 @Valid @RequestBody InvestorRequest request) {
+        return ok(registry.updateInvestor(investorId, request));
+    }
+
+    // ---- company link (a company record: needs the company selected) ----
+
+    @PostMapping("/{investorId}/companies")
+    @RequiresPermission(menu = "nav-finance_investors", action = Action.CREATE)
+    @PreAuthorize("hasRole('SYSADMIN')")
+    public ResponseEntity<ApiResponse<InvestorDetail>> linkCompany(@PathVariable UUID investorId,
+                                                      @RequestBody(required = false) CompanyLinkRequest request) {
+        return ok(registry.linkCompany(investorId, request == null ? null : request.companyCode()));
+    }
+
+    @DeleteMapping("/{investorId}/companies/{companyCode}")
+    @RequiresPermission(menu = "nav-finance_investors", action = Action.DELETE)
+    @PreAuthorize("hasRole('SYSADMIN')")
+    public ResponseEntity<ApiResponse<InvestorDetail>> unlinkCompany(@PathVariable UUID investorId,
+                                                        @PathVariable String companyCode) {
+        return ok(registry.unlinkCompany(investorId, companyCode));
+    }
+
+    // ---- agreements and their charge rules ----
+
+    @PostMapping("/{investorId}/agreements")
+    @RequiresPermission(menu = "nav-finance_investors", action = Action.CREATE)
+    @PreAuthorize("hasRole('SYSADMIN')")
+    public ResponseEntity<ApiResponse<AgreementView>> createAgreement(@PathVariable UUID investorId,
+                                                         @Valid @RequestBody AgreementRequest request) {
+        return created(registry.createAgreement(investorId, request));
+    }
+
+    @PutMapping("/agreements/{agreementId}")
+    @RequiresPermission(menu = "nav-finance_investors", action = Action.EDIT)
+    @PreAuthorize("hasRole('SYSADMIN')")
+    public ResponseEntity<ApiResponse<AgreementView>> updateAgreement(@PathVariable UUID agreementId,
+                                                         @Valid @RequestBody AgreementUpdateRequest request) {
+        return ok(registry.updateAgreement(agreementId, request));
+    }
+
+    @PutMapping("/agreements/{agreementId}/rules")
+    @RequiresPermission(menu = "nav-finance_investors", action = Action.EDIT)
+    @PreAuthorize("hasRole('SYSADMIN')")
+    public ResponseEntity<ApiResponse<AgreementView>> replaceRules(@PathVariable UUID agreementId,
+                                                      @Valid @RequestBody RulesRequest request) {
+        return ok(registry.replaceRules(agreementId, request.rules()));
+    }
+
+    // ---- router ownership ----
+
+    @GetMapping("/router-assignments")
+    @RequiresPermission(menu = "nav-finance_investors", action = Action.VIEW)
+    @PreAuthorize("hasAnyRole('SYSADMIN','01')")
+    public ResponseEntity<ApiResponse<List<AssignmentView>>> assignments(@RequestParam(required = false) Long routerId,
+                                                            @RequestParam(required = false) UUID investorId,
+                                                            @RequestParam(defaultValue = "false") boolean currentOnly) {
+        return ok(registry.listAssignments(routerId, investorId, currentOnly));
+    }
+
+    @PostMapping("/router-assignments")
+    @RequiresPermission(menu = "nav-finance_investors", action = Action.CREATE)
+    @PreAuthorize("hasAnyRole('SYSADMIN','01')")
+    public ResponseEntity<ApiResponse<AssignmentView>> assignRouter(@Valid @RequestBody AssignRouterRequest request) {
+        return created(registry.assignRouter(request));
+    }
+
+    @PostMapping("/router-assignments/{assignmentId}/end")
+    @RequiresPermission(menu = "nav-finance_investors", action = Action.EDIT)
+    @PreAuthorize("hasAnyRole('SYSADMIN','01')")
+    public ResponseEntity<ApiResponse<AssignmentView>> endAssignment(@PathVariable UUID assignmentId,
+                                                        @RequestBody(required = false) EndAssignmentRequest request) {
+        return ok(registry.endAssignment(assignmentId, request == null ? null : request.endDate()));
+    }
+
+    // ---- month-end statements on request, for the selected company ----
+
+    @PostMapping("/billing/run")
+    @RequiresPermission(menu = "nav-finance_investors", action = Action.CREATE)
+    @PreAuthorize("hasRole('SYSADMIN')")
+    public ResponseEntity<ApiResponse<BillingRunResult>> runBilling(@Valid @RequestBody RunBillingRequest request) {
+        YearMonth period;
+        try {
+            period = YearMonth.parse(request.period().trim());
+        } catch (DateTimeParseException e) {
+            throw new ApiException("period must look like 2026-10", HttpStatus.BAD_REQUEST);
+        }
+        if (!period.isBefore(YearMonth.now())) {
+            throw new ApiException("Statements are made for a month that has ended.", HttpStatus.BAD_REQUEST);
+        }
+        UUID company = tenantRegistry.getId(companyAssignment.resolveForNewRecord(null));
+        int[] result = billingScheduler.runForCompany(company, period);
+        return ok(new BillingRunResult(period.toString(), result[0], result[1]));
+    }
+
+    private static <T> ResponseEntity<ApiResponse<T>> ok(T data) {
+        return ResponseEntity.ok(envelope(200, data));
+    }
+
+    private static <T> ResponseEntity<ApiResponse<T>> created(T data) {
+        return ResponseEntity.status(HttpStatus.CREATED).body(envelope(201, data));
+    }
+
+    private static <T> ApiResponse<T> envelope(int status, T data) {
+        return ApiResponse.<T>builder().status(status).success(true).message("OK").data(data)
+                .timestamp(LocalDateTime.now()).build();
+    }
+}

@@ -48,6 +48,9 @@ public class HotspotController {
 
     private final HotspotSessionService sessionService; 
     private final HotspotPaymentOrchestrator hotspotPaymentOrchestrator;
+    private final com.ikonex.ibs_api.networkdevice.service.NetworkDeviceService networkDeviceService;
+    private final com.ikonex.ibs_api.paymentintegration.service.PaymentCallbackGateway paymentCallbackGateway;
+    private final com.ikonex.ibs_api.radius.service.RadiusTenantResolver radiusTenantResolver;
     private final AuditLogService auditLogService;
     private final UnifiedPaymentCallbackService unifiedPaymentCallbackService;
     private final PublicVoucherRateLimiter publicVoucherRateLimiter;
@@ -73,6 +76,8 @@ public class HotspotController {
             @RequestParam String radiusServerIp,
             @RequestParam String radiusSecret
     ) {
+        // RADIUS settings (with their secret) are pushed to the router: own company's router only
+        networkDeviceService.findById(deviceId);
         sessionService.provisionHotspotRadius(deviceId, radiusServerIp, radiusSecret);
         return ResponseFactory.success("MikroTik RADIUS provisioned successfully", null);
     }
@@ -81,6 +86,7 @@ public class HotspotController {
     @PostMapping("/provision/radius/{deviceId}/fixup")
     @RequiresPermission(menu = "NETWORK", action = Action.EDIT)
     public ResponseEntity<ApiResponse<Void>> fixupRadius(@PathVariable Long deviceId) {
+        networkDeviceService.findById(deviceId);
         sessionService.fixupHotspotRadiusProvisioning(deviceId);
         return ResponseFactory.success("MikroTik RADIUS fixup completed successfully", null);
     }
@@ -383,7 +389,12 @@ public class HotspotController {
     @PostMapping("/radius/accounting")
     @PublicEndpoint("POST /api/v1/hotspot/radius/accounting — RADIUS accounting callback (API-key/IP gated)")
     public ResponseEntity<ApiResponse<Void>> radiusAccounting(@RequestBody HotspotAccountingRequest request) {
-        sessionService.handleRadiusAccounting(request);
+        radiusTenantResolver.call(
+                radiusTenantResolver.forAccounting(request.getNasIpAddress(), request.getUsername(), request.getCallingStationId()),
+                "radius:accounting", () -> {
+                    sessionService.handleRadiusAccounting(request);
+                    return null;
+                });
         return ResponseFactory.success("RADIUS accounting processed", null);
     }
 
@@ -393,7 +404,7 @@ public class HotspotController {
     @PublicEndpoint("POST /api/v1/hotspot/payment/callback — deprecated M-Pesa callback (IP/token gated)")
     public ResponseEntity<String> hotspotPaymentCallback(@RequestBody MpesaCallbackDto callbackDto) {
         log.warn("Deprecated endpoint /api/v1/hotspot/payment/callback called. Use /api/v1/payments/mpesa/callback instead.");
-        unifiedPaymentCallbackService.processCallback(callbackDto);
+        paymentCallbackGateway.process(callbackDto);
         auditLogService.log(
                 "SAFARICOM",
                 AuditModules.PAYMENT_INTEGRATION,

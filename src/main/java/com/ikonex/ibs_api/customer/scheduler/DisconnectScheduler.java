@@ -8,6 +8,8 @@ import com.ikonex.ibs_api.customer.repository.PppoeSubscriptionRepository;
 import com.ikonex.ibs_api.customer.service.MikrotikService;
 import com.ikonex.ibs_api.radius.coa.CoaResult;
 import com.ikonex.ibs_api.radius.coa.RadiusCoaService;
+import com.ikonex.ibs_api.domain.company.entity.Company;
+import com.ikonex.ibs_api.platform.tenancy.TenantRunner;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -34,6 +36,7 @@ public class DisconnectScheduler {
     private final RadiusCoaService radiusCoaService;
     private final com.ikonex.ibs_api.customer.service.RadiusUserService radiusUserService;
     private final JdbcTemplate jdbcTemplate;
+    private final TenantRunner tenantRunner;
 
     @Scheduled(cron = "0 */5 * * * *")
     public void disconnectExpiredUsers() {
@@ -44,15 +47,19 @@ public class DisconnectScheduler {
         log.info("[Scheduler] Disconnecting expired PPPoE users...");
         try {
             LocalDateTime now = LocalDateTime.now(EAT_ZONE);
-            processExpiredSubscriptionPass(LocalDate.now(EAT_ZONE), now);
-            processDisconnectRetryPass(now);
+            LocalDate today = LocalDate.now(EAT_ZONE);
+            tenantRunner.forEachTenant("job:pppoe-disconnect", company -> {
+                processExpiredSubscriptionPass(company, today, now);
+                processDisconnectRetryPass(company, now);
+            });
         } finally {
             unlock();
         }
     }
 
-    public void processExpiredSubscriptionPass(LocalDate today, LocalDateTime now) {
-        pppoeSubscriptionRepository.findByExpiryDateLessThanEqualAndStatus(today, PppoeSubscriptionStatus.ACTIVE).forEach(subscription -> {
+    public void processExpiredSubscriptionPass(Company company, LocalDate today, LocalDateTime now) {
+        pppoeSubscriptionRepository.findByExpiryDateLessThanEqualAndStatusAndTenantId(
+                today, PppoeSubscriptionStatus.ACTIVE, company.getId()).forEach(subscription -> {
             List<PppoeAccount> accountsToProcess = accountsFor(subscription);
             boolean alreadyAttempted = accountsToProcess.stream().anyMatch(account -> account.getDisconnectAttemptedAt() != null);
             if (!alreadyAttempted) {
@@ -71,9 +78,9 @@ public class DisconnectScheduler {
         });
     }
 
-    public void processDisconnectRetryPass(LocalDateTime now) {
-        pppoeAccountRepository.findByStatusAndDisconnectAttemptedAtIsNotNullAndDisconnectConfirmedAtIsNull(
-                com.ikonex.ibs_api.customer.enums.PppoeAccountStatus.SUSPENDED
+    public void processDisconnectRetryPass(Company company, LocalDateTime now) {
+        pppoeAccountRepository.findByStatusAndCompanyIdIgnoreCaseAndDisconnectAttemptedAtIsNotNullAndDisconnectConfirmedAtIsNull(
+                com.ikonex.ibs_api.customer.enums.PppoeAccountStatus.SUSPENDED, company.getCode()
         ).stream()
                 .filter(account -> account.getDisconnectAttemptedAt().isBefore(now.minusMinutes(RETRY_DEBOUNCE_MINUTES)))
                 .forEach(account -> {

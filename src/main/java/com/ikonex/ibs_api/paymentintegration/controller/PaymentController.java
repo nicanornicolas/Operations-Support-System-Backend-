@@ -28,6 +28,7 @@ import java.util.Map;
 @RequiredArgsConstructor
 public class PaymentController {
     private final DarajaReconciliationService darajaReconciliationService;
+    private final com.ikonex.ibs_api.paymentintegration.service.DarajaPullReconciliationService darajaPullReconciliationService;
     private final MpesaTransactionStatusAuditRepository auditRepository;
     private final MpesaReconciliationEntryRepository reconciliationRepository;
 
@@ -69,11 +70,12 @@ public class PaymentController {
         return darajaReconciliationService.forcePostReceipt(date, receiptNo, actor);
     }
 
+    @com.ikonex.ibs_api.platform.tenancy.PlatformWrite("With no company selected this reconciles every company in turn, each under its own company")
     @PostMapping("/reconciliation/trigger")
     @PreAuthorize("hasAnyRole('SYSADMIN','ADMIN','01','02')")
     public DarajaReconciliationService.ReconciliationSummary triggerReconciliation(
             @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date) {
-        return darajaReconciliationService.reconcileWindow(date);
+        return darajaPullReconciliationService.reconcileDayForCaller(date);
     }
 
     public record MpesaStatusRequest(String checkoutRequestId, String receiptNo) {

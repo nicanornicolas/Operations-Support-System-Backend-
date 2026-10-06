@@ -10,12 +10,14 @@ import com.ikonex.ibs_api.customer.repository.PppoePackageRepository;
 import com.ikonex.ibs_api.customer.repository.PppoeSubscriptionRepository;
 import com.ikonex.ibs_api.finance.invoice.entity.Invoice;
 import com.ikonex.ibs_api.finance.invoice.repository.InvoiceRepository;
+import com.ikonex.ibs_api.domain.company.entity.Company;
+import com.ikonex.ibs_api.platform.tenancy.TenantRunner;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
@@ -39,21 +41,28 @@ public class InvoiceGenerationScheduler {
     private final PppoePackageRepository pppoePackageRepository;
     private final InvoiceRepository invoiceRepository;
     private final CustomerRepository customerRepository;
+    private final TenantRunner tenantRunner;
+    private final TransactionTemplate transactionTemplate;
 
     @Scheduled(cron = "0 0 1 * * *", zone = "Africa/Nairobi")
-    @Transactional
     public void generateProFormaInvoices() {
         LocalDate targetDueDate = BusinessTime.nowEat().toLocalDate().plusDays(LOOKAHEAD_DAYS);
+        // the transaction starts inside the company binding, so its connection carries that company
+        tenantRunner.forEachTenant("job:invoice-generation", company -> transactionTemplate
+                .executeWithoutResult(status -> generateProFormaInvoices(company, targetDueDate)));
+    }
+
+    private void generateProFormaInvoices(Company company, LocalDate targetDueDate) {
         int generated = 0;
         int skipped = 0;
         for (PppoeSubscription subscription : pppoeSubscriptionRepository
-                .findByExpiryDateAndStatus(targetDueDate, PppoeSubscriptionStatus.ACTIVE)) {
+                .findByExpiryDateAndStatusAndTenantId(targetDueDate, PppoeSubscriptionStatus.ACTIVE, company.getId())) {
             InvokeOutcome outcome = generateForSubscription(subscription, targetDueDate);
             generated += outcome.generated();
             skipped += outcome.skipped();
         }
-        log.info("[InvoiceScheduler] Done. dueDate={} generated={} skipped={}",
-                targetDueDate, generated, skipped);
+        log.info("[InvoiceScheduler] Done. company={} dueDate={} generated={} skipped={}",
+                company.getCode(), targetDueDate, generated, skipped);
     }
 
     private InvokeOutcome generateForSubscription(PppoeSubscription subscription, LocalDate dueDate) {

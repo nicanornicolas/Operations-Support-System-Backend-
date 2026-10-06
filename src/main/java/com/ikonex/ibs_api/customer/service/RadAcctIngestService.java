@@ -31,6 +31,7 @@ public class RadAcctIngestService {
 
     private final JdbcTemplate jdbcTemplate;
     private final HotspotSessionService hotspotSessionService;
+    private final com.ikonex.ibs_api.radius.service.RadiusTenantResolver radiusTenantResolver;
 
     @Scheduled(fixedDelay = 10_000)
     public void ingestRadacct() {
@@ -80,7 +81,10 @@ public class RadAcctIngestService {
                 if (stopped) {
                     break;
                 }
-                RowOutcome outcome = processRow(row);
+                // each record is applied under the company of the router that reported it
+                RowOutcome outcome = radiusTenantResolver.call(
+                        radiusTenantResolver.forRadacctRow(row.id(), row.username(), row.callingStationId()),
+                        "job:radacct-ingest", () -> processRow(row));
                 if (outcome == RowOutcome.SKIPPED_PERMANENT) {
                     consecutiveFailures = 0;
                 } else {

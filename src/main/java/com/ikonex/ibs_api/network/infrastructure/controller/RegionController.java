@@ -13,6 +13,7 @@ import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
 
+@com.ikonex.ibs_api.platform.tenancy.PlatformWrite("Regions are shared by every company")
 @RestController
 @RequestMapping("/api/v1/network/regions")
 @RequiredArgsConstructor
