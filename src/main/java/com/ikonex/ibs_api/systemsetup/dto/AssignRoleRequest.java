@@ -16,5 +16,6 @@ public class AssignRoleRequest {
     
     @NotBlank(message = "Role code is required")
     @Schema(description = "The code of the role to assign to the user", example = "02")
+    @com.fasterxml.jackson.annotation.JsonAlias("role")
     private String roleCode;
 }

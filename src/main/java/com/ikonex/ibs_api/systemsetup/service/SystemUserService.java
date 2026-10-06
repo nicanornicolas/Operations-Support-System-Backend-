@@ -262,6 +262,10 @@ public class SystemUserService {
         assertRoleAssignable(caller.getRole(), canonicalRole);
 
         user.setRole(canonicalRole);
+        // an account that stops being an investor's login must not keep that investor's scope
+        if (!"04".equals(canonicalRole)) {
+            user.setInvestorId(null);
+        }
         CustomerUser savedUser = systemUserRepository.save(user);
         return mapToResponse(savedUser, role);
     }
