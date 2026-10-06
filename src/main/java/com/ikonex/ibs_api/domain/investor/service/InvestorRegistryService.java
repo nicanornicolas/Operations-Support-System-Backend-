@@ -1,0 +1,537 @@
+package com.ikonex.ibs_api.domain.investor.service;
+
+import com.ikonex.ibs_api.common.util.BusinessTime;
+import com.ikonex.ibs_api.domain.investor.dto.InvestorAdminDtos.AccountView;
+import com.ikonex.ibs_api.domain.investor.dto.InvestorAdminDtos.AgreementRequest;
+import com.ikonex.ibs_api.domain.investor.dto.InvestorAdminDtos.AgreementUpdateRequest;
+import com.ikonex.ibs_api.domain.investor.dto.InvestorAdminDtos.AgreementView;
+import com.ikonex.ibs_api.domain.investor.dto.InvestorAdminDtos.AssignRouterRequest;
+import com.ikonex.ibs_api.domain.investor.dto.InvestorAdminDtos.AssignmentView;
+import com.ikonex.ibs_api.domain.investor.dto.InvestorAdminDtos.CompanyLink;
+import com.ikonex.ibs_api.domain.investor.dto.InvestorAdminDtos.InvestorDetail;
+import com.ikonex.ibs_api.domain.investor.dto.InvestorAdminDtos.InvestorParty;
+import com.ikonex.ibs_api.domain.investor.dto.InvestorAdminDtos.InvestorRequest;
+import com.ikonex.ibs_api.domain.investor.dto.InvestorAdminDtos.InvestorSummary;
+import com.ikonex.ibs_api.domain.investor.dto.InvestorAdminDtos.RuleRequest;
+import com.ikonex.ibs_api.domain.investor.dto.InvestorAdminDtos.RuleView;
+import com.ikonex.ibs_api.domain.investor.entity.AgreementStatus;
+import com.ikonex.ibs_api.domain.investor.entity.Investor;
+import com.ikonex.ibs_api.domain.investor.entity.InvestorAgreement;
+import com.ikonex.ibs_api.domain.investor.entity.RevenueShareRule;
+import com.ikonex.ibs_api.domain.investor.entity.RouterOwnershipHistory;
+import com.ikonex.ibs_api.domain.investor.repository.InvestorAgreementRepository;
+import com.ikonex.ibs_api.domain.investor.repository.InvestorRepository;
+import com.ikonex.ibs_api.domain.investor.repository.RevenueShareRuleRepository;
+import com.ikonex.ibs_api.domain.investor.repository.RouterOwnershipHistoryRepository;
+import com.ikonex.ibs_api.common.exception.ApiException;
+import com.ikonex.ibs_api.platform.tenancy.CompanyAccess;
+import com.ikonex.ibs_api.platform.tenancy.CompanyAssignment;
+import com.ikonex.ibs_api.platform.tenancy.TenantRegistry;
+import com.ikonex.ibs_api.security.SecurityUtils;
+import com.ikonex.ibs_api.security.jwt.UserPrincipal;
+import com.ikonex.ibs_api.systemsetup.service.AuditLogService;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.http.HttpStatus;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.sql.Date;
+import java.sql.Timestamp;
+import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+
+/**
+ * Sets an investor up: the register, the link to a company, agreements with their charge
+ * rules, and which routers the investor owns.
+ *
+ * <p>Who may do what (owner decision, 2026-10-06): only a SYSADMIN registers investors,
+ * links them to a company and writes agreements. A SYSADMIN or a company admin assigns
+ * routers, and a company admin only inside their own company.</p>
+ *
+ * <p>The register itself belongs to the platform. Everything below it (link, agreement,
+ * rules, ownership) belongs to one company, so a SYSADMIN works on those with a company
+ * selected, like any other company record.</p>
+ */
+@Slf4j
+@Service
+@RequiredArgsConstructor
+public class InvestorRegistryService {
+
+    private static final String AUDIT_MODULE = "Investors";
+
+    private final InvestorRepository investorRepository;
+    private final InvestorAgreementRepository agreementRepository;
+    private final RevenueShareRuleRepository ruleRepository;
+    private final RouterOwnershipHistoryRepository ownershipRepository;
+    private final JdbcTemplate jdbcTemplate;
+    private final CompanyAssignment companyAssignment;
+    private final CompanyAccess companyAccess;
+    private final TenantRegistry tenantRegistry;
+    private final AuditLogService auditLogService;
+
+    // ------------------------------------------------------------------ register
+
+    @Transactional(readOnly = true)
+    public List<InvestorSummary> listInvestors() {
+        UUID tenant = visibleTenantOrNull();
+        String where = tenant == null ? "" :
+                " WHERE EXISTS (SELECT 1 FROM company_investors ci WHERE ci.investor_id = i.id AND ci.tenant_id = ?)";
+        Object[] args = tenant == null ? new Object[0] : new Object[]{tenant};
+        Map<UUID, List<CompanyLink>> links = companyLinks(tenant, null);
+        boolean platform = SecurityUtils.isPlatformAdmin();
+        String tenantFilter = tenant == null ? "" : " AND x.tenant_id = '" + tenant + "'";
+        return jdbcTemplate.query("""
+                SELECT i.id, i.code, i.legal_name, i.contact_name, i.phone, i.email, i.status,
+                       (SELECT count(*) FROM investor_agreements x WHERE x.investor_id = i.id AND x.status = 'ACTIVE'%1$s) AS agreements,
+                       (SELECT count(*) FROM router_ownership_history x WHERE x.investor_id = i.id AND x.end_date IS NULL%1$s) AS routers,
+                       (SELECT count(*) FROM users u WHERE u.investor_id = i.id AND u.deleted_at IS NULL) AS accounts
+                  FROM investors i%2$s
+                 ORDER BY i.legal_name
+                """.formatted(tenantFilter, where),
+                (rs, n) -> {
+                    UUID id = rs.getObject("id", UUID.class);
+                    return new InvestorSummary(id, rs.getString("code"), rs.getString("legal_name"),
+                            rs.getString("contact_name"), rs.getString("phone"), rs.getString("email"),
+                            rs.getString("status"), links.getOrDefault(id, List.of()),
+                            rs.getInt("agreements"), rs.getInt("routers"), platform ? rs.getInt("accounts") : 0);
+                }, args);
+    }
+
+    @Transactional(readOnly = true)
+    public InvestorDetail getInvestor(UUID investorId) {
+        UUID tenant = visibleTenantOrNull();
+        Investor investor = requireVisibleInvestor(investorId, tenant);
+        List<AccountView> accounts = SecurityUtils.isPlatformAdmin()
+                ? jdbcTemplate.query("""
+                        SELECT idxno, username, full_name, COALESCE(isactive, false) AS active
+                          FROM users WHERE investor_id = ? AND deleted_at IS NULL ORDER BY username
+                        """, (rs, n) -> new AccountView(rs.getLong("idxno"), rs.getString("username"),
+                        rs.getString("full_name"), rs.getBoolean("active")), investorId)
+                : List.of();
+        return new InvestorDetail(investor.getId(), investor.getCode(), investor.getLegalName(),
+                investor.getContactName(), investor.getPhone(), investor.getEmail(), investor.getNotes(),
+                investor.getStatus(), companyLinks(tenant, investorId).getOrDefault(investorId, List.of()),
+                agreements(investorId, tenant), assignments(investorId, null, tenant, false), accounts);
+    }
+
+    /** Everything an account can be linked to, for the picker on the staff-account form. */
+    @Transactional(readOnly = true)
+    public List<InvestorParty> listParties() {
+        Map<UUID, List<String>> agreements = new LinkedHashMap<>();
+        jdbcTemplate.query("SELECT investor_id, name FROM investor_agreements WHERE status = 'ACTIVE' ORDER BY name",
+                rs -> {
+                    agreements.computeIfAbsent(rs.getObject(1, UUID.class), k -> new ArrayList<>()).add(rs.getString(2));
+                });
+        Map<UUID, List<String>> usernames = new LinkedHashMap<>();
+        jdbcTemplate.query("SELECT investor_id, username FROM users WHERE investor_id IS NOT NULL AND deleted_at IS NULL ORDER BY username",
+                rs -> {
+                    usernames.computeIfAbsent(rs.getObject(1, UUID.class), k -> new ArrayList<>()).add(rs.getString(2));
+                });
+        return investorRepository.findAll().stream()
+                .filter(i -> Investor.ACTIVE.equals(i.getStatus()))
+                .sorted((a, b) -> a.getLegalName().compareToIgnoreCase(b.getLegalName()))
+                .map(i -> new InvestorParty(i.getId(), i.getCode(), i.getLegalName(),
+                        agreements.getOrDefault(i.getId(), List.of()), usernames.getOrDefault(i.getId(), List.of())))
+                .toList();
+    }
+
+    @Transactional
+    public InvestorDetail createInvestor(InvestorRequest request) {
+        requirePlatformAdmin();
+        String name = request.legalName().trim();
+        if (investorRepository.existsByLegalNameIgnoreCase(name)) {
+            throw new ApiException("An investor named \"" + name + "\" is already registered.", HttpStatus.CONFLICT);
+        }
+        Investor saved = investorRepository.saveAndFlush(Investor.builder()
+                .legalName(name).contactName(clean(request.contactName())).phone(clean(request.phone()))
+                .email(clean(request.email())).notes(clean(request.notes()))
+                .createdBy(SecurityUtils.getCurrentUsername()).build());
+        auditLogService.logPlatform(SecurityUtils.getCurrentUsername(), AUDIT_MODULE, "Register", "CREATE",
+                "Registered investor " + saved.getCode() + " " + name, "INVESTOR");
+        return getInvestor(saved.getId());
+    }
+
+    @Transactional
+    public InvestorDetail updateInvestor(UUID investorId, InvestorRequest request) {
+        requirePlatformAdmin();
+        Investor investor = investorRepository.findById(investorId)
+                .orElseThrow(() -> new ApiException("Investor not found", HttpStatus.NOT_FOUND));
+        String name = request.legalName().trim();
+        if (investorRepository.existsByLegalNameIgnoreCaseAndIdNot(name, investorId)) {
+            throw new ApiException("An investor named \"" + name + "\" is already registered.", HttpStatus.CONFLICT);
+        }
+        if (request.status() != null && !request.status().isBlank()) {
+            String status = request.status().trim().toUpperCase();
+            if (!Investor.ACTIVE.equals(status) && !Investor.RETIRED.equals(status)) {
+                throw new ApiException("status must be ACTIVE or RETIRED", HttpStatus.BAD_REQUEST);
+            }
+            if (Investor.RETIRED.equals(status) && ownershipRepository.findByInvestorId(investorId).stream()
+                    .anyMatch(o -> o.getEndDate() == null)) {
+                throw new ApiException("This investor still owns routers. End those assignments first.", HttpStatus.CONFLICT);
+            }
+            investor.setStatus(status);
+        }
+        investor.setLegalName(name);
+        investor.setContactName(clean(request.contactName()));
+        investor.setPhone(clean(request.phone()));
+        investor.setEmail(clean(request.email()));
+        investor.setNotes(clean(request.notes()));
+        investorRepository.saveAndFlush(investor);
+        auditLogService.logPlatform(SecurityUtils.getCurrentUsername(), AUDIT_MODULE, "Register", "UPDATE",
+                "Updated investor " + investor.getCode() + " (" + investor.getStatus() + ")", "INVESTOR");
+        return getInvestor(investorId);
+    }
+
+    // ------------------------------------------------------------------ company link
+
+    @Transactional
+    public InvestorDetail linkCompany(UUID investorId, String requestedCompany) {
+        requirePlatformAdmin();
+        Investor investor = requireActiveInvestor(investorId);
+        String companyCode = companyAssignment.resolveForNewRecord(requestedCompany);
+        ensureLinked(investorId, tenantRegistry.getId(companyCode));
+        audit("Company link", "CREATE", "Linked investor " + investor.getCode() + " to " + companyCode);
+        return getInvestor(investorId);
+    }
+
+    @Transactional
+    public InvestorDetail unlinkCompany(UUID investorId, String companyCode) {
+        requirePlatformAdmin();
+        Investor investor = investorRepository.findById(investorId)
+                .orElseThrow(() -> new ApiException("Investor not found", HttpStatus.NOT_FOUND));
+        String code = companyAssignment.canonicalCode(companyCode);
+        UUID tenant = tenantRegistry.getId(code);
+        if (!agreementRepository.findByCompanyIdAndInvestorIdAndStatus(tenant, investorId, AgreementStatus.ACTIVE).isEmpty()) {
+            throw new ApiException("This investor has an active agreement with " + code + ". End the agreement first.",
+                    HttpStatus.CONFLICT);
+        }
+        jdbcTemplate.update("UPDATE company_investors SET status = 'ENDED' WHERE tenant_id = ? AND investor_id = ?",
+                tenant, investorId);
+        audit("Company link", "DELETE", "Ended the link of investor " + investor.getCode() + " to " + code);
+        return getInvestor(investorId);
+    }
+
+    // ------------------------------------------------------------------ agreements and rules
+
+    @Transactional
+    public AgreementView createAgreement(UUID investorId, AgreementRequest request) {
+        requirePlatformAdmin();
+        Investor investor = requireActiveInvestor(investorId);
+        String companyCode = companyAssignment.resolveForNewRecord(request.companyCode());
+        UUID tenant = tenantRegistry.getId(companyCode);
+        if (request.effectiveEndDate() != null && request.effectiveEndDate().isBefore(request.effectiveStartDate())) {
+            throw new ApiException("The end date is before the start date.", HttpStatus.BAD_REQUEST);
+        }
+        ensureLinked(investorId, tenant);
+        Long number = jdbcTemplate.queryForObject("SELECT nextval('investor_agreement_code_seq')", Long.class);
+        InvestorAgreement agreement = agreementRepository.saveAndFlush(InvestorAgreement.builder()
+                .agreementCode("AGR-%06d".formatted(number))
+                .companyId(tenant).investorId(investorId).name(request.name().trim())
+                .effectiveStartDate(request.effectiveStartDate()).effectiveEndDate(request.effectiveEndDate())
+                .status(AgreementStatus.ACTIVE).build());
+        saveRules(agreement.getId(), request.rules());
+        audit("Agreement", "CREATE", "Agreement " + agreement.getAgreementCode() + " \"" + agreement.getName()
+                + "\" for investor " + investor.getCode() + " with " + companyCode);
+        return agreementView(agreement);
+    }
+
+    @Transactional
+    public AgreementView updateAgreement(UUID agreementId, AgreementUpdateRequest request) {
+        requirePlatformAdmin();
+        InvestorAgreement agreement = requireAgreement(agreementId);
+        if (request.name() != null && !request.name().isBlank()) {
+            agreement.setName(request.name().trim());
+        }
+        boolean terminate = request.status() != null && "TERMINATED".equalsIgnoreCase(request.status().trim());
+        if (terminate && agreement.getStatus() != AgreementStatus.TERMINATED) {
+            if (!ownershipRepository.findByAgreementIdAndEndDateIsNull(agreementId).isEmpty()) {
+                throw new ApiException("Routers are still assigned under this agreement. End those assignments first.",
+                        HttpStatus.CONFLICT);
+            }
+            agreement.setStatus(AgreementStatus.TERMINATED);
+            if (request.effectiveEndDate() == null && agreement.getEffectiveEndDate() == null) {
+                agreement.setEffectiveEndDate(BusinessTime.nowEat().toLocalDate());
+            }
+        }
+        if (request.effectiveEndDate() != null) {
+            if (request.effectiveEndDate().isBefore(agreement.getEffectiveStartDate())) {
+                throw new ApiException("The end date is before the start date.", HttpStatus.BAD_REQUEST);
+            }
+            agreement.setEffectiveEndDate(request.effectiveEndDate());
+        }
+        agreementRepository.saveAndFlush(agreement);
+        audit("Agreement", "UPDATE", "Agreement " + agreement.getAgreementCode() + " updated (" + agreement.getStatus() + ")");
+        return agreementView(agreement);
+    }
+
+    /** Replaces the agreement's charge rules. Month-end statements already issued keep their figures. */
+    @Transactional
+    public AgreementView replaceRules(UUID agreementId, List<RuleRequest> rules) {
+        requirePlatformAdmin();
+        InvestorAgreement agreement = requireAgreement(agreementId);
+        List<RevenueShareRule> current = ruleRepository.findByAgreementIdAndIsActiveTrue(agreementId);
+        current.forEach(r -> r.setIsActive(false));
+        ruleRepository.saveAllAndFlush(current);
+        saveRules(agreementId, rules);
+        audit("Agreement", "UPDATE", "Charge rules of agreement " + agreement.getAgreementCode() + " replaced ("
+                + (rules == null ? 0 : rules.size()) + " rule(s))");
+        return agreementView(agreement);
+    }
+
+    // ------------------------------------------------------------------ router ownership
+
+    @Transactional(readOnly = true)
+    public List<AssignmentView> listAssignments(Long routerId, UUID investorId, boolean currentOnly) {
+        return assignments(investorId, routerId, visibleTenantOrNull(), currentOnly);
+    }
+
+    @Transactional
+    public AssignmentView assignRouter(AssignRouterRequest request) {
+        InvestorAgreement agreement = requireAgreement(request.agreementId());
+        if (agreement.getStatus() != AgreementStatus.ACTIVE) {
+            throw new ApiException("Agreement " + agreement.getAgreementCode() + " has ended.", HttpStatus.CONFLICT);
+        }
+        requireActiveInvestor(agreement.getInvestorId());
+        UUID routerTenant = jdbcTemplate.query("SELECT tenant_id FROM network_device WHERE id = ?",
+                rs -> rs.next() ? rs.getObject(1, UUID.class) : null, request.routerId());
+        // a router of another company is "not found", like every other record of another company
+        if (routerTenant == null || !routerTenant.equals(agreement.getCompanyId())) {
+            throw new ApiException("Router not found in the agreement's company.", HttpStatus.NOT_FOUND);
+        }
+        LocalDateTime start = request.startDate() != null ? request.startDate() : BusinessTime.nowEat();
+        if (start.toLocalDate().isBefore(agreement.getEffectiveStartDate())) {
+            throw new ApiException("The agreement starts on " + agreement.getEffectiveStartDate()
+                    + "; ownership cannot start before it.", HttpStatus.BAD_REQUEST);
+        }
+        ownershipRepository.findByRouterIdAndEndDateIsNull(request.routerId()).ifPresent(current -> {
+            throw new ApiException("This router already has an owner since " + current.getStartDate().toLocalDate()
+                    + ". End that assignment first.", HttpStatus.CONFLICT);
+        });
+        RouterOwnershipHistory saved;
+        try {
+            saved = ownershipRepository.saveAndFlush(RouterOwnershipHistory.builder()
+                    .routerId(request.routerId()).investorId(agreement.getInvestorId())
+                    .agreementId(agreement.getId()).startDate(start).notes(clean(request.notes()))
+                    .createdBy(SecurityUtils.getCurrentUsername()).build());
+        } catch (DataIntegrityViolationException e) {
+            // the database rule: one owner per router at a time
+            throw new ApiException("This router already has an owner in that period.", HttpStatus.CONFLICT);
+        }
+        audit("Router ownership", "CREATE", "Router " + request.routerId() + " assigned under agreement "
+                + agreement.getAgreementCode() + " from " + start);
+        return assignments(null, null, null, false).stream()
+                .filter(a -> a.id().equals(saved.getId())).findFirst().orElseThrow();
+    }
+
+    @Transactional
+    public AssignmentView endAssignment(UUID assignmentId, LocalDateTime requestedEnd) {
+        RouterOwnershipHistory ownership = ownershipRepository.findById(assignmentId)
+                .orElseThrow(() -> new ApiException("Assignment not found", HttpStatus.NOT_FOUND));
+        InvestorAgreement agreement = requireAgreement(ownership.getAgreementId());
+        if (ownership.getEndDate() != null) {
+            throw new ApiException("This assignment already ended on " + ownership.getEndDate().toLocalDate() + ".",
+                    HttpStatus.CONFLICT);
+        }
+        LocalDateTime end = requestedEnd != null ? requestedEnd : BusinessTime.nowEat();
+        if (!end.isAfter(ownership.getStartDate())) {
+            throw new ApiException("The end must be after the start (" + ownership.getStartDate() + ").",
+                    HttpStatus.BAD_REQUEST);
+        }
+        ownership.setEndDate(end);
+        ownership.setEndedBy(SecurityUtils.getCurrentUsername());
+        ownershipRepository.saveAndFlush(ownership);
+        audit("Router ownership", "UPDATE", "Ownership of router " + ownership.getRouterId() + " under agreement "
+                + agreement.getAgreementCode() + " ended at " + end);
+        return assignments(null, null, null, false).stream()
+                .filter(a -> a.id().equals(assignmentId)).findFirst().orElseThrow();
+    }
+
+    // ------------------------------------------------------------------ helpers
+
+    /** The agreement, or "not found" when it belongs to a company the caller may not touch. */
+    private InvestorAgreement requireAgreement(UUID agreementId) {
+        InvestorAgreement agreement = agreementRepository.findById(agreementId)
+                .orElseThrow(() -> new ApiException("Agreement not found", HttpStatus.NOT_FOUND));
+        companyAccess.requireTenantOrNotFound(agreement.getCompanyId(), "Agreement not found");
+        return agreement;
+    }
+
+    private Investor requireActiveInvestor(UUID investorId) {
+        Investor investor = investorRepository.findById(investorId)
+                .orElseThrow(() -> new ApiException("Investor not found", HttpStatus.NOT_FOUND));
+        if (!Investor.ACTIVE.equals(investor.getStatus())) {
+            throw new ApiException("Investor " + investor.getCode() + " is retired.", HttpStatus.CONFLICT);
+        }
+        return investor;
+    }
+
+    private Investor requireVisibleInvestor(UUID investorId, UUID tenant) {
+        Investor investor = investorRepository.findById(investorId)
+                .orElseThrow(() -> new ApiException("Investor not found", HttpStatus.NOT_FOUND));
+        if (tenant != null) {
+            Integer linked = jdbcTemplate.queryForObject(
+                    "SELECT count(*) FROM company_investors WHERE tenant_id = ? AND investor_id = ?",
+                    Integer.class, tenant, investorId);
+            if (linked == null || linked == 0) {
+                throw new ApiException("Investor not found", HttpStatus.NOT_FOUND);
+            }
+        }
+        return investor;
+    }
+
+    private void requirePlatformAdmin() {
+        if (!SecurityUtils.isPlatformAdmin()) {
+            throw new ApiException("Only a system administrator may do this.", HttpStatus.FORBIDDEN);
+        }
+    }
+
+    /**
+     * The one company whose investor records the caller sees: a company admin's own company,
+     * the company a SYSADMIN has selected, or none (a SYSADMIN looking at all companies).
+     */
+    private UUID visibleTenantOrNull() {
+        UserPrincipal caller = SecurityUtils.getCurrentUser();
+        if (caller == null) {
+            throw new ApiException("Not authenticated.", HttpStatus.UNAUTHORIZED);
+        }
+        if (SecurityUtils.isPlatformAdmin(caller)) {
+            String selected = com.ikonex.ibs_api.security.context.TenantContext.getCompanyCode();
+            return selected == null || selected.isBlank() ? null : tenantRegistry.getId(selected);
+        }
+        return tenantRegistry.getId(companyAssignment.resolveForNewRecord(null));
+    }
+
+    private void ensureLinked(UUID investorId, UUID tenant) {
+        jdbcTemplate.update("""
+                INSERT INTO company_investors (tenant_id, investor_id, created_by) VALUES (?, ?, ?)
+                ON CONFLICT (tenant_id, investor_id) DO UPDATE SET status = 'ACTIVE'
+                """, tenant, investorId, SecurityUtils.getCurrentUsername());
+    }
+
+    private void saveRules(UUID agreementId, List<RuleRequest> rules) {
+        if (rules == null || rules.isEmpty()) {
+            return;
+        }
+        for (RuleRequest rule : rules) {
+            // a rule is written for hotspot or for PPPoE: the month-end charge is worked out per service
+            if (rule.serviceType() == com.ikonex.ibs_api.domain.investor.entity.RevenueShareServiceType.ALL) {
+                throw new ApiException("Write one rule for HOTSPOT and one for PPPOE.", HttpStatus.BAD_REQUEST);
+            }
+            if (rule.calculationBasis() == com.ikonex.ibs_api.domain.investor.entity.CalculationBasis.PERCENTAGE_OF_GROSS
+                    && rule.rateValue().compareTo(new java.math.BigDecimal("100")) > 0) {
+                throw new ApiException("A percentage cannot be more than 100.", HttpStatus.BAD_REQUEST);
+            }
+        }
+        ruleRepository.saveAllAndFlush(rules.stream().map(r -> RevenueShareRule.builder()
+                .agreementId(agreementId).serviceType(r.serviceType()).calculationBasis(r.calculationBasis())
+                .rateValue(r.rateValue()).build()).toList());
+    }
+
+    private void audit(String subModule, String action, String description) {
+        auditLogService.log(SecurityUtils.getCurrentUsername(), AUDIT_MODULE, subModule, action, description,
+                "INVESTOR", true);
+    }
+
+    private Map<UUID, List<CompanyLink>> companyLinks(UUID tenant, UUID investorId) {
+        StringBuilder sql = new StringBuilder("""
+                SELECT ci.investor_id, c.code, c.name, ci.status, ci.since
+                  FROM company_investors ci JOIN companies c ON c.id = ci.tenant_id WHERE 1 = 1
+                """);
+        List<Object> args = new ArrayList<>();
+        if (tenant != null) {
+            sql.append(" AND ci.tenant_id = ?");
+            args.add(tenant);
+        }
+        if (investorId != null) {
+            sql.append(" AND ci.investor_id = ?");
+            args.add(investorId);
+        }
+        sql.append(" ORDER BY c.name");
+        Map<UUID, List<CompanyLink>> result = new LinkedHashMap<>();
+        jdbcTemplate.query(sql.toString(), rs -> {
+            Date since = rs.getDate("since");
+            result.computeIfAbsent(rs.getObject("investor_id", UUID.class), k -> new ArrayList<>())
+                    .add(new CompanyLink(rs.getString("code"), rs.getString("name"), rs.getString("status"),
+                            since == null ? null : since.toLocalDate()));
+        }, args.toArray());
+        return result;
+    }
+
+    private List<AgreementView> agreements(UUID investorId, UUID tenant) {
+        List<InvestorAgreement> list = agreementRepository.findByInvestorIdOrderByCreatedAtDesc(investorId).stream()
+                .filter(a -> tenant == null || tenant.equals(a.getCompanyId()))
+                .toList();
+        return list.stream().map(this::agreementView).toList();
+    }
+
+    private AgreementView agreementView(InvestorAgreement a) {
+        List<RuleView> rules = ruleRepository.findByAgreementIdAndIsActiveTrue(a.getId()).stream()
+                .map(r -> new RuleView(r.getId(), r.getServiceType().name(), r.getCalculationBasis().name(),
+                        r.getRateValue(), r.getCurrency()))
+                .toList();
+        String code = tenantRegistry.getCode(a.getCompanyId());
+        String name = jdbcTemplate.query("SELECT name FROM companies WHERE id = ?",
+                rs -> rs.next() ? rs.getString(1) : null, a.getCompanyId());
+        return new AgreementView(a.getId(), a.getAgreementCode(), code, name, a.getInvestorId(), a.getName(),
+                a.getEffectiveStartDate(), a.getEffectiveEndDate(), a.getStatus().name(), rules);
+    }
+
+    private List<AssignmentView> assignments(UUID investorId, Long routerId, UUID tenant, boolean currentOnly) {
+        StringBuilder sql = new StringBuilder("""
+                SELECT o.id, o.router_id, nd.name AS router_name, s.name AS station_name, c.code AS company_code,
+                       c.name AS company_name, o.investor_id, i.code AS investor_code, i.legal_name,
+                       o.agreement_id, a.agreement_code, o.start_date, o.end_date, o.notes
+                  FROM router_ownership_history o
+                  JOIN investors i ON i.id = o.investor_id
+                  JOIN investor_agreements a ON a.id = o.agreement_id
+                  JOIN companies c ON c.id = o.tenant_id
+                  LEFT JOIN network_device nd ON nd.id = o.router_id
+                  LEFT JOIN stations s ON s.idxno::text = nd.station_id AND s.tenant_id = o.tenant_id
+                 WHERE 1 = 1
+                """);
+        List<Object> args = new ArrayList<>();
+        if (investorId != null) {
+            sql.append(" AND o.investor_id = ?");
+            args.add(investorId);
+        }
+        if (routerId != null) {
+            sql.append(" AND o.router_id = ?");
+            args.add(routerId);
+        }
+        if (tenant != null) {
+            sql.append(" AND o.tenant_id = ?");
+            args.add(tenant);
+        }
+        if (currentOnly) {
+            sql.append(" AND o.end_date IS NULL");
+        }
+        sql.append(" ORDER BY o.end_date NULLS FIRST, o.start_date DESC");
+        return jdbcTemplate.query(sql.toString(), (rs, n) -> {
+            Timestamp end = rs.getTimestamp("end_date");
+            return new AssignmentView(rs.getObject("id", UUID.class), rs.getLong("router_id"),
+                    rs.getString("router_name"), rs.getString("station_name"), rs.getString("company_code"),
+                    rs.getString("company_name"), rs.getObject("investor_id", UUID.class),
+                    rs.getString("investor_code"), rs.getString("legal_name"),
+                    rs.getObject("agreement_id", UUID.class), rs.getString("agreement_code"),
+                    rs.getTimestamp("start_date").toLocalDateTime(), end == null ? null : end.toLocalDateTime(),
+                    rs.getString("notes"));
+        }, args.toArray());
+    }
+
+    private static String clean(String value) {
+        return value == null || value.isBlank() ? null : value.trim();
+    }
+
+    /** Used by the account form: an account may only be linked to a registered, active investor. */
+    @Transactional(readOnly = true)
+    public boolean isActiveInvestor(UUID investorId) {
+        return investorId != null && investorRepository.existsByIdAndStatus(investorId, Investor.ACTIVE);
+    }
+}

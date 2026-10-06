@@ -134,6 +134,8 @@ class CompanyRequiredInterceptorTest {
         assertEquals(new TreeSet<>(List.of(
                 "AuthController",
                 "CompanyController",
+                "InvestorRegistryController.create",
+                "InvestorRegistryController.update",
                 "MpesaPullTriggerController.registerPull",
                 "MpesaPullTriggerController.triggerPull",
                 "NotificationProviderController",
