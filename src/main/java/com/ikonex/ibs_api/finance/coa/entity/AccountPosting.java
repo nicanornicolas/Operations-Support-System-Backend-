@@ -73,6 +73,10 @@ public class AccountPosting {
     @Column(name = "investor_id")
     private UUID investorId;
 
+    /** The agreement the router was held under when this entry was posted. */
+    @Column(name = "investor_agreement_id")
+    private UUID investorAgreementId;
+
     @Builder.Default
     @Column(name = "service_type", length = 20)
     private String serviceType = "GENERIC";
