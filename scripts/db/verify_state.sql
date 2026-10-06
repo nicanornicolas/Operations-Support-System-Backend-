@@ -38,6 +38,17 @@ SELECT 'users without company that are neither investor nor retired' AS check_na
  WHERE tenant_id IS NULL AND deleted_at IS NULL AND role_key IS DISTINCT FROM 'INVESTOR'
    AND (isactive IS NOT FALSE OR can_login IS NOT FALSE);
 
+-- 4b. Tables whose company column is not mandatory yet (after V2026100603: expected none;
+--     "users" is governed by the rule chk_users_company_required instead)
+SELECT c.relname::text AS table_not_mandatory
+  FROM pg_class c
+  JOIN pg_namespace ns ON ns.oid = c.relnamespace AND ns.nspname = 'public'
+  JOIN pg_attribute a ON a.attrelid = c.oid AND a.attname = 'tenant_id' AND NOT a.attisdropped AND NOT a.attnotnull
+ WHERE c.relkind IN ('r', 'p') AND c.relname <> 'users' AND c.relname NOT LIKE '\_%'
+ ORDER BY 1;
+SELECT 'users company rule in place' AS check_name, count(*)
+  FROM pg_constraint WHERE conname = 'chk_users_company_required' AND convalidated;
+
 -- 5. Quarantine and company-aware keys
 SELECT status, reason, source_table, count(*) FROM _tenant_quarantine GROUP BY 1, 2, 3 ORDER BY 1, 4 DESC;
 SELECT count(*) FILTER (WHERE convalidated) AS validated, count(*) FILTER (WHERE NOT convalidated) AS not_validated
