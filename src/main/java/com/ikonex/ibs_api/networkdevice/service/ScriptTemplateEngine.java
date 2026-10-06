@@ -154,6 +154,13 @@ public class ScriptTemplateEngine {
     /ip dhcp-client add interface="{{wan}}" disabled=no use-peer-dns=no use-peer-ntp=no add-default-route=yes comment="IBS WAN"
 }
 /ip dns set allow-remote-requests=yes cache-size=4096 servers=1.1.1.1,8.8.8.8
+# The uplink is the WAN port plus any PPPoE dial-up running over it; NAT and the firewall follow this list.
+:if ([:len [/interface list find name="ibs-wan"]] = 0) do={ /interface list add name="ibs-wan" comment="IBS uplink" }
+:do { /interface list member remove [find list="ibs-wan"] } on-error={}
+/interface list member add list="ibs-wan" interface="{{wan}}"
+:foreach dial in=[/interface pppoe-client find interface="{{wan}}"] do={
+    :do { /interface list member add list="ibs-wan" interface=[/interface pppoe-client get $dial name] } on-error={}
+}
 
 # 3. WireGuard management overlay (the router dials the controller)
 :do { /interface wireguard peers remove [find interface="wg-ibs"] } on-error={}
@@ -224,10 +231,10 @@ public class ScriptTemplateEngine {
 
 # 9. NAT, MSS clamp and firewall. No FastTrack: it would bypass the per-subscriber queues.
 :do { /ip firewall nat remove [find dynamic=no] } on-error={}
-/ip firewall nat add chain=srcnat action=masquerade out-interface="{{wan}}" comment="IBS NAT"
+/ip firewall nat add chain=srcnat action=masquerade out-interface-list="ibs-wan" comment="IBS NAT"
 :do { /ip firewall mangle remove [find dynamic=no] } on-error={}
-/ip firewall mangle add chain=forward protocol=tcp tcp-flags=syn action=change-mss new-mss=1360 out-interface="{{wan}}" comment="IBS clamp forward MSS"
-/ip firewall mangle add chain=output protocol=tcp tcp-flags=syn action=change-mss new-mss=1360 out-interface="{{wan}}" comment="IBS clamp output MSS"
+/ip firewall mangle add chain=forward protocol=tcp tcp-flags=syn action=change-mss new-mss=1360 out-interface-list="ibs-wan" comment="IBS clamp forward MSS"
+/ip firewall mangle add chain=output protocol=tcp tcp-flags=syn action=change-mss new-mss=1360 out-interface-list="ibs-wan" comment="IBS clamp output MSS"
 :do { /ip firewall filter remove [find dynamic=no] } on-error={}
 /ip firewall filter add chain=input action=accept connection-state=established,related comment="IBS established"
 /ip firewall filter add chain=input action=drop connection-state=invalid comment="IBS invalid"
@@ -237,11 +244,11 @@ public class ScriptTemplateEngine {
 /ip firewall filter add chain=input action=accept protocol=udp dst-port=53 in-interface="bridge-subscribers" comment="IBS subscriber DNS"
 /ip firewall filter add chain=input action=accept protocol=tcp dst-port=53 in-interface="bridge-subscribers" comment="IBS subscriber DNS"
 /ip firewall filter add chain=input action=accept protocol=tcp dst-port=80 in-interface="bridge-subscribers" comment="IBS hotspot redirect"
-/ip firewall filter add chain=input action=drop in-interface="{{wan}}" comment="IBS drop WAN inbound"
+/ip firewall filter add chain=input action=drop in-interface-list="ibs-wan" comment="IBS drop WAN inbound"
 /ip firewall filter add chain=forward action=accept connection-state=established,related comment="IBS established"
 /ip firewall filter add chain=forward action=drop connection-state=invalid comment="IBS invalid"
 /ip firewall filter add chain=forward action=reject reject-with=tcp-reset protocol=tcp dst-port=853 comment="IBS no private DNS"
-/ip firewall filter add chain=forward action=drop in-interface="{{wan}}" connection-state=new connection-nat-state=!dstnat comment="IBS drop WAN inbound"
+/ip firewall filter add chain=forward action=drop in-interface-list="ibs-wan" connection-state=new connection-nat-state=!dstnat comment="IBS drop WAN inbound"
 """;
 
     private static final String LOGIN_PAGE = """

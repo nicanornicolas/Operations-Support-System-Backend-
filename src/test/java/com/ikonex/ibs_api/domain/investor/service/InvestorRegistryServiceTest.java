@@ -1,0 +1,221 @@
+package com.ikonex.ibs_api.domain.investor.service;
+
+import com.ikonex.ibs_api.common.exception.ApiException;
+import com.ikonex.ibs_api.domain.investor.dto.InvestorAdminDtos.AgreementRequest;
+import com.ikonex.ibs_api.domain.investor.dto.InvestorAdminDtos.AssignRouterRequest;
+import com.ikonex.ibs_api.domain.investor.dto.InvestorAdminDtos.InvestorRequest;
+import com.ikonex.ibs_api.domain.investor.dto.InvestorAdminDtos.RuleRequest;
+import com.ikonex.ibs_api.domain.investor.entity.AgreementStatus;
+import com.ikonex.ibs_api.domain.investor.entity.CalculationBasis;
+import com.ikonex.ibs_api.domain.investor.entity.Investor;
+import com.ikonex.ibs_api.domain.investor.entity.InvestorAgreement;
+import com.ikonex.ibs_api.domain.investor.entity.RevenueShareServiceType;
+import com.ikonex.ibs_api.domain.investor.entity.RouterOwnershipHistory;
+import com.ikonex.ibs_api.domain.investor.repository.InvestorAgreementRepository;
+import com.ikonex.ibs_api.domain.investor.repository.InvestorRepository;
+import com.ikonex.ibs_api.domain.investor.repository.RevenueShareRuleRepository;
+import com.ikonex.ibs_api.domain.investor.repository.RouterOwnershipHistoryRepository;
+import com.ikonex.ibs_api.platform.tenancy.CompanyAccess;
+import com.ikonex.ibs_api.platform.tenancy.CompanyAssignment;
+import com.ikonex.ibs_api.platform.tenancy.TenantRegistry;
+import com.ikonex.ibs_api.security.jwt.UserPrincipal;
+import com.ikonex.ibs_api.systemsetup.service.AuditLogService;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import org.mockito.junit.jupiter.MockitoSettings;
+import org.mockito.quality.Strictness;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.http.HttpStatus;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.ResultSetExtractor;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.context.SecurityContextHolder;
+
+import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+/** Who may set an investor up, and the rules of router ownership. */
+@ExtendWith(MockitoExtension.class)
+@MockitoSettings(strictness = Strictness.LENIENT)
+class InvestorRegistryServiceTest {
+
+    private static final UUID BEDAK = UUID.randomUUID();
+    private static final UUID ADRINOLD = UUID.randomUUID();
+
+    @Mock InvestorRepository investors;
+    @Mock InvestorAgreementRepository agreements;
+    @Mock RevenueShareRuleRepository rules;
+    @Mock RouterOwnershipHistoryRepository ownership;
+    @Mock JdbcTemplate jdbc;
+    @Mock CompanyAssignment companyAssignment;
+    @Mock CompanyAccess companyAccess;
+    @Mock TenantRegistry tenantRegistry;
+    @Mock AuditLogService audit;
+
+    InvestorRegistryService service;
+    UUID investorId = UUID.randomUUID();
+    InvestorAgreement bedakAgreement;
+
+    @BeforeEach
+    void setUp() {
+        service = new InvestorRegistryService(investors, agreements, rules, ownership, jdbc, companyAssignment,
+                companyAccess, tenantRegistry, audit);
+        bedakAgreement = InvestorAgreement.builder().id(UUID.randomUUID()).agreementCode("AGR-000001")
+                .companyId(BEDAK).investorId(investorId).name("Westlands routers")
+                .effectiveStartDate(LocalDate.of(2026, 10, 1)).status(AgreementStatus.ACTIVE).build();
+        when(agreements.findById(bedakAgreement.getId())).thenReturn(Optional.of(bedakAgreement));
+        when(investors.findById(investorId)).thenReturn(Optional.of(
+                Investor.builder().id(investorId).code("INV-000001").legalName("Jane Capital").build()));
+    }
+
+    @AfterEach
+    void tearDown() {
+        SecurityContextHolder.clearContext();
+    }
+
+    private void signIn(String role, String company) {
+        UserPrincipal user = UserPrincipal.builder().username("u").role(role).companyId(company).companyScope(company).build();
+        SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(user, null, List.of()));
+    }
+
+    @SuppressWarnings("unchecked")
+    private void routerBelongsTo(long routerId, UUID tenant) {
+        when(jdbc.query(eq("SELECT tenant_id FROM network_device WHERE id = ?"), any(ResultSetExtractor.class), eq(routerId)))
+                .thenReturn(tenant);
+    }
+
+    @Test
+    void aCompanyAdminCannotRegisterAnInvestor() {
+        signIn("01", "CMP-BDK-001");
+        ApiException e = assertThrows(ApiException.class,
+                () -> service.createInvestor(new InvestorRequest("Jane Capital", null, null, null, null, null)));
+        assertEquals(HttpStatus.FORBIDDEN, e.getStatus());
+        verify(investors, never()).saveAndFlush(any());
+    }
+
+    @Test
+    void aCompanyAdminCannotWriteAnAgreement() {
+        signIn("01", "CMP-BDK-001");
+        ApiException e = assertThrows(ApiException.class, () -> service.createAgreement(investorId,
+                new AgreementRequest(null, "Westlands", LocalDate.of(2026, 10, 1), null, List.of())));
+        assertEquals(HttpStatus.FORBIDDEN, e.getStatus());
+    }
+
+    @Test
+    void twoInvestorsCannotShareOneName() {
+        signIn("SYSADMIN", null);
+        when(investors.existsByLegalNameIgnoreCase("Jane Capital")).thenReturn(true);
+        ApiException e = assertThrows(ApiException.class,
+                () -> service.createInvestor(new InvestorRequest(" Jane Capital ", null, null, null, null, null)));
+        assertEquals(HttpStatus.CONFLICT, e.getStatus());
+    }
+
+    @Test
+    void aRuleIsWrittenPerServiceAndAPercentageStaysWithinOneHundred() {
+        signIn("SYSADMIN", null);
+        when(companyAssignment.resolveForNewRecord(null)).thenReturn("CMP-BDK-001");
+        when(tenantRegistry.getId("CMP-BDK-001")).thenReturn(BEDAK);
+        when(jdbc.queryForObject(anyString(), eq(Long.class))).thenReturn(1L);
+        when(agreements.saveAndFlush(any())).thenReturn(bedakAgreement);
+
+        ApiException all = assertThrows(ApiException.class, () -> service.createAgreement(investorId,
+                new AgreementRequest(null, "x", LocalDate.of(2026, 10, 1), null, List.of(new RuleRequest(
+                        RevenueShareServiceType.ALL, CalculationBasis.FIXED_MONTHLY, BigDecimal.ONE)))));
+        assertEquals(HttpStatus.BAD_REQUEST, all.getStatus());
+
+        ApiException pct = assertThrows(ApiException.class, () -> service.createAgreement(investorId,
+                new AgreementRequest(null, "x", LocalDate.of(2026, 10, 1), null, List.of(new RuleRequest(
+                        RevenueShareServiceType.HOTSPOT, CalculationBasis.PERCENTAGE_OF_GROSS, new BigDecimal("101"))))));
+        assertEquals(HttpStatus.BAD_REQUEST, pct.getStatus());
+    }
+
+    @Test
+    void anAgreementOfAnotherCompanyIsNotFound() {
+        signIn("01", "CMP-ADR-001");
+        doThrow(new ApiException("Agreement not found", HttpStatus.NOT_FOUND))
+                .when(companyAccess).requireTenantOrNotFound(eq(BEDAK), anyString());
+        ApiException e = assertThrows(ApiException.class, () -> service.assignRouter(
+                new AssignRouterRequest(54L, bedakAgreement.getId(), null, null)));
+        assertEquals(HttpStatus.NOT_FOUND, e.getStatus());
+        verify(ownership, never()).saveAndFlush(any());
+    }
+
+    @Test
+    void aRouterOfAnotherCompanyCannotBeAssignedUnderThisAgreement() {
+        signIn("01", "CMP-BDK-001");
+        routerBelongsTo(54L, ADRINOLD);
+        ApiException e = assertThrows(ApiException.class, () -> service.assignRouter(
+                new AssignRouterRequest(54L, bedakAgreement.getId(), null, null)));
+        assertEquals(HttpStatus.NOT_FOUND, e.getStatus());
+        verify(ownership, never()).saveAndFlush(any());
+    }
+
+    @Test
+    void aRouterThatAlreadyHasAnOwnerIsRefused() {
+        signIn("01", "CMP-BDK-001");
+        routerBelongsTo(38L, BEDAK);
+        when(ownership.findByRouterIdAndEndDateIsNull(38L)).thenReturn(Optional.of(RouterOwnershipHistory.builder()
+                .routerId(38L).investorId(UUID.randomUUID()).startDate(LocalDateTime.of(2026, 10, 2, 0, 0)).build()));
+        ApiException e = assertThrows(ApiException.class, () -> service.assignRouter(
+                new AssignRouterRequest(38L, bedakAgreement.getId(), LocalDateTime.of(2026, 10, 5, 0, 0), null)));
+        assertEquals(HttpStatus.CONFLICT, e.getStatus());
+        verify(ownership, never()).saveAndFlush(any());
+    }
+
+    @Test
+    void theDatabaseRuleOnOverlappingPeriodsIsReportedAsAConflict() {
+        signIn("SYSADMIN", null);
+        routerBelongsTo(38L, BEDAK);
+        when(ownership.findByRouterIdAndEndDateIsNull(38L)).thenReturn(Optional.empty());
+        when(ownership.saveAndFlush(any())).thenThrow(new DataIntegrityViolationException("router_single_owner"));
+        ApiException e = assertThrows(ApiException.class, () -> service.assignRouter(
+                new AssignRouterRequest(38L, bedakAgreement.getId(), LocalDateTime.of(2026, 10, 5, 0, 0), null)));
+        assertEquals(HttpStatus.CONFLICT, e.getStatus());
+    }
+
+    @Test
+    void ownershipCannotStartBeforeTheAgreement() {
+        signIn("SYSADMIN", null);
+        routerBelongsTo(38L, BEDAK);
+        ApiException e = assertThrows(ApiException.class, () -> service.assignRouter(
+                new AssignRouterRequest(38L, bedakAgreement.getId(), LocalDateTime.of(2026, 9, 1, 0, 0), null)));
+        assertEquals(HttpStatus.BAD_REQUEST, e.getStatus());
+    }
+
+    @Test
+    void anEndedAgreementTakesNoNewRouter() {
+        signIn("SYSADMIN", null);
+        bedakAgreement.setStatus(AgreementStatus.TERMINATED);
+        ApiException e = assertThrows(ApiException.class, () -> service.assignRouter(
+                new AssignRouterRequest(38L, bedakAgreement.getId(), null, null)));
+        assertEquals(HttpStatus.CONFLICT, e.getStatus());
+    }
+
+    @Test
+    void anAgreementWithRoutersStillAssignedCannotBeEnded() {
+        signIn("SYSADMIN", null);
+        when(ownership.findByAgreementIdAndEndDateIsNull(bedakAgreement.getId()))
+                .thenReturn(List.of(RouterOwnershipHistory.builder().routerId(38L).build()));
+        ApiException e = assertThrows(ApiException.class, () -> service.updateAgreement(bedakAgreement.getId(),
+                new com.ikonex.ibs_api.domain.investor.dto.InvestorAdminDtos.AgreementUpdateRequest(null, null, "TERMINATED")));
+        assertEquals(HttpStatus.CONFLICT, e.getStatus());
+    }
+}

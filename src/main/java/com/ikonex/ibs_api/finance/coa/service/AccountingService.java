@@ -65,6 +65,7 @@ public class AccountingService {
     private final ChartOfAccountRepository accountRepository;
     private final CustomerRepository customerRepository;
     private final com.ikonex.ibs_api.security.service.ScopedQueryService scopedQueryService;
+    private final com.ikonex.ibs_api.domain.investor.service.RevenueAllocationEngine revenueAllocationEngine;
 
     @Transactional
     public void postMpesaReceipt(PppoePayment payment) {
@@ -357,6 +358,22 @@ public class AccountingService {
                 transactionId, canonicalExpense, canonicalAmount, canonicalLiability, canonicalAmount);
     }
 
+    /**
+     * An entry that names a router and no investor is credited to whoever owned that router
+     * when the money moved. A router with no owner at that moment is the company's own, and
+     * the entry stays without an investor.
+     */
+    private void attributeToRouterOwner(AccountPosting posting) {
+        if (posting.getInvestorId() != null || posting.getRouterId() == null || posting.getOccurredAt() == null) {
+            return;
+        }
+        revenueAllocationEngine.getOwnershipRecord(posting.getRouterId(), posting.getOccurredAt())
+                .ifPresent(owner -> {
+                    posting.setInvestorId(owner.getInvestorId());
+                    posting.setInvestorAgreementId(owner.getAgreementId());
+                });
+    }
+
     private void populateDimensions(AccountPosting posting, FinancialDimensions dimensions) {
         if (dimensions == null) return;
         posting.setCompanyId(dimensions.getCompanyId());
@@ -365,6 +382,8 @@ public class AccountingService {
         posting.setStationId(dimensions.getStationId());
         posting.setRouterId(dimensions.getRouterId());
         posting.setInvestorId(dimensions.getInvestorId());
+        posting.setInvestorAgreementId(dimensions.getInvestorAgreementId());
+        attributeToRouterOwner(posting);
         posting.setServiceType(dimensions.getServiceType());
         posting.setPackageId(dimensions.getPackageId());
         posting.setPppoePackageId(dimensions.getPppoePackageId());

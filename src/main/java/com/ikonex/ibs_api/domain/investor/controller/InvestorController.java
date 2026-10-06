@@ -111,8 +111,9 @@ public class InvestorController {
         return ResponseEntity.ok(investorService.getRevenueSummary(scope.companyId(), scope.investorId(), targetMonth));
     }
 
+    /** Month-end statements. An investor reads their own; a SYSADMIN any investor's. */
     @GetMapping("/billing-snapshots")
-    @PreAuthorize("hasRole('SYSADMIN')")
+    @PreAuthorize("hasAnyRole('SYSADMIN','04')")
     @RequiresPermission(menu = "MENU-FINANCE-INVESTOR", action = Action.VIEW)
     public ResponseEntity<List<InvestorBillingSnapshotView>> getBillingSnapshots(
             @RequestParam(required = false) UUID investorId) {
@@ -125,8 +126,9 @@ public class InvestorController {
         return ResponseEntity.ok(investorService.getBillingSnapshots(effectiveInvestorId));
     }
 
+    /** Agreements. An investor reads their own; a SYSADMIN any investor's. */
     @GetMapping("/agreements")
-    @PreAuthorize("hasRole('SYSADMIN')")
+    @PreAuthorize("hasAnyRole('SYSADMIN','04')")
     @RequiresPermission(menu = "MENU-FINANCE-INVESTOR", action = Action.VIEW)
     public ResponseEntity<List<InvestorAgreementView>> getAgreements(
             @RequestParam(required = false) UUID investorId) {
