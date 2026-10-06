@@ -9,6 +9,7 @@ import org.springframework.web.bind.annotation.*;
 
 /** Compatibility redirects for the retired /api/v1/system/users routes. */
 @Deprecated
+@com.ikonex.ibs_api.platform.tenancy.PlatformWrite("Accounts of investors and administrators belong to no company; staff accounts are checked per record by SystemUserService")
 @RestController
 @RequestMapping("/api/v1/system/users")
 @Hidden

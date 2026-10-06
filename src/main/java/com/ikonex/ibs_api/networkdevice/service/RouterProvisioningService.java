@@ -1,42 +1,103 @@
 package com.ikonex.ibs_api.networkdevice.service;
 
+import com.ikonex.ibs_api.common.exception.ApiException;
 import com.ikonex.ibs_api.common.util.BusinessTime;
+import com.ikonex.ibs_api.domain.company.entity.Company;
+import com.ikonex.ibs_api.domain.company.repository.CompanyRepository;
+import com.ikonex.ibs_api.network.infrastructure.entity.Station;
+import com.ikonex.ibs_api.network.infrastructure.repository.StationRepository;
 import com.ikonex.ibs_api.networkdevice.dto.BootstrapTokenRequest;
 import com.ikonex.ibs_api.networkdevice.dto.BootstrapTokenResponse;
+import com.ikonex.ibs_api.networkdevice.dto.ProvisioningStatusResponse;
 import com.ikonex.ibs_api.networkdevice.entity.NetworkDevice;
 import com.ikonex.ibs_api.networkdevice.entity.ProvisioningSession;
 import com.ikonex.ibs_api.networkdevice.entity.ProvisioningSessionStatus;
+import com.ikonex.ibs_api.networkdevice.portal.HotspotLoginPageService;
 import com.ikonex.ibs_api.networkdevice.repository.NetworkDeviceRepository;
 import com.ikonex.ibs_api.networkdevice.repository.ProvisioningSessionRepository;
 import com.ikonex.ibs_api.networkdevice.util.AesEncryptionUtil;
 import com.ikonex.ibs_api.networkdevice.util.TunnelIpAllocator;
 import com.ikonex.ibs_api.networkdevice.util.WireGuardKeyUtil;
+import com.ikonex.ibs_api.networkdiscovery.entity.NetworkRouter;
+import com.ikonex.ibs_api.networkdiscovery.repository.NetworkRouterRepository;
 import io.jsonwebtoken.Claims;
 import jakarta.servlet.http.HttpServletRequest;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.servlet.support.ServletUriComponentsBuilder;
 
+import java.net.URI;
+import java.security.SecureRandom;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.Base64;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
+/**
+ * Zero-touch provisioning of a MikroTik router, in this order:
+ * <ol>
+ *   <li>register: the dashboard creates the router's records, reserves its tunnel address and
+ *       issues a one-line fetch command ({@link #createBootstrapToken});</li>
+ *   <li>deliver: the router fetches its script, which brings up the tunnel and the services
+ *       ({@link #deliverProvisioningScript});</li>
+ *   <li>complete: the last line of the script reports back ({@link #completeProvisioning}).</li>
+ * </ol>
+ * The backend can reach a router only over the tunnel this creates, so reading the router
+ * (model, serial, monitoring) always comes after it.
+ */
+@Slf4j
 @Service
 public class RouterProvisioningService {
+
+    /** {@code network_device.wireguard_status} of a router this service created. */
+    static final String STATUS_PENDING = "ZTP_PENDING";
+    static final String STATUS_PROVISIONED = "PROVISIONED";
+    static final String STATUS_CONNECTED = "CONNECTED";
+    private static final Set<String> ZTP_STATUSES = Set.of(STATUS_PENDING, STATUS_PROVISIONED, STATUS_CONNECTED);
+    private static final String DEFAULT_API_USERNAME = "ibs-api";
+    private static final String DEFAULT_WAN_INTERFACE = "ether1";
+    private static final SecureRandom RANDOM = new SecureRandom();
+
     private final NetworkDeviceRepository deviceRepository;
+    private final NetworkRouterRepository routerRepository;
     private final ProvisioningSessionRepository sessionRepository;
+    private final StationRepository stationRepository;
+    private final CompanyRepository companyRepository;
     private final ScriptTemplateEngine templateEngine;
     private final WireGuardService wireGuardService;
+    private final HotspotLoginPageService loginPageService;
     private final AesEncryptionUtil encryption;
     private final TunnelIpAllocator tunnelIpAllocator;
+    private final String publicBaseUrl;
+    private final String portalBaseUrl;
+    private final int tokenTtlMinutes;
+    private final boolean checkCertificate;
 
-    public RouterProvisioningService(NetworkDeviceRepository deviceRepository, ProvisioningSessionRepository sessionRepository,
-                                     ScriptTemplateEngine templateEngine, WireGuardService wireGuardService,
-                                     AesEncryptionUtil encryption, TunnelIpAllocator tunnelIpAllocator) {
-        this.deviceRepository = deviceRepository; this.sessionRepository = sessionRepository;
-        this.templateEngine = templateEngine; this.wireGuardService = wireGuardService;
+    public RouterProvisioningService(NetworkDeviceRepository deviceRepository, NetworkRouterRepository routerRepository,
+                                     ProvisioningSessionRepository sessionRepository, StationRepository stationRepository,
+                                     CompanyRepository companyRepository, ScriptTemplateEngine templateEngine,
+                                     WireGuardService wireGuardService, HotspotLoginPageService loginPageService,
+                                     AesEncryptionUtil encryption, TunnelIpAllocator tunnelIpAllocator,
+                                     @Value("${ztp.public-base-url:${hotspot.branding.base-url:}}") String publicBaseUrl,
+                                     @Value("${hotspot.portal.base-url:}") String portalBaseUrl,
+                                     @Value("${ztp.token-ttl-minutes:60}") int tokenTtlMinutes,
+                                     @Value("${ztp.fetch.check-certificate:false}") boolean checkCertificate) {
+        this.deviceRepository = deviceRepository; this.routerRepository = routerRepository;
+        this.sessionRepository = sessionRepository; this.stationRepository = stationRepository;
+        this.companyRepository = companyRepository; this.templateEngine = templateEngine;
+        this.wireGuardService = wireGuardService; this.loginPageService = loginPageService;
         this.encryption = encryption; this.tunnelIpAllocator = tunnelIpAllocator;
+        this.publicBaseUrl = publicBaseUrl == null ? "" : publicBaseUrl.trim().replaceAll("/+$", "");
+        this.portalBaseUrl = portalBaseUrl == null ? "" : portalBaseUrl.trim();
+        this.tokenTtlMinutes = tokenTtlMinutes;
+        this.checkCertificate = checkCertificate;
     }
 
     @Transactional
@@ -44,62 +105,211 @@ public class RouterProvisioningService {
         if (!Boolean.TRUE.equals(request.getAcknowledgeDestructiveReset())) throw new IllegalArgumentException("Destructive reset acknowledgement is required");
         templateEngine.validateProvisioningConfiguration();
         String company = effectiveCompany(request.getCompanyCode(), principalCompany);
-        Optional<NetworkDevice> byName = deviceRepository.findByNameAndCompanyId(request.getIdentity(), company);
-        Optional<NetworkDevice> byIp = deviceRepository.findByIpAddress(request.getIpAddress());
-        if (byIp.isPresent() && !company.equals(byIp.get().getCompanyId())) throw new IllegalArgumentException("Initial IP belongs to another company");
-        if (byName.isPresent() && byIp.isPresent() && !byName.get().getId().equals(byIp.get().getId())) throw new IllegalArgumentException("Identity and initial IP identify different devices");
-        NetworkDevice device = byName.orElseGet(() -> byIp.orElseGet(NetworkDevice::new));
+        String identity = request.getIdentity().trim();
+        Station station = station(request.getStationIdxno(), company);
+
+        NetworkDevice device = deviceRepository.findByNameAndCompanyId(identity, company).orElseGet(NetworkDevice::new);
+        boolean existing = device.getId() != null;
+        // a router that was set up by hand keeps its credentials and address: ZTP never takes it over by name
+        if (existing && (device.getWireguardStatus() == null || !ZTP_STATUSES.contains(device.getWireguardStatus()))) {
+            throw new ApiException("A router named '" + identity + "' already exists and was not set up by zero-touch "
+                    + "provisioning. Choose another name.", HttpStatus.CONFLICT);
+        }
         revokeSessions(device.getId());
-        device.setName(request.getIdentity()); device.setIpAddress(request.getIpAddress()); device.setPort(8728);
-        device.setDeviceType("MIKROTIK"); device.setUsername(request.getApiUsername());
-        device.setPassword(encryption.encrypt(request.getApiPassword())); device.setSnmpCommunity(request.getSnmpCommunity());
-        device.setSnmpVersion("v2c"); device.setCompanyId(company); device.setStationId(request.getStationId());
-        device.setLocation(request.getLocation()); device.setRegion(request.getRegion()); device.setSite(request.getSite()); device.setDescription(request.getDescription());
-        device.setActive(true); device.setOnline(false); device.setApiAuthenticated(false);
-        if (device.getVpnIp() == null || device.getVpnIp().isBlank()) device.setVpnIp(tunnelIpAllocator.assignNextZtpTunnelIp());
+        if (!existing) {
+            // the tunnel address is the router's address everywhere; its own LAN address is never stored
+            String vpnIp = tunnelIpAllocator.allocate("ztp:" + company + ":" + identity);
+            device.setVpnIp(vpnIp); device.setIpAddress(vpnIp);
+            device.setName(identity); device.setPort(8728); device.setDeviceType("MIKROTIK"); device.setSnmpVersion("v2c");
+            device.setCompanyId(company); device.setWireguardStatus(STATUS_PENDING);
+            device.setActive(true); device.setOnline(false); device.setApiAuthenticated(false);
+        }
+        if (notBlank(request.getApiUsername())) device.setUsername(request.getApiUsername().trim());
+        else if (!notBlank(device.getUsername())) device.setUsername(DEFAULT_API_USERNAME);
+        if (notBlank(request.getApiPassword())) device.setPassword(encryption.encrypt(request.getApiPassword()));
+        else if (!notBlank(device.getPassword())) device.setPassword(encryption.encrypt(randomSecret(24)));
+        if (notBlank(request.getSnmpCommunity())) device.setSnmpCommunity(request.getSnmpCommunity().trim());
+        else if (!notBlank(device.getSnmpCommunity())) device.setSnmpCommunity("ibs-" + randomSecret(12));
+        if (station != null) device.setStationId(String.valueOf(station.getLocation().getIdxno()));
+        else if (request.getStationId() != null) device.setStationId(request.getStationId());
+        if (request.getLocation() != null) device.setLocation(request.getLocation());
+        if (request.getRegion() != null) device.setRegion(request.getRegion());
+        if (request.getSite() != null) device.setSite(request.getSite());
+        if (request.getDescription() != null) device.setDescription(request.getDescription());
         device = deviceRepository.save(device);
 
-        LocalDateTime expiresAt = BusinessTime.nowEat().plusHours(24);
+        NetworkRouter router = routerFor(device).orElseGet(NetworkRouter::new);
+        if (router.getIdxno() == null) {
+            router.setIpAddress(device.getVpnIp()); router.setVpnIp(device.getVpnIp()); router.setCompanyId(company);
+            router.setStatus(true); router.setApiPort(8728); router.setWireguardEnabled(true);
+            router.setAuthenticationStatus("PENDING"); router.setDiscoveryStatus("PROVISIONED"); router.setNodeStatus("PROVISIONING");
+            router.setHotspotEnabled(true); router.setPppoeEnabled(true); router.setInterfaceUplink(DEFAULT_WAN_INTERFACE);
+        }
+        router.setName(device.getName());
+        router.setRouterUsername(device.getUsername()); router.setRouterPassword(device.getPassword());
+        if (station != null) router.setStationIdxno(station.getIdxno());
+        if (request.getLocation() != null) router.setLocation(request.getLocation());
+        if (request.getDescription() != null) router.setNotes(request.getDescription());
+        if (request.getHotspotEnabled() != null) router.setHotspotEnabled(request.getHotspotEnabled());
+        if (request.getPppoeEnabled() != null) router.setPppoeEnabled(request.getPppoeEnabled());
+        if (notBlank(request.getWanInterface())) router.setInterfaceUplink(request.getWanInterface().trim());
+        router = routerRepository.save(router);
+
+        LocalDateTime expiresAt = BusinessTime.nowEat().plusMinutes(tokenTtlMinutes);
         String jti = UUID.randomUUID().toString();
-        String origin = externalOrigin(httpRequest);
+        String origin = publicBaseUrl.isEmpty() ? externalOrigin(httpRequest) : publicBaseUrl;
         ProvisioningSession session = new ProvisioningSession();
         session.setSessionTokenId(jti); session.setDeviceId(device.getId()); session.setCompanyId(company);
         session.setBootstrapOrigin(origin); session.setVpnIp(device.getVpnIp()); session.setExpiresAt(expiresAt);
         sessionRepository.save(session);
         String token = templateEngine.generateBootstrapJwt(device.getId(), company, jti, expiresAt);
-        String command = "/tool fetch mode=https url=\"" + origin + "/api/v1/provision/bootstrap?token=" + token
-                + "\" dst-path=ibs-init.rsc check-certificate=no; :delay 2s; /import ibs-init.rsc;";
-        return new BootstrapTokenResponse(device.getId(), device.getName(), device.getVpnIp(), command, expiresAt, session.getStatus().name());
+        String command = "/tool fetch url=\"" + origin + "/api/v1/provision/bootstrap?token=" + token
+                + "\" dst-path=ibs-init.rsc check-certificate=" + (checkCertificate ? "yes" : "no")
+                + "; :delay 2s; /import ibs-init.rsc;";
+        return new BootstrapTokenResponse(device.getId(), device.getName(), device.getVpnIp(), command, expiresAt,
+                session.getStatus().name(), router.getIdxno());
+    }
+
+    /** What a router is served when its token is refused. */
+    public String rejection() {
+        return templateEngine.renderErrorScript();
+    }
+
+    /** The company a bootstrap token was issued for, or null when the token is not valid. No database access. */
+    public String companyOf(String token) {
+        try {
+            return templateEngine.parseBootstrapJwt(token).get("companyId", String.class);
+        } catch (Exception ex) {
+            return null;
+        }
     }
 
     @Transactional
     public String deliverProvisioningScript(String token) {
         try {
-            Claims claims = templateEngine.parseBootstrapJwt(token);
-            ProvisioningSession session = sessionRepository.findBySessionTokenId(claims.getId())
-                    .orElseThrow(() -> new IllegalArgumentException("Unknown session"));
-            Long claimedDeviceId = claims.get("deviceId", Number.class).longValue();
-            String claimedCompany = claims.get("companyId", String.class);
-            if (!session.getDeviceId().equals(claimedDeviceId) || !session.getCompanyId().equals(claimedCompany)) throw new IllegalArgumentException("Session claims mismatch");
-            if (session.getExpiresAt().isBefore(BusinessTime.nowEat())) { session.setStatus(ProvisioningSessionStatus.EXPIRED); return templateEngine.renderErrorScript(); }
-            if (session.getStatus() == ProvisioningSessionStatus.REVOKED || session.getStatus() == ProvisioningSessionStatus.EXPIRED) return templateEngine.renderErrorScript();
+            ProvisioningSession session = openSession(token);
             NetworkDevice device = deviceRepository.findById(session.getDeviceId()).orElseThrow(() -> new IllegalArgumentException("Missing device"));
             String privateKey;
             if (session.getWireguardPublicKey() == null) {
+                // a router provisioned before gets a new key pair: its old peer gives up the address first
+                String previousKey = device.getWireguardPublicKey();
+                if (notBlank(previousKey)) wireGuardService.removePeer(previousKey);
                 WireGuardKeyUtil.KeyPair keyPair = WireGuardKeyUtil.generateKeyPair();
                 wireGuardService.registerZtpPeer(keyPair.publicKey(), session.getVpnIp());
                 session.setWireguardPublicKey(keyPair.publicKey());
                 session.setEncryptedWireguardPrivateKey(encryption.encrypt(keyPair.privateKey()));
-                device.setWireguardPublicKey(keyPair.publicKey()); device.setWireguardStatus("PROVISIONED");
+                device.setWireguardPublicKey(keyPair.publicKey()); device.setWireguardStatus(STATUS_PROVISIONED);
                 deviceRepository.save(device);
                 privateKey = keyPair.privateKey();
             } else {
                 privateKey = encryption.decrypt(session.getEncryptedWireguardPrivateKey());
             }
+            NetworkRouter router = routerFor(device).orElse(null);
+            if (router != null) {
+                router.setWireguardPublicKey(device.getWireguardPublicKey());
+                routerRepository.save(router);
+            }
             session.setStatus(ProvisioningSessionStatus.DELIVERED); session.setDeliveredAt(BusinessTime.nowEat());
-            return templateEngine.compile(device, session, privateKey, encryption.decrypt(device.getPassword()));
-        } catch (Exception ignored) {
+            String origin = session.getBootstrapOrigin();
+            return templateEngine.compile(new ScriptTemplateEngine.ScriptParameters(
+                    device.getName(), device.getUsername(), encryption.decrypt(device.getPassword()), device.getSnmpCommunity(),
+                    privateKey, session.getVpnIp(),
+                    router != null && notBlank(router.getInterfaceUplink()) ? router.getInterfaceUplink() : DEFAULT_WAN_INTERFACE,
+                    router == null || !Boolean.FALSE.equals(router.getHotspotEnabled()),
+                    router == null || !Boolean.FALSE.equals(router.getPppoeEnabled()),
+                    portalHosts(session.getCompanyId(), origin),
+                    loginPageService.fetchUrl(device).orElse(null),
+                    origin + "/api/v1/provision/bootstrap/complete?token=" + token,
+                    checkCertificate));
+        } catch (Exception ex) {
+            log.warn("[ZTP] Bootstrap script refused: {}", ex.getMessage());
             return templateEngine.renderErrorScript();
+        }
+    }
+
+    /** Called by the last line of the script. After it the token is spent: the script is not served again. */
+    @Transactional
+    public boolean completeProvisioning(String token) {
+        try {
+            ProvisioningSession session = openSession(token);
+            if (session.getStatus() != ProvisioningSessionStatus.DELIVERED) return false;
+            session.setStatus(ProvisioningSessionStatus.COMPLETED);
+            session.setEncryptedWireguardPrivateKey(null);
+            NetworkDevice device = deviceRepository.findById(session.getDeviceId()).orElseThrow(() -> new IllegalArgumentException("Missing device"));
+            device.setWireguardStatus(STATUS_CONNECTED);
+            deviceRepository.save(device);
+            routerFor(device).ifPresent(router -> { router.setNodeStatus("ONLINE"); routerRepository.save(router); });
+            log.info("[ZTP] Router {} ({}) completed provisioning", device.getName(), device.getVpnIp());
+            return true;
+        } catch (Exception ex) {
+            log.warn("[ZTP] Completion report refused: {}", ex.getMessage());
+            return false;
+        }
+    }
+
+    /** Latest provisioning state of a router the caller is allowed to see ({@code device} is already scope-checked). */
+    @Transactional(readOnly = true)
+    public ProvisioningStatusResponse status(NetworkDevice device) {
+        Optional<ProvisioningSession> latest = sessionRepository.findFirstByDeviceIdOrderByCreatedAtDesc(device.getId());
+        String status = latest.map(session -> session.getStatus() != ProvisioningSessionStatus.COMPLETED
+                && session.getStatus() != ProvisioningSessionStatus.REVOKED
+                && session.getExpiresAt().isBefore(BusinessTime.nowEat())
+                ? ProvisioningSessionStatus.EXPIRED : session.getStatus()).map(Enum::name).orElse("NONE");
+        return new ProvisioningStatusResponse(device.getId(), routerFor(device).map(NetworkRouter::getIdxno).orElse(null),
+                device.getName(), device.getVpnIp(), status,
+                latest.map(ProvisioningSession::getExpiresAt).orElse(null), latest.map(ProvisioningSession::getDeliveredAt).orElse(null),
+                Boolean.TRUE.equals(device.getOnline()), Boolean.TRUE.equals(device.getApiAuthenticated()));
+    }
+
+    /** The session a token names, when the token is genuine, unexpired and not yet spent or revoked. */
+    private ProvisioningSession openSession(String token) {
+        Claims claims = templateEngine.parseBootstrapJwt(token);
+        ProvisioningSession session = sessionRepository.findBySessionTokenId(claims.getId())
+                .orElseThrow(() -> new IllegalArgumentException("Unknown session"));
+        Long claimedDeviceId = claims.get("deviceId", Number.class).longValue();
+        String claimedCompany = claims.get("companyId", String.class);
+        if (!session.getDeviceId().equals(claimedDeviceId) || !session.getCompanyId().equals(claimedCompany)) throw new IllegalArgumentException("Session claims mismatch");
+        if (session.getStatus() != ProvisioningSessionStatus.PENDING && session.getStatus() != ProvisioningSessionStatus.DELIVERED) throw new IllegalArgumentException("Session is " + session.getStatus());
+        if (session.getExpiresAt().isBefore(BusinessTime.nowEat())) throw new IllegalArgumentException("Session expired");
+        return session;
+    }
+
+    private Optional<NetworkRouter> routerFor(NetworkDevice device) {
+        if (device.getId() == null) return Optional.empty();
+        return routerRepository.findByVpnIpAndCompanyId(device.getVpnIp(), device.getCompanyId()).stream().findFirst();
+    }
+
+    private Station station(Long stationIdxno, String company) {
+        if (stationIdxno == null) return null;
+        Station station = stationRepository.findById(stationIdxno)
+                .orElseThrow(() -> new ApiException("Station not found: " + stationIdxno, HttpStatus.NOT_FOUND));
+        String owner = station.getLocation() == null ? null : station.getLocation().getCompanyId();
+        if (owner == null || !owner.equalsIgnoreCase(company)) {
+            // same answer as an unknown station: another company's stations are not disclosed
+            throw new ApiException("Station not found: " + stationIdxno, HttpStatus.NOT_FOUND);
+        }
+        return station;
+    }
+
+    /** Hosts a customer must reach before signing in: the purchase page, the company's own domain, the API. */
+    private List<String> portalHosts(String companyCode, String origin) {
+        Set<String> hosts = new LinkedHashSet<>();
+        addHost(hosts, portalBaseUrl);
+        addHost(hosts, origin);
+        addHost(hosts, publicBaseUrl);
+        companyRepository.findByCode(companyCode)
+                .filter(company -> Boolean.TRUE.equals(company.getCustomDomainVerified()))
+                .map(Company::getCustomDomain)
+                .ifPresent(domain -> addHost(hosts, "https://" + domain.trim()));
+        return new ArrayList<>(hosts);
+    }
+
+    private static void addHost(Set<String> hosts, String url) {
+        if (url == null || url.isBlank()) return;
+        try {
+            String host = URI.create(url.trim()).getHost();
+            if (host != null && host.matches("^[A-Za-z0-9.-]+$")) hosts.add(host.toLowerCase());
+        } catch (IllegalArgumentException ignored) {
         }
     }
 
@@ -120,5 +330,11 @@ public class RouterProvisioningService {
     }
     private String externalOrigin(HttpServletRequest request) {
         return ServletUriComponentsBuilder.fromRequestUri(request).replacePath(null).replaceQuery(null).build().toUriString().replaceAll("/$", "");
+    }
+    private static boolean notBlank(String value) { return value != null && !value.isBlank(); }
+    private static String randomSecret(int bytes) {
+        byte[] buffer = new byte[bytes];
+        RANDOM.nextBytes(buffer);
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(buffer);
     }
 }

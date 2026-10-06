@@ -7,17 +7,18 @@ import com.ikonex.ibs_api.networkdevice.entity.NetworkDevice;
 import com.ikonex.ibs_api.networkdevice.repository.NetworkDeviceRepository;
 import com.ikonex.ibs_api.networkdevice.util.AesEncryptionUtil;
 import com.ikonex.ibs_api.networkdevice.util.TunnelIpAllocator;
+import com.ikonex.ibs_api.networkdevice.repository.ProvisioningSessionRepository;
+import com.ikonex.ibs_api.networkdevice.util.WireGuardInterface;
+import com.ikonex.ibs_api.platform.tenancy.TenantRunner;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.context.event.ApplicationReadyEvent;
+import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Service;
 
-import java.io.IOException;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.nio.file.StandardOpenOption;
-import java.time.LocalDateTime;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 
@@ -26,41 +27,67 @@ public class WireGuardService {
 
     private static final Logger log = LoggerFactory.getLogger(WireGuardService.class);
 
-    private static final String PUBKEY_REGEX = "^[A-Za-z0-9+/=]{44}$";
-    private static final String IP_REGEX = "^10\\.\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}$";
-    private static final String HOSTNAME_REGEX = "^[A-Za-z0-9.-]+$";
-
-    @Value("${wireguard.mock:true}")
-    private boolean mockMode;
-
-    @Value("${wireguard.config.path:/etc/wireguard/wg0.conf}")
-    private String wg0ConfigPath;
-
-    @Value("${wireguard.billing.config.path:/etc/wireguard/wg-billing.conf}")
-    private String wgBillingConfigPath;
+    /** Device states whose peer was added by ibs-api and is put back at startup. */
+    static final List<String> MANAGED_STATUSES = List.of("REGISTERED", "PROVISIONED", "CONNECTED");
 
     @Value("${wireguard.server.public-key:MOCK_SERVER_PUBLIC_KEY}")
     private String serverPublicKey;
 
-    @Value("${wireguard.server.endpoint:184.168.21.114:51820}")
-    private String serverEndpoint;
-
-    @Value("${wireguard.tunnel.base-ip:192.168.216}")
-    private String baseTunnelIp;
-
-    @Value("${wireguard.tunnel.start-index:4}")
-    private int tunnelStartIndex;
-
     private final TunnelIpAllocator tunnelIpAllocator;
     private final NetworkDeviceRepository deviceRepository;
+    private final ProvisioningSessionRepository sessionRepository;
     private final AesEncryptionUtil aesEncryptionUtil;
+    private final WireGuardInterface wireGuardInterface;
+    private final TenantRunner tenantRunner;
 
     public WireGuardService(TunnelIpAllocator tunnelIpAllocator,
                             NetworkDeviceRepository deviceRepository,
-                            AesEncryptionUtil aesEncryptionUtil) {
+                            ProvisioningSessionRepository sessionRepository,
+                            AesEncryptionUtil aesEncryptionUtil,
+                            WireGuardInterface wireGuardInterface,
+                            TenantRunner tenantRunner) {
         this.tunnelIpAllocator = tunnelIpAllocator;
         this.deviceRepository = deviceRepository;
+        this.sessionRepository = sessionRepository;
         this.aesEncryptionUtil = aesEncryptionUtil;
+        this.wireGuardInterface = wireGuardInterface;
+        this.tenantRunner = tenantRunner;
+    }
+
+    /**
+     * Puts back the peers ibs-api added, after a server or interface restart. The
+     * configuration file is never written, so the database is where these peers are kept.
+     * A peer that is refused (its key or address is already on the interface) is logged
+     * and skipped; nothing that is already there is changed.
+     */
+    @EventListener(ApplicationReadyEvent.class)
+    public void restoreManagedPeers() {
+        if (wireGuardInterface.isMock()) {
+            return;
+        }
+        List<NetworkDevice> devices;
+        try {
+            devices = tenantRunner.callAsPlatform("job:wireguard-restore", deviceRepository::findByActiveTrue);
+        } catch (RuntimeException ex) {
+            log.error("[WireGuard] Could not read the managed peers: {}", ex.getMessage());
+            return;
+        }
+        int restored = 0;
+        for (NetworkDevice device : devices) {
+            String key = device.getWireguardPublicKey();
+            String ip = device.getVpnIp();
+            if (key == null || key.isBlank() || ip == null || ip.isBlank()
+                    || device.getWireguardStatus() == null || !MANAGED_STATUSES.contains(device.getWireguardStatus())) {
+                continue;
+            }
+            try {
+                wireGuardInterface.addPeer(key, ip.replaceAll("/.*$", ""));
+                restored++;
+            } catch (RuntimeException ex) {
+                log.warn("[WireGuard] Peer of {} not restored: {}", device.getName(), ex.getMessage());
+            }
+        }
+        log.info("[WireGuard] {} managed peer(s) present on {}", restored, wireGuardInterface.name());
     }
   
     public boolean peerExists(String publicKey) {
@@ -76,50 +103,23 @@ public class WireGuardService {
         int vpnPort = request.getVpnPort() != null ? request.getVpnPort() : 51224;
 
        
-        String tunnelIp = tunnelIpAllocator.assignNextTunnelIp();
+        String tunnelIp = tunnelIpAllocator.allocate("wireguard:" + deviceName);
 
         log.info("[WireGuard] Registering: {} → tunnelIp: {} via {}:{}",
                 deviceName, tunnelIp, vpnDnsName, vpnPort);
 
-        if (mockMode) {
-            log.info("[WireGuard][MOCK] Would add peer {} to wg-billing", publicKey);
-        } else {            
-            addPeerToWgBilling(publicKey, tunnelIp, vpnDnsName, vpnPort);
-        }     
+        wireGuardInterface.addPeer(publicKey, tunnelIp);
         saveDevice(request, publicKey, tunnelIp);    
         return buildCommandResponse(publicKey, tunnelIp, vpnDnsName, vpnPort);
     }
    
     public void registerMikrotikPeer(String publicKey, String tunnelIp) {
-        if (mockMode) {
-            log.info("[WireGuard][MOCK] Would register MikroTik peer {} → {}", publicKey, tunnelIp);
-            return;
-        }
-        addPeerToWgBilling(publicKey, tunnelIp, "wireguard-server", 51820);
-        log.info("[WireGuard] Registered MikroTik peer {} → {}", publicKey, tunnelIp);
+        wireGuardInterface.addPeer(publicKey, tunnelIp);
     }
 
-    /** Registers a router-initiated ZTP peer. The server must not set a fake endpoint. */
+    /** Registers a router-initiated ZTP peer. The router dials in, so the server sets no endpoint. */
     public void registerZtpPeer(String publicKey, String tunnelIp) {
-        if (mockMode) {
-            log.info("[WireGuard][MOCK] Would register ZTP peer {} → {}", publicKey, tunnelIp);
-            return;
-        }
-        validatePublicKey(publicKey);
-        validateTunnelIp(tunnelIp);
-        try {
-            int exit = new ProcessBuilder("wg", "set", "wg-billing", "peer", publicKey,
-                    "allowed-ips", tunnelIp + "/32", "persistent-keepalive", "15")
-                    .redirectErrorStream(true).start().waitFor();
-            if (exit != 0) throw new IllegalStateException("wg set wg-billing failed with exit code " + exit);
-            String peerBlock = String.format("%n# ZTP peer%n[Peer]%nPublicKey = %s%nAllowedIPs = %s/32%nPersistentKeepalive = 15%n", publicKey, tunnelIp);
-            Files.writeString(Path.of(wgBillingConfigPath), peerBlock, StandardOpenOption.APPEND);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            throw new IllegalStateException("Failed to register ZTP WireGuard peer", e);
-        } catch (IOException e) {
-            throw new IllegalStateException("Failed to register ZTP WireGuard peer", e);
-        }
+        wireGuardInterface.addPeer(publicKey, tunnelIp);
     }
 
     public String generateZtpScript(String routerName, String clientPublicKey, String vpnIp) {
@@ -150,7 +150,7 @@ public class WireGuardService {
     }
 
     public WgPeerResponse createPeer(String deviceName) {
-        String tunnelIp = tunnelIpAllocator.assignNextTunnelIp();
+        String tunnelIp = tunnelIpAllocator.allocate("wireguard:" + deviceName);
         log.info("[WireGuard] Auto-creating peer for: {} → tunnelIp: {}", deviceName, tunnelIp);
 
         WgPeerResponse response = new WgPeerResponse();
@@ -159,67 +159,16 @@ public class WireGuardService {
         return response;
     }
 
+    /**
+     * Removes a peer that ibs-api has a record of (a device or a provisioning session).
+     * A key with no record is a peer someone added on the server: it is refused here.
+     */
     public void removePeer(String publicKey) {
-        if (!mockMode) {
-            validatePublicKey(publicKey);
+        if (publicKey == null || !(deviceRepository.existsByWireguardPublicKey(publicKey)
+                || sessionRepository.existsByWireguardPublicKey(publicKey))) {
+            throw new IllegalArgumentException("Unknown WireGuard peer: not removed");
         }
-        if (mockMode) {
-            log.info("[WireGuard][MOCK] Would remove peer {}", publicKey);
-            return;
-        }
-        try {           
-            int exit = new ProcessBuilder("wg", "set", "wg-billing", "peer", publicKey, "remove")
-                    .redirectErrorStream(true).start().waitFor();
-            if (exit != 0) {
-                throw new IllegalStateException("wg set wg-billing peer remove failed with exit code " + exit);
-            }
-            
-            removeFromConfig(wgBillingConfigPath, publicKey);
-
-            log.info("[WireGuard] Removed peer: {}", publicKey);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            log.error("[WireGuard] Failed to remove peer {}: {}", publicKey, e.getMessage());
-            throw new IllegalStateException("Failed to remove WireGuard peer: " + publicKey, e);
-        } catch (IOException e) {
-            log.error("[WireGuard] Failed to remove peer {}: {}", publicKey, e.getMessage());
-            throw new IllegalStateException("Failed to remove WireGuard peer: " + publicKey, e);
-        }
-    }
-  
-    private void addPeerToWgBilling(String publicKey, String tunnelIp,
-                                     String vpnDnsName, int vpnPort) {
-        if (!mockMode) {
-            validatePublicKey(publicKey);
-            validateTunnelIp(tunnelIp);
-            validateVpnHost(vpnDnsName);
-            validatePort(vpnPort);
-        }
-        try {          
-            int exit = new ProcessBuilder(
-                    "wg", "set", "wg-billing",
-                    "peer", publicKey,
-                    "allowed-ips", tunnelIp + "/32",
-                    "endpoint", vpnDnsName + ":" + vpnPort,
-                    "persistent-keepalive", "15"
-            ).redirectErrorStream(true).start().waitFor();
-
-            if (exit != 0) {
-                log.warn("[WireGuard] wg set wg-billing exited with code: {}", exit);
-            }
-    
-            String peerBlock = String.format(
-                "%n# %s — added %s%n[Peer]%nPublicKey = %s%n" +
-                "AllowedIPs = %s/32%nEndpoint = %s:%d%nPersistentKeepalive = 15%n",
-                vpnDnsName, LocalDateTime.now(), publicKey, tunnelIp, vpnDnsName, vpnPort
-            );
-            Files.writeString(Path.of(wgBillingConfigPath), peerBlock, StandardOpenOption.APPEND);
-
-            log.info("[WireGuard] Added peer {} to wg-billing → {}", publicKey, tunnelIp);
-
-        } catch (IOException | InterruptedException e) {
-            throw new RuntimeException("Failed to add peer to wg-billing: " + e.getMessage(), e);
-        }
+        wireGuardInterface.removePeer(publicKey);
     }
 
     private void saveDevice(WireGuardRegisterRequest request,
@@ -256,43 +205,6 @@ public class WireGuardService {
         log.info("[WireGuard] Device saved: {} → {}", request.getDeviceName(), tunnelIp);
     }
  
-    private void removeFromConfig(String configPath, String publicKey) throws IOException {
-        validatePublicKey(publicKey);
-        Path path = Path.of(configPath);
-        String content = Files.readString(path);
-        String cleaned = content.replaceAll(
-            "(?s)#[^\n]*\n\\[Peer\\]\nPublicKey = " +
-            java.util.regex.Pattern.quote(publicKey) + ".*?(?=\n#|\n\\[|$)",
-            ""
-        ).trim();
-        Files.writeString(path, cleaned);
-    }
-
-    private void validatePublicKey(String publicKey) {
-        if (publicKey == null || !publicKey.matches(PUBKEY_REGEX)) {
-            throw new IllegalArgumentException("Invalid WireGuard public key format");
-        }
-    }
-
-    private void validateTunnelIp(String tunnelIp) {
-        if (tunnelIp == null || !tunnelIp.matches(IP_REGEX)) {
-            throw new IllegalArgumentException("Invalid tunnel IP format");
-        }
-    }
-
-    private void validateVpnHost(String host) {
-        if (host == null || !host.matches(HOSTNAME_REGEX)) {
-            throw new IllegalArgumentException("Invalid VPN host format");
-        }
-    }
-
-    private void validatePort(int port) {
-        if (port < 1 || port > 65535) {
-            throw new IllegalArgumentException("Invalid port number");
-        }
-    }
-
-
     private WireGuardCommandResponse buildCommandResponse(String clientPublicKey,
                                                            String tunnelIp,
                                                            String vpnDnsName,

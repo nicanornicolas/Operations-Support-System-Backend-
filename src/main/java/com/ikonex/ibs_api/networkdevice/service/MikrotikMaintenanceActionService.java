@@ -91,7 +91,12 @@ public class MikrotikMaintenanceActionService {
      */
     public void syncHotspotFiles(String companyCode, String routerPageUrl) {
         if (routerPageUrl != null && !routerPageUrl.isBlank()) {
-            runScript("/tool fetch mode=http url=\"" + routerPageUrl + "\" dst-path=hotspot/login.html");
+            // the page goes where the hotspot profile reads it from (flash/hotspot on routers with a flash folder)
+            runScript(":local dir \"hotspot\"; "
+                    + ":foreach profile in=[/ip hotspot profile find where name!=\"default\"] do={ "
+                    + ":local configured [/ip hotspot profile get $profile html-directory]; "
+                    + ":if ([:len $configured] > 0) do={ :set dir $configured } }; "
+                    + "/tool fetch url=\"" + routerPageUrl + "\" dst-path=($dir . \"/login.html\")");
             return;
         }
         String base = brandingBaseUrl == null ? "" : brandingBaseUrl.trim();

@@ -243,6 +243,7 @@ public class SecurityConfig {
                 // /api/v1system-setup/... got 401 instead of 404 and it looked like a token problem.
                 .dispatcherTypeMatchers(jakarta.servlet.DispatcherType.ERROR).permitAll()
                 .requestMatchers(HttpMethod.GET, "/api/v1/provision/bootstrap").permitAll()
+                .requestMatchers(HttpMethod.GET, "/api/v1/provision/bootstrap/complete").permitAll()
                 .requestMatchers(HttpMethod.POST, "/api/v1/provision/bootstrap-tokens").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
                 .requestMatchers(HttpMethod.GET, "/api/v1/hotspot/packages").permitAll()
                 .requestMatchers(HttpMethod.GET, "/api/v1/hotspot/nearby-devices").permitAll()

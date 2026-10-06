@@ -20,6 +20,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 /** Two-pane settings catalog + additive app_settings (Track 6 Phase 3). */
+@com.ikonex.ibs_api.platform.tenancy.PlatformWrite("Platform settings; a gateway test names its company in the path")
 @RestController
 @RequestMapping("/api/v1/settings")
 @RequiredArgsConstructor
