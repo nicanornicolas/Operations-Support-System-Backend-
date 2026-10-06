@@ -111,6 +111,8 @@ public class MikrotikMaintenanceActionService {
     /**
      * REPROVISION — non-destructive reapply of the IBS baseline: RADIUS client
      * + CoA, service ACLs to the mesh, firewall input rules, NTP/timezone.
+     * The web service stays open to subscribers: the hotspot redirect is served by it, and
+     * limiting it to the mesh takes every captive portal on the router down.
      * Explicitly NO factory reset and no hotspot-user wipe.
      */
     public void reprovision() {
@@ -119,7 +121,7 @@ public class MikrotikMaintenanceActionService {
                 /radius incoming set accept=yes port=3799
                 /ip service set telnet disabled=yes
                 /ip service set ftp disabled=yes
-                /ip service set www address="%s" disabled=no
+                /ip service set www address="" disabled=no
                 /ip service set www-ssl disabled=yes
                 /ip service set api-ssl disabled=yes
                 /ip service set api address="%s" disabled=no
@@ -134,7 +136,7 @@ public class MikrotikMaintenanceActionService {
                 /system clock set time-zone-name="%s"
                 """.formatted(
                 controllerTunnelIp, controllerTunnelIp, quote(radiusSecret),
-                tunnelCidr, tunnelCidr, tunnelCidr,
+                tunnelCidr, tunnelCidr,
                 controllerTunnelIp, controllerTunnelIp,
                 controllerTunnelIp, controllerTunnelIp,
                 controllerTunnelIp, controllerTunnelIp,

@@ -164,6 +164,15 @@ public class InfrastructureServiceImpl implements InfrastructureService {
 
     @Override
     public RouterValidationResponse validateRouterConnectivity(RouterConnectionRequest request) {
+        // a router linked by zero-touch provisioning already has its records and credentials: taking
+        // it through manual onboarding would rename it and add a second router record for one address
+        if (request.getIpAddress() != null && networkDeviceRepository.findByIpAddress(request.getIpAddress().trim())
+                .filter(com.ikonex.ibs_api.networkdevice.service.RouterProvisioningService::isZtpManaged).isPresent()) {
+            throw new ApiException("This router was linked by zero-touch provisioning and is already registered. "
+                    + "Change it from Network > Routers; to re-run provisioning use Link MikroTik (ZTP) with the same name.",
+                    HttpStatus.CONFLICT);
+        }
+
         try (MikrotikConnection conn = mikrotikClientManager.openConnectionPlaintext(
                 request.getIpAddress(), request.getPort(), request.getUsername(), request.getPassword())) {
 

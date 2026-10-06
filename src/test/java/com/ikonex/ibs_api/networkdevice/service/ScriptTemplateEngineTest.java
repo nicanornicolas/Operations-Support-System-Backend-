@@ -61,6 +61,10 @@ class ScriptTemplateEngineTest {
         assertTrue(script.contains("dst-address=196.201.212.0/24"));
         assertTrue(script.contains("src-address=\"10.8.16.7\""));
         assertTrue(script.contains("new-mss=1360"));
+        // NAT and the firewall follow the uplink list, so a PPPoE dial-up on the WAN port is covered
+        assertTrue(script.contains("/interface list member add list=\"ibs-wan\" interface=\"ether1\""));
+        assertTrue(script.contains("action=masquerade out-interface-list=\"ibs-wan\""));
+        assertTrue(script.contains("action=drop in-interface-list=\"ibs-wan\""));
         assertTrue(script.contains("dst-path=($hsDir . \"/login.html\")"));
         assertTrue(script.contains("bootstrap/complete?token=abc"));
     }
