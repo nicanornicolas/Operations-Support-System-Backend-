@@ -100,6 +100,11 @@ public class RouterProvisioningService {
         this.checkCertificate = checkCertificate;
     }
 
+    /** True for a router this service created: its records, credentials and tunnel belong to zero-touch provisioning. */
+    public static boolean isZtpManaged(NetworkDevice device) {
+        return device != null && device.getWireguardStatus() != null && ZTP_STATUSES.contains(device.getWireguardStatus());
+    }
+
     @Transactional
     public BootstrapTokenResponse createBootstrapToken(BootstrapTokenRequest request, String principalCompany, HttpServletRequest httpRequest) {
         if (!Boolean.TRUE.equals(request.getAcknowledgeDestructiveReset())) throw new IllegalArgumentException("Destructive reset acknowledgement is required");
@@ -111,7 +116,7 @@ public class RouterProvisioningService {
         NetworkDevice device = deviceRepository.findByNameAndCompanyId(identity, company).orElseGet(NetworkDevice::new);
         boolean existing = device.getId() != null;
         // a router that was set up by hand keeps its credentials and address: ZTP never takes it over by name
-        if (existing && (device.getWireguardStatus() == null || !ZTP_STATUSES.contains(device.getWireguardStatus()))) {
+        if (existing && !isZtpManaged(device)) {
             throw new ApiException("A router named '" + identity + "' already exists and was not set up by zero-touch "
                     + "provisioning. Choose another name.", HttpStatus.CONFLICT);
         }
