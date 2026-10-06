@@ -236,6 +236,10 @@ No environment variable and no restart is needed. To replace a credential later,
 
 ## Part H — The application stops connecting as a privileged database user (deploy alone)
 
+> **Never copy the repository's `docker-compose.yml` over the server's.** The server file is its own file; edit it in place and keep a copy first (`cp docker-compose.yml docker-compose.yml.bak.$(date +%Y%m%d-%H%M%S)`).
+> On 2026-10-06 replacing it stopped production: settings in `.env` no longer reached the application (`TV_PORTAL_TOKEN_SECRET must be set…`).
+> If it happens again: `ssh ibsadmin@92.205.59.234 'bash -s' < scripts/ops/compose_recover.sh`. The server now also has `docker-compose.override.yml`, which hands every `.env` setting to `ibs-api`; leave it there.
+
 Checked on production 2026-10-05: the application connects as `postgres`, a superuser. Nothing is wrong today, but database row security cannot protect anything while that is so. After this part the application connects as `ibs_app` (may only read and write rows) and migrations run as `ibs_migrator`.
 
 Rehearsed on the local production copy: the application started and served every screen, payment callback and RADIUS request as `ibs_app` with no permission error. Not rehearsed: the scheduled jobs (they are switched off on the copy), so watch the log for the first day (H5).
@@ -247,6 +251,13 @@ Nothing here changes data. Each step can be undone (H6). All commands are run fr
 cd ~/Desktop/internet-billing-systemb && ls scripts/db/r0_create_roles.sql scripts/db/d3_transfer_ownership.sql && ssh ibsadmin@92.205.59.234 'docker ps --filter name=ibs-postgres --format "{{.Names}} {{.Status}}"'
 ```
 Expected: the two file names, then `ibs-postgres Up …`. Do H1 to H5 in one sitting, in order; do not deploy anything else in between.
+
+**If the application does not start during this part** (log: `password authentication failed for user "postgres"`): the new users' passwords are in `.env` but their names are not, so it logs in as the old user with a new password. This happened on 2026-10-06, when the server's compose file was replaced by the repository's between H1 and H4. One command from the laptop looks at what is in place and either finishes the switch or goes back, whichever is safe; it changes only `.env` and restarts only `ibs-api`:
+```bash
+cd ~/Desktop/internet-billing-systemb && ssh ibsadmin@92.205.59.234 'bash -s' < scripts/ops/d3_recover.sh
+```
+
+**Before H4, run H3's second command again** if any deploy happened since H3: a table created by a later migration still belongs to the old user until it is handed over.
 
 **H1. Passwords for the new users (kept only in the server's `.env`)**
 ```bash

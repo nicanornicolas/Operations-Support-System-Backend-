@@ -80,7 +80,7 @@ public class RouterOnboardingController {
     @RequiresPermission(menu = "NETWORK_ROUTERS", action = Action.EDIT)
     public ResponseEntity<ApiResponse<OnboardRouterVpnResponse>> onboardVpn(@Valid @RequestBody OnboardRouterVpnRequest request) {
         String effectiveCompany = companyAssignmentCascade.resolve(request.getCompanyCode(), request.getStationIdxno());
-        String vpnIp = tunnelIpAllocator.assignNextTunnelIp();
+        String vpnIp = tunnelIpAllocator.allocate("router:" + request.getRouterName());
 
         wireGuardService.registerMikrotikPeer(request.getMikrotikPublicKey(), vpnIp);
 
