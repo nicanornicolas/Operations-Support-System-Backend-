@@ -35,8 +35,7 @@ public class SystemUserService {
     private final RoleRepository roleRepository;
     private final com.ikonex.ibs_api.systemsetup.repository.RoleAssignableRepository roleAssignableRepository;
     private final com.ikonex.ibs_api.platform.tenancy.CompanyAssignment companyAssignment;
-    private final com.ikonex.ibs_api.domain.investor.repository.InvestorAgreementRepository investorAgreementRepository;
-    private final com.ikonex.ibs_api.domain.investor.repository.RouterOwnershipHistoryRepository routerOwnershipHistoryRepository;
+    private final com.ikonex.ibs_api.domain.investor.repository.InvestorRepository investorRepository;
     private final PasswordEncoder passwordEncoder;
 
     @Transactional(readOnly = true)
@@ -307,9 +306,10 @@ public class SystemUserService {
     }
 
     private void assertInvestorExists(java.util.UUID investorId) {
-        if (!investorAgreementRepository.existsByInvestorId(investorId)
-                && !routerOwnershipHistoryRepository.existsByInvestorId(investorId)) {
-            throw coded(com.ikonex.ibs_api.systemsetup.SystemUserErrorCode.ENTITY_NOT_FOUND, "Investor not found", HttpStatus.NOT_FOUND);
+        // the register decides; an investor needs no agreement or router yet to get a login
+        if (!investorRepository.existsByIdAndStatus(investorId, com.ikonex.ibs_api.domain.investor.entity.Investor.ACTIVE)) {
+            throw coded(com.ikonex.ibs_api.systemsetup.SystemUserErrorCode.ENTITY_NOT_FOUND,
+                    "Investor not found in the register. Register the investor first (Finance > Investors).", HttpStatus.NOT_FOUND);
         }
     }
 
