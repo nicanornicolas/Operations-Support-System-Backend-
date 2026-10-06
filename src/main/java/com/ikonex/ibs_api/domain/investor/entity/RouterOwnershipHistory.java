@@ -24,7 +24,7 @@ public class RouterOwnershipHistory {
     @Column(name = "investor_id", nullable = false)
     private UUID investorId;
 
-    @Column(name = "agreement_id")
+    @Column(name = "agreement_id", nullable = false)
     private UUID agreementId;
 
     @Column(name = "start_date", nullable = false)
@@ -35,6 +35,12 @@ public class RouterOwnershipHistory {
 
     @Column(name = "notes", columnDefinition = "TEXT")
     private String notes;
+
+    @Column(name = "created_by", length = 100)
+    private String createdBy;
+
+    @Column(name = "ended_by", length = 100)
+    private String endedBy;
 
     @Column(name = "created_at", nullable = false, updatable = false)
     private LocalDateTime createdAt;
