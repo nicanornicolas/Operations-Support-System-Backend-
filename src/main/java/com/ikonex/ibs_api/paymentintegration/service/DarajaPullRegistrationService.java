@@ -24,8 +24,12 @@ import java.util.UUID;
  *
  * The request is Daraja's "Pull API - Register URL": ShortCode, RequestType "Pull",
  * NominatedNumber and CallBackURL, sent with the company's OAuth token. The nominated
- * number is a Safaricom line of the organisation that owns the shortcode; only a person
- * can supply it, so registration is started from the dashboard and never by itself.
+ * number is a Safaricom line of the organisation that owns the shortcode. It is given with
+ * the payment account and kept on it; an account without one is never sent.
+ * <p>
+ * Registering a registered shortcode again is how a registration is confirmed: Safaricom
+ * answers "already registered", which is recorded with the time of the answer.
+ * </p>
  *
  * NEVER throws. A shortcode that cannot be registered is a degraded-reconciliation
  * condition, not a broken tenant: onboarding, payment collection and startup must all
@@ -87,9 +91,30 @@ public class DarajaPullRegistrationService {
         return register(paymentAccountId, actor, nominatedNumber);
     }
 
-    /** The paths with nobody to ask (account creation, start-up): nothing is sent. */
+    /**
+     * Registers with the nominated number already stored on the account, if there is one.
+     * Its own transaction, like the other entry points: it is called after the commit of the
+     * transaction that added the account, where a joined transaction would never be saved.
+     */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
     public RegistrationResult register(UUID paymentAccountId, String actor) {
         return register(paymentAccountId, actor, null);
+    }
+
+    /**
+     * A nominated number as it is stored and sent: digits only. Null when nothing was given.
+     *
+     * @throws IllegalArgumentException when something was given that is not a phone number
+     */
+    public static String normalizeNominatedNumber(String raw) {
+        String digits = raw == null ? "" : raw.replaceAll("[\\s+-]", "");
+        if (digits.isEmpty()) {
+            return null;
+        }
+        if (!digits.matches("\\d{9,12}")) {
+            throw new IllegalArgumentException("The nominated number must be a phone number, for example 0722000000.");
+        }
+        return digits;
     }
 
     /**
@@ -106,15 +131,23 @@ public class DarajaPullRegistrationService {
         }
         PaymentAccount account = found.get();
         String shortCode = account.getShortCode();
-        String nominated = nominatedNumber == null ? "" : nominatedNumber.replaceAll("[\\s+-]", "");
-        if (nominated.isEmpty()) {
+        String nominated;
+        try {
+            nominated = normalizeNominatedNumber(nominatedNumber);
+        } catch (IllegalArgumentException invalid) {
+            return new RegistrationResult(STATUS_SKIPPED, shortCode, invalid.getMessage());
+        }
+        if (nominated == null) {
+            nominated = account.getPullNominatedNumber();   // the one given when the account was set up
+        } else if (!nominated.equals(account.getPullNominatedNumber())) {
+            // kept, so the registration can be repeated later to confirm it
+            account.setPullNominatedNumber(nominated);
+            paymentAccountRepository.save(account);
+        }
+        if (nominated == null || nominated.isBlank()) {
             log.info("[Daraja-Pull] Shortcode {} not registered: no nominated number given", shortCode);
             return new RegistrationResult(STATUS_SKIPPED, shortCode,
                     "Safaricom needs a nominated number: a Safaricom line of the organisation that owns this shortcode.");
-        }
-        if (!nominated.matches("\\d{9,12}")) {
-            return new RegistrationResult(STATUS_SKIPPED, shortCode,
-                    "The nominated number must be a phone number, for example 0722000000.");
         }
         try {
             String raw = registerClient.register(account, nominated);
@@ -168,12 +201,16 @@ public class DarajaPullRegistrationService {
         return registerUnregistered(actor);
     }
 
-    /** Registers every active account that has never been successfully registered. */
+    /**
+     * Registers every active account that has never been successfully registered and has a
+     * nominated number. One without a number cannot be sent and is not counted.
+     */
     public int registerUnregistered(String actor) {
         int attempted = 0;
         for (PaymentAccount account : paymentAccountRepository.findByIsActiveTrue()) {
-            if (account.getPullRegistrationStatus() == null
-                    || STATUS_FAILED.equals(account.getPullRegistrationStatus())) {
+            boolean hasNumber = account.getPullNominatedNumber() != null && !account.getPullNominatedNumber().isBlank();
+            if (hasNumber && (account.getPullRegistrationStatus() == null
+                    || STATUS_FAILED.equals(account.getPullRegistrationStatus()))) {
                 register(account.getId(), actor);
                 attempted++;
             }
