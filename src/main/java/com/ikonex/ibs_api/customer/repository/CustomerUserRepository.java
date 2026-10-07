@@ -50,4 +50,32 @@ public interface CustomerUserRepository extends JpaRepository<CustomerUser, Long
             ORDER BY u.idxno ASC
             """, nativeQuery = true)
     List<CustomerUser> findByNormalizedPhone(@org.springframework.data.repository.query.Param("msisdn") String msisdn);
+
+    // Import lookups below are native on purpose: they bypass the entity's deleted_at restriction,
+    // because the unique indexes on username, email and phone_number include soft-deleted rows.
+
+    /** Users (soft-deleted included) whose username, lower-cased, is one of the given lower-cased values. */
+    @org.springframework.data.jpa.repository.Query(value = "SELECT * FROM users WHERE LOWER(username) IN (:usernames)", nativeQuery = true)
+    List<CustomerUser> findAnyByUsernameLowerIn(@org.springframework.data.repository.query.Param("usernames") Collection<String> usernames);
+
+    /** Users (soft-deleted included) whose email, lower-cased, is one of the given lower-cased values. */
+    @org.springframework.data.jpa.repository.Query(value = "SELECT * FROM users WHERE LOWER(email) IN (:emails)", nativeQuery = true)
+    List<CustomerUser> findAnyByEmailLowerIn(@org.springframework.data.repository.query.Param("emails") Collection<String> emails);
+
+    /**
+     * Users (soft-deleted included) whose stored phone, normalized as in {@link #findByNormalizedPhone}
+     * (254XXXXXXXXX), is one of the given MSISDNs.
+     */
+    @org.springframework.data.jpa.repository.Query(value = """
+            SELECT * FROM users u
+            WHERE (CASE
+                     WHEN regexp_replace(COALESCE(u.phone_number, ''), '[^0-9]', '', 'g') ~ '^0[0-9]{9}$'
+                       THEN '254' || substring(regexp_replace(u.phone_number, '[^0-9]', '', 'g') from 2)
+                     WHEN regexp_replace(COALESCE(u.phone_number, ''), '[^0-9]', '', 'g') ~ '^[17][0-9]{8}$'
+                       THEN '254' || regexp_replace(u.phone_number, '[^0-9]', '', 'g')
+                     ELSE regexp_replace(COALESCE(u.phone_number, ''), '[^0-9]', '', 'g')
+                   END) IN (:msisdns)
+            ORDER BY u.idxno ASC
+            """, nativeQuery = true)
+    List<CustomerUser> findAnyByNormalizedPhoneIn(@org.springframework.data.repository.query.Param("msisdns") Collection<String> msisdns);
 }

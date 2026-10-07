@@ -259,14 +259,19 @@ public class PaymentService {
                 expiry = subscription.getExpiryDate().atTime(23, 59, 59);
             }
 
-            // Decrypt password if encrypted (check if it looks like encrypted text)
-            String password = account.getPasswordHash();
+            // Only a password we can decrypt is plaintext. Accounts store a bcrypt hash
+            // (PppoeAccountService, CustomerService, client import); sending that as the RADIUS
+            // Cleartext-Password locked the customer out on renewal. With no password,
+            // RadiusUserService keeps the user's current RADIUS password rows.
+            String stored = account.getPasswordHash();
+            String password = stored == null || stored.startsWith("$2") ? null : stored;
             if (password != null && isEncrypted(password)) {
                 try {
                     password = aesEncryptionUtil.decrypt(password);
                 } catch (Exception e) {
-                    log.error("Failed to decrypt password for account {}: {}", account.getUsername(), e.getMessage());
-                    // Continue with encrypted password - RADIUS may fail but we tried
+                    log.error("Failed to decrypt password for account {}: {}; keeping its current RADIUS password",
+                            account.getUsername(), e.getMessage());
+                    password = null;
                 }
             }
 
