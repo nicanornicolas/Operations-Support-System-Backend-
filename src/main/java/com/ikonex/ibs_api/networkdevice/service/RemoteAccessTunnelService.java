@@ -61,6 +61,7 @@ public class RemoteAccessTunnelService {
     private static final int MAX_HTTP_HEAD_BYTES = 32 * 1024;
     private static final Pattern DEVICE_ID_HEADER = Pattern.compile("(?im)^X-Device-Id:\\s*(\\d+)\\s*$");
     private static final Pattern WEBFIG_HOST = Pattern.compile("(?im)^Host:\\s*(?:webfig|wfig)-([0-9]+)\\.");
+    private static final Pattern REAL_IP_HEADER = Pattern.compile("(?im)^X-Real-IP:\\s*(\\S+)\\s*$");
 
     private final NetworkDeviceRepository deviceRepository;
     private final TunnelSettings settings;
@@ -321,6 +322,18 @@ public class RemoteAccessTunnelService {
                 writeHttpResponse(client, 403, "Web console is disabled or lease expired");
                 return;
             }
+            // Same lock as the WinBox relay: the lease belongs to the address that asked for it.
+            // The reverse proxy sets X-Real-IP; without it (direct loopback use) there is nothing to compare.
+            Matcher realIp = REAL_IP_HEADER.matcher(headText);
+            String authorizedIp = device.getTunnelAuthorizedIp();
+            if (authorizedIp != null && !authorizedIp.isBlank() && realIp.find()
+                    && !authorizedIp.trim().equals(realIp.group(1))) {
+                log.warn("WebFig proxy for device {} refused peer {} (authorized {})",
+                        deviceId, realIp.group(1), authorizedIp);
+                writeHttpResponse(client, 403, "This web console was opened from another network address. "
+                        + "Enable remote access again from the Routers page and retry.");
+                return;
+            }
             String vpnIp = normalizedVpnIp(device.getVpnIp());
             if (vpnIp == null || vpnIp.isBlank()) {
                 writeHttpResponse(client, 403, "Device has no VPN IP");
@@ -388,10 +401,12 @@ public class RemoteAccessTunnelService {
     }
 
     private Long extractDeviceId(String headText) {
-        Matcher header = DEVICE_ID_HEADER.matcher(headText);
-        if (header.find()) return Long.parseLong(header.group(1));
+        // Host first: the reverse proxy only routes webfig-<id> hosts here, while a
+        // browser could add its own X-Device-Id to reach another router's lease.
         Matcher host = WEBFIG_HOST.matcher(headText);
         if (host.find()) return Long.parseLong(host.group(1));
+        Matcher header = DEVICE_ID_HEADER.matcher(headText);
+        if (header.find()) return Long.parseLong(header.group(1));
         return null;
     }
 
@@ -459,6 +474,11 @@ public class RemoteAccessTunnelService {
                 }
                 clearTunnelColumns(device.getId());
                 continue;
+            }
+            if (port != null && !activeWinboxRelays.containsKey(port)) {
+                // Relays live in memory: after a restart the stored port has no listener.
+                log.info("WinBox relay port {} of device {} has no listener (restart) — clearing the lease", port, device.getId());
+                clearTunnelColumns(device.getId());
             }
         }
 

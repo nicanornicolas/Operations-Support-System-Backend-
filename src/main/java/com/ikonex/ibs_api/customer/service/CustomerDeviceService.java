@@ -54,6 +54,17 @@ public class CustomerDeviceService {
     private final com.ikonex.ibs_api.platform.tenancy.CompanyAccess companyAccess;
 
     /**
+     * Optional TV reply attributes. Empty (the default) sends neither: the ZTP router
+     * script creates no TV VLAN and no hotspot user profile, and a reply naming a
+     * profile the router does not have can fail the MAC login.
+     */
+    @org.springframework.beans.factory.annotation.Value("${tv.radius.vlan-id:}")
+    private String tvVlanId = "";
+
+    @org.springframework.beans.factory.annotation.Value("${tv.radius.user-profile:}")
+    private String tvUserProfile = "";
+
+    /**
      * MAB registration for captive-portal service types (TV / hotspot).
      * Upserts the device row by MAC and writes FreeRADIUS attributes using the
      * delete-then-insert pattern (radreply has no compound unique constraint).
@@ -124,6 +135,11 @@ public class CustomerDeviceService {
     @Transactional
     public CustomerDeviceResponse syncDeviceWithBilling(Long deviceIdxno) {
         CustomerDevice device = findDevice(deviceIdxno);
+        if (SERVICE_TYPE_TV.equalsIgnoreCase(device.getServiceType())) {
+            // TV access follows its entitlement (EntitlementExpiryScheduler), never a PPPoE
+            // subscription: a TV guest has none, and syncing would delete the paid RADIUS rows.
+            return toResponse(device);
+        }
         Customer customer = findActiveCustomer(device.getCustomerIdxno());
         Optional<PppoeSubscription> activeSubscription = findActiveSubscriptionOptional(customer);
 
@@ -255,12 +271,16 @@ public class CustomerDeviceService {
         if (SERVICE_TYPE_TV.equalsIgnoreCase(serviceType)) {
             // ':=' (assign) - same op as HotspotRadiusService's TV attributes so
             // MAB-provisioned and voucher-provisioned TV users behave identically.
-            jdbcTemplate.update(
-                    "INSERT INTO radreply (username, attribute, op, value) VALUES (?, 'Tunnel-Private-Group-ID', ':=', '30')",
-                    macAddress);
-            jdbcTemplate.update(
-                    "INSERT INTO radreply (username, attribute, op, value) VALUES (?, 'Mikrotik-Group', ':=', '1')",
-                    macAddress);
+            if (tvVlanId != null && !tvVlanId.isBlank()) {
+                jdbcTemplate.update(
+                        "INSERT INTO radreply (username, attribute, op, value) VALUES (?, 'Tunnel-Private-Group-ID', ':=', ?)",
+                        macAddress, tvVlanId.trim());
+            }
+            if (tvUserProfile != null && !tvUserProfile.isBlank()) {
+                jdbcTemplate.update(
+                        "INSERT INTO radreply (username, attribute, op, value) VALUES (?, 'Mikrotik-Group', ':=', ?)",
+                        macAddress, tvUserProfile.trim());
+            }
         }
     }
 

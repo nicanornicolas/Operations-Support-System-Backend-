@@ -34,7 +34,7 @@ import java.util.Map;
 @RequiredArgsConstructor
 @Tag(name = "Finance Invoices", description = "Pro-forma invoice ledger (document-only, no AR GL)")
 @SecurityRequirement(name = "bearerAuth")
-@PreAuthorize("hasAnyRole('SYSADMIN','ADMIN','01','02')")
+@PreAuthorize("hasAnyRole('SYSADMIN','ADMIN','01','02','03')")
 public class FinanceInvoiceController {
 
     private final InvoiceService invoiceService;

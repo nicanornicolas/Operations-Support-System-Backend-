@@ -44,6 +44,8 @@ public class TvPortalTokenService {
     public static final String HEADER = "X-TV-Portal-Token";
     static final int MIN_SECRET_LENGTH = 32;
     private static final int VERSION = 1;
+    private static final long DEVICE_TOKEN_TTL_SECONDS = 15 * 60;
+    private static final String DEVICE_TOKEN_DOMAIN = "tv-device:";
 
     private final ObjectMapper objectMapper;
     private final Environment environment;
@@ -133,6 +135,38 @@ public class TvPortalTokenService {
         return claims;
     }
 
+    /**
+     * Short-lived proof that a MAC was picked from the serving router's live lease list.
+     * Lets the portal send a device the customer chose without ever holding its full MAC.
+     * Format: {@code base64url("routerId|MAC|exp") + "." + base64url(HMAC)}; the signature
+     * is domain-separated from portal tokens.
+     */
+    public String issueDeviceToken(Long routerId, String mac) {
+        requireSecret();
+        long exp = clock.instant().getEpochSecond() + DEVICE_TOKEN_TTL_SECONDS;
+        String payload = b64(((routerId == null ? "" : routerId) + "|" + mac + "|" + exp).getBytes(StandardCharsets.UTF_8));
+        return payload + "." + b64(sign(DEVICE_TOKEN_DOMAIN + payload));
+    }
+
+    /** 422 {@code TV_DEVICE_TOKEN_INVALID} for a tampered, malformed or expired token. */
+    public PickedDevice verifyDeviceToken(String token) {
+        requireSecret();
+        try {
+            String[] parts = token.trim().split("\\.");
+            if (parts.length == 2 && MessageDigest.isEqual(sign(DEVICE_TOKEN_DOMAIN + parts[0]),
+                    Base64.getUrlDecoder().decode(parts[1]))) {
+                String[] fields = new String(Base64.getUrlDecoder().decode(parts[0]), StandardCharsets.UTF_8).split("\\|");
+                if (fields.length == 3 && clock.instant().getEpochSecond() < Long.parseLong(fields[2])) {
+                    return new PickedDevice(fields[0].isEmpty() ? null : Long.valueOf(fields[0]), fields[1]);
+                }
+            }
+        } catch (RuntimeException malformed) {
+            // falls through
+        }
+        throw new TvApiException(HttpStatus.UNPROCESSABLE_ENTITY, TvErrorCodes.DEVICE_TOKEN_INVALID,
+                "The device list expired; refresh it and pick your TV again");
+    }
+
     private boolean secretUsable() {
         return secret.length() >= MIN_SECRET_LENGTH;
     }
@@ -170,6 +204,9 @@ public class TvPortalTokenService {
     /** Signed claims. Short names keep the header small. */
     @JsonInclude(JsonInclude.Include.ALWAYS)
     public record Claims(int v, String c, String s, Long r, String m, String p, long iat, long exp) {
+    }
+
+    public record PickedDevice(Long routerId, String mac) {
     }
 
     public record IssuedToken(String token, Instant expiresAt, Claims claims) {

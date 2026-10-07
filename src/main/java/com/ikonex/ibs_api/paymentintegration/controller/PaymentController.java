@@ -58,7 +58,7 @@ public class PaymentController {
     }
 
     @GetMapping("/reconciliation")
-    @PreAuthorize("hasAnyRole('SYSADMIN','ADMIN','01','02')")
+    @PreAuthorize("hasAnyRole('SYSADMIN','ADMIN','01','02','03')")
     public Map<String, Object> getReconciliation(@RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date) {
         List<MpesaReconciliationEntry> entries = reconciliationRepository.findByReconciliationDate(date);
         return Map.of(
@@ -74,7 +74,7 @@ public class PaymentController {
      * reconciliation GET): {@code { entry, summary, posted }}.
      */
     @PostMapping("/reconciliation/force-post")
-    @PreAuthorize("hasAnyRole('SYSADMIN','ADMIN','01','02')")
+    @PreAuthorize("hasAnyRole('SYSADMIN','ADMIN','01','02','03')")
     public Map<String, Object> forcePost(
             @RequestParam String receiptNo,
             @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date) {

@@ -22,10 +22,21 @@ public class RlsEffectivenessVerifier {
         try {
             verifyRole();
             verifyForceRowLevelSecurity();
+            reportCoverage();
         } catch (DataAccessException ex) {
             // advisory only; the catalog queries exist on PostgreSQL, not on the H2 test database
             log.info("RlsEffectivenessVerifier: skipped ({})", ex.getClass().getSimpleName());
         }
+    }
+
+    /** How far row security has got. Report only: the waves are released one module at a time. */
+    private void reportCoverage() {
+        Integer secured = jdbcTemplate.queryForObject("""
+            SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+             WHERE n.nspname = 'public' AND c.relkind = 'r' AND c.relrowsecurity AND c.relforcerowsecurity
+            """, Integer.class);
+        List<String> open = jdbcTemplate.queryForList("SELECT table_name FROM app.rls_gaps()", String.class);
+        log.info("ROW_SECURITY tables_secured={} tables_open={} open={}", secured, open.size(), open);
     }
 
     private void verifyRole() {

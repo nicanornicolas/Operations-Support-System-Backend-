@@ -101,6 +101,8 @@ services:
       # application's own default applies. TV_PORTAL_TOKEN_SECRET is required in prod.
       TV_PORTAL_TOKEN_SECRET:
       TV_PORTAL_TOKEN_TTL_MINUTES:
+      TV_RADIUS_VLAN_ID:
+      TV_RADIUS_USER_PROFILE:
       WIREGUARD_INTERFACE:
       WIREGUARD_SERVER_PUBLIC_IP:
       WIREGUARD_TUNNEL_BASE_IP:
