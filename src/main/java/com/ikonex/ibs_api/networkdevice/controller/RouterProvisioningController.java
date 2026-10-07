@@ -8,7 +8,7 @@ import com.ikonex.ibs_api.networkdevice.dto.ProvisioningStatusResponse;
 import com.ikonex.ibs_api.networkdevice.service.NetworkDeviceService;
 import com.ikonex.ibs_api.platform.tenancy.TenantRunner;
 import com.ikonex.ibs_api.networkdevice.service.RouterProvisioningService;
-import com.ikonex.ibs_api.security.jwt.UserPrincipal;
+import com.ikonex.ibs_api.security.SecurityUtils;
 import com.ikonex.ibs_api.security.permission.Action;
 import com.ikonex.ibs_api.security.permission.PublicEndpoint;
 import com.ikonex.ibs_api.security.permission.RequiresPermission;
@@ -19,7 +19,6 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
-import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.UUID;
@@ -35,10 +34,11 @@ public class RouterProvisioningController {
         this.service = service; this.deviceService = deviceService; this.tenantRunner = tenantRunner;
     }
     @PostMapping("/bootstrap-tokens") @PreAuthorize("hasAnyRole('SYSADMIN','ADMIN','01','02')")
-    @RequiresPermission(menu = "NETWORK", action = Action.EDIT)
+    @RequiresPermission(menu = "NETWORK", action = Action.CREATE)
     public ResponseEntity<ApiResponse<BootstrapTokenResponse>> create(@Valid @RequestBody BootstrapTokenRequest request,
-            @AuthenticationPrincipal UserPrincipal principal, HttpServletRequest servletRequest) {
-        String company = principal == null ? null : principal.getCompanyScope();
+            HttpServletRequest servletRequest) {
+        // staff: their own company; a platform admin: the company selected in the dashboard header
+        String company = SecurityUtils.currentDataScope().companyId();
         return ResponseFactory.success("Bootstrap token generated", service.createBootstrapToken(request, company, servletRequest));
     }
     @GetMapping("/devices/{deviceId}/status")

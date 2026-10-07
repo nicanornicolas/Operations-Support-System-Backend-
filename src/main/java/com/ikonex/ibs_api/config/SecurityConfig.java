@@ -349,10 +349,10 @@ public class SecurityConfig {
                 // Customer care desk (staff, 03) reads payments to trace a customer's purchase.
                 // Must precede the finance catch-all below (first match wins).
                 .requestMatchers(HttpMethod.GET, "/api/v1/finance/payments/received").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "03")
-                .requestMatchers("/api/v1/finance/coa/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
-                .requestMatchers("/api/v1/finance/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
-                .requestMatchers("/api/v1/expenses/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
-                .requestMatchers("/api/v1/statements/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
+                .requestMatchers("/api/v1/finance/coa/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "03")
+                .requestMatchers("/api/v1/finance/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "03")
+                .requestMatchers("/api/v1/expenses/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "03")
+                .requestMatchers("/api/v1/statements/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "03")
                 .requestMatchers("/api/v1/analytics/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
                 .requestMatchers(HttpMethod.GET, "/api/v1/sessions/live").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "03")
                 .requestMatchers(HttpMethod.GET, "/api/v1/subscribers/hub").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "03")
@@ -363,7 +363,8 @@ public class SecurityConfig {
                 // authenticate in TvCallerResolver, so they are permitted at URL level. Any
                 // other /api/v1/tv path stays role-gated.
                 .requestMatchers(HttpMethod.POST, "/api/v1/tv/devices/verify", "/api/v1/tv/payments/initiate").permitAll()
-                .requestMatchers(HttpMethod.GET, "/api/v1/tv/packages/eligible", "/api/v1/tv/payments/*/status").permitAll()
+                .requestMatchers(HttpMethod.GET, "/api/v1/tv/packages/eligible", "/api/v1/tv/payments/*/status",
+                        "/api/v1/tv/devices/nearby").permitAll()
                 .requestMatchers("/api/v1/tv/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "03", "CUSTOMER", "05")
                 .requestMatchers("/api/v1/investor/**").hasAnyRole("SYSADMIN", "01", "02", "03", "04")
                 // investor set-up: SYSADMIN, and company admin for router assignment (method rules narrow it)
@@ -375,11 +376,11 @@ public class SecurityConfig {
                 .requestMatchers("/api/v1/network/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
                 .requestMatchers("/api/v1/network-devices/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
                 .requestMatchers("/api/v1/network-routers/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
-                .requestMatchers(HttpMethod.GET, "/api/v1/payments/mpesa/reconciliation").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
+                .requestMatchers(HttpMethod.GET, "/api/v1/payments/mpesa/reconciliation").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "03")
                 .requestMatchers(HttpMethod.POST, "/api/v1/payments/mpesa/reconciliation/trigger").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
-                .requestMatchers(HttpMethod.POST, "/api/v1/payments/mpesa/reconciliation/force-post").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
+                .requestMatchers(HttpMethod.POST, "/api/v1/payments/mpesa/reconciliation/force-post").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "03")
                 .requestMatchers(HttpMethod.POST, "/api/v1/payments/mpesa/pull/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
-                .requestMatchers(HttpMethod.POST, "/api/v1/payments/mpesa/status").authenticated()
+                .requestMatchers(HttpMethod.POST, "/api/v1/payments/mpesa/status").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "03")
 
                 // Track 6 — Omni-search (operator roles incl. NOC staff 03)
                 .requestMatchers(HttpMethod.GET, "/api/v1/search").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "03")

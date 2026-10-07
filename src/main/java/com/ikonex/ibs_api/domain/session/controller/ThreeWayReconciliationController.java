@@ -23,7 +23,7 @@ import java.util.Optional;
 @RequiredArgsConstructor
 @Tag(name = "Three-Way Reconciliation", description = "Level 3 audit: Gateway Inflows vs Commercial Orders vs Delivered Service Bytes")
 @SecurityRequirement(name = "bearerAuth")
-@PreAuthorize("hasAnyRole('SYSADMIN','ADMIN','01','02')")
+@PreAuthorize("hasAnyRole('SYSADMIN','ADMIN','01','02','03')")
 public class ThreeWayReconciliationController {
 
     private final JdbcTemplate jdbcTemplate;

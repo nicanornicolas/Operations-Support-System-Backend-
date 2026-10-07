@@ -45,6 +45,8 @@ SELECT c.relname::text AS table_not_mandatory
   JOIN pg_namespace ns ON ns.oid = c.relnamespace AND ns.nspname = 'public'
   JOIN pg_attribute a ON a.attrelid = c.oid AND a.attname = 'tenant_id' AND NOT a.attisdropped AND NOT a.attnotnull
  WHERE c.relkind IN ('r', 'p') AND c.relname <> 'users' AND c.relname NOT LIKE '\_%'
+   -- optional by design: evidence for a reference that matches no payment has no company
+   AND c.relname NOT IN ('mpesa_transaction_status_audit', 'payment_gateway_events')
  ORDER BY 1;
 SELECT 'users company rule in place' AS check_name, count(*)
   FROM pg_constraint WHERE conname = 'chk_users_company_required' AND convalidated;

@@ -404,6 +404,44 @@ One row per owned router. `entries_credited` starts at 0 and grows with each pay
 
 ---
 
+## Part K — Releasing a row-security wave
+
+A wave makes the database itself keep each company's rows apart for one module. Each wave is one migration file and is deployed **alone**. Wave 1 is finance: `V2026100703__row_security_wave1_finance.sql`.
+
+**Before** (once per wave): the foundation `V2026100701` is live, and the list of work with no company has been checked against the wave's tables:
+
+```bash
+docker logs --since 72h ibs-api 2>&1 | grep -o 'TENANCY_UNBOUND origin="[^"]*" caller=[a-z]*' | sort | uniq -c | sort -rn
+```
+
+**Release:** commit the wave's migration file on its own and deploy. Then:
+
+```bash
+docker logs --since 10m ibs-api 2>&1 | grep -E "ROW_SECURITY|Successfully applied|Migration .* failed"
+```
+
+Expected for wave 1: `Successfully applied 1 migration … v2026100703` and `ROW_SECURITY tables_secured=7 tables_open=…`.
+
+**Check the same hour**, as a company admin and as SYSADMIN (all companies, then inside one company): Finance dashboard, Chart of Accounts, Expenses, Statements, Invoices, M-Pesa Reconciliation. Figures must be the same as before the deploy. Then make one real payment (hotspot, any amount) and see it under Payments.
+
+**Watch for two days:**
+
+```bash
+docker logs --since 24h ibs-api 2>&1 | grep -c "row-level security"
+```
+
+Must be 0. A hit is a piece of work writing a finance row with no company, or for another company: send the line (it names the table).
+
+**If a finance screen is empty or a payment does not post**, switch the one table back; no deploy, takes effect at once, and the application's own company checks stay in force. In pgAdmin, one statement per table, for example:
+
+```sql
+CALL app.unsecure_tenant_table('account_postings');
+```
+
+The seven tables of wave 1 are `account_postings`, `expenses`, `invoices`, `statements`, `refunds`, `write_offs`, `service_credits`. Then send the log line and what you saw. To switch it on again after the fix: `CALL app.secure_tenant_table('account_postings');` (and for the ledger also `CALL app.allow_investor_read('account_postings', 'investor_id');`).
+
+---
+
 ## Do not
 
 - Do not set `RBAC_ENFORCEMENT=ENFORCE` or fill `RBAC_ENFORCE_MODULES` during the soak.

@@ -2206,6 +2206,118 @@ public class HotspotSessionService {
         }
     }
 
+    /** A bound DHCP lease with its full MAC. Internal: anonymous callers only ever get it masked. */
+    public record RouterLease(Long routerId, String macAddress, String hostname, String address) {
+    }
+
+    /**
+     * Bound DHCP leases on the router serving a portal caller, for the TV device picker.
+     * The caller's own lease is left out. A signed portal router is enough on its own:
+     * phone captive browsers often drop the {@code ip} the redirect carried.
+     */
+    public List<RouterLease> leasesForPortalCaller(String clientIp) {
+        boolean noIp = clientIp == null || clientIp.isBlank();
+        NetworkDevice device = (noIp ? signedPortalRouter() : resolveDeviceStrictly(clientIp))
+                .orElseThrow(() -> new ApiException(
+                        "Could not resolve your hotspot device. Discovery is restricted to the local wireless network.",
+                        HttpStatus.FORBIDDEN));
+        try {
+            return readBoundLeases(device).stream()
+                    .filter(lease -> noIp || !clientIp.trim().equals(lease.address()))
+                    .toList();
+        } catch (Exception e) {
+            log.warn("[Hotspot] Lease discovery failed on {}: {}", device.getName(), e.getMessage());
+            throw new ApiException("Device discovery unavailable", HttpStatus.SERVICE_UNAVAILABLE);
+        }
+    }
+
+    /** Whether the router currently holds a lease for this MAC; empty when the router could not be asked. */
+    public Optional<Boolean> macHasLeaseOn(Long routerId, String normalizedMac) {
+        if (routerId == null || normalizedMac == null) {
+            return Optional.empty();
+        }
+        try {
+            NetworkDevice device = deviceRepository.findById(routerId).orElse(null);
+            if (device == null) {
+                return Optional.empty();
+            }
+            return Optional.of(readBoundLeases(device).stream().anyMatch(l -> normalizedMac.equals(l.macAddress())));
+        } catch (Exception e) {
+            log.info("[Hotspot] Could not check lease for {} on router {}: {}", normalizedMac, routerId, e.getMessage());
+            return Optional.empty();
+        }
+    }
+
+    private List<RouterLease> readBoundLeases(NetworkDevice device) throws Exception {
+        connectToDevice(device);
+        try {
+            List<Map<String, String>> leases = mikrotikClient.executeCommand("/ip/dhcp-server/lease/print");
+            List<RouterLease> result = new ArrayList<>();
+            if (leases != null) {
+                for (Map<String, String> lease : leases) {
+                    String status = lease.get("status");
+                    if (status != null && !"bound".equalsIgnoreCase(status)) {
+                        continue;
+                    }
+                    String mac;
+                    try {
+                        mac = MacUtils.normalize(lease.get("mac-address"));
+                    } catch (RuntimeException invalid) {
+                        continue;
+                    }
+                    if ("00:00:00:00:00:00".equals(mac)) {
+                        continue;
+                    }
+                    result.add(new RouterLease(device.getId(), mac, sanitizeHost(lease.get("host-name")),
+                            lease.get("address")));
+                }
+            }
+            return result;
+        } finally {
+            mikrotikClient.disconnect();
+        }
+    }
+
+    /**
+     * Makes the router try MAC login again for a device that was just paid for. The hotspot
+     * tries it when a host first appears, so an unauthorized host row is removed and the
+     * device's next packet recreates it. An authorized or bypassed host is left alone.
+     * Best effort: the device also gets in by reconnecting to the Wi-Fi.
+     */
+    public void retryMacLogin(Long routerId, String normalizedMac) {
+        if (routerId == null || normalizedMac == null || normalizedMac.isBlank()) {
+            return;
+        }
+        try {
+            NetworkDevice device = deviceRepository.findById(routerId).orElse(null);
+            if (device == null) {
+                return;
+            }
+            connectToDevice(device);
+            try {
+                List<Map<String, String>> hosts = mikrotikClient.executeCommand(
+                        "/ip/hotspot/host/print", "?mac-address=" + normalizedMac);
+                if (hosts == null) {
+                    return;
+                }
+                for (Map<String, String> host : hosts) {
+                    String id = host.get(".id");
+                    if (id == null || "true".equalsIgnoreCase(host.get("authorized"))
+                            || "true".equalsIgnoreCase(host.get("bypassed"))) {
+                        continue;
+                    }
+                    mikrotikClient.executeCommand("/ip/hotspot/host/remove", "=.id=" + id);
+                    log.info("[Hotspot] Cleared unauthorized host {} on {} so MAC login is retried",
+                            normalizedMac, device.getName());
+                }
+            } finally {
+                mikrotikClient.disconnect();
+            }
+        } catch (Exception e) {
+            log.info("[Hotspot] MAC login retry for {} on router {} skipped: {}", normalizedMac, routerId, e.getMessage());
+        }
+    }
+
     /** Strip control characters and cap length of a DHCP hostname before exposure. */
     private String sanitizeHost(String raw) {
         if (raw == null || raw.isBlank()) return "home-device";

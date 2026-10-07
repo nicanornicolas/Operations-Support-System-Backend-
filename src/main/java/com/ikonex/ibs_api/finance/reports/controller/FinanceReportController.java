@@ -24,7 +24,7 @@ import java.time.LocalDateTime;
 @RequestMapping("/api/v1/finance/reports")
 @RequiredArgsConstructor
 @Slf4j
-@PreAuthorize("hasAnyRole('SYSADMIN','ADMIN','01','02')")
+@PreAuthorize("hasAnyRole('SYSADMIN','ADMIN','01','02','03')")
 public class FinanceReportController {
 
     private final FinanceReportService reportService;

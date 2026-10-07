@@ -9,6 +9,10 @@ import java.time.LocalDateTime;
 @Builder
 public class CustomerResponse {
 // this inserts to the users table: 30-04-2026
+    /** Customer id used by the PPPoE package and payment endpoints; null for a customer with no PPPoE account. */
+    private String customerId;
+    /** PPPoE account state (ACTIVE / SUSPENDED / PENDING); null when the customer has no PPPoE account. */
+    private String pppoeAccountStatus;
     private Long userIdxno;
     private String username;
     private String firstname;

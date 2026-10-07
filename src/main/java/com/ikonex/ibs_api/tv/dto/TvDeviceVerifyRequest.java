@@ -20,10 +20,16 @@ public class TvDeviceVerifyRequest {
             example = "0712 345 678")
     private String customerPhone;
 
-    @NotBlank
-    @Schema(description = "TV device MAC; any of AA:BB:CC:DD:EE:FF, AA-BB-..., AABB.CCDD.EEFF. Normalized to upper-case colon form.",
+    @Schema(description = """
+            TV device MAC; any of AA:BB:CC:DD:EE:FF, AA-BB-..., AABB.CCDD.EEFF. Normalized to upper-case colon form. \
+            Required unless deviceToken is sent.""",
             example = "AA:BB:CC:DD:EE:FF")
     private String macAddress;
+
+    @Schema(description = """
+            Token of a device picked from GET /api/v1/tv/devices/nearby. Takes the place of macAddress; \
+            422 TV_DEVICE_TOKEN_INVALID when expired or issued by another router.""")
+    private String deviceToken;
 
     @Schema(description = "Optional postal address (informational, not stored by verification).")
     private String postalAddress;

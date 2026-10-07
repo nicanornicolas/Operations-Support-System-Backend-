@@ -25,6 +25,7 @@ import com.ikonex.ibs_api.systemsetup.entity.NetPackage;
 import com.ikonex.ibs_api.systemsetup.repository.NetPackageRepository;
 import com.ikonex.ibs_api.tv.dto.TvDeviceVerifyRequest;
 import com.ikonex.ibs_api.tv.dto.TvDeviceVerifyResponse;
+import com.ikonex.ibs_api.tv.dto.TvNearbyDevice;
 import com.ikonex.ibs_api.tv.dto.TvPackageOption;
 import com.ikonex.ibs_api.tv.dto.TvPaymentInitiateRequest;
 import com.ikonex.ibs_api.tv.dto.TvPaymentInitiateResponse;
@@ -93,6 +94,7 @@ public class TvPrepaymentService {
     private final TvPortalTenantResolver tenantResolver;
     private final ObjectMapper objectMapper;
     private final TvRateLimiter rateLimiter;
+    private final com.ikonex.ibs_api.networkdevice.service.HotspotSessionService hotspotSessionService;
 
     /** A PENDING payment older than this reads as TIMED_OUT (reconciliation window 30 min + slack). */
     @Value("${tv.payment.pending-timeout-minutes:35}")
@@ -121,10 +123,18 @@ public class TvPrepaymentService {
     public TvDeviceVerifyResponse verify(TvDeviceVerifyRequest request, boolean jwtCaller, String serverClientIp) {
         rateLimiter.checkVerify(serverClientIp);
         String phone = normalizePhone(request.getCustomerPhone());
-        String mac = normalizeMac(request.getMacAddress());
+        // A device picked from the router's lease list arrives as a signed token, never as a typed MAC.
+        TvPortalTokenService.PickedDevice picked = request.getDeviceToken() == null || request.getDeviceToken().isBlank()
+                ? null : portalTokenService.verifyDeviceToken(request.getDeviceToken());
+        String mac = normalizeMac(picked != null ? picked.mac() : request.getMacAddress());
         TvPortalTenantResolver.Tenant tenant = tenantResolver.resolve(
                 serverClientIp, request.getRouterIdentity(), request.getCompanyId());
         String company = tenant.companyCode();
+        if (picked != null && picked.routerId() != null && tenant.routerId() != null
+                && !picked.routerId().equals(tenant.routerId())) {
+            throw new TvApiException(HttpStatus.UNPROCESSABLE_ENTITY, TvErrorCodes.DEVICE_TOKEN_INVALID,
+                    "The device list came from another hotspot; refresh it and pick your TV again");
+        }
 
         // No customer lookup and no other-tenant check for anonymous callers: the
         // response must be identical for unknown, same-tenant and other-tenant phones.
@@ -133,7 +143,10 @@ public class TvPrepaymentService {
         Optional<CustomerUser> existingUser = jwtCaller
                 ? tvProvisioningService.findTenantCustomerUser(phone, company) : Optional.empty();
         boolean knownDevice = customerDeviceRepository.findByMacAddress(mac).isPresent();
-        if (!knownDevice && !seenInRecentRadacct(mac)) {
+        // radacct only knows devices that already logged in, so a TV being bought for the
+        // first time is looked up on the router itself. A router that cannot be asked gives no warning.
+        if (picked == null && !knownDevice && !seenInRecentRadacct(mac)
+                && !hotspotSessionService.macHasLeaseOn(tenant.routerId(), mac).orElse(tenant.routerId() != null)) {
             warnings.add("DEVICE_NOT_YET_SEEN_ON_NETWORK");
         }
         if (request.getSelectedPackageId() != null) {
@@ -166,6 +179,21 @@ public class TvPrepaymentService {
                 .normalizedPhone(phone)
                 .normalizedMac(mac)
                 .build();
+    }
+
+    // ─────────────────────────────── nearby ───────────────────────────────
+
+    /** Devices on the caller's hotspot router, masked, each with a token verify accepts in place of a MAC. */
+    public List<TvNearbyDevice> nearbyDevices(String portalClientIp, String serverClientIp) {
+        rateLimiter.checkVerify(serverClientIp);
+        return hotspotSessionService.leasesForPortalCaller(portalClientIp).stream()
+                .limit(40)
+                .map(lease -> TvNearbyDevice.builder()
+                        .hostname(lease.hostname())
+                        .maskedMac(lease.macAddress().substring(0, 8) + ":••:••:" + lease.macAddress().substring(15))
+                        .deviceToken(portalTokenService.issueDeviceToken(lease.routerId(), lease.macAddress()))
+                        .build())
+                .toList();
     }
 
     // ─────────────────────────────── eligible ─────────────────────────────

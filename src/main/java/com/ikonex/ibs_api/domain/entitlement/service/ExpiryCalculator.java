@@ -34,14 +34,20 @@ public class ExpiryCalculator {
                         log.warn("NetPackage validityValue is null, defaulting to 1 day");
                         return base.plusDays(1);
                     }
-                    if ("HOURS".equalsIgnoreCase(pkg.getValidityType())) {
-                        return base.plusHours(validityValue);
-                    } else if ("DAYS".equalsIgnoreCase(pkg.getValidityType())) {
-                        return base.plusDays(validityValue);
-                    } else {
-                        log.warn("Unknown validityType: {}, defaulting to days", pkg.getValidityType());
-                        return base.plusDays(validityValue);
-                    }
+                    // Same units as HotspotSessionService.resolveDurationSeconds: live packages
+                    // store "Day"/"Month" as well as "DAYS"/"HOURS".
+                    String type = pkg.getValidityType() == null ? "" : pkg.getValidityType().trim().toLowerCase();
+                    return switch (type) {
+                        case "min", "minute", "minutes" -> base.plusMinutes(validityValue);
+                        case "hour", "hours" -> base.plusHours(validityValue);
+                        case "day", "days" -> base.plusDays(validityValue);
+                        case "week", "weeks" -> base.plusWeeks(validityValue);
+                        case "month", "months" -> base.plusDays(30L * validityValue);
+                        default -> {
+                            log.warn("Unknown validityType: {}, defaulting to days", pkg.getValidityType());
+                            yield base.plusDays(validityValue);
+                        }
+                    };
                 })
                 .orElse(base.plusHours(24));
     }

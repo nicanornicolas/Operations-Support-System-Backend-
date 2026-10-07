@@ -106,6 +106,10 @@ public class SubscriptionService {
         pppoeSubscriptionRepository.save(subscription);
 
         if (account != null) {
+            // an account created without a package waits as SUSPENDED: its first package starts it
+            account.setStatus(PppoeAccountStatus.ACTIVE);
+            account.setIsActive(true);
+            pppoeAccountRepository.save(account);
             radiusUserService.enableUser(account.getUsername());
             // Business expiry is EAT midnight, independent of JVM/default/UTC timezone.
             radiusUserService.updateUserPlan(
