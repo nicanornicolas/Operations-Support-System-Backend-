@@ -123,7 +123,7 @@ public class RouterProvisioningService {
         revokeSessions(device.getId());
         if (!existing) {
             // the tunnel address is the router's address everywhere; its own LAN address is never stored
-            String vpnIp = tunnelIpAllocator.allocate("ztp:" + company + ":" + identity);
+            String vpnIp = allocateTunnelAddress("ztp:" + company + ":" + identity);
             device.setVpnIp(vpnIp); device.setIpAddress(vpnIp);
             device.setName(identity); device.setPort(8728); device.setDeviceType("MIKROTIK"); device.setSnmpVersion("v2c");
             device.setCompanyId(company); device.setWireguardStatus(STATUS_PENDING);
@@ -327,11 +327,21 @@ public class RouterProvisioningService {
     }
     private String effectiveCompany(String requested, String principal) {
         if (principal != null && !principal.isBlank()) {
-            if (requested != null && !requested.isBlank() && !principal.equals(requested)) throw new IllegalArgumentException("Company scope mismatch");
+            if (requested != null && !requested.isBlank() && !principal.equals(requested)) throw new ApiException("Company scope mismatch", HttpStatus.BAD_REQUEST);
             return principal;
         }
-        if (requested == null || requested.isBlank()) throw new IllegalArgumentException("Company scope is required");
+        if (requested == null || requested.isBlank()) {
+            throw new ApiException("Company scope is required: select a company before registering a router.", HttpStatus.BAD_REQUEST);
+        }
         return requested;
+    }
+    /** An exhausted pool is reported as it is, not as an unclassified server error. */
+    private String allocateTunnelAddress(String holder) {
+        try {
+            return tunnelIpAllocator.allocate(holder);
+        } catch (IllegalStateException ex) {
+            throw new ApiException(ex.getMessage(), HttpStatus.SERVICE_UNAVAILABLE);
+        }
     }
     private String externalOrigin(HttpServletRequest request) {
         return ServletUriComponentsBuilder.fromRequestUri(request).replacePath(null).replaceQuery(null).build().toUriString().replaceAll("/$", "");

@@ -47,7 +47,9 @@ public class RemoteAccessController {
             HttpServletRequest request) {
         // a tunnel reaches into the router: only for a router of the caller's company
         deviceService.findById(id);
-        Map<String, Object> result = tunnelService.allocate(id, resolveClientIp(request));
+        String clientIp = resolveClientIp(request);
+        Map<String, Object> result = tunnelService.allocate(id, clientIp);
+        result.put("authorizedIp", clientIp);
         auditLogService.log("anonymous", AuditModules.SYSTEM_SETUP, "Allocate Remote Access Tunnel",
                 AuditModules.Action.POST, "Allocated remote access tunnel for device ID: " + id
                         + " (port=" + result.get("port") + ")",
@@ -67,7 +69,21 @@ public class RemoteAccessController {
         return ResponseFactory.success("Remote access tunnel deallocated", result);
     }
 
+    /** Set by the dashboard's server action, which is the only thing between the admin and this API. */
+    static final String CLIENT_IP_HEADER = "X-Tunnel-Client-Ip";
+    private static final java.util.regex.Pattern IP_LITERAL = java.util.regex.Pattern.compile("[0-9A-Fa-f:.]{3,45}");
+
+    /**
+     * The address the WinBox relay and the web console are locked to. The dashboard calls
+     * this API from its own server, so the connection and X-Forwarded-For carry that
+     * server's address; the admin's browser address arrives in {@value #CLIENT_IP_HEADER}.
+     * The caller is an authenticated network admin choosing the lock for their own lease.
+     */
     private String resolveClientIp(HttpServletRequest request) {
+        String declared = request.getHeader(CLIENT_IP_HEADER);
+        if (declared != null && IP_LITERAL.matcher(declared.trim()).matches()) {
+            return declared.trim();
+        }
         String xForwardedFor = request.getHeader("X-Forwarded-For");
         if (xForwardedFor != null && !xForwardedFor.isBlank()) {
             return xForwardedFor.split(",")[0].trim();

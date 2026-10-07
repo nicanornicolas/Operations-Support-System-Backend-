@@ -99,6 +99,19 @@ public class TvPrepaymentController {
                 tvPrepaymentService.verify(request, jwtCaller, clientIpResolver.clientIp(httpRequest)));
     }
 
+    @GetMapping("/devices/nearby")
+    @Operation(summary = "List devices on the caller's hotspot router for the TV picker (public)", description = """
+            Public. The router is the signed portal router (rid/sig) or, without one, the router whose hotspot \
+            subnet holds ip; 403 when neither identifies a router. Returns bound DHCP leases other than the \
+            caller's, each with a masked MAC and a 15-minute deviceToken for POST /devices/verify. Shares the \
+            verify rate limit (429 TV_RATE_LIMITED). 503 when the router cannot be reached.""")
+    public ResponseEntity<com.ikonex.ibs_api.common.response.ApiResponse<List<com.ikonex.ibs_api.tv.dto.TvNearbyDevice>>> nearbyDevices(
+            @Parameter(description = "The caller's hotspot address from the router redirect; optional with a signed portal router.")
+            @RequestParam(required = false) String ip, HttpServletRequest httpRequest) {
+        return ResponseFactory.success("Nearby devices loaded",
+                tvPrepaymentService.nearbyDevices(ip, clientIpResolver.clientIp(httpRequest)));
+    }
+
     @GetMapping("/packages/eligible")
     @Operation(summary = "List TV packages purchasable in the caller's tenant", description = AUTH_DOC + """
              Returns only TV-category packages that are active, approved and owned by the tenant (or unscoped \

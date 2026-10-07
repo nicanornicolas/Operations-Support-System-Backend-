@@ -96,6 +96,7 @@ public class PppoePackageService {
                 .uploadSpeed(pkg.getUploadSpeed())
                 .downloadSpeed(pkg.getDownloadSpeed())
                 .durationDays(pkg.getDurationDays())
+                .price(pkg.getPrice())
                 .mikrotikRateLimit(pkg.getMikrotikRateLimit())
                 .maxDevices(pkg.getMaxDevices())
                 .idleTimeoutSeconds(pkg.getIdleTimeoutSeconds())
