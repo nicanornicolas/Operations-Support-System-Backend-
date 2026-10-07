@@ -27,14 +27,13 @@ public class SmsScheduler {
     private final SmsService smsService;
     private final TenantRunner tenantRunner;
 
-    @org.springframework.beans.factory.annotation.Value("${sms.pppoe-reminders.enabled:${SMS_PPPOE_REMINDERS_ENABLED:false}}")
+    @org.springframework.beans.factory.annotation.Value("${sms.pppoe-reminders.enabled:${SMS_PPPOE_REMINDERS_ENABLED:true}}")
     private boolean remindersEnabled;
 
     @Scheduled(cron = "0 0 9 * * *")
     public void sendExpiryAlerts() {
         if (!remindersEnabled) {
-            // These reminders were never really sent before the SMS queue existed (the old
-            // service only logged). They stay off until someone decides to pay for them.
+            // Owner decision 2026-10-07: reminders are real SMS. This switch stops them alone.
             log.debug("[Scheduler] PPPoE expiry SMS reminders are switched off (sms.pppoe-reminders.enabled)");
             return;
         }
