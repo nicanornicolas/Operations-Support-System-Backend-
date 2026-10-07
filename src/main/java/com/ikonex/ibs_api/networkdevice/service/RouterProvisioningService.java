@@ -109,6 +109,15 @@ public class RouterProvisioningService {
     public BootstrapTokenResponse createBootstrapToken(BootstrapTokenRequest request, String principalCompany, HttpServletRequest httpRequest) {
         if (!Boolean.TRUE.equals(request.getAcknowledgeDestructiveReset())) throw new IllegalArgumentException("Destructive reset acknowledgement is required");
         templateEngine.validateProvisioningConfiguration();
+        try {
+            wireGuardService.requireInterfaceReady();
+        } catch (RuntimeException ex) {
+            // without this the command is issued and every router that runs it is refused
+            log.error("[ZTP] WireGuard interface is not usable: {}", ex.getMessage());
+            throw new ApiException("The server's WireGuard interface cannot be used by the API, so no router can be "
+                    + "provisioned right now. Ask the platform administrator to check it. (" + ex.getMessage() + ")",
+                    HttpStatus.SERVICE_UNAVAILABLE);
+        }
         String company = effectiveCompany(request.getCompanyCode(), principalCompany);
         String identity = request.getIdentity().trim();
         Station station = station(request.getStationIdxno(), company);
@@ -175,9 +184,25 @@ public class RouterProvisioningService {
                 session.getStatus().name(), router.getIdxno());
     }
 
-    /** What a router is served when its token is refused. */
+    /** Why a router was refused: a code for its log, advice for the technician, the detail for the server log. */
+    private static final class Rejection extends RuntimeException {
+        private final String code;
+        private final String advice;
+
+        Rejection(String code, String advice, String detail) {
+            super(detail);
+            this.code = code;
+            this.advice = advice;
+        }
+    }
+
+    private static final String ADVICE_NEW_COMMAND = "Ask the office for a new provisioning command.";
+    private static final String ADVICE_PLATFORM = "Nothing is wrong on this router: ask the office to contact the platform administrator.";
+
+    /** What a router is served when the company of its token is not recognised. */
     public String rejection() {
-        return templateEngine.renderErrorScript();
+        log.warn("[ZTP] Bootstrap script refused (UNKNOWN_COMMAND): the token is not valid or names no known company");
+        return templateEngine.renderErrorScript("UNKNOWN_COMMAND", "Copy the whole command again, or ask the office for a new one.");
     }
 
     /** The company a bootstrap token was issued for, or null when the token is not valid. No database access. */
@@ -200,7 +225,12 @@ public class RouterProvisioningService {
                 String previousKey = device.getWireguardPublicKey();
                 if (notBlank(previousKey)) wireGuardService.removePeer(previousKey);
                 WireGuardKeyUtil.KeyPair keyPair = WireGuardKeyUtil.generateKeyPair();
-                wireGuardService.registerZtpPeer(keyPair.publicKey(), session.getVpnIp());
+                try {
+                    wireGuardService.registerZtpPeer(keyPair.publicKey(), session.getVpnIp());
+                } catch (RuntimeException ex) {
+                    throw new Rejection("TUNNEL_NOT_READY", ADVICE_PLATFORM, "tunnel peer for " + session.getVpnIp()
+                            + " was not added: " + ex.getMessage());
+                }
                 session.setWireguardPublicKey(keyPair.publicKey());
                 session.setEncryptedWireguardPrivateKey(encryption.encrypt(keyPair.privateKey()));
                 device.setWireguardPublicKey(keyPair.publicKey()); device.setWireguardStatus(STATUS_PROVISIONED);
@@ -226,9 +256,13 @@ public class RouterProvisioningService {
                     loginPageService.fetchUrl(device).orElse(null),
                     origin + "/api/v1/provision/bootstrap/complete?token=" + token,
                     checkCertificate));
+        } catch (Rejection ex) {
+            log.warn("[ZTP] Bootstrap script refused ({}): {}", ex.code, ex.getMessage());
+            return templateEngine.renderErrorScript(ex.code, ex.advice);
         } catch (Exception ex) {
-            log.warn("[ZTP] Bootstrap script refused: {}", ex.getMessage());
-            return templateEngine.renderErrorScript();
+            // unexpected: keep the stack trace, the router only learns that the fault is not its own
+            log.error("[ZTP] Bootstrap script refused (SERVER_ERROR)", ex);
+            return templateEngine.renderErrorScript("SERVER_ERROR", ADVICE_PLATFORM);
         }
     }
 
@@ -268,14 +302,34 @@ public class RouterProvisioningService {
 
     /** The session a token names, when the token is genuine, unexpired and not yet spent or revoked. */
     private ProvisioningSession openSession(String token) {
-        Claims claims = templateEngine.parseBootstrapJwt(token);
+        String copyAgain = "Copy the whole command again, or ask the office for a new one.";
+        Claims claims;
+        try {
+            claims = templateEngine.parseBootstrapJwt(token);
+        } catch (io.jsonwebtoken.ExpiredJwtException ex) {
+            throw new Rejection("EXPIRED", ADVICE_NEW_COMMAND, "token expired at " + ex.getClaims().getExpiration());
+        } catch (RuntimeException ex) {
+            throw new Rejection("UNKNOWN_COMMAND", copyAgain, "token not valid: " + ex.getMessage());
+        }
         ProvisioningSession session = sessionRepository.findBySessionTokenId(claims.getId())
-                .orElseThrow(() -> new IllegalArgumentException("Unknown session"));
+                .orElseThrow(() -> new Rejection("UNKNOWN_COMMAND", copyAgain, "no session " + claims.getId()
+                        + " (deleted with its router, or not visible under this company)"));
         Long claimedDeviceId = claims.get("deviceId", Number.class).longValue();
         String claimedCompany = claims.get("companyId", String.class);
-        if (!session.getDeviceId().equals(claimedDeviceId) || !session.getCompanyId().equals(claimedCompany)) throw new IllegalArgumentException("Session claims mismatch");
-        if (session.getStatus() != ProvisioningSessionStatus.PENDING && session.getStatus() != ProvisioningSessionStatus.DELIVERED) throw new IllegalArgumentException("Session is " + session.getStatus());
-        if (session.getExpiresAt().isBefore(BusinessTime.nowEat())) throw new IllegalArgumentException("Session expired");
+        if (!session.getDeviceId().equals(claimedDeviceId) || !session.getCompanyId().equals(claimedCompany)) {
+            throw new Rejection("UNKNOWN_COMMAND", copyAgain, "session " + claims.getId() + " does not match its token");
+        }
+        switch (session.getStatus()) {
+            case REVOKED -> throw new Rejection("REPLACED", "A newer command was issued for this router: use the newest one.",
+                    "session " + claims.getId() + " was revoked by a later registration of device " + claimedDeviceId);
+            case COMPLETED -> throw new Rejection("ALREADY_USED", "This router already finished provisioning with this command.",
+                    "session " + claims.getId() + " is completed");
+            case EXPIRED -> throw new Rejection("EXPIRED", ADVICE_NEW_COMMAND, "session " + claims.getId() + " is expired");
+            default -> { }
+        }
+        if (session.getExpiresAt().isBefore(BusinessTime.nowEat())) {
+            throw new Rejection("EXPIRED", ADVICE_NEW_COMMAND, "session " + claims.getId() + " expired at " + session.getExpiresAt());
+        }
         return session;
     }
 

@@ -44,7 +44,15 @@ public class ScriptTemplateEngine {
     }
 
     public String renderErrorScript() {
-        return ":log error \"IBS ZTP bootstrap rejected. Request a new provisioning command.\";";
+        return renderErrorScript("REJECTED", "Request a new provisioning command.");
+    }
+
+    /**
+     * What a router is served instead of its script. The code and the advice end up in the
+     * router's log, where the technician reads them; they say nothing about the server.
+     */
+    public String renderErrorScript(String code, String advice) {
+        return ":log error \"IBS ZTP bootstrap rejected (" + q(code) + "). " + q(advice) + "\";";
     }
 
     /** Everything that differs from one router to the next. */

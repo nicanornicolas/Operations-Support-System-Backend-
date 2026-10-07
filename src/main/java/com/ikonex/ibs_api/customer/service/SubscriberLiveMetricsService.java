@@ -1,5 +1,6 @@
 package com.ikonex.ibs_api.customer.service;
 
+import com.ikonex.ibs_api.networkdevice.client.RouterOsReplies;
 import com.ikonex.ibs_api.common.exception.ApiException;
 import com.ikonex.ibs_api.common.util.BusinessTime;
 import com.ikonex.ibs_api.customer.dto.LiveSpeedGaugeResponse;
@@ -144,6 +145,82 @@ public class SubscriberLiveMetricsService {
                 .routerName(device.getName())
                 .sampledAt(sampledAt)
                 .build();
+    }
+
+    /**
+     * Reachability of the customer's own router (CPE), measured from the MikroTik that
+     * terminates their PPPoE session: the session's address is pinged four times.
+     * Read-only on the router. Never throws for an offline customer or router; the
+     * {@code state} field says which link in the chain was missing.
+     */
+    public Map<String, Object> pingCustomerDevice(Long userIdxno) {
+        if (userIdxno == null || customerUserRepository.findById(userIdxno).isEmpty()) {
+            throw new ApiException("Customer not found", HttpStatus.NOT_FOUND);
+        }
+        Map<String, Object> result = new java.util.LinkedHashMap<>();
+        result.put("checkedAt", BusinessTime.nowEat());
+        List<PppoeAccount> accounts = pppoeAccountRepository.findByCustomerIdxno(userIdxno);
+        if (accounts.isEmpty()) {
+            return state(result, "NO_PPPOE_ACCOUNT", "This customer has no PPPoE account, so there is no session to test.");
+        }
+        PppoeAccount account = accounts.stream()
+                .filter(a -> PppoeAccountStatus.ACTIVE.equals(a.getStatus()) && Boolean.TRUE.equals(a.getIsActive()))
+                .findFirst()
+                .orElse(accounts.get(0));
+        result.put("pppoeUsername", account.getUsername());
+        NetworkDevice device = account.getNetworkDeviceId() == null ? null
+                : networkDeviceRepository.findById(account.getNetworkDeviceId()).orElse(null);
+        String host = device == null ? null
+                : device.getVpnIp() != null && !device.getVpnIp().isBlank() ? device.getVpnIp() : device.getIpAddress();
+        if (device == null || host == null || host.isBlank() || isUnsafeProbeTarget(host)
+                || device.getUsername() == null || device.getPassword() == null) {
+            return state(result, "NO_ROUTER", "The PPPoE account is not linked to a router this system can reach.");
+        }
+        result.put("routerName", device.getName());
+        int port = device.getPort() != null && device.getPort() > 0 ? device.getPort() : DEFAULT_ROUTER_PORT;
+        // a ping row arrives each second, well inside the read timeout
+        try (MikrotikConnection connection = connectionFactory.create(host, port, ROUTER_API_TIMEOUT_MS)) {
+            connection.login(device.getUsername(), aesEncryptionUtil.decrypt(device.getPassword()));
+            Map<String, String> session = connection.executeCommand("/ppp/active/print", "?name=" + account.getUsername())
+                    .stream().filter(RouterOsReplies::isRecord).findFirst().orElse(null);
+            if (session == null || session.get("address") == null) {
+                return state(result, "SESSION_OFFLINE",
+                        "The customer's router is not connected: there is no active PPPoE session on " + device.getName() + ".");
+            }
+            result.put("sessionAddress", session.get("address"));
+            result.put("deviceMac", session.get("caller-id"));
+            result.put("sessionUptime", session.get("uptime"));
+
+            int sent = 0;
+            int received = 0;
+            Integer avgRtt = null;
+            Integer maxRtt = null;
+            for (Map<String, String> row : connection.executeCommand("/ping", "=address=" + session.get("address"), "=count=4")) {
+                if (!RouterOsReplies.isRecord(row)) continue;
+                sent = (int) parseLongSafe(row.get("sent"));
+                received = (int) parseLongSafe(row.get("received"));
+                if (row.get("avg-rtt") != null) avgRtt = RouterOsReplies.durationMillis(row.get("avg-rtt"));
+                if (row.get("max-rtt") != null) maxRtt = RouterOsReplies.durationMillis(row.get("max-rtt"));
+            }
+            result.put("sent", sent);
+            result.put("received", received);
+            result.put("packetLossPct", sent == 0 ? null : (sent - received) * 100 / sent);
+            result.put("avgRttMs", avgRtt);
+            result.put("maxRttMs", maxRtt);
+            return received > 0
+                    ? state(result, "REACHABLE", "The customer's router answers.")
+                    : state(result, "NO_REPLY", "The session is up but the router did not answer the ping. "
+                            + "Many home routers ignore pings on their internet side, so this alone is not a fault.");
+        } catch (Exception ex) {
+            log.debug("CPE ping for customer {} via {} failed: {}", userIdxno, device.getName(), ex.getMessage());
+            return state(result, "ROUTER_UNREACHABLE", "Router " + device.getName() + " did not answer, so the customer's device could not be tested.");
+        }
+    }
+
+    private static Map<String, Object> state(Map<String, Object> result, String state, String message) {
+        result.put("state", state);
+        result.put("message", message);
+        return result;
     }
 
     private static final Pattern IPV4_PATTERN =

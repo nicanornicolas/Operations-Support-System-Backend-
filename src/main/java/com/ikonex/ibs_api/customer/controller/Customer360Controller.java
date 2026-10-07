@@ -64,6 +64,15 @@ public class Customer360Controller {
                 subscriberLiveMetricsService.queryLiveSpeed(id));
     }
 
+    @Operation(summary = "Ping the customer's own router (CPE) from the MikroTik serving their PPPoE session",
+            description = "Read-only on the router. state: REACHABLE, NO_REPLY, SESSION_OFFLINE, NO_PPPOE_ACCOUNT, NO_ROUTER or ROUTER_UNREACHABLE.")
+    @RequiresPermission(menu = "CUSTOMERS")
+    @PostMapping("/{id}/device-ping")
+    public ResponseEntity<ApiResponse<java.util.Map<String, Object>>> pingCustomerDevice(@PathVariable Long id) {
+        customerService.getById(id);
+        return ResponseFactory.success("Customer device checked", subscriberLiveMetricsService.pingCustomerDevice(id));
+    }
+
     @Operation(summary = "365-day usage activity heatmap (64-bit octet counters)")
     @RequiresPermission(menu = "CUSTOMERS")
     @GetMapping("/{id}/analytics/activity-heatmap")
