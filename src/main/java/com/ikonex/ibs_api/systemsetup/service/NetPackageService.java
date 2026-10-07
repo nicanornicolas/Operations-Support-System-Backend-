@@ -173,6 +173,23 @@ public class NetPackageService {
                 .collect(Collectors.toList());
     }
 
+    /**
+     * The packages the caller's company can sell as {@code product}, cheapest first: exactly
+     * the ones {@link NetPackageGuard#requireSellable} accepts (same company, active, approved,
+     * product by service_type). {@code package_category} is the duration bucket (Hourly, Daily,
+     * Weekly, Monthly) and says nothing about the product, so it is not a filter here.
+     */
+    @Transactional(readOnly = true)
+    public List<NetPackageResponse> getSellable(NetPackageGuard.Product product) {
+        return netPackageRepository.findAll(scopeSpec().and(activeSpec()).and(approvedSpec()))
+                .stream()
+                .filter(pkg -> NetPackageGuard.productOf(pkg) == product)
+                .sorted(java.util.Comparator.comparing(NetPackage::getPrice,
+                        java.util.Comparator.nullsLast(java.util.Comparator.naturalOrder())))
+                .map(this::toResponse)
+                .collect(Collectors.toList());
+    }
+
     /** Backward-compatible overload: role-dependent default. */
     @Transactional(readOnly = true)
     public List<NetPackageResponse> getByCategory(String category) {

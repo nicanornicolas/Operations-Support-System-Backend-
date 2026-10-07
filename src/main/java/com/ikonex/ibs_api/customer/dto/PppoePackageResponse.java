@@ -17,6 +17,7 @@ public class PppoePackageResponse {
     private Long uploadSpeed;
     private Long downloadSpeed;
     private Integer durationDays;
+    private java.math.BigDecimal price;
     private String mikrotikRateLimit;
     private Integer maxDevices;
     private Integer idleTimeoutSeconds;

@@ -17,6 +17,7 @@ import com.ikonex.ibs_api.networkdiscovery.entity.NetworkRouter;
 import com.ikonex.ibs_api.networkdiscovery.repository.NetworkRouterRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.http.HttpStatus;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.util.ArrayList;
@@ -129,6 +130,16 @@ class RouterProvisioningServiceTest {
         assertEquals("10.8.16.1", storedRouter.getVpnIp());
         assertEquals(storedDevice.getPassword(), storedRouter.getRouterPassword());
         assertTrue(response.fetchCommand().startsWith("/tool fetch url=\"" + BASE + "/api/v1/provision/bootstrap?token="));
+    }
+
+    @Test
+    void registrationWithoutACompanyIsABadRequestWithItsReason() {
+        ApiException refused = assertThrows(ApiException.class,
+                () -> service.createBootstrapToken(request("westlands-02"), null, null));
+
+        assertEquals(HttpStatus.BAD_REQUEST, refused.getStatus());
+        assertTrue(refused.getMessage().startsWith("Company scope is required"));
+        verify(devices, never()).save(any());
     }
 
     @Test

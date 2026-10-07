@@ -31,10 +31,26 @@ public class PaymentController {
     private final com.ikonex.ibs_api.paymentintegration.service.DarajaPullReconciliationService darajaPullReconciliationService;
     private final MpesaTransactionStatusAuditRepository auditRepository;
     private final MpesaReconciliationEntryRepository reconciliationRepository;
+    private final org.springframework.jdbc.core.JdbcTemplate jdbcTemplate;
+    private final com.ikonex.ibs_api.platform.tenancy.CompanyAccess companyAccess;
 
+    /**
+     * Asks M-Pesa for the state of one transaction and returns the stored answers for it.
+     * Staff only, and only for a payment of the caller's company: the answers carry the
+     * payer's phone number. A reference that matches no payment is for SYSADMIN alone.
+     */
     @PostMapping("/status")
-    @PreAuthorize("isAuthenticated()")
+    @PreAuthorize("hasAnyRole('SYSADMIN','ADMIN','01','02','03')")
     public Map<String, Object> queryStatus(@Valid @RequestBody MpesaStatusRequest request) {
+        java.util.UUID company = jdbcTemplate.query("SELECT app.tenant_for_payment_reference(?, ?)",
+                rs -> rs.next() ? rs.getObject(1, java.util.UUID.class) : null,
+                request.checkoutRequestId(), request.receiptNo());
+        if (company != null) {
+            companyAccess.requireTenantOrNotFound(company, "Payment not found");
+        } else if (!com.ikonex.ibs_api.security.SecurityUtils.isPlatformAdmin()) {
+            throw new com.ikonex.ibs_api.common.exception.ApiException("Payment not found",
+                    org.springframework.http.HttpStatus.NOT_FOUND);
+        }
         var status = darajaReconciliationService.queryTransactionStatus(request.checkoutRequestId(), request.receiptNo());
         List<MpesaTransactionStatusAudit> auditTrail =
                 auditRepository.findByReceiptNoOrCheckoutRequestIdOrderByCreatedAtDesc(request.receiptNo(), request.checkoutRequestId());
