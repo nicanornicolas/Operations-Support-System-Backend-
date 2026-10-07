@@ -19,6 +19,10 @@ public class NetworkOutage {
     @GeneratedValue(strategy = GenerationType.UUID)
     private UUID id;
 
+    /** network_routers.idxno of the router that went down. */
+    @Column(name = "router_idxno", nullable = false)
+    private Long routerIdxno;
+
     @Column(name = "station_id", length = 50)
     private String stationId;
 

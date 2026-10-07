@@ -28,6 +28,7 @@ public class RouterTelemetryWorker {
     private final MikrotikClientManager mikrotikClientManager;
     private final RouterTelemetryBroker telemetryBroker;
     private final TenantRunner tenantRunner;
+    private final RouterOutageTracker outageTracker;
 
     @Async("taskExecutor")
     public void collectTelemetryForRouter(NetworkRouter router) {
@@ -41,6 +42,7 @@ public class RouterTelemetryWorker {
             List<Map<String, String>> resourceResult = conn.executeCommand("/system/resource/print");
             if (resourceResult.isEmpty()) {
                 log.warn("No resource data from router {}", router.getName());
+                outageTracker.observe(router, RouterOutageTracker.Observation.RESPONDING, null);
                 return;
             }
             Map<String, String> resources = resourceResult.get(0);
@@ -91,6 +93,7 @@ public class RouterTelemetryWorker {
 
             snapshotRepository.save(snapshot);
             telemetryBroker.publish(router.getIdxno(), snapshot);
+            outageTracker.observe(router, RouterOutageTracker.Observation.UP, uptime);
             log.debug("Telemetry collected for router {}: CPU={}%, Mem={}%, PPPoE={}, Hotspot={}",
                     router.getName(), snapshot.getCpuUsage(),
                     snapshot.getTotalMemory() > 0
@@ -104,6 +107,9 @@ public class RouterTelemetryWorker {
             // (wrong password, API busy) is not an outage, so nothing is recorded for it.
             if (probe.lossPct() >= 100) {
                 recordUnreachable(router);
+                outageTracker.observe(router, RouterOutageTracker.Observation.DOWN, null);
+            } else {
+                outageTracker.observe(router, RouterOutageTracker.Observation.RESPONDING, null);
             }
         }
     }
