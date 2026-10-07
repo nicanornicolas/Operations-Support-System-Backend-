@@ -10,8 +10,11 @@ import com.ikonex.ibs_api.finance.voucher.entity.VoucherBatch;
 import com.ikonex.ibs_api.finance.voucher.service.VoucherBatchService;
 import com.ikonex.ibs_api.security.permission.RequiresPermission;
 import com.ikonex.ibs_api.security.service.ScopedQueryService;
+import com.ikonex.ibs_api.systemsetup.dto.NetPackageResponse;
 import com.ikonex.ibs_api.systemsetup.dto.PackageCatalogDocs;
 import com.ikonex.ibs_api.systemsetup.service.AuditLogService;
+import com.ikonex.ibs_api.systemsetup.service.NetPackageGuard;
+import com.ikonex.ibs_api.systemsetup.service.NetPackageService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -30,6 +33,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.util.List;
 import java.util.UUID;
 
 @RestController
@@ -37,7 +41,7 @@ import java.util.UUID;
 @RequiredArgsConstructor
 @Tag(name = "Finance Voucher Batches", description = "Voucher batch ledger minted through the proven hotspot RADIUS path")
 @SecurityRequirement(name = "bearerAuth")
-@PreAuthorize("hasAnyRole('SYSADMIN','ADMIN','01','02')")
+@PreAuthorize("hasAnyRole('SYSADMIN','ADMIN','01','02','03')")
 @RequiresPermission(menu = "FINANCE_VOUCHERS")
 public class FinanceVoucherBatchController {
 
@@ -46,6 +50,18 @@ public class FinanceVoucherBatchController {
     private final VoucherBatchService voucherBatchService;
     private final ScopedQueryService scopedQueryService;
     private final AuditLogService auditLogService;
+    private final NetPackageService netPackageService;
+
+    @GetMapping("/packages")
+    @Operation(summary = "Packages a voucher batch can be minted for",
+            description = """
+                    The caller's company's active and approved HOTSPOT packages (SYSADMIN: the selected company,
+                    or every company), cheapest first. These are the packages POST accepts; an empty list means
+                    no hotspot package of the company is both active and approved.""")
+    public ResponseEntity<ApiResponse<List<NetPackageResponse>>> mintablePackages() {
+        return ResponseFactory.success("Mintable packages loaded successfully",
+                netPackageService.getSellable(NetPackageGuard.Product.HOTSPOT));
+    }
 
     @PostMapping
     @Operation(summary = "Mint a paid voucher batch (sessions + GL at sale)",

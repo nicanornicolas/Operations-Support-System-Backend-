@@ -28,4 +28,6 @@ public class CustomerRequest {
 
     private String stationId;
     private String companyId;
+    /** Serving MikroTik router. When given, the customer also gets a PPPoE account on it. */
+    private Long networkDeviceId;
 }

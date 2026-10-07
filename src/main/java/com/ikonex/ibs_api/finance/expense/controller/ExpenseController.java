@@ -44,7 +44,7 @@ import java.util.UUID;
 @RequiredArgsConstructor
 @Tag(name = "Expenses", description = "Expense management APIs")
 @SecurityRequirement(name = "bearerAuth")
-@PreAuthorize("hasAnyRole('SYSADMIN','ADMIN','01','02')")
+@PreAuthorize("hasAnyRole('SYSADMIN','ADMIN','01','02','03')")
 @RequiresPermission(menu = "FINANCE")
 public class ExpenseController {
 

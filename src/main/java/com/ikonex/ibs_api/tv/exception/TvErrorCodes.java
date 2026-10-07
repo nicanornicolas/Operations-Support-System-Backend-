@@ -19,6 +19,7 @@ public final class TvErrorCodes {
     // Input
     public static final String INVALID_PHONE = "TV_INVALID_PHONE";
     public static final String INVALID_MAC = "TV_INVALID_MAC";
+    public static final String DEVICE_TOKEN_INVALID = "TV_DEVICE_TOKEN_INVALID";
     public static final String CUSTOMER_PHONE_OTHER_TENANT = "TV_CUSTOMER_PHONE_OTHER_TENANT";
 
     // Package / price

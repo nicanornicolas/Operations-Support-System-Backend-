@@ -3,6 +3,7 @@ package com.ikonex.ibs_api.tv.service;
 import com.ikonex.ibs_api.common.util.BusinessTime;
 import com.ikonex.ibs_api.domain.entitlement.entity.ServiceEntitlement;
 import com.ikonex.ibs_api.domain.reconciliation.service.TvProvisioningService;
+import com.ikonex.ibs_api.networkdevice.service.HotspotSessionService;
 import com.ikonex.ibs_api.paymentintegration.entity.TriggerPayment;
 import com.ikonex.ibs_api.paymentintegration.repository.TriggerPaymentRepository;
 import lombok.extern.slf4j.Slf4j;
@@ -44,13 +45,16 @@ public class TvPaymentProvisioningService {
     private final TriggerPaymentRepository triggerPaymentRepository;
     private final TvProvisioningService tvProvisioningService;
     private final TransactionTemplate requiresNew;
+    private final HotspotSessionService hotspotSessionService;
 
     @Value("${tv.provisioning.max-attempts:10}")
     private int maxAttempts = 10;
 
     public TvPaymentProvisioningService(TriggerPaymentRepository triggerPaymentRepository,
                                         TvProvisioningService tvProvisioningService,
-                                        PlatformTransactionManager transactionManager) {
+                                        PlatformTransactionManager transactionManager,
+                                        HotspotSessionService hotspotSessionService) {
+        this.hotspotSessionService = hotspotSessionService;
         this.triggerPaymentRepository = triggerPaymentRepository;
         this.tvProvisioningService = tvProvisioningService;
         this.requiresNew = new TransactionTemplate(transactionManager);
@@ -66,6 +70,9 @@ public class TvPaymentProvisioningService {
             Outcome outcome = requiresNew.execute(status -> provisionLocked(paymentId));
             if (outcome == Outcome.PROVISIONED) {
                 log.info("[TV-PROVISION] Payment {} provisioned", paymentId);
+                // The RADIUS rows are committed: have the router log the TV in without a Wi-Fi reconnect.
+                triggerPaymentRepository.findById(paymentId).ifPresent(payment ->
+                        hotspotSessionService.retryMacLogin(payment.getRouterId(), payment.getMacAddress()));
             }
             return outcome;
         } catch (Exception e) {
