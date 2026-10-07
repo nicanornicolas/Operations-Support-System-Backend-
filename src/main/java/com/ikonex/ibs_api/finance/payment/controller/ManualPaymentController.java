@@ -27,7 +27,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RequiredArgsConstructor
 @Tag(name = "Manual Payments", description = "Record cash/bank payments for PPPoE customers")
 @SecurityRequirement(name = "bearerAuth")
-@PreAuthorize("hasAnyRole('SYSADMIN','ADMIN','01','02')")
+@PreAuthorize("hasAnyRole('SYSADMIN','ADMIN','01','02','03')")
 public class ManualPaymentController {
 
     private final ManualPaymentService manualPaymentService;

@@ -41,7 +41,7 @@ import java.util.UUID;
 @RequiredArgsConstructor
 @Tag(name = "Finance Voucher Batches", description = "Voucher batch ledger minted through the proven hotspot RADIUS path")
 @SecurityRequirement(name = "bearerAuth")
-@PreAuthorize("hasAnyRole('SYSADMIN','ADMIN','01','02')")
+@PreAuthorize("hasAnyRole('SYSADMIN','ADMIN','01','02','03')")
 @RequiresPermission(menu = "FINANCE_VOUCHERS")
 public class FinanceVoucherBatchController {
 

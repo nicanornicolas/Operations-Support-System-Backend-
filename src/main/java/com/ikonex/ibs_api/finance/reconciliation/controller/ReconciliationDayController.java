@@ -34,7 +34,7 @@ import java.util.UUID;
 @RequiredArgsConstructor
 @Tag(name = "Reconciliation", description = "A day of M-Pesa money told as outcomes, with the items that need action")
 @SecurityRequirement(name = "bearerAuth")
-@PreAuthorize("hasAnyRole('SYSADMIN','ADMIN','01','02')")
+@PreAuthorize("hasAnyRole('SYSADMIN','ADMIN','01','02','03')")
 public class ReconciliationDayController {
 
     private final ReconciliationDayService reconciliationDayService;
