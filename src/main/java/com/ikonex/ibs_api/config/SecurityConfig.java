@@ -363,7 +363,8 @@ public class SecurityConfig {
                 // authenticate in TvCallerResolver, so they are permitted at URL level. Any
                 // other /api/v1/tv path stays role-gated.
                 .requestMatchers(HttpMethod.POST, "/api/v1/tv/devices/verify", "/api/v1/tv/payments/initiate").permitAll()
-                .requestMatchers(HttpMethod.GET, "/api/v1/tv/packages/eligible", "/api/v1/tv/payments/*/status").permitAll()
+                .requestMatchers(HttpMethod.GET, "/api/v1/tv/packages/eligible", "/api/v1/tv/payments/*/status",
+                        "/api/v1/tv/devices/nearby").permitAll()
                 .requestMatchers("/api/v1/tv/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "03", "CUSTOMER", "05")
                 .requestMatchers("/api/v1/investor/**").hasAnyRole("SYSADMIN", "01", "02", "03", "04")
                 // investor set-up: SYSADMIN, and company admin for router assignment (method rules narrow it)
