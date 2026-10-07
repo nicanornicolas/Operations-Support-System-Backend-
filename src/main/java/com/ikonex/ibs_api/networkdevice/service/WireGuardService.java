@@ -113,6 +113,17 @@ public class WireGuardService {
         return buildCommandResponse(publicKey, tunnelIp, vpnDnsName, vpnPort);
     }
    
+    /**
+     * Fails when the API cannot operate the server's WireGuard interface. Checked before a
+     * provisioning command is issued, so the fault shows in the dashboard and not on a router.
+     */
+    public void requireInterfaceReady() {
+        if (wireGuardInterface.isMock()) {
+            return;
+        }
+        wireGuardInterface.peers();
+    }
+
     public void registerMikrotikPeer(String publicKey, String tunnelIp) {
         wireGuardInterface.addPeer(publicKey, tunnelIp);
     }
