@@ -205,6 +205,9 @@ public class Customer360Controller {
                 .content(sms.getContent())
                 .status(sms.getStatus())
                 .sentAt(sms.getSentAt())
+                .attempts(sms.getAttempts())
+                .providerStatus(sms.getProviderStatus())
+                .failureReason(sms.getLastError())
                 .build();
     }
 

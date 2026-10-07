@@ -2,12 +2,10 @@ package com.ikonex.ibs_api.customer.scheduler;
 
 import com.ikonex.ibs_api.customer.entity.CustomerUser;
 import com.ikonex.ibs_api.customer.entity.PppoeSubscription;
-import com.ikonex.ibs_api.customer.entity.SmsMessage;
 import com.ikonex.ibs_api.customer.enums.PppoeSubscriptionStatus;
 import com.ikonex.ibs_api.customer.repository.CustomerRepository;
 import com.ikonex.ibs_api.customer.repository.CustomerUserRepository;
 import com.ikonex.ibs_api.customer.repository.PppoeSubscriptionRepository;
-import com.ikonex.ibs_api.customer.repository.SmsMessageRepository;
 import com.ikonex.ibs_api.customer.service.SmsService;
 import com.ikonex.ibs_api.platform.tenancy.TenantRunner;
 import lombok.RequiredArgsConstructor;
@@ -27,12 +25,19 @@ public class SmsScheduler {
     private final CustomerRepository customerRepository;
     private final CustomerUserRepository customerUserRepository;
     private final SmsService smsService;
-    private final SmsMessageRepository smsMessageRepository;
     private final TenantRunner tenantRunner;
+
+    @org.springframework.beans.factory.annotation.Value("${sms.pppoe-reminders.enabled:${SMS_PPPOE_REMINDERS_ENABLED:true}}")
+    private boolean remindersEnabled;
 
     @Scheduled(cron = "0 0 9 * * *")
     public void sendExpiryAlerts() {
-        log.info("[Scheduler] Sending PPPoE expiry alerts...");
+        if (!remindersEnabled) {
+            // Owner decision 2026-10-07: reminders are real SMS. This switch stops them alone.
+            log.debug("[Scheduler] PPPoE expiry SMS reminders are switched off (sms.pppoe-reminders.enabled)");
+            return;
+        }
+        log.info("[Scheduler] Queueing PPPoE expiry alerts...");
         LocalDate today = LocalDate.now();
         tenantRunner.forEachTenant("job:pppoe-expiry-sms", company -> sendExpiryAlerts(company.getId(), today));
     }
@@ -82,8 +87,6 @@ public class SmsScheduler {
             return;
         }
 
-        smsService.sendPppoeNotification(phone, type, message);
-
         // Company scope mirrors the cockpit read precedence (customer JWT/tenant
         // fallback when the scheduler runs without a user session): users company
         // first, then the backfilled legacy customers.company_id, so the persisted
@@ -95,14 +98,8 @@ public class SmsScheduler {
                     .orElse(null);
         }
 
-        smsMessageRepository.save(SmsMessage.builder()
-                .customerIdxno(customerUser.getIdxno())
-                .phoneNumber(phone)
-                .direction("OUTBOUND")
-                .templateCode(type)
-                .content(message)
-                .status("SENT")
-                .companyId(companyId)
-                .build());
+        // One reminder of each type per subscription per day, even if the job runs twice.
+        smsService.enqueue(new SmsService.SmsRequest(phone, message, type, companyId, customerUser.getIdxno(),
+                "pppoe-expiry:" + subscription.getId() + ":" + type + ":" + LocalDate.now()));
     }
 }
