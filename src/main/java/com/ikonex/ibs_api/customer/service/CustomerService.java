@@ -35,42 +35,90 @@ public class CustomerService {
     private final PasswordEncoder passwordEncoder;
     private final RadiusUserService radiusUserService;
     private final com.ikonex.ibs_api.platform.tenancy.CompanyAssignment companyAssignment;
+    private final com.ikonex.ibs_api.customer.repository.PppoeAccountRepository pppoeAccountRepository;
+    private final com.ikonex.ibs_api.customer.repository.PppoeSubscriptionRepository pppoeSubscriptionRepository;
+    private final com.ikonex.ibs_api.customer.repository.PppoePackageRepository pppoePackageRepository;
+    private final com.ikonex.ibs_api.networkdevice.repository.NetworkDeviceRepository networkDeviceRepository;
+    private final SubscriptionService subscriptionService;
 
  
+    /**
+     * Creates a PPPoE customer: the login, the subscriber record and the RADIUS user.
+     * <p>
+     * Package and duration are optional. Without a duration the customer is created with
+     * no service period: the RADIUS user exists (so the password is kept) but is refused
+     * until the first renewal, which sets the expiry and lifts the refusal.
+     * <p>
+     * With a serving router ({@code networkDeviceId}) the customer also gets a PPPoE account,
+     * which is what the package, M-Pesa payment and expiry engine works on: the account waits
+     * as SUSPENDED until its first package is assigned, a payment renews and reconnects it,
+     * and the expiry job suspends it again.
+     */
     @Transactional
     public CustomerResponse create(CustomerRequest request) {
 
-        if (customerUserRepository.existsByUsername(request.getUsername()))
+        if (!hasText(request.getUsername()))
+            throw new ApiException("Username is required", HttpStatus.BAD_REQUEST);
+        if (!hasText(request.getPassword()))
+            throw new ApiException("Password is required", HttpStatus.BAD_REQUEST);
+        if (!hasText(request.getFirstname()))
+            throw new ApiException("First name is required", HttpStatus.BAD_REQUEST);
+        if (!hasText(request.getAcno()))
+            throw new ApiException("House number is required", HttpStatus.BAD_REQUEST);
+
+        String username = request.getUsername().trim();
+        // Email and phone are unique: an empty value is stored as "none", never as "".
+        String email = blankToNull(request.getEmail());
+        String phoneNumber = blankToNull(request.getPhoneNumber());
+
+        if (customerUserRepository.existsByUsername(username))
             throw new ApiException("Username already exists", HttpStatus.CONFLICT);
+        if (email != null && customerUserRepository.existsByEmail(email))
+            throw new ApiException("Email already exists", HttpStatus.CONFLICT);
+        if (phoneNumber != null && customerUserRepository.existsByPhoneNumber(phoneNumber))
+            throw new ApiException("Phone number already exists", HttpStatus.CONFLICT);
 
         String stationId = request.getStationId() != null ? request.getStationId() : (com.ikonex.ibs_api.security.SecurityUtils.getCurrentUser() != null ? com.ikonex.ibs_api.security.SecurityUtils.getCurrentUser().getStationId() : null);
         // Tenancy R1: a customer always belongs to one existing company (see CompanyAssignment).
         String companyId = companyAssignment.resolveForNewRecord(request.getCompanyId());
 
+        com.ikonex.ibs_api.networkdevice.entity.NetworkDevice router =
+                resolveServingRouter(request.getNetworkDeviceId(), companyId);
+        if (router != null && pppoeAccountRepository.findByUsername(username).isPresent())
+            throw new ApiException("Username already exists", HttpStatus.CONFLICT);
+
         CustomerUser user = CustomerUser.builder()
-                .username(request.getUsername())
-                .userid(generateUserId())
+                .username(username)
+                // the PPPoE engine identifies a customer by a UUID
+                .userid(router != null ? UUID.randomUUID().toString() : generateUserId())
                 .password(passwordEncoder.encode(request.getPassword()))
-                .firstname(request.getFirstname())
+                .firstname(request.getFirstname().trim())
                 .otherName(request.getLname())
-                .email(request.getEmail())
-                .phoneNumber(request.getPhoneNumber())
+                .email(email)
+                .phoneNumber(phoneNumber)
                 .role(AppConstants.CUSTOMER_ROLE_CODE)
-                .isActive(true)
+                .isActive(request.getIsActive() == null || request.getIsActive())
+                .canLogin(request.getCanLogin() == null || request.getCanLogin())
                 .stationId(stationId)
                 .companyId(companyId)
                 .build();
 
         customerUserRepository.save(user);
 
-        LocalDateTime expiryDate = calculateExpiry(request.getDuration(), request.getUnit());
+        boolean hasServicePeriod = request.getDuration() != null && request.getDuration() > 0
+                && hasText(request.getUnit());
+        LocalDateTime expiryDate = hasServicePeriod
+                ? calculateExpiry(request.getDuration(), request.getUnit())
+                : null;
+        String packageName = blankToNull(request.getPackageName());
 
         Subscriber sub = Subscriber.builder()
-                .acno(request.getAcno())
-                .packageName(request.getPackageName())
+                .acno(request.getAcno().trim())
+                // the column is NOT NULL: "no package yet" is stored as an empty value
+                .packageName(packageName != null ? packageName : "")
                 .custtype("pppoe")
                 .expiryDate(expiryDate)
-                .isSubActive(true)
+                .isSubActive(hasServicePeriod)
                 .userIdxno(user.getIdxno())
                 .stationId(stationId)
                 .companyId(companyId)
@@ -81,11 +129,130 @@ public class CustomerService {
         radiusUserService.createUser(
                 user.getUsername(),
                 request.getPassword(),
-                request.getPackageName(),
+                packageName,
                 expiryDate
         );
+        if (!hasServicePeriod) {
+            // no paid period yet: keep the password in RADIUS but refuse the connection
+            radiusUserService.disableUser(user.getUsername());
+        }
+
+        if (router != null) {
+            String routerIp = hasText(router.getVpnIp()) ? router.getVpnIp() : router.getIpAddress();
+            pppoeAccountRepository.save(com.ikonex.ibs_api.customer.entity.PppoeAccount.builder()
+                    .customerId(UUID.fromString(user.getUserid()))
+                    .customerIdxno(user.getIdxno())
+                    .username(user.getUsername())
+                    .passwordHash(user.getPassword())
+                    .networkDeviceId(router.getId())
+                    .routerIp(routerIp.trim())
+                    .physicalLocation(request.getAcno().trim())
+                    // waits for its first package (SubscriptionService.assignPackage)
+                    .status(com.ikonex.ibs_api.customer.enums.PppoeAccountStatus.SUSPENDED)
+                    .isActive(false)
+                    .stationId(parseStationId(stationId))
+                    .companyId(companyId)
+                    .build());
+        }
 
         return toResponse(user, sub);
+    }
+
+    /**
+     * Rewriting the RADIUS password clears every check row, including the refusal put on a
+     * customer who has never been renewed. Put it back so a password change grants nothing.
+     */
+    private void refuseUntilFirstRenewal(CustomerUser user) {
+        var accounts = pppoeAccountRepository.findByCustomerIdxno(user.getIdxno());
+        if (!accounts.isEmpty()) {
+            // keep the PPPoE account's own password in step, and its suspension in force
+            accounts.forEach(account -> account.setPasswordHash(user.getPassword()));
+            pppoeAccountRepository.saveAll(accounts);
+            if (accounts.stream().anyMatch(a -> a.getStatus() != com.ikonex.ibs_api.customer.enums.PppoeAccountStatus.ACTIVE)) {
+                radiusUserService.disableUser(user.getUsername());
+            }
+            return;
+        }
+        subscriberRepository.findByUserIdxno(user.getIdxno())
+                .filter(sub -> sub.getExpiryDate() == null)
+                .ifPresent(sub -> radiusUserService.disableUser(user.getUsername()));
+    }
+
+    /**
+     * For a customer with a PPPoE account, package, expiry and subscription state come from
+     * the subscription engine (what RADIUS and payments act on), not from the legacy
+     * subscriber row. Only customers whose id is a UUID can have such an account.
+     */
+    private void applyPppoeState(CustomerUser u, CustomerResponse.CustomerResponseBuilder builder) {
+        if (u.getIdxno() == null || u.getUserid() == null || u.getUserid().length() != 36) {
+            return;
+        }
+        var accounts = pppoeAccountRepository.findByCustomerIdxno(u.getIdxno());
+        if (accounts.isEmpty()) {
+            return;
+        }
+        var account = accounts.get(0);
+        builder.customerId(account.getCustomerId().toString())
+                .pppoeAccountStatus(account.getStatus() != null ? account.getStatus().name() : null)
+                .custtype("pppoe");
+        var subscription = currentSubscription(account.getCustomerId()).orElse(null);
+        if (subscription == null) {
+            builder.packageName("").expiryDate(null).isSubActive(false);
+            return;
+        }
+        builder.packageName(pppoePackageRepository.findById(subscription.getPackageId())
+                        .map(com.ikonex.ibs_api.customer.entity.PppoePackage::getName).orElse(""))
+                .expiryDate(subscription.getExpiryDate() != null ? subscription.getExpiryDate().atStartOfDay() : null)
+                .isSubActive(subscription.getStatus() == com.ikonex.ibs_api.customer.enums.PppoeSubscriptionStatus.ACTIVE);
+    }
+
+    /** The MikroTik router a new PPPoE account is served by: active and of the customer's company. */
+    private com.ikonex.ibs_api.networkdevice.entity.NetworkDevice resolveServingRouter(Long networkDeviceId, String companyId) {
+        if (networkDeviceId == null) {
+            return null;
+        }
+        var device = networkDeviceRepository.findById(networkDeviceId)
+                .orElseThrow(() -> new ApiException("Router not found", HttpStatus.NOT_FOUND));
+        if (hasText(device.getCompanyId())
+                && !companyId.equals(companyAssignment.canonicalCode(device.getCompanyId()))) {
+            // another company's router is answered like a missing one
+            throw new ApiException("Router not found", HttpStatus.NOT_FOUND);
+        }
+        if (!"MIKROTIK".equalsIgnoreCase(device.getDeviceType())) {
+            throw new ApiException("A PPPoE customer must be served by a MikroTik router", HttpStatus.BAD_REQUEST);
+        }
+        if (!Boolean.TRUE.equals(device.getActive())) {
+            throw new ApiException("The selected router is inactive", HttpStatus.BAD_REQUEST);
+        }
+        if (!hasText(device.getVpnIp()) && !hasText(device.getIpAddress())) {
+            throw new ApiException("The selected router has no address", HttpStatus.BAD_REQUEST);
+        }
+        return device;
+    }
+
+    private static Long parseStationId(String stationId) {
+        try {
+            return hasText(stationId) ? Long.parseLong(stationId.trim()) : null;
+        } catch (NumberFormatException ex) {
+            return null;
+        }
+    }
+
+    /** Latest subscription of a PPPoE account that has not been cancelled. */
+    private java.util.Optional<com.ikonex.ibs_api.customer.entity.PppoeSubscription> currentSubscription(UUID customerId) {
+        return pppoeSubscriptionRepository.findByCustomerId(customerId).stream()
+                .filter(s -> s.getStatus() != com.ikonex.ibs_api.customer.enums.PppoeSubscriptionStatus.CANCELLED)
+                .max(java.util.Comparator.comparing(
+                        com.ikonex.ibs_api.customer.entity.PppoeSubscription::getCreatedAt,
+                        java.util.Comparator.nullsFirst(java.util.Comparator.naturalOrder())));
+    }
+
+    private static boolean hasText(String value) {
+        return value != null && !value.isBlank();
+    }
+
+    private static String blankToNull(String value) {
+        return hasText(value) ? value.trim() : null;
     }
 
     
@@ -94,6 +261,18 @@ public class CustomerService {
 
         CustomerUser user = findUserOrThrow(userIdxno);
 
+        // A customer with a PPPoE account is renewed by the subscription engine, for one period
+        // of their package (the same path an M-Pesa payment takes); duration and unit do not apply.
+        var accounts = pppoeAccountRepository.findByCustomerIdxno(userIdxno);
+        if (!accounts.isEmpty()) {
+            UUID customerId = accounts.get(0).getCustomerId();
+            if (currentSubscription(customerId).isEmpty()) {
+                throw new ApiException("Assign a package to this customer before renewing.", HttpStatus.BAD_REQUEST);
+            }
+            subscriptionService.renewOrReactivateSubscription(customerId);
+            return toResponse(user, subscriberRepository.findByUserIdxno(userIdxno).orElse(null));
+        }
+
         Subscriber sub = subscriberRepository.findByUserIdxno(userIdxno).orElseThrow(() -> new ApiException("Subscriber not found", HttpStatus.NOT_FOUND));
 
         LocalDateTime now = LocalDateTime.now(EAT_ZONE);
@@ -101,13 +280,16 @@ public class CustomerService {
         LocalDateTime baseDate = existingExpiry != null && existingExpiry.isAfter(now) ? existingExpiry : now;
         LocalDateTime newExpiry = calculateExpiry(baseDate, duration, unit);
         sub.setExpiryDate(newExpiry);
+        sub.setIsSubActive(true);
 
         subscriberRepository.save(sub);
 
+        // re-creating the RADIUS user also lifts the refusal set for a customer created
+        // without a service period
         radiusUserService.createUser(
                 user.getUsername(),
                 null,
-                sub.getPackageName(),
+                blankToNull(sub.getPackageName()),
                 newExpiry
         );
         org.slf4j.LoggerFactory.getLogger(CustomerService.class)
@@ -258,7 +440,7 @@ public class CustomerService {
                 .phoneNumber(u.getPhoneNumber())
                 .role(u.getRole())
                 .isActive(u.getIsActive())
-                .canLogin(u.getIsActive())
+                .canLogin(u.getCanLogin() == null || u.getCanLogin())
                 .createdAt(u.getCreatedAt())
                 .stationId(u.getStationId())
                 .companyId(u.getCompanyId());
@@ -273,6 +455,8 @@ public class CustomerService {
                     .expiryDate(s.getExpiryDate());
         }
 
+        applyPppoeState(u, builder);
+
         return builder.build();
     }
     
@@ -286,8 +470,9 @@ public class CustomerService {
      user.setUsername(request.getUsername());
      user.setFirstname(request.getFirstname());
      user.setOtherName(request.getLname());
-     user.setEmail(request.getEmail());
-     user.setPhoneNumber(request.getPhoneNumber());
+     // unique columns: an empty value is stored as "none", never as ""
+     user.setEmail(blankToNull(request.getEmail()));
+     user.setPhoneNumber(blankToNull(request.getPhoneNumber()));
      user.setIsActive(Boolean.TRUE.equals(request.getIsActive()));
 
      if (request.getPassword() != null && !request.getPassword().isBlank()) {
@@ -299,6 +484,7 @@ public class CustomerService {
                  null,
                  null
          );
+         refuseUntilFirstRenewal(user);
      }
 
      customerUserRepository.save(user);
@@ -315,8 +501,15 @@ public class CustomerService {
           sub.setCompanyId(request.getCompanyId());
       }
 
-      sub.setAcno(request.getAcno());
-      sub.setPackageName(request.getPackageName());
+      if (hasText(request.getAcno())) {
+          sub.setAcno(request.getAcno().trim());
+      }
+      // the package column is NOT NULL: keep what is stored when the request names none
+      if (hasText(request.getPackageName())) {
+          sub.setPackageName(request.getPackageName().trim());
+      } else if (sub.getPackageName() == null) {
+          sub.setPackageName("");
+      }
       sub.setCusttype("pppoe");
       sub.setIsSubActive(Boolean.TRUE.equals(request.getIsSubActive()));
 
@@ -367,5 +560,6 @@ public class CustomerService {
 	          null,
 	          null
 	  );
+	  refuseUntilFirstRenewal(user);
 	 }
 }
