@@ -78,7 +78,9 @@ services:
       AFRICASTALKING_USERNAME: ${AFRICASTALKING_USERNAME:-}
       AFRICASTALKING_API_KEY: ${AFRICASTALKING_API_KEY:-}
       AFRICASTALKING_SENDER_ID: ${AFRICASTALKING_SENDER_ID:-}
-      SMS_PPPOE_REMINDERS_ENABLED: ${SMS_PPPOE_REMINDERS_ENABLED:-false}
+      SMS_PPPOE_REMINDERS_ENABLED: ${SMS_PPPOE_REMINDERS_ENABLED:-true}
+      # Records router outages from the health checks; it only records, nothing acts on them yet.
+      OUTAGE_DETECTION_ENABLED: ${OUTAGE_DETECTION_ENABLED:-true}
       # ── Track 1: Network Edge Remote Access (WinBox relay + WebFig multiplexer) ──
       APP_PUBLIC_IP: ${APP_PUBLIC_IP:-92.205.59.234}
       TUNNEL_ENABLED: ${TUNNEL_ENABLED:-true}
