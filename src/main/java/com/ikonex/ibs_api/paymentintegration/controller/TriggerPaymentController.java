@@ -1,5 +1,6 @@
 package com.ikonex.ibs_api.paymentintegration.controller;
 
+import com.ikonex.ibs_api.security.permission.PublicEndpoint;
 import com.ikonex.ibs_api.common.audit.AuditModules;
 import com.ikonex.ibs_api.common.response.ApiResponse;
 import com.ikonex.ibs_api.paymentintegration.dto.MpesaCallbackDto;
@@ -107,6 +108,7 @@ public class TriggerPaymentController {
   
     @Operation(summary = "M-Pesa payment callback from Safaricom (no auth required)")
     @PostMapping("/mpesa/callback")
+    @PublicEndpoint("POST /api/v1/payments/mpesa/callback — M-Pesa callback (IP/token gated)")
     public ResponseEntity<String> mpesaCallback(@RequestBody MpesaCallbackDto callbackDto) {
         log.info("M-Pesa callback received on unified endpoint");
         paymentCallbackGateway.process(callbackDto);

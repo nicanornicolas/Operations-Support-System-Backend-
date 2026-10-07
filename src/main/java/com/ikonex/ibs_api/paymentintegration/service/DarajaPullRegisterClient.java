@@ -31,16 +31,21 @@ public class DarajaPullRegisterClient {
     private final MpesaConfig mpesaConfig;
     private final MpesaService mpesaService;
 
+    /**
+     * @param nominatedNumber a Safaricom number of the organisation that owns the shortcode;
+     *                        Daraja refuses the registration without it
+     */
     @CircuitBreaker(name = "darajaRegister", fallbackMethod = "registerFallback")
     @Retry(name = "darajaCall")
-    public String register(PaymentAccount account) {
+    public String register(PaymentAccount account, String nominatedNumber) {
         MpesaService.MpesaCredentials credentials = mpesaService.credentialsForAccount(account);
 
+        // The four fields of Daraja's "Pull API - Register URL" request, and no others.
         Map<String, Object> body = new HashMap<>();
         body.put("ShortCode", credentials.shortCode());
-        // Poll-only: no CallbackURL key at all, and the method is explicit. Sending a
-        // callback URL would open an inbound surface this system does not consume.
-        body.put("CallbackMethod", mpesaConfig.getPullRegisterCallbackMethod());
+        body.put("RequestType", mpesaConfig.getPullRegisterRequestType());
+        body.put("NominatedNumber", nominatedNumber);
+        body.put("CallBackURL", pullCallbackUrl());
 
         return webClientBuilder.build()
                 .post()
@@ -55,32 +60,42 @@ public class DarajaPullRegisterClient {
                 .block(mpesaConfig.getPullRegisterTimeout());
     }
 
-    public String registerFallback(PaymentAccount account, Throwable throwable) {
+    public String registerFallback(PaymentAccount account, String nominatedNumber, Throwable throwable) {
         throw new DarajaPullRegistrationService.DarajaRegistrationException(
                 "Daraja Pull registration circuit breaker fallback", throwable);
     }
 
+    String pullCallbackUrl() {
+        String configured = mpesaConfig.getPullCallbackUrl();
+        if (configured != null && !configured.isBlank()) {
+            return configured.trim();
+        }
+        String stk = mpesaConfig.getCallbackUrl() == null ? "" : mpesaConfig.getCallbackUrl().trim();
+        return stk.endsWith("/callback")
+                ? stk.substring(0, stk.length() - "/callback".length()) + "/pull/callback"
+                : stk;
+    }
+
     /**
-     * BASIC is the scheme Safaricom documents for this endpoint; the query endpoint uses a
-     * Bearer token instead. The two genuinely differ and the difference is not discoverable
-     * from this repository, so it is configuration rather than a constant — see
+     * BEARER (the default) is the scheme in Safaricom's Postman collection and Daraja
+     * reference, the same token the query endpoint uses. BASIC stays selectable through
      * {@code mpesa.pull-register-auth}.
      */
     private void applyAuth(HttpHeaders headers, PaymentAccount account,
                            MpesaService.MpesaCredentials credentials) {
-        if ("BEARER".equalsIgnoreCase(mpesaConfig.getPullRegisterAuth())) {
-            String companyCode = account.getCompany() != null ? account.getCompany().getCode() : null;
-            if (companyCode == null || companyCode.isBlank()) {
-                throw new DarajaPullRegistrationService.DarajaRegistrationException(
-                        "Cannot register with a Bearer token: payment account " + account.getId()
-                                + " has no company to resolve a token for.", null);
-            }
-            headers.set(HttpHeaders.AUTHORIZATION,
-                    "Bearer " + mpesaService.getAccessTokenForCompany(companyCode));
+        if ("BASIC".equalsIgnoreCase(mpesaConfig.getPullRegisterAuth())) {
+            String basic = credentials.consumerKey() + ":" + credentials.consumerSecret();
+            headers.set(HttpHeaders.AUTHORIZATION, "Basic " + Base64.getEncoder()
+                    .encodeToString(basic.getBytes(StandardCharsets.UTF_8)));
             return;
         }
-        String basic = credentials.consumerKey() + ":" + credentials.consumerSecret();
-        headers.set(HttpHeaders.AUTHORIZATION, "Basic " + Base64.getEncoder()
-                .encodeToString(basic.getBytes(StandardCharsets.UTF_8)));
+        String companyCode = account.getCompany() != null ? account.getCompany().getCode() : null;
+        if (companyCode == null || companyCode.isBlank()) {
+            throw new DarajaPullRegistrationService.DarajaRegistrationException(
+                    "Cannot register with a Bearer token: payment account " + account.getId()
+                            + " has no company to resolve a token for.", null);
+        }
+        headers.set(HttpHeaders.AUTHORIZATION,
+                "Bearer " + mpesaService.getAccessTokenForCompany(companyCode));
     }
 }
