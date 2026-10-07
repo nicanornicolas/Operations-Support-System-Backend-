@@ -21,4 +21,8 @@ public class CompanyPaymentAccountView {
     /** Key, secret and passkey are all stored: the account can request payments. */
     private final Boolean credentialsComplete;
     private final String pullRegistrationStatus;
+    /** When Safaricom last answered a registration or a check, and what went wrong if it failed. */
+    private final java.time.LocalDateTime pullRegisteredAt;
+    private final String pullRegistrationError;
+    private final String pullNominatedNumber;
 }

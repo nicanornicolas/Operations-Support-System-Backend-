@@ -21,6 +21,10 @@ public class PaymentAccountUpdateRequest {
     @Size(max = 512, message = "Passkey must be at most 512 characters")
     private String passkey;
 
+    /** The organisation's nominated Safaricom line; setting it registers an unregistered account. */
+    @Size(max = 20, message = "Nominated number must be at most 20 characters")
+    private String nominatedNumber;
+
     private Boolean isDefault;
 
     private Boolean isActive;

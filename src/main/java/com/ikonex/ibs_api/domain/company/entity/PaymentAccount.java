@@ -78,6 +78,10 @@ public class PaymentAccount {
     @Column(name = "pull_registered_by", length = 64)
     private String pullRegisteredBy;
 
+    /** The organisation's Safaricom line that Pull registration is sent with. Digits only. */
+    @Column(name = "pull_nominated_number", length = 20)
+    private String pullNominatedNumber;
+
     @PrePersist
     protected void onCreate() {
         LocalDateTime nowEat = LocalDateTime.now(ZoneId.of("Africa/Nairobi"));
