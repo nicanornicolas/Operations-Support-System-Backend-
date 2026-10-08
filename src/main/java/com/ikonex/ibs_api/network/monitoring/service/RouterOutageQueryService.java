@@ -24,11 +24,20 @@ public class RouterOutageQueryService {
      * @param openOnly    only outages still in progress
      * @param days        how far back closed outages are listed (1-90); open ones are always listed
      */
+    /** Company code that owns the outage, or null when there is no such outage. */
+    public String companyOf(UUID outageId) {
+        List<String> rows = jdbcTemplate.queryForList(
+                "SELECT COALESCE(company_id, '') FROM network_outages WHERE id = ?", String.class, outageId);
+        return rows.isEmpty() ? null : rows.get(0);
+    }
+
     public List<RouterOutageDTO> list(String companyCode, Long routerId, boolean openOnly, int days) {
         int span = Math.max(1, Math.min(days, 90));
         return jdbcTemplate.query("""
                 SELECT o.id, o.router_idxno, r.name AS router_name, d.device_id, o.station_id, o.company_id,
                        o.status, o.cause, o.router_restarted, o.detected_by, o.reason,
+                       o.credit_status, o.credited_sessions, o.credited_minutes, o.closed_by,
+                       CASE WHEN o.outage_sms_at IS NULL THEN NULL ELSE o.outage_sms_count END AS outage_sms_count,
                        (o.started_at AT TIME ZONE 'Africa/Nairobi') AS started_at,
                        (o.resolved_at AT TIME ZONE 'Africa/Nairobi') AS resolved_at,
                        GREATEST(0, EXTRACT(EPOCH FROM (
@@ -65,6 +74,11 @@ public class RouterOutageQueryService {
                     .routerRestarted((Boolean) rs.getObject("router_restarted"))
                     .detectedBy(rs.getString("detected_by"))
                     .reason(rs.getString("reason"))
+                    .creditStatus(rs.getString("credit_status") != null ? rs.getString("credit_status") : "PENDING")
+                    .creditedSessions(rs.getInt("credited_sessions"))
+                    .creditedMinutes(rs.getLong("credited_minutes"))
+                    .outageSmsCount((Integer) rs.getObject("outage_sms_count"))
+                    .closedBy(rs.getString("closed_by"))
                     .build();
         }, companyCode, companyCode, routerId, routerId, openOnly, span, MAX_ROWS);
     }

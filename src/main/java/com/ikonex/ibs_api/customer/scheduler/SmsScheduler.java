@@ -61,6 +61,10 @@ public class SmsScheduler {
     }
 
     void send(PppoeSubscription subscription, String type, String message) {
+        if (subscription.getPausedAt() != null) {
+            // paused by customer care: its dates are frozen, so date-based reminders do not apply
+            return;
+        }
         java.util.Optional<CustomerUser> customerUserOpt = java.util.Optional.empty();
         if (subscription.getCustomerIdxno() != null) {
             customerUserOpt = customerUserRepository.findById(subscription.getCustomerIdxno());

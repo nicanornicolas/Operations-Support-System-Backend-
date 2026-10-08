@@ -35,4 +35,15 @@ public class RouterOutageDTO {
     @Schema(description = "PROBE when opened by the health job, MANUAL when entered by a person.")
     private String detectedBy;
     private String reason;
+    @Schema(description = "PENDING: not decided yet. APPLIED: sessions were given the lost time back. NOT_ELIGIBLE: "
+            + "the router stayed on, or the outage was closed by hand. REFUSED: an administrator refused it.")
+    private String creditStatus;
+    @Schema(description = "Hotspot sessions that were given time back.")
+    private int creditedSessions;
+    @Schema(description = "Minutes given back in total, each session limited to what it had left.")
+    private long creditedMinutes;
+    @Schema(description = "Phone numbers the outage SMS was queued for; null when no SMS was sent.")
+    private Integer outageSmsCount;
+    @Schema(description = "Who closed the outage by hand; null when the health job closed it.")
+    private String closedBy;
 }

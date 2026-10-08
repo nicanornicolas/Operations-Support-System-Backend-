@@ -165,6 +165,20 @@ public class RouterOutageTracker {
         if (answered != null && answered.isAfter(latest.get(latest.size() - 1).at())) {
             return;
         }
+        // Closed by a person (retired router, false alarm): stays closed until the router
+        // has answered at least once since.
+        List<Timestamp> heldClosedAt = jdbcTemplate.queryForList("""
+                SELECT (o.resolved_at AT TIME ZONE 'Africa/Nairobi') FROM network_outages o
+                WHERE o.router_idxno = ? AND o.closed_by IS NOT NULL
+                  AND o.resolved_at = (SELECT max(resolved_at) FROM network_outages WHERE router_idxno = ?)
+                  AND NOT EXISTS (SELECT 1 FROM router_health_snapshots s
+                                  WHERE s.router_id = o.router_idxno AND s.reachable
+                                    AND s.created_at > (o.resolved_at AT TIME ZONE 'Africa/Nairobi'))
+                """, Timestamp.class, routerId, routerId);
+        if (!heldClosedAt.isEmpty() && heldClosedAt.get(0) != null
+                && (answered == null || !answered.isAfter(heldClosedAt.get(0).toInstant()))) {
+            return;
+        }
 
         // Start of the outage: the first failed check since the router last answered (looking
         // back a day at most, and never into an earlier outage).

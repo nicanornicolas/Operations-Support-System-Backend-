@@ -18,12 +18,20 @@ public class SessionExpiryScheduler {
 
     private final HotspotSessionService sessionService;
     private final TenantRunner tenantRunner;
+    private final com.ikonex.ibs_api.network.monitoring.service.OutageResponseService outageResponse;
 
     @Scheduled(fixedDelay = 300_000)
     public void expireSessions() {
         log.debug("[Scheduler] Checking for expired hotspot sessions...");
         LocalDateTime now = BusinessTime.nowEat();
-        tenantRunner.forEachByCompany("job:hotspot-session-expiry", sessionService.findSessionsToExpire(now),
+        // Sessions on a router that is in an outage are left running: the time they lose is
+        // given back when the router returns, and that needs them to still be active.
+        java.util.Map<Long, LocalDateTime> protectedDevices = outageResponse.protectedDevices();
+        java.util.List<HotspotSession> due = sessionService.findSessionsToExpire(now).stream()
+                .filter(s -> !com.ikonex.ibs_api.network.monitoring.service.OutageResponseService
+                        .isProtected(s, protectedDevices))
+                .toList();
+        tenantRunner.forEachByCompany("job:hotspot-session-expiry", due,
                 HotspotSession::getCompanyId, session -> sessionService.expireSession(session, now));
     }
 }
