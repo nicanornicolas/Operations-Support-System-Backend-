@@ -406,7 +406,7 @@ One row per owned router. `entries_credited` starts at 0 and grows with each pay
 
 ## Part K — Releasing a row-security wave
 
-A wave makes the database itself keep each company's rows apart for one module. Each wave is one migration file and is deployed **alone**. Wave 1 is finance: `V2026100703__row_security_wave1_finance.sql`.
+A wave makes the database itself keep each company's rows apart for one module. Each wave is one migration file and is deployed **alone**. Wave 1 is finance: `V2026100802__row_security_wave1_finance.sql`.
 
 **Before** (once per wave): the foundation `V2026100701` is live, and the list of work with no company has been checked against the wave's tables:
 
@@ -420,9 +420,11 @@ docker logs --since 72h ibs-api 2>&1 | grep -o 'TENANCY_UNBOUND origin="[^"]*" c
 docker logs --since 10m ibs-api 2>&1 | grep -E "ROW_SECURITY|Successfully applied|Migration .* failed"
 ```
 
-Expected for wave 1: `Successfully applied 1 migration … v2026100703` and `ROW_SECURITY tables_secured=7 tables_open=…`.
+Expected for wave 1: `Successfully applied 1 migration … v2026100802` and `ROW_SECURITY tables_secured=8 tables_open=46` (the eighth is `tenant_role_permissions`, secured since 3 October).
 
-**Check the same hour**, as a company admin and as SYSADMIN (all companies, then inside one company): Finance dashboard, Chart of Accounts, Expenses, Statements, Invoices, M-Pesa Reconciliation. Figures must be the same as before the deploy. Then make one real payment (hotspot, any amount) and see it under Payments.
+**Before the deploy, write down** (or screenshot) the figures on each screen of the module, so there is something to compare with: for finance, the Executive Dashboard cards, the trial balance (debits, credits, number of accounts) and the Chart of Accounts totals.
+
+**Check the same hour**, as a company admin and as SYSADMIN (all companies, then inside one company): Finance dashboard, Chart of Accounts, Expenses, Statements, Invoices, M-Pesa Reconciliation. Figures must be the same as before the deploy. An empty or zero panel where there was a figure before is a defect, even if the rest of the page looks right (2026-10-08: the trial balance was empty while revenue was correct). Then make one real payment (hotspot, any amount) and see it under Payments.
 
 **Watch for two days:**
 

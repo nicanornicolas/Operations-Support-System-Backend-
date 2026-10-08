@@ -1,5 +1,6 @@
 package com.ikonex.ibs_api.paymentintegration.controller;
 
+import com.ikonex.ibs_api.security.permission.PublicEndpoint;
 import com.ikonex.ibs_api.paymentintegration.dto.MpesaCallbackDto;
 import com.ikonex.ibs_api.paymentintegration.service.UnifiedPaymentCallbackService;
 import lombok.RequiredArgsConstructor;
@@ -20,6 +21,7 @@ public class LegacyPaymentController {
     private final com.ikonex.ibs_api.paymentintegration.service.PaymentCallbackGateway paymentCallbackGateway;
 
     @PostMapping("/mpesa/callback")
+    @PublicEndpoint("POST /api/payments/mpesa/callback — legacy M-Pesa callback (IP/token gated)")
     public ResponseEntity<String> legacyMpesaCallback(@RequestBody MpesaCallbackDto callbackDto) {
         log.info("M-Pesa callback received on LEGACY endpoint /api/payments/mpesa/callback - forwarding to unified service");
         paymentCallbackGateway.process(callbackDto);

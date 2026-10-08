@@ -67,6 +67,17 @@ public class HotspotSession {
     @Column(name = "session_timeout")
     private Long sessionTimeout;
 
+    /** Set while sessionStatus is PAUSED: when a person paused it. */
+    @Column(name = "paused_at")
+    private java.time.OffsetDateTime pausedAt;
+
+    /** Time the session had left when it was paused; given back when it is resumed. */
+    @Column(name = "paused_remaining_seconds")
+    private Long pausedRemainingSeconds;
+
+    @Column(name = "pause_count", nullable = false)
+    private Integer pauseCount = 0;
+
     @Column(name = "concurrent_user_limit")
     private Integer concurrentUserLimit;
 
@@ -100,6 +111,15 @@ public class HotspotSession {
     
     public Long getSessionTimeout() { return sessionTimeout; }
     public void setSessionTimeout(Long sessionTimeout) { this.sessionTimeout = sessionTimeout; }
+
+    public java.time.OffsetDateTime getPausedAt() { return pausedAt; }
+    public void setPausedAt(java.time.OffsetDateTime pausedAt) { this.pausedAt = pausedAt; }
+
+    public Long getPausedRemainingSeconds() { return pausedRemainingSeconds; }
+    public void setPausedRemainingSeconds(Long pausedRemainingSeconds) { this.pausedRemainingSeconds = pausedRemainingSeconds; }
+
+    public Integer getPauseCount() { return pauseCount; }
+    public void setPauseCount(Integer pauseCount) { this.pauseCount = pauseCount; }
 
     public Integer getConcurrentUserLimit() { return concurrentUserLimit; }
     public void setConcurrentUserLimit(Integer concurrentUserLimit) { this.concurrentUserLimit = concurrentUserLimit; }

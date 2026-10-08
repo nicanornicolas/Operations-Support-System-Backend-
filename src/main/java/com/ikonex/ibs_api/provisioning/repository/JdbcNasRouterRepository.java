@@ -92,6 +92,8 @@ public class JdbcNasRouterRepository implements NasRouterRepository {
                            router_id, cpu_usage, total_memory, free_memory, active_pppoe_sessions,
                            active_hotspot_sessions, uptime, latency_ms, created_at
                     FROM router_health_snapshots
+                    -- an outage row carries no readings; the list shows the last real ones
+                    WHERE reachable
                     ORDER BY router_id, created_at DESC
                 ),
                 active_radacct AS (
