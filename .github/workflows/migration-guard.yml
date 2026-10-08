@@ -20,3 +20,6 @@ jobs:
             BASE="${{ github.event.before }}"
           fi
           bash .github/scripts/check-immutable-migrations.sh "$BASE"
+
+      - name: Check migration versions are unique
+        run: bash .github/scripts/check-unique-migration-versions.sh

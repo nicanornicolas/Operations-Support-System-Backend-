@@ -9,4 +9,6 @@ import java.util.List;
 @Repository
 public interface SmsMessageRepository extends JpaRepository<SmsMessage, Long> {
     List<SmsMessage> findByCustomerIdxnoAndCompanyIdOrderBySentAtDesc(Long customerIdxno, String companyId);
+
+    java.util.Optional<SmsMessage> findFirstByCompanyIdAndDedupeKey(String companyId, String dedupeKey);
 }

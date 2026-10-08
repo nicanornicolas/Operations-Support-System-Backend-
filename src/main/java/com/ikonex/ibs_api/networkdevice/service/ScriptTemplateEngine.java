@@ -44,7 +44,15 @@ public class ScriptTemplateEngine {
     }
 
     public String renderErrorScript() {
-        return ":log error \"IBS ZTP bootstrap rejected. Request a new provisioning command.\";";
+        return renderErrorScript("REJECTED", "Request a new provisioning command.");
+    }
+
+    /**
+     * What a router is served instead of its script. The code and the advice end up in the
+     * router's log, where the technician reads them; they say nothing about the server.
+     */
+    public String renderErrorScript(String code, String advice) {
+        return ":log error \"IBS ZTP bootstrap rejected (" + q(code) + "). " + q(advice) + "\";";
     }
 
     /** Everything that differs from one router to the next. */
@@ -147,7 +155,9 @@ public class ScriptTemplateEngine {
 /ip service set www port=80 address="" disabled=no
 /ip service set api port=8728 address="{{tunnelCidr}}" disabled=no
 /ip service set ssh address="{{tunnelCidr}}" disabled=no
-/ip service set winbox address="{{tunnelCidr}}" disabled=no
+# WinBox is not limited by address here: that can also shut out WinBox by MAC address, the only
+# way in for a technician at the router. The firewall below keeps WinBox by IP to the tunnel.
+/ip service set winbox address="" disabled=no
 
 # 2. WAN and DNS. An existing WAN client (DHCP, PPPoE or static) is left alone.
 :if ([:len [/ip dhcp-client find interface="{{wan}}"]] = 0 && [:len [/ip address find interface="{{wan}}"]] = 0 && [:len [/interface pppoe-client find interface="{{wan}}"]] = 0) do={
@@ -180,6 +190,13 @@ public class ScriptTemplateEngine {
 :if ([:len [/interface bridge find name="bridge-subscribers"]] = 0) do={
     /interface bridge add name="bridge-subscribers" protocol-mode=rstp vlan-filtering=no igmp-snooping=no comment="IBS subscriber bridge"
 }
+# WinBox by MAC address and neighbour discovery stay available on the customer ports, as on a
+# factory router: without this a technician plugged into the router can no longer reach it.
+:if ([:len [/interface list find name="LAN"]] = 0) do={ /interface list add name="LAN" comment="IBS local access" }
+:do { /interface list member add list="LAN" interface="bridge-subscribers" } on-error={}
+:do { /tool mac-server set allowed-interface-list=LAN } on-error={}
+:do { /tool mac-server mac-winbox set allowed-interface-list=LAN } on-error={}
+:do { /ip neighbor discovery-settings set discover-interface-list=LAN } on-error={}
 :do { /interface bridge port remove [find] } on-error={}
 :foreach port in=[/interface ethernet find] do={
     :local portName [/interface ethernet get $port name]
@@ -239,6 +256,7 @@ public class ScriptTemplateEngine {
 /ip firewall filter add chain=input action=accept connection-state=established,related comment="IBS established"
 /ip firewall filter add chain=input action=drop connection-state=invalid comment="IBS invalid"
 /ip firewall filter add chain=input action=accept in-interface="wg-ibs" comment="IBS management overlay"
+/ip firewall filter add chain=input action=drop protocol=tcp dst-port=8291 comment="IBS WinBox by IP over the tunnel only"
 /ip firewall filter add chain=input action=reject reject-with=tcp-reset protocol=tcp dst-port=853 comment="IBS no private DNS"
 /ip firewall filter add chain=input action=accept protocol=udp dst-port=67 in-interface="bridge-subscribers" comment="IBS subscriber DHCP"
 /ip firewall filter add chain=input action=accept protocol=udp dst-port=53 in-interface="bridge-subscribers" comment="IBS subscriber DNS"

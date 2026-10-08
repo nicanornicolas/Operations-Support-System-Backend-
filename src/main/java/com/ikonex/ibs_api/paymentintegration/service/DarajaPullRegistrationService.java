@@ -22,10 +22,14 @@ import java.util.UUID;
  * degrades to UNMATCHED_IN_DARAJA, and the reconciliation endpoint reports NOT_RUN --
  * which is the §19 state this service exists to leave.
  *
- * Registration is poll-only (CallbackMethod: Poll, no callback URL). The sweep already
- * polls hourly, so a confirmation callback would add an unauthenticated inbound surface
- * with no consumer, and the existing /api/v1/payments/mpesa/callback binds MpesaCallbackDto
- * and would reject a Pull payload anyway.
+ * The request is Daraja's "Pull API - Register URL": ShortCode, RequestType "Pull",
+ * NominatedNumber and CallBackURL, sent with the company's OAuth token. The nominated
+ * number is a Safaricom line of the organisation that owns the shortcode. It is given with
+ * the payment account and kept on it; an account without one is never sent.
+ * <p>
+ * Registering a registered shortcode again is how a registration is confirmed: Safaricom
+ * answers "already registered", which is recorded with the time of the answer.
+ * </p>
  *
  * NEVER throws. A shortcode that cannot be registered is a degraded-reconciliation
  * condition, not a broken tenant: onboarding, payment collection and startup must all
@@ -39,6 +43,8 @@ public class DarajaPullRegistrationService {
     public static final String STATUS_REGISTERED = "REGISTERED";
     public static final String STATUS_ALREADY_REGISTERED = "ALREADY_REGISTERED";
     public static final String STATUS_FAILED = "FAILED";
+    /** Not sent: no nominated number was given. Nothing is recorded on the account. */
+    public static final String STATUS_SKIPPED = "SKIPPED";
 
     private static final String ACTOR_SYSTEM = "SYSTEM";
     private static final int MAX_ERROR_CHARS = 2000;
@@ -66,17 +72,13 @@ public class DarajaPullRegistrationService {
     }
 
     /**
-     * Registers one payment account. Runs in its own transaction (REQUIRES_NEW) so a
-     * recorded FAILED state survives even when the caller's transaction later rolls
-     * back -- a rolled-back registration record would make the next boot retry blindly.
-     */
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
-    /**
      * {@link #register} for a dashboard caller. {@code companyScope} is the caller's company
      * (null for a SYSADMIN viewing all companies). An account of another company gets the
      * same "not found" answer as one that does not exist, and nothing is sent or recorded.
      */
-    public RegistrationResult registerWithinCompany(UUID paymentAccountId, String actor, String companyScope) {
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public RegistrationResult registerWithinCompany(UUID paymentAccountId, String actor, String companyScope,
+                                                    String nominatedNumber) {
         if (companyScope != null) {
             boolean own = paymentAccountRepository.findById(paymentAccountId)
                     .map(account -> account.getCompany() != null
@@ -86,10 +88,42 @@ public class DarajaPullRegistrationService {
                 return new RegistrationResult(STATUS_FAILED, null, "Payment account " + paymentAccountId + " not found");
             }
         }
-        return register(paymentAccountId, actor);
+        return register(paymentAccountId, actor, nominatedNumber);
     }
 
+    /**
+     * Registers with the nominated number already stored on the account, if there is one.
+     * Its own transaction, like the other entry points: it is called after the commit of the
+     * transaction that added the account, where a joined transaction would never be saved.
+     */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
     public RegistrationResult register(UUID paymentAccountId, String actor) {
+        return register(paymentAccountId, actor, null);
+    }
+
+    /**
+     * A nominated number as it is stored and sent: digits only. Null when nothing was given.
+     *
+     * @throws IllegalArgumentException when something was given that is not a phone number
+     */
+    public static String normalizeNominatedNumber(String raw) {
+        String digits = raw == null ? "" : raw.replaceAll("[\\s+-]", "");
+        if (digits.isEmpty()) {
+            return null;
+        }
+        if (!digits.matches("\\d{9,12}")) {
+            throw new IllegalArgumentException("The nominated number must be a phone number, for example 0722000000.");
+        }
+        return digits;
+    }
+
+    /**
+     * Registers one payment account. Runs in its own transaction (REQUIRES_NEW) so a
+     * recorded FAILED state survives even when the caller's transaction later rolls
+     * back -- a rolled-back registration record would make the next boot retry blindly.
+     */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public RegistrationResult register(UUID paymentAccountId, String actor, String nominatedNumber) {
         Optional<PaymentAccount> found = paymentAccountRepository.findById(paymentAccountId);
         if (found.isEmpty()) {
             return record(paymentAccountId, null, STATUS_FAILED, "SYSTEM",
@@ -97,20 +131,59 @@ public class DarajaPullRegistrationService {
         }
         PaymentAccount account = found.get();
         String shortCode = account.getShortCode();
+        String nominated;
         try {
-            String raw = registerClient.register(account);
+            nominated = normalizeNominatedNumber(nominatedNumber);
+        } catch (IllegalArgumentException invalid) {
+            return new RegistrationResult(STATUS_SKIPPED, shortCode, invalid.getMessage());
+        }
+        if (nominated == null) {
+            nominated = account.getPullNominatedNumber();   // the one given when the account was set up
+        } else if (!nominated.equals(account.getPullNominatedNumber())) {
+            // kept, so the registration can be repeated later to confirm it
+            account.setPullNominatedNumber(nominated);
+            paymentAccountRepository.save(account);
+        }
+        if (nominated == null || nominated.isBlank()) {
+            log.info("[Daraja-Pull] Shortcode {} not registered: no nominated number given", shortCode);
+            return new RegistrationResult(STATUS_SKIPPED, shortCode,
+                    "Safaricom needs a nominated number: a Safaricom line of the organisation that owns this shortcode.");
+        }
+        try {
+            String raw = registerClient.register(account, nominated);
             String outcome = classify(raw);
             if (STATUS_ALREADY_REGISTERED.equals(outcome)) {
                 log.info("[Daraja-Pull] Shortcode {} was already registered; recording and moving on", shortCode);
-            } else {
+            } else if (STATUS_REGISTERED.equals(outcome)) {
                 log.info("[Daraja-Pull] Registered shortcode {} for company {}",
                         shortCode, account.getCompany() != null ? account.getCompany().getCode() : "?");
+            } else {
+                log.warn("[Daraja-Pull] Safaricom did not register shortcode {}: {}", shortCode, truncate(raw));
             }
             return record(paymentAccountId, shortCode, outcome, actor, truncate(raw));
         } catch (Exception ex) {
-            log.warn("[Daraja-Pull] Registration failed for shortcode {}: {}", shortCode, ex.getMessage());
-            return record(paymentAccountId, shortCode, STATUS_FAILED, actor, truncate(ex.toString()));
+            String reason = safaricomAnswer(ex);
+            log.warn("[Daraja-Pull] Registration failed for shortcode {}: {}", shortCode, reason);
+            return record(paymentAccountId, shortCode, STATUS_FAILED, actor, truncate(reason));
         }
+    }
+
+    /**
+     * What Safaricom actually said. The circuit-breaker fallback wraps the real failure, and
+     * its own message ("circuit breaker fallback") tells an operator nothing; the HTTP status
+     * and body of the refused call are what they need.
+     */
+    private static String safaricomAnswer(Throwable ex) {
+        for (Throwable t = ex; t != null && t != t.getCause(); t = t.getCause()) {
+            if (t instanceof WebClientResponseException http) {
+                return "HTTP " + http.getStatusCode().value() + " " + http.getResponseBodyAsString();
+            }
+        }
+        Throwable root = ex;
+        while (root.getCause() != null && root.getCause() != root) {
+            root = root.getCause();
+        }
+        return root.getClass().getSimpleName() + ": " + root.getMessage();
     }
 
     /**
@@ -128,12 +201,16 @@ public class DarajaPullRegistrationService {
         return registerUnregistered(actor);
     }
 
-    /** Registers every active account that has never been successfully registered. */
+    /**
+     * Registers every active account that has never been successfully registered and has a
+     * nominated number. One without a number cannot be sent and is not counted.
+     */
     public int registerUnregistered(String actor) {
         int attempted = 0;
         for (PaymentAccount account : paymentAccountRepository.findByIsActiveTrue()) {
-            if (account.getPullRegistrationStatus() == null
-                    || STATUS_FAILED.equals(account.getPullRegistrationStatus())) {
+            boolean hasNumber = account.getPullNominatedNumber() != null && !account.getPullNominatedNumber().isBlank();
+            if (hasNumber && (account.getPullRegistrationStatus() == null
+                    || STATUS_FAILED.equals(account.getPullRegistrationStatus()))) {
                 register(account.getId(), actor);
                 attempted++;
             }
@@ -147,11 +224,16 @@ public class DarajaPullRegistrationService {
         }
         try {
             JsonNode root = objectMapper.readTree(raw);
-            String responseCode = text(root, "ResponseCode", text(root, "ResultCode", ""));
-            if ("0".equals(responseCode)) {
+            // Daraja answers the register call with ResponseStatus: 1000 registered,
+            // 1001 already registered. The other names and "0" are kept for older answers.
+            String responseCode = text(root, "ResponseStatus", text(root, "ResponseCode", text(root, "ResultCode", "")));
+            if ("1000".equals(responseCode) || "0".equals(responseCode)) {
                 return STATUS_REGISTERED;
             }
-            String description = text(root, "ResponseDescription", "");
+            String description = text(root, "ResponseDescription", text(root, "ResponseMessage", ""));
+            if ("1001".equals(responseCode)) {
+                return STATUS_ALREADY_REGISTERED;
+            }
             // Safaricom answers a repeat register with a non-zero code and a description
             // saying so. That is a success for us: the shortcode IS registered.
             String normalized = description.toLowerCase();

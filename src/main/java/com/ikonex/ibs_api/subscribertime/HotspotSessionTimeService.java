@@ -1,0 +1,165 @@
+package com.ikonex.ibs_api.subscribertime;
+
+import com.ikonex.ibs_api.common.exception.ApiException;
+import com.ikonex.ibs_api.common.util.ApiTime;
+import com.ikonex.ibs_api.common.util.BusinessTime;
+import com.ikonex.ibs_api.networkdevice.entity.HotspotSession;
+import com.ikonex.ibs_api.networkdevice.repository.HotspotSessionRepository;
+import com.ikonex.ibs_api.networkdevice.service.HotspotSessionService;
+import com.ikonex.ibs_api.networkdiscovery.service.RouterScopeGuard;
+import com.ikonex.ibs_api.subscribertime.SubscriberTimeDtos.HotspotSessionTime;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.http.HttpStatus;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.time.Duration;
+import java.time.LocalDateTime;
+import java.time.OffsetDateTime;
+import java.util.List;
+
+/**
+ * Add time to, pause and resume one hotspot session, by a person at the customer care desk.
+ * The billing record (hotspot_session) and RADIUS change in the same transaction.
+ * <p>
+ * A session that is online keeps the time limit the router was given at login. After time
+ * is added, the router drops it at the old limit and the device signs back in by itself
+ * (MAC login) with the new one.
+ */
+@Service
+@RequiredArgsConstructor
+@Slf4j
+public class HotspotSessionTimeService {
+
+    private final HotspotSessionRepository sessionRepository;
+    private final HotspotSessionService sessionService;
+    private final RouterScopeGuard scopeGuard;
+    private final TimeAdjustmentRules rules;
+    private final JdbcTemplate jdbcTemplate;
+
+    @Transactional
+    public HotspotSessionTime addTime(Long sessionId, Long minutes, String reason) {
+        rules.requireReason(reason);
+        long add = minutes == null ? 0 : minutes;
+        rules.requireMayAdd(add);
+        HotspotSession session = require(sessionId);
+
+        if ("PAUSED".equals(session.getSessionStatus())) {
+            long left = session.getPausedRemainingSeconds() == null ? 0 : session.getPausedRemainingSeconds();
+            session.setPausedRemainingSeconds(left + add * 60);
+            sessionRepository.save(session);
+        } else if ("ACTIVE".equals(session.getSessionStatus()) && session.getExpiresAt() != null) {
+            LocalDateTime now = BusinessTime.nowEat();
+            LocalDateTime base = session.getExpiresAt().isAfter(now) ? session.getExpiresAt() : now;
+            session.setExpiresAt(base.plusMinutes(add));
+            sessionRepository.save(session);
+            sessionService.resyncRadius(session);
+        } else {
+            throw new ApiException("Time can only be added to a session that is active or paused. "
+                    + "For one that has ended, issue a compensation voucher.", HttpStatus.CONFLICT);
+        }
+        log.info("[SUBSCRIBER-TIME] +{} min on hotspot session {} ({})", add, sessionId, session.getCompanyId());
+        return toDto(session);
+    }
+
+    @Transactional
+    public HotspotSessionTime pause(Long sessionId, String reason) {
+        rules.requireReason(reason);
+        HotspotSession session = require(sessionId);
+        if (!"ACTIVE".equals(session.getSessionStatus()) || session.getExpiresAt() == null) {
+            throw new ApiException("Only an active session can be paused.", HttpStatus.CONFLICT);
+        }
+        long remaining = Duration.between(BusinessTime.nowEat(), session.getExpiresAt()).getSeconds();
+        if (remaining <= 0) {
+            throw new ApiException("This session has no time left to pause.", HttpStatus.CONFLICT);
+        }
+        int used = session.getPauseCount() == null ? 0 : session.getPauseCount();
+        rules.requireMayPause(packageHours(session), used);
+
+        session.setSessionStatus("PAUSED");
+        session.setPausedAt(OffsetDateTime.now());
+        session.setPausedRemainingSeconds(remaining);
+        session.setPauseCount(used + 1);
+        sessionRepository.save(session);
+        sessionService.cutOff(session);
+        log.info("[SUBSCRIBER-TIME] paused hotspot session {} with {}s left ({})", sessionId, remaining, session.getCompanyId());
+        return toDto(session);
+    }
+
+    @Transactional
+    public HotspotSessionTime resume(Long sessionId) {
+        HotspotSession session = require(sessionId);
+        if (!"PAUSED".equals(session.getSessionStatus())) {
+            throw new ApiException("This session is not paused.", HttpStatus.CONFLICT);
+        }
+        long remaining = session.getPausedRemainingSeconds() == null ? 0 : session.getPausedRemainingSeconds();
+        session.setExpiresAt(BusinessTime.nowEat().plusSeconds(remaining));
+        session.setSessionStatus("ACTIVE");
+        session.setEndedAt(null);
+        session.setPausedAt(null);
+        session.setPausedRemainingSeconds(null);
+        sessionRepository.save(session);
+        // RADIUS rows are back; the device signs in by itself (MAC login) the next time it connects.
+        sessionService.resyncRadius(session);
+        log.info("[SUBSCRIBER-TIME] resumed hotspot session {} with {}s ({})", sessionId, remaining, session.getCompanyId());
+        return toDto(session);
+    }
+
+    /** Paused sessions in the caller's company, newest pause first. */
+    @Transactional(readOnly = true)
+    public List<HotspotSessionTime> listPaused() {
+        String company = scopeGuard.scopeCompany();
+        List<Long> ids = jdbcTemplate.queryForList("""
+                SELECT id FROM hotspot_session
+                WHERE session_status = 'PAUSED'
+                  AND (CAST(? AS varchar) IS NULL OR lower(company_id) = lower(CAST(? AS varchar)))
+                ORDER BY paused_at DESC NULLS LAST
+                LIMIT 200
+                """, Long.class, company, company);
+        return sessionRepository.findAllById(ids).stream()
+                .sorted((a, b) -> Integer.compare(ids.indexOf(a.getId()), ids.indexOf(b.getId())))
+                .map(this::toDto)
+                .toList();
+    }
+
+    @Transactional(readOnly = true)
+    public HotspotSessionTime get(Long sessionId) {
+        return toDto(require(sessionId));
+    }
+
+    private HotspotSession require(Long sessionId) {
+        HotspotSession session = sessionRepository.findById(sessionId)
+                .orElseThrow(() -> new ApiException("Session not found", HttpStatus.NOT_FOUND));
+        String company = scopeGuard.scopeCompany();
+        if (company != null && !company.equalsIgnoreCase(session.getCompanyId())) {
+            // another company's session is reported as missing, never confirmed
+            throw new ApiException("Session not found", HttpStatus.NOT_FOUND);
+        }
+        return session;
+    }
+
+    /** Length of the package the session was bought with, in hours. */
+    private long packageHours(HotspotSession session) {
+        if (session.getDurationHours() != null && session.getDurationHours() > 0) {
+            return session.getDurationHours();
+        }
+        if (session.getStartedAt() != null && session.getExpiresAt() != null) {
+            return Duration.between(session.getStartedAt(), session.getExpiresAt()).toHours();
+        }
+        return 0;
+    }
+
+    private HotspotSessionTime toDto(HotspotSession s) {
+        boolean paused = "PAUSED".equals(s.getSessionStatus());
+        String phone = s.getPayerPhone() != null && !s.getPayerPhone().isBlank() ? s.getPayerPhone() : s.getClientPhone();
+        return new HotspotSessionTime(
+                s.getId(), s.getVoucherCode(), phone, s.getPackageName(), s.getSessionStatus(),
+                paused || s.getExpiresAt() == null ? null : ApiTime.fromEat(s.getExpiresAt()),
+                paused ? s.getPausedRemainingSeconds() : null,
+                s.getPausedAt() == null ? null : s.getPausedAt().toInstant(),
+                s.getPauseCount() == null ? 0 : s.getPauseCount(),
+                rules.pausesAllowed(packageHours(s)));
+    }
+}

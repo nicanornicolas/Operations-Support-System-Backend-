@@ -10,7 +10,39 @@ import java.util.Map;
  */
 public final class RouterOsReplies {
 
+    /** Where both clients keep a sentence's reply word ({@code !re}, {@code !done}, {@code !trap}). */
+    public static final String REPLY_KEY = ".reply";
+
     private RouterOsReplies() {
+    }
+
+    /**
+     * True for a data row. Reads {@link #REPLY_KEY} because a row's own {@code type}
+     * attribute (an interface is {@code ether}, {@code bridge}, ...) replaces the
+     * {@code type} key that also holds the reply word.
+     */
+    public static boolean isRecord(Map<String, String> sentence) {
+        String reply = sentence.get(REPLY_KEY);
+        return "!re".equals(reply != null ? reply : sentence.get("type"));
+    }
+
+    /** RouterOS durations such as {@code 12ms345us}, {@code 1s20ms} or {@code 850us}, in whole milliseconds. */
+    public static Integer durationMillis(String value) {
+        if (value == null || value.isBlank()) return null;
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("(\\d+)(ms|us|s|m)").matcher(value.trim());
+        double millis = 0;
+        boolean any = false;
+        while (m.find()) {
+            any = true;
+            long n = Long.parseLong(m.group(1));
+            switch (m.group(2)) {
+                case "m" -> millis += n * 60_000d;
+                case "s" -> millis += n * 1_000d;
+                case "ms" -> millis += n;
+                default -> millis += n / 1_000d;
+            }
+        }
+        return any ? (int) Math.round(millis) : null;
     }
 
     /** Value of a {@code =count-only=} print ({@code !done =ret=N}); 0 when absent. */

@@ -65,6 +65,14 @@ public class WireGuardInterface {
         return parsePeers(run("show", name, "allowed-ips"));
     }
 
+    /** The interface's own public key, the one every router must be given. Null in mock mode. */
+    public String publicKey() {
+        if (mockMode) {
+            return null;
+        }
+        return run("show", name, "public-key").trim();
+    }
+
     /**
      * Adds a peer with one tunnel address. A peer already present with exactly this address
      * is left as it is. Refused when the key is present with other addresses, or when

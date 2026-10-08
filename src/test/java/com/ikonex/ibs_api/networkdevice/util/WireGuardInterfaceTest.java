@@ -30,7 +30,7 @@ class WireGuardInterfaceTest {
         @Override
         String run(String... arguments) {
             if ("show".equals(arguments[0])) {
-                return PEERS;
+                return "public-key".equals(arguments[2]) ? "1flmc2cbZhkdXm3YrUgzteO4Amf7HAu3WZruCWLsiV4=\n" : PEERS;
             }
             changes.add(String.join(" ", arguments));
             return "";
@@ -45,6 +45,12 @@ class WireGuardInterfaceTest {
         assertEquals(Set.of("10.8.1.11/32"), peers.get(LIVE));
         assertEquals(Set.of("10.8.250.1/32", "10.8.250.2/32"), peers.get("wvKZmNmPMxojm5tcJGbqexIELNCooiRQdDBu+Y1AkDE="));
         assertTrue(peers.get("zcsZ1nHppV4JbGJ67vlk6Hke9kJV0o8SMGkMZaihYnM=").isEmpty());
+    }
+
+    @Test
+    void readsTheInterfacesOwnPublicKey() {
+        assertEquals("1flmc2cbZhkdXm3YrUgzteO4Amf7HAu3WZruCWLsiV4=", new Recording().publicKey());
+        assertEquals(null, new WireGuardInterface("wg0", true).publicKey());
     }
 
     @Test

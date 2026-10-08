@@ -7,13 +7,11 @@ import com.ikonex.ibs_api.customer.dto.CompensationDtos;
 import com.ikonex.ibs_api.customer.entity.PppoeAccount;
 import com.ikonex.ibs_api.customer.entity.PppoePackage;
 import com.ikonex.ibs_api.customer.entity.PppoeSubscription;
-import com.ikonex.ibs_api.customer.entity.SmsMessage;
 import com.ikonex.ibs_api.customer.enums.PppoeSubscriptionStatus;
 import com.ikonex.ibs_api.customer.repository.CustomerUserRepository;
 import com.ikonex.ibs_api.customer.repository.PppoeAccountRepository;
 import com.ikonex.ibs_api.customer.repository.PppoePackageRepository;
 import com.ikonex.ibs_api.customer.repository.PppoeSubscriptionRepository;
-import com.ikonex.ibs_api.customer.repository.SmsMessageRepository;
 import com.ikonex.ibs_api.security.SecurityUtils;
 import com.ikonex.ibs_api.security.service.ScopedQueryService;
 import com.ikonex.ibs_api.settings.repository.SystemSettingRepository;
@@ -48,7 +46,6 @@ public class CustomerCompensationService {
     private final PppoeSubscriptionRepository pppoeSubscriptionRepository;
     private final PppoePackageRepository pppoePackageRepository;
     private final CustomerUserRepository customerUserRepository;
-    private final SmsMessageRepository smsMessageRepository;
     private final SystemSettingRepository systemSettingRepository;
 
     private final ScopedQueryService scopedQueryService;
@@ -156,15 +153,11 @@ public class CustomerCompensationService {
             String message = "Dear Customer, we experienced a service outage. "
                     + "Your account has been credited with " + extensionDays + " bonus " + dayWord + ".";
             try {
-                smsMessageRepository.save(SmsMessage.builder()
-                        .customerIdxno(idxno)
-                        .phoneNumber(phone)
-                        .templateCode("OUTAGE_COMPENSATION")
-                        .content(message)
-                        .companyId(companyId)
-                        .build());
-                smsService.sendPppoeNotification(phone, "OUTAGE_COMPENSATION", message);
-                notified++;
+                // Queued, not sent here: the dispatcher sends it and records the outcome.
+                if (smsService.enqueue(new SmsService.SmsRequest(phone, message, "OUTAGE_COMPENSATION",
+                        companyId, idxno, null)).isPresent()) {
+                    notified++;
+                }
             } catch (Exception e) {
                 log.warn("[COMPENSATION] SMS output failed for {}: {}", idxno, e.getMessage());
             }

@@ -58,12 +58,17 @@ public class MpesaPullTriggerController {
      */
     @com.ikonex.ibs_api.platform.tenancy.PlatformWrite("Payment accounts are administered by the platform; the account is checked against the caller")
     @PostMapping("/register/{paymentAccountId}")
-    @Operation(summary = "Register a payment account's shortcode for Daraja Transaction Pull (poll-only)")
-    public ResponseEntity<?> registerPull(@PathVariable UUID paymentAccountId) {
+    @Operation(summary = "Register a payment account's shortcode for Daraja Transaction Pull; the nominated number is taken from the account unless one is given. Calling it again confirms a registration")
+    public ResponseEntity<?> registerPull(@PathVariable UUID paymentAccountId,
+                                          @RequestParam(required = false) String nominatedNumber) {
         String actor = SecurityUtils.getCurrentUsername();
         DarajaPullRegistrationService.RegistrationResult result =
                 darajaPullRegistrationService.registerWithinCompany(paymentAccountId, actor,
-                        scopedQueryService.resolveEffectiveCompanyScope(null));
+                        scopedQueryService.resolveEffectiveCompanyScope(null), nominatedNumber);
+        if (DarajaPullRegistrationService.STATUS_SKIPPED.equals(result.status())) {
+            // nothing was sent: the caller has to supply the nominated number
+            throw new com.ikonex.ibs_api.common.exception.ApiException(result.detail(), HttpStatus.BAD_REQUEST);
+        }
         if (DarajaPullRegistrationService.STATUS_FAILED.equals(result.status())
                 && result.shortCode() == null) {
             return ResponseEntity.status(HttpStatus.NOT_FOUND)
