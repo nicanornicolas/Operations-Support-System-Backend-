@@ -82,6 +82,13 @@ services:
       SMS_DAILY_LIMIT_PER_COMPANY: ${SMS_DAILY_LIMIT_PER_COMPANY:-1000}
       # Records router outages from the health checks; it only records, nothing acts on them yet.
       OUTAGE_DETECTION_ENABLED: ${OUTAGE_DETECTION_ENABLED:-true}
+      # Gives hotspot time back after a power outage, and texts affected customers 10 minutes in.
+      OUTAGE_CREDIT_ENABLED: ${OUTAGE_CREDIT_ENABLED:-true}
+      OUTAGE_SMS_ENABLED: ${OUTAGE_SMS_ENABLED:-true}
+      OUTAGE_SMS_RESTORED_TEXT: ${OUTAGE_SMS_RESTORED_TEXT:-}
+      OUTAGE_SMS_RESTORED_ENABLED: ${OUTAGE_SMS_RESTORED_ENABLED:-true}
+      # Most minutes staff and management may add to a customer in one action (1440 = one day).
+      SUBSCRIBER_TIME_STAFF_MAX_MINUTES: ${SUBSCRIBER_TIME_STAFF_MAX_MINUTES:-1440}
       # ── Track 1: Network Edge Remote Access (WinBox relay + WebFig multiplexer) ──
       APP_PUBLIC_IP: ${APP_PUBLIC_IP:-92.205.59.234}
       TUNNEL_ENABLED: ${TUNNEL_ENABLED:-true}
