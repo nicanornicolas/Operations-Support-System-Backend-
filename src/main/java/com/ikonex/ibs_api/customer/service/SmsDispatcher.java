@@ -42,6 +42,10 @@ public class SmsDispatcher {
     @Value("${sms.dispatch.batch-size:50}")
     private int batchSize;
 
+    /** Most SMS one company may send in a day (Nairobi time); 0 = no limit. Owner decision 2026-10-08: 1000. */
+    @Value("${sms.daily-limit-per-company:${SMS_DAILY_LIMIT_PER_COMPANY:1000}}")
+    private int dailyLimit;
+
     @Value("${sms.dispatch.max-attempts:3}")
     private int maxAttempts;
 
@@ -62,7 +66,18 @@ public class SmsDispatcher {
         if (!enabled) {
             return;
         }
-        List<SmsQueueStore.Claimed> batch = store.claim(tenantId, batchSize);
+        int allowance = batchSize;
+        if (dailyLimit > 0) {
+            int left = dailyLimit - store.sentToday(tenantId);
+            if (left <= 0) {
+                // Waiting messages stay queued; any still unsent after the queue age limit expire.
+                log.warn("[SMS] {} has reached its daily limit of {} SMS; nothing more is sent today.",
+                        companyCode, dailyLimit);
+                return;
+            }
+            allowance = Math.min(batchSize, left);
+        }
+        List<SmsQueueStore.Claimed> batch = store.claim(tenantId, allowance);
         for (SmsQueueStore.Claimed message : batch) {
             SmsSendResult result;
             try {

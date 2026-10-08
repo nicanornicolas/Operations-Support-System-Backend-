@@ -46,6 +46,16 @@ public class SmsQueueStore {
                 tenantId, limit);
     }
 
+    /** Messages handed to the provider for this company since midnight, Nairobi time. */
+    public int sentToday(UUID tenantId) {
+        Integer count = jdbcTemplate.queryForObject("""
+                SELECT count(*) FROM sms_messages
+                WHERE tenant_id = ? AND direction = 'OUTBOUND' AND status IN ('SENT', 'SENDING')
+                  AND processed_at >= (date_trunc('day', now() AT TIME ZONE 'Africa/Nairobi') AT TIME ZONE 'Africa/Nairobi')
+                """, Integer.class, tenantId);
+        return count == null ? 0 : count;
+    }
+
     @Transactional
     public void markSent(long id, SmsSendResult result) {
         jdbcTemplate.update("""
