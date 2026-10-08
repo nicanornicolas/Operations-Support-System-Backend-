@@ -1,0 +1,131 @@
+package com.ikonex.ibs_api.subscribertime;
+
+import com.ikonex.ibs_api.common.response.ApiResponse;
+import com.ikonex.ibs_api.common.response.ResponseFactory;
+import com.ikonex.ibs_api.common.audit.AuditModules;
+import com.ikonex.ibs_api.security.SecurityUtils;
+import com.ikonex.ibs_api.subscribertime.SubscriberTimeDtos.AddDaysRequest;
+import com.ikonex.ibs_api.subscribertime.SubscriberTimeDtos.AddMinutesRequest;
+import com.ikonex.ibs_api.subscribertime.SubscriberTimeDtos.HotspotSessionTime;
+import com.ikonex.ibs_api.subscribertime.SubscriberTimeDtos.PppoeSubscriptionTime;
+import com.ikonex.ibs_api.subscribertime.SubscriberTimeDtos.ReasonRequest;
+import com.ikonex.ibs_api.systemsetup.service.AuditLogService;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.security.SecurityRequirement;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import lombok.RequiredArgsConstructor;
+import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+import java.util.List;
+import java.util.UUID;
+
+/**
+ * Customer care actions on one subscriber: add time, pause, resume.
+ * System administrator, company administrator (01), management (02) and staff (03);
+ * never investors or customers. Every change is written to the audit log with its reason.
+ */
+@RestController
+@RequestMapping("/api/v1/subscriber-time")
+@RequiredArgsConstructor
+@Tag(name = "Subscriber Time", description = "Add time to, pause and resume one subscriber's session")
+@SecurityRequirement(name = "bearerAuth")
+@PreAuthorize("hasAnyRole('SYSADMIN','ADMIN','01','02','03')")
+public class SubscriberTimeController {
+
+    private static final String BASE = "/api/v1/subscriber-time";
+
+    private final HotspotSessionTimeService hotspotService;
+    private final PppoeSubscriptionTimeService pppoeService;
+    private final AuditLogService auditLogService;
+
+    @GetMapping("/hotspot-sessions/paused")
+    @Operation(summary = "Paused hotspot sessions in the caller's company")
+    public ResponseEntity<ApiResponse<List<HotspotSessionTime>>> pausedHotspotSessions() {
+        return ResponseFactory.success("Paused sessions retrieved", hotspotService.listPaused());
+    }
+
+    @GetMapping("/hotspot-sessions/{sessionId}")
+    @Operation(summary = "Time state of one hotspot session, with how many pauses it has left")
+    public ResponseEntity<ApiResponse<HotspotSessionTime>> hotspotSession(@PathVariable Long sessionId) {
+        return ResponseFactory.success("Session retrieved", hotspotService.get(sessionId));
+    }
+
+    @PostMapping("/hotspot-sessions/{sessionId}/add-time")
+    @Operation(summary = "Add minutes to an active or paused hotspot session",
+            description = "More than the staff limit (default 24 hours) needs a company or system administrator: 403.")
+    public ResponseEntity<ApiResponse<HotspotSessionTime>> addHotspotTime(@PathVariable Long sessionId,
+                                                                           @RequestBody AddMinutesRequest request) {
+        HotspotSessionTime result = hotspotService.addTime(sessionId, request.minutes(), request.reason());
+        audit("Hotspot Time Added", "Added " + request.minutes() + " minutes to hotspot session " + sessionId
+                + " — " + request.reason(), "/hotspot-sessions/" + sessionId + "/add-time");
+        return ResponseFactory.success("Time added", result);
+    }
+
+    @PostMapping("/hotspot-sessions/{sessionId}/pause")
+    @Operation(summary = "Pause a hotspot session (packages longer than one day)",
+            description = "Disconnects the customer and stops the clock. 409 when the package is too short or has "
+                    + "used all its pauses (3 for weekly, 5 for monthly).")
+    public ResponseEntity<ApiResponse<HotspotSessionTime>> pauseHotspot(@PathVariable Long sessionId,
+                                                                         @RequestBody ReasonRequest request) {
+        HotspotSessionTime result = hotspotService.pause(sessionId, request.reason());
+        audit("Hotspot Session Paused", "Paused hotspot session " + sessionId + " — " + request.reason(),
+                "/hotspot-sessions/" + sessionId + "/pause");
+        return ResponseFactory.success("Session paused", result);
+    }
+
+    @PostMapping("/hotspot-sessions/{sessionId}/resume")
+    @Operation(summary = "Resume a paused hotspot session with the time it had left")
+    public ResponseEntity<ApiResponse<HotspotSessionTime>> resumeHotspot(@PathVariable Long sessionId) {
+        HotspotSessionTime result = hotspotService.resume(sessionId);
+        audit("Hotspot Session Resumed", "Resumed hotspot session " + sessionId,
+                "/hotspot-sessions/" + sessionId + "/resume");
+        return ResponseFactory.success("Session resumed", result);
+    }
+
+    @GetMapping("/pppoe-subscriptions/{subscriptionId}")
+    @Operation(summary = "Time state of one PPPoE subscription, with how many pauses it has left")
+    public ResponseEntity<ApiResponse<PppoeSubscriptionTime>> pppoeSubscription(@PathVariable UUID subscriptionId) {
+        return ResponseFactory.success("Subscription retrieved", pppoeService.get(subscriptionId));
+    }
+
+    @PostMapping("/pppoe-subscriptions/{subscriptionId}/add-time")
+    @Operation(summary = "Add whole days to an active or paused PPPoE subscription")
+    public ResponseEntity<ApiResponse<PppoeSubscriptionTime>> addPppoeTime(@PathVariable UUID subscriptionId,
+                                                                           @RequestBody AddDaysRequest request) {
+        PppoeSubscriptionTime result = pppoeService.addDays(subscriptionId, request.days(), request.reason());
+        audit("PPPoE Time Added", "Added " + request.days() + " day(s) to PPPoE subscription " + subscriptionId
+                + " — " + request.reason(), "/pppoe-subscriptions/" + subscriptionId + "/add-time");
+        return ResponseFactory.success("Time added", result);
+    }
+
+    @PostMapping("/pppoe-subscriptions/{subscriptionId}/pause")
+    @Operation(summary = "Pause a PPPoE subscription")
+    public ResponseEntity<ApiResponse<PppoeSubscriptionTime>> pausePppoe(@PathVariable UUID subscriptionId,
+                                                                         @RequestBody ReasonRequest request) {
+        PppoeSubscriptionTime result = pppoeService.pause(subscriptionId, request.reason());
+        audit("PPPoE Subscription Paused", "Paused PPPoE subscription " + subscriptionId + " — " + request.reason(),
+                "/pppoe-subscriptions/" + subscriptionId + "/pause");
+        return ResponseFactory.success("Subscription paused", result);
+    }
+
+    @PostMapping("/pppoe-subscriptions/{subscriptionId}/resume")
+    @Operation(summary = "Resume a paused PPPoE subscription with the days it had left")
+    public ResponseEntity<ApiResponse<PppoeSubscriptionTime>> resumePppoe(@PathVariable UUID subscriptionId) {
+        PppoeSubscriptionTime result = pppoeService.resume(subscriptionId);
+        audit("PPPoE Subscription Resumed", "Resumed PPPoE subscription " + subscriptionId,
+                "/pppoe-subscriptions/" + subscriptionId + "/resume");
+        return ResponseFactory.success("Subscription resumed", result);
+    }
+
+    private void audit(String title, String detail, String path) {
+        auditLogService.log(SecurityUtils.getCurrentUsername(), AuditModules.CUSTOMER, title,
+                AuditModules.Action.POST, detail, BASE + path, true);
+    }
+}

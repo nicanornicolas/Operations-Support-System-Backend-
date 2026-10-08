@@ -47,12 +47,18 @@ class ScriptTemplateEngineTest {
         assertTrue(script.contains("/user add name=\"ibs\\$api\" group=\"ibs-api-policy\" password=\"pass\\$word\""));
         // management stays on the tunnel; www stays open for the hotspot redirect
         assertTrue(script.contains("/ip service set www port=80 address=\"\" disabled=no"));
-        assertTrue(script.contains("/ip service set winbox address=\"10.8.0.0/16\" disabled=no"));
+        assertTrue(script.contains("/ip service set api port=8728 address=\"10.8.0.0/16\" disabled=no"));
+        // WinBox by MAC must survive for the technician; by IP it is held to the tunnel by the firewall
+        assertTrue(script.contains("/ip service set winbox address=\"\" disabled=no"));
+        assertTrue(script.indexOf("action=accept in-interface=\"wg-ibs\"") < script.indexOf("action=drop protocol=tcp dst-port=8291"));
         assertTrue(script.contains("/ip address add address=\"10.8.16.7/16\" interface=\"wg-ibs\""));
         assertTrue(script.contains("endpoint-address=\"198.51.100.10\" endpoint-port=51820"));
         // one untagged bridge, no VLANs
         assertTrue(script.contains("bridge=\"bridge-subscribers\" interface=$portName"));
         assertFalse(script.contains("vlan-id"));
+        // a technician on a customer port keeps WinBox by MAC address
+        assertTrue(script.contains("/interface list member add list=\"LAN\" interface=\"bridge-subscribers\""));
+        assertTrue(script.contains("/tool mac-server mac-winbox set allowed-interface-list=LAN"));
         assertTrue(script.contains("/ip hotspot add name=\"hotspot-ibs\" interface=\"bridge-subscribers\""));
         assertTrue(script.contains("login-by=cookie,http-pap,http-chap,mac"));
         assertTrue(script.contains("/interface pppoe-server server add service-name=\"IBS-Broadband\" interface=\"bridge-subscribers\""));

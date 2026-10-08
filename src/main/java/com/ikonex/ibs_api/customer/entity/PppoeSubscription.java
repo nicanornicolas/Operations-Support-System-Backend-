@@ -57,6 +57,18 @@ public class PppoeSubscription {
     @Column(name = "is_active")
     private Boolean isActive = true;
 
+    /** Set while a person has paused the subscription (status is then SUSPENDED). */
+    @Column(name = "paused_at")
+    private java.time.OffsetDateTime pausedAt;
+
+    /** Days the subscription had left when it was paused; given back when it is resumed. */
+    @Column(name = "paused_remaining_days")
+    private Integer pausedRemainingDays;
+
+    @Builder.Default
+    @Column(name = "pause_count", nullable = false)
+    private Integer pauseCount = 0;
+
     @PrePersist
     protected void onCreate() {
         createdAt = LocalDateTime.now();

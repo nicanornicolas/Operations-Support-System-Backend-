@@ -775,6 +775,12 @@ public class HotspotSessionService {
             throw new ApiException("This voucher has been disabled or revoked.", HttpStatus.GONE);
         }
 
+        if ("PAUSED".equals(status)) {
+            // paused by customer care: only a person resumes it, with the time it had left
+            throw new ApiException("This package is paused. Please contact customer care to resume it.",
+                    HttpStatus.CONFLICT);
+        }
+
         if (session.getExpiresAt() != null && session.getExpiresAt().isBefore(BusinessTime.nowEat())) {
             throw new ApiException("This voucher has already expired.", HttpStatus.GONE);
         }
@@ -1112,6 +1118,22 @@ public class HotspotSessionService {
 
     private void syncHotspotVoucherToRadius(HotspotSession session) {
         syncHotspotVoucherToRadius(session, session.getMacAddress());
+    }
+
+    /** Rewrites the session's RADIUS rows from its current expiry (after the expiry was moved). */
+    public void resyncRadius(HotspotSession session) {
+        syncHotspotVoucherToRadius(session);
+    }
+
+    /** Removes the session's RADIUS rows and drops it from the router (pause). */
+    public void cutOff(HotspotSession session) {
+        if (session.getVoucherCode() != null) {
+            hotspotRadiusService.deleteHotspotUser(session.getVoucherCode(), session.getMacAddress(), session.getClientPhone());
+        }
+        if (session.getDevice() != null) {
+            Hibernate.initialize(session.getDevice());
+            queueMikrotikUserRemoval(session);
+        }
     }
 
     private void syncHotspotVoucherToRadius(HotspotSession session, String macToBind) {

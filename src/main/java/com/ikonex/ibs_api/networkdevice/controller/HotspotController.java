@@ -174,9 +174,19 @@ public class HotspotController {
     @PublicEndpoint("GET /api/v1/hotspot/vouchers/{code} — captive-portal voucher status (read-only)")
     public ResponseEntity<ApiResponse<PublicVoucherResponse>> getVoucherStatus(@PathVariable String code,
                                                                                HttpServletRequest servletRequest) {
-        publicVoucherRateLimiter.check(servletRequest);
-        return ResponseFactory.success("Voucher status loaded",
-                sessionService.toPublicVoucherResponse(sessionService.getVoucherStatus(code)));
+        // Only wrong codes count against the limit. The portal asks for the status of the
+        // customer's own code every 5 seconds while it waits for the payment, and every
+        // customer at a site reaches us from the same address: counting those calls cut
+        // customers off from their "You're connected" screen as soon as two paid together.
+        // Guessing codes still produces misses, and misses are limited.
+        com.ikonex.ibs_api.networkdevice.entity.HotspotSession session;
+        try {
+            session = sessionService.getVoucherStatus(code);
+        } catch (com.ikonex.ibs_api.common.exception.ApiException ex) {
+            publicVoucherRateLimiter.check(servletRequest);
+            throw ex;
+        }
+        return ResponseFactory.success("Voucher status loaded", sessionService.toPublicVoucherResponse(session));
     }
 
     @Operation(summary = "Manually activate a voucher code from the captive portal (public)",

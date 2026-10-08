@@ -125,7 +125,7 @@ public class DeviceHealthService {
     }
 
     private List<Map<String, String>> recordsOnly(List<Map<String, String>> records) {
-        return records.stream().filter(record -> "!re".equals(record.get("type"))).collect(Collectors.toList());
+        return records.stream().filter(com.ikonex.ibs_api.networkdevice.client.RouterOsReplies::isRecord).collect(Collectors.toList());
     }
 
     private void applyFailure(NetworkDevice device, DeviceCacheData cache, String detail) {

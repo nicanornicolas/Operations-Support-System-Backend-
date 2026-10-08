@@ -222,6 +222,14 @@ public class JdbcLiveSessionRepository implements LiveSessionRepository {
                         LIMIT 1
                     ) tvd ON true
                     WHERE ra.acctstoptime IS NULL
+                      -- An open row the router stopped reporting, with no account behind it, is a
+                      -- leftover of a session that ended without a Stop, not a customer: show such
+                      -- a row only while it is online. PPPoE and TV rows keep "lost contact".
+                      AND (pa.id IS NOT NULL OR tvd.idxno IS NOT NULL
+                           OR COALESCE(ra.acctupdatetime, ra.acctstarttime)
+                               > LOCALTIMESTAMP - MAKE_INTERVAL(secs => %5$s * COALESCE(NULLIF(
+                                   CASE WHEN COALESCE(ra.acctinterval, 0) <= 0 THEN NULL ELSE ra.acctinterval END,
+                                   0), 300)))
                       AND NOT EXISTS (
                           SELECT 1 FROM hotspot_session hx
                           WHERE hx.session_status = 'ACTIVE'

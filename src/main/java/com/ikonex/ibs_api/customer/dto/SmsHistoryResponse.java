@@ -15,4 +15,10 @@ public class SmsHistoryResponse {
     private String content;
     private String status;
     private LocalDateTime sentAt;
+    /** How many times the system tried to hand the message to the SMS provider. */
+    private Integer attempts;
+    /** What the provider answered, e.g. "Success" or "InsufficientBalance". */
+    private String providerStatus;
+    /** Why the message was not sent, when status is FAILED or EXPIRED. */
+    private String failureReason;
 }
