@@ -70,12 +70,26 @@ public class IpMappingController {
                 LIMIT 1
             ) nd ON TRUE
             WHERE ra.framedipaddress IS NOT NULL
+              -- Current bindings only. An ended session is not a binding any more, and an open
+              -- one the router stopped reporting is kept only while it still belongs to a paid,
+              -- unexpired hotspot package or to a PPPoE account heard from in the last day:
+              -- that is a customer who lost contact, anything else is a leftover row.
+              AND ra.acctstoptime IS NULL
+              AND (COALESCE(ra.acctupdatetime, ra.acctstarttime)
+                       > LOCALTIMESTAMP - MAKE_INTERVAL(secs => 3 * COALESCE(NULLIF(
+                           CASE WHEN COALESCE(ra.acctinterval, 0) <= 0 THEN NULL ELSE ra.acctinterval END,
+                           0), 300))
+                   OR hs.expires_at > LOCALTIMESTAMP
+                   OR (pa.id IS NOT NULL
+                       AND COALESCE(ra.acctupdatetime, ra.acctstarttime) > LOCALTIMESTAMP - INTERVAL '24 hours'))
               AND (?::text IS NULL OR split_part(CAST(ra.framedipaddress AS varchar), '/', 1) LIKE ?::text)
               AND (?::text IS NULL OR COALESCE(hs.company_id, pa.company_id, nd.company_id) = ?::text)
             """;
 
     @GetMapping("/ip-mappings")
-    @Operation(summary = "List IP-to-subscriber bindings from RADIUS accounting, tied to sessions, payments and routers")
+    @Operation(summary = "List current IP-to-subscriber bindings from RADIUS accounting, tied to sessions, payments and routers",
+            description = "Sessions that are online, or that lost contact while their package or account is still valid. "
+                    + "Ended sessions are not returned.")
     public ResponseEntity<ApiResponse<Page<IpMappingResponse>>> getIpMappings(
             @RequestParam(required = false) String serviceType,
             @RequestParam(required = false) String searchIp,

@@ -32,6 +32,8 @@ public class RouterOutageController {
 
     private final RouterOutageQueryService outageQueryService;
     private final RouterScopeGuard routerScopeGuard;
+    private final com.ikonex.ibs_api.network.monitoring.service.OutageResponseService outageResponse;
+    private final com.ikonex.ibs_api.systemsetup.service.AuditLogService auditLogService;
 
     @GetMapping
     @Operation(summary = "List router outages",
@@ -47,5 +49,54 @@ public class RouterOutageController {
         }
         return ResponseFactory.success("Router outages retrieved",
                 outageQueryService.list(company, routerId, openOnly, days));
+    }
+
+    @org.springframework.web.bind.annotation.PostMapping("/{outageId}/close")
+    @PreAuthorize("hasAnyRole('SYSADMIN','ADMIN','01')")
+    @Operation(summary = "Close an open outage by hand (administrators)",
+            description = "For a retired router or a false alarm. Nothing is given back for it, and it is not "
+                    + "reopened until the router has answered again. 409 when already closed.")
+    public ResponseEntity<ApiResponse<Void>> close(@org.springframework.web.bind.annotation.PathVariable java.util.UUID outageId,
+                                                   @RequestParam(required = false) String reason) {
+        requireInScope(outageId);
+        String actor = com.ikonex.ibs_api.security.SecurityUtils.getCurrentUsername();
+        outageResponse.closeByHand(outageId, actor);
+        audit("Router Outage Closed", "Closed outage " + outageId + " by hand" + suffix(reason), outageId + "/close");
+        return ResponseFactory.success("Outage closed", null);
+    }
+
+    @org.springframework.web.bind.annotation.PostMapping("/{outageId}/refuse-credit")
+    @PreAuthorize("hasAnyRole('SYSADMIN','ADMIN','01')")
+    @Operation(summary = "Refuse the time credit for an outage (administrators)",
+            description = "If the time was already given back it is taken back from sessions still running. "
+                    + "409 when already refused.")
+    public ResponseEntity<ApiResponse<java.util.Map<String, Object>>> refuseCredit(
+            @org.springframework.web.bind.annotation.PathVariable java.util.UUID outageId,
+            @RequestParam(required = false) String reason) {
+        requireInScope(outageId);
+        String actor = com.ikonex.ibs_api.security.SecurityUtils.getCurrentUsername();
+        int reversed = outageResponse.refuseCredit(outageId, actor);
+        audit("Router Outage Credit Refused", "Refused credit for outage " + outageId + "; taken back from "
+                + reversed + " session(s)" + suffix(reason), outageId + "/refuse-credit");
+        return ResponseFactory.success("Credit refused", java.util.Map.of("sessionsReversed", reversed));
+    }
+
+    /** Another company's outage is reported as missing, never confirmed. */
+    private void requireInScope(java.util.UUID outageId) {
+        String owner = outageQueryService.companyOf(outageId);
+        String company = routerScopeGuard.scopeCompany();
+        if (owner == null || (company != null && !company.equalsIgnoreCase(owner))) {
+            throw new com.ikonex.ibs_api.common.exception.ApiException("Outage not found",
+                    org.springframework.http.HttpStatus.NOT_FOUND);
+        }
+    }
+
+    private static String suffix(String reason) {
+        return reason == null || reason.isBlank() ? "" : " — " + reason.trim();
+    }
+
+    private void audit(String title, String detail, String path) {
+        auditLogService.log(com.ikonex.ibs_api.security.SecurityUtils.getCurrentUsername(), "Network", title,
+                "POST", detail, "/api/v1/network/outages/" + path, true);
     }
 }
