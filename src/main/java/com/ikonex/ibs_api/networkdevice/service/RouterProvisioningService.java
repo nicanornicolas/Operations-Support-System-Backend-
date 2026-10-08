@@ -179,7 +179,10 @@ public class RouterProvisioningService {
         String token = templateEngine.generateBootstrapJwt(device.getId(), company, jti, expiresAt);
         String command = "/tool fetch url=\"" + origin + "/api/v1/provision/bootstrap?token=" + token
                 + "\" dst-path=ibs-init.rsc check-certificate=" + (checkCertificate ? "yes" : "no")
-                + "; :delay 2s; /import ibs-init.rsc;";
+                // run detached from the terminal: the script re-homes the port the technician is plugged
+                // into and rebuilds the tunnel, and an import tied to that session would stop half-way
+                + "; :delay 2s; :execute script=\"/import ibs-init.rsc\" file=ibs-ztp-result"
+                + "; :put \"IBS ZTP is running in the background. Wait 2 minutes, then: /log print where message~\\\"IBS ZTP\\\"\";";
         return new BootstrapTokenResponse(device.getId(), device.getName(), device.getVpnIp(), command, expiresAt,
                 session.getStatus().name(), router.getIdxno());
     }

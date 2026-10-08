@@ -130,6 +130,8 @@ class RouterProvisioningServiceTest {
         assertEquals("10.8.16.1", storedRouter.getVpnIp());
         assertEquals(storedDevice.getPassword(), storedRouter.getRouterPassword());
         assertTrue(response.fetchCommand().startsWith("/tool fetch url=\"" + BASE + "/api/v1/provision/bootstrap?token="));
+        // the import runs detached from the terminal session, which the script itself interrupts
+        assertTrue(response.fetchCommand().contains(":execute script=\"/import ibs-init.rsc\" file=ibs-ztp-result"));
     }
 
     @Test
