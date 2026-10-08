@@ -122,6 +122,13 @@ public class WireGuardService {
             return;
         }
         wireGuardInterface.peers();
+        // a router given any other key can never connect; the configured value is not logged,
+        // because the usual mistake is to put the server's private key there
+        String actual = wireGuardInterface.publicKey();
+        if (actual != null && !actual.equals(serverPublicKey == null ? null : serverPublicKey.trim())) {
+            throw new IllegalStateException("WIREGUARD_SERVER_PUBLIC_KEY is not the public key of "
+                    + wireGuardInterface.name() + " (expected " + actual + ")");
+        }
     }
 
     public void registerMikrotikPeer(String publicKey, String tunnelIp) {
