@@ -21,5 +21,14 @@ jobs:
           fi
           bash .github/scripts/check-immutable-migrations.sh "$BASE"
 
+      - name: Check new migrations are numbered above the existing ones
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            BASE="${{ github.event.pull_request.base.sha }}"
+          else
+            BASE="${{ github.event.before }}"
+          fi
+          bash .github/scripts/check-new-migration-order.sh "$BASE"
+
       - name: Check migration versions are unique
         run: bash .github/scripts/check-unique-migration-versions.sh
