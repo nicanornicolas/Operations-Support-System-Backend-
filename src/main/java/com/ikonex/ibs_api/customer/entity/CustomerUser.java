@@ -25,7 +25,7 @@ public class CustomerUser {
     @Column(name = "username", nullable = false, unique = true, length = 50)
     private String username;
 
-    @Column(name = "userid", nullable = false, length = 20)
+    @Column(name = "userid", nullable = false, length = 36)
     private String userid;
 
     @Column(name = "password", nullable = false, columnDefinition = "TEXT")

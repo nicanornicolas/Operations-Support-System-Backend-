@@ -50,8 +50,27 @@ public class HotspotRadiusService {
             Integer dataCapMb,
             String loginTimeWindow,
             Integer packageAcctInterimSeconds,
-            boolean isTvPackage
+            boolean isTvPackage,
+            /** Login password; null means the voucher code is the password (voucher-style login). */
+            String password
     ) {
+        public HotspotRadiusBatchRequest(
+                String voucherCode,
+                String rateLimit,
+                LocalDateTime expiryDate,
+                Integer concurrentUserLimit,
+                String macAddress,
+                String phoneNumber,
+                Integer idleTimeoutSeconds,
+                Integer dataCapMb,
+                String loginTimeWindow,
+                Integer packageAcctInterimSeconds,
+                boolean isTvPackage
+        ) {
+            this(voucherCode, rateLimit, expiryDate, concurrentUserLimit, macAddress, phoneNumber,
+                    idleTimeoutSeconds, dataCapMb, loginTimeWindow, packageAcctInterimSeconds, isTvPackage, null);
+        }
+
         public HotspotRadiusBatchRequest(
                 String voucherCode,
                 String rateLimit,
@@ -163,7 +182,9 @@ public class HotspotRadiusService {
 
             for (String username : targetUsernames) {
                 boolean isMacUsername = username.matches("^([0-9A-F]{2}:){5}[0-9A-F]{2}$");
-                String plaintextPassword = isMacUsername ? username : r.voucherCode();
+                String plaintextPassword = isMacUsername
+                        ? username
+                        : (r.password() != null && !r.password().isBlank() ? r.password() : r.voucherCode());
                 var tripleHashes = passwordHashService.generateTripleHashes(plaintextPassword);
                 passwordInserts.add(new Object[]{ username, "Cleartext-Password", plaintextPassword });
                 if (!isMacUsername) {
