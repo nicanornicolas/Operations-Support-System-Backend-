@@ -48,6 +48,7 @@ public class PlatformFeeController {
             "The fee register is the platform's own book: it records what investors owe the platform across companies.";
 
     private final PlatformFeeService fees;
+    private final com.ikonex.ibs_api.platform.tenancy.CompanyWork companyWork;
     private final CompanyAssignment companyAssignment;
     private final TenantRegistry tenantRegistry;
 
@@ -93,7 +94,11 @@ public class PlatformFeeController {
     @PreAuthorize("hasRole('SYSADMIN')")
     @PlatformWrite(PLATFORM_BOOK)
     public ResponseEntity<ApiResponse<AgreementBalance>> recordPayment(@RequestBody PaymentRequest request) {
-        return ResponseFactory.success("Payment recorded", fees.recordPayment(request));
+        // the entry belongs to the agreement's company: written under it, whatever is selected
+        UUID company = request == null || request.agreementId() == null ? null : fees.companyOfAgreement(request.agreementId());
+        return ResponseFactory.success("Payment recorded", company == null
+                ? fees.recordPayment(request)
+                : companyWork.callUnder(company, "platform-fee:payment", () -> fees.recordPayment(request)));
     }
 
     /** Terms of one company; they apply to agreements made after the change. */
@@ -106,7 +111,8 @@ public class PlatformFeeController {
         if (tenant == null) {
             throw new ApiException("Unknown company: " + companyCode, HttpStatus.NOT_FOUND);
         }
-        return ResponseFactory.success("Fee terms updated", fees.updateTerms(tenant, terms));
+        return ResponseFactory.success("Fee terms updated",
+                companyWork.callUnder(tenant, "platform-fee:terms", () -> fees.updateTerms(tenant, terms)));
     }
 
     /** Works the standing out again now, instead of waiting for the nightly run. */
