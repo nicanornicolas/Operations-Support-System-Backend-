@@ -60,6 +60,13 @@ public interface PppoePaymentRepository extends JpaRepository<PppoePayment, UUID
 
     Optional<PppoePayment> findByCheckoutRequestId(String checkoutRequestId);
 
+    /**
+     * Locks the payment row until the transaction ends and returns its committed status.
+     * Native on purpose: it reads the row itself, not an entity already loaded in this request.
+     */
+    @Query(value = "SELECT status FROM pppoe_payments WHERE checkout_request_id = :crid FOR UPDATE", nativeQuery = true)
+    Optional<String> lockStatusByCheckoutRequestId(@Param("crid") String checkoutRequestId);
+
     List<PppoePayment> findByCreatedAtBetween(LocalDateTime start, LocalDateTime end);
 
     List<PppoePayment> findByStatusAndCreatedAtBetween(PppoePaymentStatus status, LocalDateTime start, LocalDateTime end);

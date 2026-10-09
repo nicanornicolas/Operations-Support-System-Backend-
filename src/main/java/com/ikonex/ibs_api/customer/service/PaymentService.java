@@ -23,14 +23,12 @@ import com.ikonex.ibs_api.customer.entity.PppoeAccount;
 import com.ikonex.ibs_api.customer.repository.PppoeSubscriptionRepository;
 import com.ikonex.ibs_api.customer.entity.PppoeSubscription;
 import com.ikonex.ibs_api.customer.enums.PppoeSubscriptionStatus;
-import com.ikonex.ibs_api.customer.service.RadiusUserService;
 import com.ikonex.ibs_api.customer.repository.PppoePackageRepository;
 import com.ikonex.ibs_api.customer.entity.PppoePackage;
-import com.ikonex.ibs_api.networkdevice.util.AesEncryptionUtil;
 
+import java.math.BigDecimal;
 import java.util.List;
 import java.util.UUID;
-import java.util.Base64;
 
 @Slf4j
 @Service
@@ -43,16 +41,15 @@ public class PaymentService {
     private final PppoeAccountRepository pppoeAccountRepository;
     private final PppoeSubscriptionRepository pppoeSubscriptionRepository;
     private final AccountingService accountingService;
-    private final RadiusUserService radiusUserService;
     private final PppoePackageRepository pppoePackageRepository;
-    private final AesEncryptionUtil aesEncryptionUtil;
     private final CustomerRepository customerRepository;
     private final com.ikonex.ibs_api.platform.tenancy.CompanyAccess companyAccess;
     /** Injected by Spring; absent in unit tests that build this service by hand. */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ikonex.ibs_api.domain.platformfee.FeeSuspensionGuard feeSuspensionGuard;
 
-    @Transactional
+    // noRollbackFor: a prompt that could not be sent is reported to the caller, and its FAILED row is kept
+    @Transactional(noRollbackFor = ApiException.class)
     public void initiateStkPush(PppoePaymentRequest request) {
         if (request.getCustomerId() == null) {
             throw new ApiException("Customer is required", HttpStatus.BAD_REQUEST);
@@ -98,14 +95,27 @@ public class PaymentService {
                 throw new ApiException("PPPoE subscription does not belong to account", HttpStatus.BAD_REQUEST);
             }
         } else {
-            List<PppoeSubscription> activeSubs = account != null
-                    ? pppoeSubscriptionRepository.findByAccount_IdAndStatus(account.getId(), PppoeSubscriptionStatus.ACTIVE)
-                    : pppoeSubscriptionRepository.findByCustomerIdAndStatus(request.getCustomerId(), PppoeSubscriptionStatus.ACTIVE);
-            if (!activeSubs.isEmpty()) {
-                subscription = activeSubs.stream()
-                        .max((s1, s2) -> s1.getCreatedAt().compareTo(s2.getCreatedAt()))
-                        .orElse(null);
-            }
+            // the subscription the settlement renews: the latest one not cancelled, expired or not
+            List<PppoeSubscription> candidates = account != null
+                    ? pppoeSubscriptionRepository.findByAccount_Id(account.getId())
+                    : pppoeSubscriptionRepository.findByCustomerId(request.getCustomerId());
+            subscription = candidates.stream()
+                    .filter(s -> s.getCustomerId().equals(request.getCustomerId()))
+                    .filter(s -> s.getStatus() != PppoeSubscriptionStatus.CANCELLED)
+                    .max((s1, s2) -> s1.getCreatedAt().compareTo(s2.getCreatedAt()))
+                    .orElse(null);
+        }
+        if (subscription == null) {
+            // a payment renews a package: taking money with nothing to renew cannot be settled
+            throw new ApiException("Assign a package to this customer before requesting a payment.", HttpStatus.BAD_REQUEST);
+        }
+        // packages created before prices were recorded have none: any amount is accepted for them
+        BigDecimal price = pppoePackageRepository.findById(subscription.getPackageId())
+                .map(PppoePackage::getPrice)
+                .orElse(null);
+        if (price != null && request.getAmount().compareTo(price) < 0) {
+            throw new ApiException("The amount is less than the package price of KES " + price.toPlainString() + ".",
+                    HttpStatus.BAD_REQUEST);
         }
 
         PppoePayment payment = PppoePayment.builder()
@@ -143,6 +153,8 @@ public class PaymentService {
             log.error("Failed to initiate STK Push for payment {}: {}", savedPayment.getId(), e.getMessage(), e);
             savedPayment.setStatus(PppoePaymentStatus.FAILED);
             pppoePaymentRepository.save(savedPayment);
+            throw new ApiException("The M-Pesa payment prompt could not be sent. Check the company's M-Pesa settings and try again.",
+                    HttpStatus.BAD_GATEWAY);
         }
     }
 
@@ -150,6 +162,15 @@ public class PaymentService {
     public void handleCallback(MpesaCallbackDto callbackDto) {
         MpesaCallbackDto.StkCallback stkCallback = extractStkCallback(callbackDto);
         String checkoutRequestId = requireText(stkCallback.getCheckoutRequestID(), "CheckoutRequestID is required");
+
+        // M-Pesa can deliver a callback more than once. The row lock makes a second delivery
+        // wait for the first, and the status it then reads is the committed one.
+        String lockedStatus = pppoePaymentRepository.lockStatusByCheckoutRequestId(checkoutRequestId)
+                .orElseThrow(() -> new ApiException("Payment not found for checkout request: " + checkoutRequestId, HttpStatus.NOT_FOUND));
+        if (PppoePaymentStatus.COMPLETED.name().equals(lockedStatus)) {
+            log.info("PPPoE M-Pesa callback for {} ignored: the payment is already settled", checkoutRequestId);
+            return;
+        }
 
         PppoePayment payment = pppoePaymentRepository.findByCheckoutRequestId(checkoutRequestId)
                 .orElseThrow(() -> new ApiException("Payment not found for checkout request: " + checkoutRequestId, HttpStatus.NOT_FOUND));
@@ -174,6 +195,9 @@ public class PaymentService {
         String trimmedReceipt = requireText(mpesaReceipt, "mpesaReceipt is required");
         PppoePayment payment = pppoePaymentRepository.findByMpesaReceipt(trimmedReceipt)
                 .orElseThrow(() -> new ApiException("Payment not found for receipt: " + mpesaReceipt, HttpStatus.NOT_FOUND));
+        if (payment.getStatus() == PppoePaymentStatus.COMPLETED) {
+            return;     // settled once already
+        }
 
         completePayment(payment, trimmedReceipt);
     }
@@ -233,85 +257,6 @@ public class PaymentService {
         UUID accountId = payment.getAccount() != null ? payment.getAccount().getId() : null;
         UUID subscriptionId = payment.getSubscription() != null ? payment.getSubscription().getId() : null;
         subscriptionService.renewOrReactivateSubscriptionForPayment(payment.getCustomerId(), accountId, subscriptionId);
-        subscriptionService.renewOrReactivateSubscription(payment.getCustomerId());
-
-        // Create FreeRADIUS user for PPPoE authentication
-        createPppoeRadiusUser(payment);
-    }
-
-    private void createPppoeRadiusUser(PppoePayment payment) {
-        PppoeAccount account = payment.getAccount();
-        if (account == null) {
-            log.warn("No PPPoE account found for payment {}. Skipping RADIUS user creation.", payment.getId());
-            return;
-        }
-
-        try {
-            // Get active subscription (optimized query - Issue 7 fix)
-            PppoeSubscription subscription = pppoeSubscriptionRepository
-                    .findFirstByCustomerIdAndStatusOrderByCreatedAtDesc(payment.getCustomerId(), PppoeSubscriptionStatus.ACTIVE)
-                    .orElse(null);
-
-            // Get rate limit from package
-            String rateLimit = null;
-            if (subscription != null && subscription.getPackageId() != null) {
-                PppoePackage pppoePackage = pppoePackageRepository.findById(subscription.getPackageId()).orElse(null);
-                if (pppoePackage != null) {
-                    rateLimit = pppoePackage.getMikrotikRateLimit();
-                }
-            }
-
-            // Calculate expiry from subscription (convert LocalDate to LocalDateTime)
-            java.time.LocalDateTime expiry = null;
-            if (subscription != null && subscription.getExpiryDate() != null) {
-                expiry = subscription.getExpiryDate().atTime(23, 59, 59);
-            }
-
-            // Only a password we can decrypt is plaintext. Accounts store a bcrypt hash
-            // (PppoeAccountService, CustomerService, client import); sending that as the RADIUS
-            // Cleartext-Password locked the customer out on renewal. With no password,
-            // RadiusUserService keeps the user's current RADIUS password rows.
-            String stored = account.getPasswordHash();
-            String password = stored == null || stored.startsWith("$2") ? null : stored;
-            if (password != null && isEncrypted(password)) {
-                try {
-                    password = aesEncryptionUtil.decrypt(password);
-                } catch (Exception e) {
-                    log.error("Failed to decrypt password for account {}: {}; keeping its current RADIUS password",
-                            account.getUsername(), e.getMessage());
-                    password = null;
-                }
-            }
-
-            // Create RADIUS user
-            radiusUserService.createUser(
-                    account.getUsername(),
-                    password,
-                    rateLimit,
-                    expiry
-            );
-
-            log.info("[RADIUS] Created RADIUS user for PPPoE account: {} with expiry: {}",
-                    account.getUsername(), expiry);
-        } catch (Exception e) {
-            log.error("[RADIUS] Failed to create RADIUS user for PPPoE account {}: {}",
-                    account.getUsername(), e.getMessage(), e);
-            // Mark payment with RADIUS provisioning failure (optional - depends on business requirements)
-            // For now, we log the error and continue - payment is still completed
-        }
-    }
-
-    private boolean isEncrypted(String text) {
-        // Simple heuristic: encrypted text is typically Base64 and longer than 20 chars
-        if (text == null || text.length() < 20) {
-            return false;
-        }
-        try {
-            Base64.getDecoder().decode(text);
-            return true;
-        } catch (Exception e) {
-            return false;
-        }
     }
 
     /**

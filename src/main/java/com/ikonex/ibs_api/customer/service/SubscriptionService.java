@@ -12,6 +12,7 @@ import com.ikonex.ibs_api.customer.repository.PppoeAccountRepository;
 import com.ikonex.ibs_api.customer.repository.PppoePackageRepository;
 import com.ikonex.ibs_api.customer.repository.PppoeSubscriptionRepository;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import com.ikonex.ibs_api.customer.repository.CustomerUserRepository;
 import com.ikonex.ibs_api.customer.entity.CustomerUser;
 
@@ -25,6 +26,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class SubscriptionService {
@@ -63,6 +65,9 @@ public class SubscriptionService {
         // the package must be one of the customer's own company (also enforced by the database)
         if (pppoePackage.getTenantId() != null) {
             companyAccess.requireTenantOrNotFound(pppoePackage.getTenantId(), "Package not found");
+        }
+        if (Boolean.FALSE.equals(pppoePackage.getIsActive())) {
+            throw new ApiException("This package is no longer offered. Choose an active package.", HttpStatus.BAD_REQUEST);
         }
 
         LocalDate startDate = LocalDate.now();
@@ -121,7 +126,7 @@ public class SubscriptionService {
                     toIntegerDataCap(pppoePackage.getDataCapMb()),
                     pppoePackage.getLoginTimeWindow(),
                     pppoePackage.getAcctInterimIntervalSeconds());
-            mikrotikService.updatePackageAndResetSession(account, pppoePackage);
+            resetSessionBestEffort(account);
         } else {
             pppoeAccountRepository.findByCustomerId(request.getCustomerId())
                     .forEach(acc -> {
@@ -136,7 +141,7 @@ public class SubscriptionService {
                                 toIntegerDataCap(pppoePackage.getDataCapMb()),
                                 pppoePackage.getLoginTimeWindow(),
                                 pppoePackage.getAcctInterimIntervalSeconds());
-                        mikrotikService.updatePackageAndResetSession(acc, pppoePackage);
+                        resetSessionBestEffort(acc);
                     });
         }
     }
@@ -235,14 +240,11 @@ public class SubscriptionService {
         pppoeSubscriptionRepository.save(subscription);
 
         if (accountToRenew != null) {
-            boolean wasSuspended = accountToRenew.getStatus() == PppoeAccountStatus.SUSPENDED;
             accountToRenew.setStatus(PppoeAccountStatus.ACTIVE);
             accountToRenew.setIsActive(true);
             accountToRenew.setCustomerIdxno(customerIdxno);
             pppoeAccountRepository.save(accountToRenew);
-            if (wasSuspended) {
-                radiusUserService.enableUser(accountToRenew.getUsername());
-            }
+            radiusUserService.enableUser(accountToRenew.getUsername());
             // Business expiry is EAT midnight, independent of JVM/default/UTC timezone.
             radiusUserService.updateUserPlan(
                     accountToRenew.getUsername(),
@@ -253,7 +255,21 @@ public class SubscriptionService {
                     toIntegerDataCap(pppoePackage.getDataCapMb()),
                     pppoePackage.getLoginTimeWindow(),
                     pppoePackage.getAcctInterimIntervalSeconds());
-            mikrotikService.updatePackageAndResetSession(accountToRenew, pppoePackage);
+            resetSessionBestEffort(accountToRenew);
+        }
+    }
+
+    /**
+     * Drops the customer's live session so the next one starts with the new plan. The plan is
+     * already in RADIUS by now, so a router that cannot be reached must not undo the package or
+     * the payment: the customer gets the new plan on their next connection instead.
+     */
+    private void resetSessionBestEffort(PppoeAccount account) {
+        try {
+            mikrotikService.disconnectUser(account);
+        } catch (RuntimeException ex) {
+            log.warn("PPPoE session of {} was not reset on router {}; the new plan applies on the next connection: {}",
+                    account.getUsername(), account.getRouterIp(), ex.getMessage());
         }
     }
 
