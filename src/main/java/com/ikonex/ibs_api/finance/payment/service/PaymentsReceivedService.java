@@ -56,13 +56,15 @@ public class PaymentsReceivedService {
                     ap.currency,
                     ap.company_id,
                     CASE WHEN ap.source_type = 'MPESA_PPPOE' OR pp.id IS NOT NULL THEN 'PPPOE'
-                         WHEN ap.source_type = 'MPESA_TV' OR UPPER(COALESCE(np.package_category, '')) = 'TV' THEN 'TV'
+                         WHEN ap.source_type = 'MPESA_TV' OR UPPER(COALESCE(tp.package_category, np.package_category, '')) = 'TV' THEN 'TV'
                          WHEN tp.id IS NOT NULL THEN 'HOTSPOT'
                          ELSE COALESCE(NULLIF(ap.service_type, 'GENERIC'), 'OTHER') END AS service,
                     COALESCE(tp.customer_number, pp.phone_number) AS phone,
                     COALESCE(cp.full_name, cust.full_name) AS customer_name,
                     COALESCE(tp.mpesa_receipt, pp.mpesa_receipt) AS mpesa_receipt,
-                    np.package_name,
+                    -- the name recorded when it was sold; the package itself may have been renamed
+                    -- since, or (older sales) now belong to another company
+                    COALESCE(tp.package_name, hs.package_name, np.package_name) AS package_name,
                     nd.name AS router_name,
                     hs.voucher_code,
                     hs.id AS session_id,
