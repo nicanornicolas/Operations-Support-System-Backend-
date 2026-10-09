@@ -23,6 +23,9 @@ public interface TriggerPaymentRepository extends JpaRepository<TriggerPayment, 
 
     Optional<TriggerPayment> findByCheckoutRequestId(String checkoutRequestId);
 
+    /** The latest payment attempt made for a hotspot session. */
+    Optional<TriggerPayment> findFirstBySessionIdOrderByUpdatedAtDesc(Long sessionId);
+
     Optional<TriggerPayment> findByTransactionReference(String transactionReference);
 
     Optional<TriggerPayment> findByMpesaReceipt(String mpesaReceipt);

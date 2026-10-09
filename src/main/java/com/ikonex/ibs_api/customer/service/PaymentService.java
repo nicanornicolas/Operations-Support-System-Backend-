@@ -48,6 +48,9 @@ public class PaymentService {
     private final AesEncryptionUtil aesEncryptionUtil;
     private final CustomerRepository customerRepository;
     private final com.ikonex.ibs_api.platform.tenancy.CompanyAccess companyAccess;
+    /** Injected by Spring; absent in unit tests that build this service by hand. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ikonex.ibs_api.domain.platformfee.FeeSuspensionGuard feeSuspensionGuard;
 
     @Transactional
     public void initiateStkPush(PppoePaymentRequest request) {
@@ -77,6 +80,11 @@ public class PaymentService {
             if (!accounts.isEmpty()) {
                 account = accounts.get(0);
             }
+        }
+        // no renewal on a router (or company) suspended for unpaid system fees
+        if (feeSuspensionGuard != null) {
+            feeSuspensionGuard.requireSalesAllowed(account != null ? account.getNetworkDeviceId() : null,
+                    customer.getCompanyId());
         }
 
         PppoeSubscription subscription = null;

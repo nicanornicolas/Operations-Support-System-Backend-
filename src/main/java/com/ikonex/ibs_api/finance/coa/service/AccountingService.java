@@ -331,6 +331,76 @@ public class AccountingService {
         return "4100";
     }
 
+    /**
+     * The system fees of one month-end statement: one expense entry per service and ONE
+     * entry for the total owed. (Two separate postings of the same statement to the same
+     * liability account are refused by the ledger's one-entry-per-source-and-account rule.)
+     */
+    @Transactional
+    public void postInvestorFees(UUID transactionId, String sourceType, BigDecimal hotspotFee, BigDecimal pppoeFee,
+                                 FinancialDimensions dimensions, String hotspotExpenseAccount,
+                                 String pppoeExpenseAccount, String liabilityAccountCode) {
+        String liability = canonical(liabilityAccountCode);
+        if (postingRepository.existsBySourceTypeAndSourceIdAndAccountCode(sourceType, transactionId, liability)) {
+            log.info("Ledger already posted for investor fees of statement {}", transactionId);
+            return;
+        }
+        LocalDateTime occurredAt = BusinessTime.nowEat();
+        List<AccountPosting> postings = new java.util.ArrayList<>();
+        BigDecimal total = BigDecimal.ZERO;
+        if (hotspotFee != null && hotspotFee.signum() > 0) {
+            postings.add(posting(canonical(hotspotExpenseAccount), sourceType, transactionId, hotspotFee, occurredAt,
+                    "System fee, hotspot: statement " + transactionId));
+            total = total.add(hotspotFee);
+        }
+        if (pppoeFee != null && pppoeFee.signum() > 0) {
+            postings.add(posting(canonical(pppoeExpenseAccount), sourceType, transactionId, pppoeFee, occurredAt,
+                    "System fee, PPPoE: statement " + transactionId));
+            total = total.add(pppoeFee);
+        }
+        if (postings.isEmpty()) {
+            return;
+        }
+        postings.add(posting(liability, sourceType, transactionId, total.negate(), occurredAt,
+                "System fees owed: statement " + transactionId));
+        postings.forEach(p -> populateDimensions(p, dimensions));
+        postingRepository.saveAll(postings);
+        log.info("Ledger postings committed for investor fees of statement {}: total {}", transactionId, total);
+    }
+
+    public static final String SOURCE_REFUND = "REFUND";
+
+    /**
+     * A refund paid back to a customer: income of the refunded service goes down and so does
+     * the money held. It carries the payment's company, router and service, so the router
+     * owner's income for the month is reduced with it. Posted once per refund.
+     */
+    @Transactional
+    public void postRefund(UUID refundId, BigDecimal amount, FinancialDimensions dimensions) {
+        String service = dimensions.getServiceType() == null ? "" : dimensions.getServiceType().toUpperCase();
+        String revenueAccount = switch (service) {
+            case "TV" -> "4130";
+            case "PPPOE" -> "4200";
+            default -> "4100";
+        };
+        String cashAccount = canonical(M_PESA_RECEIVABLE);
+        if (postingRepository.existsBySourceTypeAndSourceIdAndAccountCode(SOURCE_REFUND, refundId, revenueAccount)) {
+            log.info("Ledger already posted for refund {}", refundId);
+            return;
+        }
+        BigDecimal value = requirePositive(amount, "Refund amount");
+        LocalDateTime occurredAt = BusinessTime.nowEat();
+        AccountPosting debit = posting(revenueAccount, SOURCE_REFUND, refundId, value, occurredAt,
+                "Refund: income reversed, refund " + refundId);
+        AccountPosting credit = posting(cashAccount, SOURCE_REFUND, refundId, value.negate(), occurredAt,
+                "Refund: paid back, refund " + refundId);
+        populateDimensions(debit, dimensions);
+        populateDimensions(credit, dimensions);
+        postingRepository.saveAll(List.of(debit, credit));
+        log.info("Ledger postings committed for refund {}. Debit {} +{}, Credit {} -{}.",
+                refundId, revenueAccount, value, cashAccount, value);
+    }
+
     @Transactional
     public void postInvestorLiability(UUID transactionId, String sourceType, BigDecimal amount,
                                      FinancialDimensions dimensions, String expenseAccountCode, String liabilityAccountCode) {
