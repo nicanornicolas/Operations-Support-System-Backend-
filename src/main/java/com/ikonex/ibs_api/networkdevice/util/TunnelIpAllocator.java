@@ -28,6 +28,8 @@ import java.util.regex.Pattern;
 public class TunnelIpAllocator {
 
     private static final Logger log = LoggerFactory.getLogger(TunnelIpAllocator.class);
+    private static final java.util.regex.Pattern PEER_ADDRESS_ONLY =
+            java.util.regex.Pattern.compile("\\d{1,3}(\\.\\d{1,3}){3}");
 
     static final String BASE_PROPERTY = "wireguard.tunnel.base-ip";
     static final String POOL_PROPERTY = "wireguard.tunnel.pool";
@@ -78,6 +80,28 @@ public class TunnelIpAllocator {
         }
         throw new IllegalStateException("WireGuard tunnel address pool " + format(poolFirst) + " - "
                 + format(poolLast) + " is exhausted");
+    }
+
+    /**
+     * Gives an address back to the pool when a router is retired or deleted. The address is
+     * kept when a device or router record still carries it, so a live address is never
+     * handed out twice.
+     *
+     * @return true when the address was freed
+     */
+    public boolean release(String address) {
+        if (address == null || !PEER_ADDRESS_ONLY.matcher(address.trim()).matches()) {
+            return false;
+        }
+        String value = address.trim();
+        Integer holders = jdbc.queryForObject(
+                "SELECT (SELECT count(*) FROM network_device WHERE vpn_ip = ? OR ip_address = ?) "
+                        + "+ (SELECT count(*) FROM network_routers WHERE vpn_ip = ? OR ip_address = ?)",
+                Integer.class, value, value, value, value);
+        if (holders != null && holders > 0) {
+            return false;
+        }
+        return jdbc.update("DELETE FROM vpn_ip_allocation WHERE address = ? AND source <> 'RESERVED'", value) == 1;
     }
 
     /**

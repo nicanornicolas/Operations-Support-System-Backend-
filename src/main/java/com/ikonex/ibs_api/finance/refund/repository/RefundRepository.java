@@ -11,5 +11,15 @@ import java.util.UUID;
 
 @Repository
 public interface RefundRepository extends JpaRepository<Refund, UUID>, JpaSpecificationExecutor<Refund> {
+    /** Everything already asked back from one payment, whatever its state. */
+    @org.springframework.data.jpa.repository.Query(
+            "select coalesce(sum(r.amount), 0) from Refund r where r.paymentType = :type and r.paymentId = :id")
+    java.math.BigDecimal sumByPayment(@org.springframework.data.repository.query.Param("type") String type,
+                                      @org.springframework.data.repository.query.Param("id") UUID id);
+
+    List<Refund> findByCompanyIdIgnoreCaseOrderByCreatedAtDesc(String companyId);
+
+    List<Refund> findAllByOrderByCreatedAtDesc();
+
     List<Refund> findByCustomerIdAndStatusAndCreatedAtBetween(UUID customerId, RefundStatus status, LocalDateTime start, LocalDateTime end);
 }

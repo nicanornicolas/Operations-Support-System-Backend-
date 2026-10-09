@@ -167,10 +167,15 @@ public class NetworkDeviceController {
     @RequireStepUp
     public ResponseEntity<ApiResponse<Map<String, Object>>> deleteDevice(@PathVariable Long id) {
         Map<String, Object> response = deviceService.deleteDevice(id);
-        auditLogService.log("anonymous", AuditModules.SYSTEM_SETUP, "Delete Device", AuditModules.Action.DELETE,
-                "Deleted device: " + response.get("name") + " (" + response.get("ipAddress") + "), id=" + response.get("id"),
+        boolean retired = Boolean.TRUE.equals(response.get("retired"));
+        auditLogService.log("anonymous", AuditModules.SYSTEM_SETUP, retired ? "Retire Device" : "Delete Device",
+                AuditModules.Action.DELETE,
+                (retired ? "Retired device: " : "Deleted device: ") + response.get("name") + " (" + response.get("ipAddress")
+                        + "), id=" + response.get("id"),
                 "/api/v1/network-devices/" + id, true);
-        return ResponseFactory.success("Device deleted successfully", response);
+        return ResponseFactory.success(retired
+                ? "Router retired: it has customer history, so its record is kept and hidden. Its name and tunnel address are free again."
+                : "Device deleted successfully", response);
     }
 
     @Operation(summary = "Deactivate a network device (soft delete)", security = @SecurityRequirement(name = "bearerAuth"))
