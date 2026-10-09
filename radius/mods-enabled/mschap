@@ -1,7 +1,9 @@
 mschap {
     # Minimum modules for PPPoE auth: pap, mschap, sql, and rlm_sqlcounter when quota counters are enabled.
     # We store Cleartext-Password and NT-Password in SQL. Keep ntlm_auth disabled; no winbind daemon is required.
-    use_mppe = yes
+    # No MPPE keys in the reply: RouterOS reads MS-MPPE-Encryption-Policy as use-encryption=yes
+    # and drops CPEs that do not do MPPE (Tenda etc.) with "Encryption negotiation rejected".
+    use_mppe = no
     require_encryption = no
     require_strong = no
     with_ntdomain_hack = yes
