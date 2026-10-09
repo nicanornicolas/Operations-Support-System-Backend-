@@ -82,6 +82,9 @@ public class HotspotSessionService {
 
     private final TriggerPaymentRepository triggerPaymentRepository;
     private final NetPackageGuard netPackageGuard;
+    /** Injected by Spring; absent in unit tests that build this service by hand. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ikonex.ibs_api.domain.platformfee.FeeSuspensionGuard feeSuspensionGuard;
     private final VoucherIdempotencyService voucherIdempotencyService;
     private final ScopedQueryService scopedQueryService;
     private final ExecutorService mikrotikCleanupExecutor = Executors.newSingleThreadExecutor();
@@ -342,6 +345,10 @@ public class HotspotSessionService {
         log.info("[Hotspot] Company resolved via {} → company_id={}", resolvedVia, sessionCompanyId);
         // #17: a package from another tenant must never be sold on this router.
         netPackageGuard.requireCompany(pkg, sessionCompanyId);
+        // no new purchase on a router (or company) suspended for unpaid system fees
+        if (feeSuspensionGuard != null) {
+            feeSuspensionGuard.requireSalesAllowed(device != null ? device.getId() : null, sessionCompanyId);
+        }
 
         session.setStationId(sessionStationId);
         session.setCompanyId(sessionCompanyId);
@@ -2385,7 +2392,48 @@ public class HotspotSessionService {
                 .packageValidityLabel(full.getPackageValidityLabel())
                 .packageSpeedLabel(full.getPackageSpeedLabel())
                 .maskedMacAddress(unbound ? null : maskMac(s.getMacAddress()))
+                .paymentOutcome(paymentOutcomeFor(s, full.getSessionStatus()))
                 .build();
+    }
+
+    /**
+     * While a purchase is still waiting, what M-Pesa has answered for its latest payment
+     * attempt. The session itself stays PENDING when a payment fails (the customer may pay
+     * again), so without this the portal would keep waiting for a prompt that will never be
+     * answered. Null while M-Pesa has not answered, and for anything that is not waiting.
+     */
+    private String paymentOutcomeFor(HotspotSession session, String sessionStatus) {
+        if (session.getId() == null || !"PENDING".equalsIgnoreCase(sessionStatus)) {
+            return null;
+        }
+        return triggerPaymentRepository.findFirstBySessionIdOrderByUpdatedAtDesc(session.getId())
+                .map(TriggerPayment::getStatus)
+                .map(HotspotSessionService::paymentOutcomeCategory)
+                .orElse(null);
+    }
+
+    /** Maps the stored M-Pesa answer ("FAILED: <ResultDesc>") to a category safe to show anyone. */
+    static String paymentOutcomeCategory(String paymentStatus) {
+        if (paymentStatus == null || !paymentStatus.toUpperCase().startsWith("FAILED")) {
+            return null;
+        }
+        String reason = paymentStatus.toLowerCase();
+        if (reason.contains("cannot be reached") || reason.contains("ds timeout")) {
+            return "UNREACHABLE";
+        }
+        if (reason.contains("cancelled") || reason.contains("canceled")) {
+            return "CANCELLED";
+        }
+        if (reason.contains("no response") || reason.contains("timed out") || reason.contains("timeout")) {
+            return "NO_RESPONSE";
+        }
+        if (reason.contains("insufficient") || reason.contains("balance")) {
+            return "INSUFFICIENT_FUNDS";
+        }
+        if (reason.contains("pin")) {
+            return "WRONG_PIN";
+        }
+        return "FAILED";
     }
 
     private String maskMac(String mac) {

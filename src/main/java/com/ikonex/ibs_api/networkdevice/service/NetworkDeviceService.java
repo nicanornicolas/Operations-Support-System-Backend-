@@ -49,6 +49,8 @@ public class NetworkDeviceService {
     private final PppoeAccountRepository pppoeAccountRepository;
     private final ProvisioningSessionRepository provisioningSessionRepository;
     private final TunnelSettings tunnelSettings;
+    private final com.ikonex.ibs_api.networkdevice.util.TunnelIpAllocator tunnelIpAllocator;
+    private final com.ikonex.ibs_api.networkdiscovery.repository.NetworkRouterRepository networkRouterRepository;
 
     public NetworkDeviceService(NetworkDeviceRepository deviceRepository,
                                 AesEncryptionUtil aesEncryptionUtil,
@@ -60,7 +62,9 @@ public class NetworkDeviceService {
                                 HotspotSessionRepository hotspotSessionRepository,
                                 PppoeAccountRepository pppoeAccountRepository,
                                 ProvisioningSessionRepository provisioningSessionRepository,
-                                TunnelSettings tunnelSettings) {
+                                TunnelSettings tunnelSettings,
+                                com.ikonex.ibs_api.networkdevice.util.TunnelIpAllocator tunnelIpAllocator,
+                                com.ikonex.ibs_api.networkdiscovery.repository.NetworkRouterRepository networkRouterRepository) {
         this.deviceRepository = deviceRepository;
         this.aesEncryptionUtil = aesEncryptionUtil;
         this.mikrotikClient = mikrotikClient;
@@ -72,6 +76,8 @@ public class NetworkDeviceService {
         this.pppoeAccountRepository = pppoeAccountRepository;
         this.provisioningSessionRepository = provisioningSessionRepository;
         this.tunnelSettings = tunnelSettings;
+        this.tunnelIpAllocator = tunnelIpAllocator;
+        this.networkRouterRepository = networkRouterRepository;
     }
 
    
@@ -234,17 +240,18 @@ public class NetworkDeviceService {
         return toResponse(updatedDevice);
     }
 
+    static final String STATUS_RETIRED = "RETIRED";
+
+    /**
+     * Removes a router. One that customers have used (hotspot sessions point at it) is
+     * RETIRED instead of deleted: its record stays for the history, hidden from the router
+     * list, and its name, tunnel address and WireGuard peer are freed, so the same name can
+     * be registered again as a new router. A router with no history is deleted outright.
+     */
     @Transactional
     public Map<String, Object> deleteDevice(Long id) {
         NetworkDevice device = deviceRepository.findById(id)
                 .orElseThrow(() -> new ApiException("Device not found with id: " + id, HttpStatus.NOT_FOUND));
-
-        long hotspotSessionCount = hotspotSessionRepository.countByDeviceId(id);
-        if (hotspotSessionCount > 0) {
-            throw new ApiException("Cannot delete device (id=" + id + "): " + hotspotSessionCount
-                    + " hotspot session(s) reference this device. Historical audit data must be preserved. Use deactivate instead.",
-                    HttpStatus.CONFLICT);
-        }
 
         long pppoeAccountCount = pppoeAccountRepository.countByNetworkDeviceId(id);
         if (pppoeAccountCount > 0) {
@@ -253,6 +260,11 @@ public class NetworkDeviceService {
                     HttpStatus.CONFLICT);
         }
 
+        String name = device.getName();
+        String address = device.getIpAddress();
+        String tunnelAddress = device.getVpnIp() != null && !device.getVpnIp().isBlank() ? device.getVpnIp() : address;
+        boolean retire = hotspotSessionRepository.countByDeviceId(id) > 0;
+
         provisioningSessionRepository.deleteByDeviceId(id);
 
         String publicKey = device.getWireguardPublicKey();
@@ -260,12 +272,51 @@ public class NetworkDeviceService {
             wireGuardService.removePeer(publicKey);
         }
 
-        deviceRepository.delete(device);
-        return Map.of(
-                "id", device.getId(),
-                "name", device.getName(),
-                "ipAddress", device.getIpAddress()
-        );
+        // the router record kept beside a zero-touch device carries the same tunnel address
+        java.util.List<com.ikonex.ibs_api.networkdiscovery.entity.NetworkRouter> companions =
+                device.getVpnIp() == null || device.getVpnIp().isBlank() ? java.util.List.of()
+                        : networkRouterRepository.findByVpnIpAndCompanyId(device.getVpnIp(), device.getCompanyId());
+
+        if (retire) {
+            String retiredMark = " (retired #" + id + ")";
+            device.setActive(false);
+            device.setOnline(false);
+            device.setWireguardPublicKey(null);
+            device.setWireguardStatus(STATUS_RETIRED);
+            device.setVpnIp(null);
+            if (address != null && !address.contains("(retired")) {
+                device.setIpAddress(address + retiredMark);      // ip_address is unique: free the address
+            }
+            if (name != null && !name.endsWith("-RETIRED")) {
+                String retiredName = name + "-RETIRED";
+                device.setName(deviceRepository.findByNameAndCompanyId(retiredName, device.getCompanyId()).isPresent()
+                        ? retiredName + "-" + id : retiredName);
+            }
+            deviceRepository.saveAndFlush(device);
+        } else {
+            deviceRepository.delete(device);
+            deviceRepository.flush();
+        }
+        // either way the companion record stops holding the tunnel address
+        String companionMark = " (retired #" + id + ")";
+        for (var router : companions) {
+            router.setStatus(false);
+            router.setNodeStatus(STATUS_RETIRED);
+            router.setWireguardEnabled(false);
+            router.setVpnIp(null);
+            if (router.getIpAddress() != null && !router.getIpAddress().contains("(retired")) {
+                router.setIpAddress(router.getIpAddress() + companionMark);
+            }
+            networkRouterRepository.saveAndFlush(router);
+        }
+        tunnelIpAllocator.release(tunnelAddress);
+
+        Map<String, Object> result = new java.util.HashMap<>();
+        result.put("id", id);
+        result.put("name", name);
+        result.put("ipAddress", address);
+        result.put("retired", retire);
+        return result;
     }
 
     @Transactional

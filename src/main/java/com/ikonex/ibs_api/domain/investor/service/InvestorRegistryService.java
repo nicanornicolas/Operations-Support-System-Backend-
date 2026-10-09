@@ -155,6 +155,12 @@ public class InvestorRegistryService {
                 .createdBy(SecurityUtils.getCurrentUsername()).build());
         auditLogService.logPlatform(SecurityUtils.getCurrentUsername(), AUDIT_MODULE, "Register", "CREATE",
                 "Registered investor " + saved.getCode() + " " + name, "INVESTOR");
+        // registered while working inside one company: link it there, or the new investor
+        // would be invisible in that company (and this call would answer "not found")
+        UUID selected = visibleTenantOrNull();
+        if (selected != null) {
+            ensureLinked(saved.getId(), selected);
+        }
         return getInvestor(saved.getId());
     }
 
@@ -236,7 +242,11 @@ public class InvestorRegistryService {
                 .companyId(tenant).investorId(investorId).name(request.name().trim())
                 .effectiveStartDate(request.effectiveStartDate()).effectiveEndDate(request.effectiveEndDate())
                 .status(AgreementStatus.ACTIVE).build());
-        saveRules(agreement.getId(), request.rules());
+        if (request.rules() == null || request.rules().isEmpty()) {
+            saveStandardRules(agreement.getId(), tenant);
+        } else {
+            saveRules(agreement.getId(), request.rules());
+        }
         audit("Agreement", "CREATE", "Agreement " + agreement.getAgreementCode() + " \"" + agreement.getName()
                 + "\" for investor " + investor.getCode() + " with " + companyCode);
         return agreementView(agreement);
@@ -413,6 +423,26 @@ public class InvestorRegistryService {
                 INSERT INTO company_investors (tenant_id, investor_id, created_by) VALUES (?, ?, ?)
                 ON CONFLICT (tenant_id, investor_id) DO UPDATE SET status = 'ACTIVE'
                 """, tenant, investorId, SecurityUtils.getCurrentUsername());
+    }
+
+    /**
+     * An agreement made without rules of its own takes the company's standing terms: a
+     * percentage of hotspot income and an amount per PPPoE customer who paid in the month.
+     */
+    private void saveStandardRules(UUID agreementId, UUID tenant) {
+        java.math.BigDecimal[] terms = jdbcTemplate.query(
+                "SELECT hotspot_fee_percent, pppoe_fee_per_customer FROM tenant_settings WHERE tenant_id = ?",
+                rs -> rs.next() ? new java.math.BigDecimal[]{rs.getBigDecimal(1), rs.getBigDecimal(2)}
+                        : new java.math.BigDecimal[]{new java.math.BigDecimal("3"), new java.math.BigDecimal("25")}, tenant);
+        ruleRepository.saveAllAndFlush(List.of(
+                RevenueShareRule.builder().agreementId(agreementId)
+                        .serviceType(com.ikonex.ibs_api.domain.investor.entity.RevenueShareServiceType.HOTSPOT)
+                        .calculationBasis(com.ikonex.ibs_api.domain.investor.entity.CalculationBasis.PERCENTAGE_OF_GROSS)
+                        .rateValue(terms[0]).build(),
+                RevenueShareRule.builder().agreementId(agreementId)
+                        .serviceType(com.ikonex.ibs_api.domain.investor.entity.RevenueShareServiceType.PPPOE)
+                        .calculationBasis(com.ikonex.ibs_api.domain.investor.entity.CalculationBasis.FIXED_PER_ACTIVE_SUBSCRIBER)
+                        .rateValue(terms[1]).build()));
     }
 
     private void saveRules(UUID agreementId, List<RuleRequest> rules) {
