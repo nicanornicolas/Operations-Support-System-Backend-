@@ -5,7 +5,7 @@ import java.time.LocalDateTime;
 
 @Entity
 @Table(name = "device_mac_history",
-       uniqueConstraints = @UniqueConstraint(columnNames = {"phone_number", "mac_address"}))
+       uniqueConstraints = @UniqueConstraint(columnNames = {"tenant_id", "phone_number", "mac_address"}))
 public class DeviceMacHistory {
 
     @Id

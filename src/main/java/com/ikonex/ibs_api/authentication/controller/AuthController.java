@@ -64,6 +64,7 @@ public class AuthController {
     private final CustomerUserRepository customerUserRepository;
     private final CompanyRepository companyRepository;
     private final StepUpAuthService stepUpAuthService;
+    private final com.ikonex.ibs_api.platform.tenancy.AccountCompanyLookup accountCompany;
 
     @Operation(summary = "User Login", security = {})
     @PostMapping("/userlogin")
@@ -74,6 +75,13 @@ public class AuthController {
         String ipAddress = forwardedFor != null && !forwardedFor.isBlank()
                 ? forwardedFor.split(",")[0].trim()
                 : "unknown";
+        // nobody is signed in yet: the sign-in (and its audit line) runs under the company
+        // of the account being signed in to
+        return accountCompany.runForAccount(accountCompany.byUsername(request.getUsername()), "auth:login",
+                () -> login(request, ipAddress, userAgent));
+    }
+
+    private ResponseEntity<ApiResponse<AuthResponse>> login(LoginRequest request, String ipAddress, String userAgent) {
         try {
             AuthResponse response = authService.login(request);
 
@@ -106,12 +114,19 @@ public class AuthController {
     @Operation(summary = "Determine account type for automatic login routing", security = {})
     @PostMapping("/account-type")
     public ResponseEntity<ApiResponse<AccountTypeResponse>> accountType(@RequestBody AccountTypeRequest request) {
-        AccountTypeResponse response = authService.determineAccountType(request);
+        AccountTypeResponse response = accountCompany.runForAccount(
+                accountCompany.byUsername(request.getUsername()), "auth:account-type",
+                () -> authService.determineAccountType(request));
         return ResponseFactory.success("Account type resolved", response);
     }
 
     @PostMapping("/forgot-password")
     public ResponseEntity<ApiResponse<Void>> forgotPassword(@RequestBody ForgotPasswordRequest request) {
+        return accountCompany.runForAccount(accountCompany.byEmail(request.getEmail()), "auth:forgot-password",
+                () -> sendPasswordResetCode(request));
+    }
+
+    private ResponseEntity<ApiResponse<Void>> sendPasswordResetCode(ForgotPasswordRequest request) {
         try {
             otpService.sendOtp(request);
 
@@ -134,6 +149,11 @@ public class AuthController {
 
     @PostMapping("/reset-password")
     public ResponseEntity<ApiResponse<Void>> resetPassword(@RequestBody ResetPasswordWithOtpRequest request) {
+        return accountCompany.runForAccount(accountCompany.byEmail(request.getEmail()), "auth:reset-password",
+                () -> resetPasswordWithCode(request));
+    }
+
+    private ResponseEntity<ApiResponse<Void>> resetPasswordWithCode(ResetPasswordWithOtpRequest request) {
         try {
             otpService.resetPassword(request);
 

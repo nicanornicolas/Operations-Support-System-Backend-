@@ -1,0 +1,17 @@
+/finance/payments/received
+/finance/transactions
+/finance/reconciliation/day?date=2026-09-25
+/finance/reconciliation/day?date=2026-09-20
+/payments/mpesa/reconciliation?date=2026-09-25
+/companies/payment-readiness
+/companies/CMP-BDK-001/payment-accounts
+/companies/CMP-ADR-001/payment-accounts
+/dashboard/admin
+/analytics/unified
+/hotspot/vouchers
+/hotspot/sessions/history
+/hotspot/vouchers/statistics
+/finance/reports/profit-loss?startDate=2026-09-01T00:00:00&endDate=2026-10-31T00:00:00
+/finance/coa/trial-balance
+/finance/reconciliation/three-way?date=2026-09-25
+/customers
