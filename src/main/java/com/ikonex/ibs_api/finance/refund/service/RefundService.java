@@ -48,6 +48,7 @@ public class RefundService {
     private final AccountingService accountingService;
     private final CompanyAccess companyAccess;
     private final AuditLogService auditLogService;
+    private final com.ikonex.ibs_api.systemsetup.repository.NetPackageRepository netPackageRepository;
 
     @Transactional
     public RefundView request(RefundRequest request) {
@@ -112,7 +113,7 @@ public class RefundService {
         return Refund.builder()
                 .paymentType(PAYMENT_HOTSPOT).paymentId(payment.getId())
                 // a TV purchase is a hotspot-side sale with its own income account
-                .serviceType(payment.getTvEntitlementId() != null ? "TV" : "HOTSPOT")
+                .serviceType(isTv(payment) ? "TV" : "HOTSPOT")
                 .routerId(payment.getRouterId())
                 .companyId(payment.getCompanyId())
                 .stationId(payment.getStationCode())
@@ -142,6 +143,19 @@ public class RefundService {
                 .customerId(payment.getCustomerId()).customerIdxno(payment.getCustomerIdxno())
                 .amount(request.amount()).reason(request.reason().trim())
                 .build();
+    }
+
+    /** TV when the payment bought a TV entitlement or a package of the TV category. */
+    private boolean isTv(TriggerPayment payment) {
+        if (payment.getTvEntitlementId() != null) {
+            return true;
+        }
+        if (payment.getPackageId() == null) {
+            return false;
+        }
+        return netPackageRepository.findById(payment.getPackageId().longValue())
+                .map(pkg -> "TV".equalsIgnoreCase(pkg.getPackageCategory()))
+                .orElse(false);
     }
 
     /** Refunds of one payment can never add up to more than the payment. */
