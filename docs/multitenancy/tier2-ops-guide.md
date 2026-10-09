@@ -193,7 +193,7 @@ docker logs --since 10m ibs-api 2>&1 | grep "hotspot.router-id.mode"
 ```
 
 **F2. Per router (one at a time, a quiet hour)**
-- [ ] In the dashboard open the router and download its hotspot login page (or `GET /api/v1/network-devices/{id}/hotspot-login-page` with an admin token). The file is valid for that router only.
+- [ ] In the dashboard: Network > Routers (Edge), the router's **Action** menu (⋯) > **Download hotspot login page**. It saves `login.html`, signed for that router only (never upload it to another router). SYSADMIN, company admin or management. (Without the dashboard: `GET /api/v1/network-devices/{id}/hotspot-login-page` with an admin token.)
 - [ ] Keep a copy of the router's current `hotspot/login.html`, then upload the new file in its place (WinBox → Files), or run the maintenance action "Sync hotspot files" if `HOTSPOT_BRANDING_BASE_URL` is set.
 - [ ] Connect a phone to that hotspot: the purchase page must show the company's name and its packages. Buy the cheapest package once.
 

@@ -31,6 +31,7 @@ public class PaymentAccountStartupValidator implements ApplicationRunner {
     private final PaymentAccountRepository paymentAccountRepository;
     private final DarajaPullRegistrationService darajaPullRegistrationService;
     private final PaymentAccountReadinessService readinessService;
+    private final com.ikonex.ibs_api.platform.tenancy.TenantRunner tenantRunner;
 
     @Value("${spring.flyway.enabled:true}")
     private boolean flywayEnabled;
@@ -43,8 +44,19 @@ public class PaymentAccountStartupValidator implements ApplicationRunner {
     @Value("${payments.startup.fail-on-unready-company:false}")
     private boolean failOnUnreadyCompany;
 
+    /**
+     * Start-up work belongs to no company. Under row security such work sees no payment
+     * account at all, so the check reads in platform scope (every company, read-only).
+     */
     @Override
     public void run(ApplicationArguments args) {
+        tenantRunner.callAsPlatform("startup:payment-accounts", () -> {
+            check();
+            return null;
+        });
+    }
+
+    private void check() {
         List<Company> activeCompanies;
         try {
             activeCompanies = companyRepository.findByIsActiveTrue();

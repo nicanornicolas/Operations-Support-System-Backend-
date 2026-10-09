@@ -10,5 +10,7 @@ import java.util.UUID;
 
 public interface MpesaReconciliationEntryRepository extends JpaRepository<MpesaReconciliationEntry, UUID> {
     List<MpesaReconciliationEntry> findByReconciliationDate(LocalDate reconciliationDate);
+
+    List<MpesaReconciliationEntry> findByReconciliationDateAndCompanyId(LocalDate reconciliationDate, String companyId);
     Optional<MpesaReconciliationEntry> findByReconciliationDateAndReceiptNo(LocalDate reconciliationDate, String receiptNo);
 }
