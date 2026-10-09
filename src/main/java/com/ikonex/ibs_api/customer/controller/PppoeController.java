@@ -18,6 +18,7 @@ import com.ikonex.ibs_api.common.response.ResponseFactory;
 import com.ikonex.ibs_api.customer.dto.AssignPackageRequest;
 import com.ikonex.ibs_api.customer.dto.PppoeAccountRequest;
 import com.ikonex.ibs_api.customer.dto.PppoeAccountResponse;
+import com.ikonex.ibs_api.customer.dto.PppoePackagePatchRequest;
 import com.ikonex.ibs_api.customer.dto.PppoePackageRequest;
 import com.ikonex.ibs_api.customer.dto.PppoePackageResponse;
 import com.ikonex.ibs_api.customer.dto.PppoePaymentRequest;
@@ -79,6 +80,16 @@ public class PppoeController {
     public ResponseEntity<ApiResponse<PppoePackageResponse>> getPackageById(@PathVariable UUID id) {
         PppoePackageResponse response = pppoePackageService.getPackageById(id);
         return ResponseFactory.success("PPPoE package fetched successfully", response);
+    }
+
+    @Tag(name = "PPPoE Packages")
+    @Operation(summary = "Update or deactivate PPPoE package", security = @SecurityRequirement(name = "bearerAuth"))
+    @RequiresPermission(menu = "PORTAL_PPPOE", action = Action.EDIT)
+    @PatchMapping("/packages/{id}")
+    public ResponseEntity<ApiResponse<PppoePackageResponse>> updatePackage(@PathVariable UUID id,
+                                                                           @RequestBody PppoePackagePatchRequest request) {
+        PppoePackageResponse response = pppoePackageService.updatePackage(id, request);
+        return ResponseFactory.success("PPPoE package updated successfully", response);
     }
 
     // Accounts

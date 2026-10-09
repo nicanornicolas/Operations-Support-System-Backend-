@@ -6,8 +6,10 @@ import com.ikonex.ibs_api.customer.dto.PppoeAccountResponse;
 import com.ikonex.ibs_api.customer.entity.CustomerUser;
 import com.ikonex.ibs_api.customer.entity.PppoeAccount;
 import com.ikonex.ibs_api.customer.enums.PppoeAccountStatus;
+import com.ikonex.ibs_api.customer.enums.PppoeSubscriptionStatus;
 import com.ikonex.ibs_api.customer.repository.CustomerUserRepository;
 import com.ikonex.ibs_api.customer.repository.PppoeAccountRepository;
+import com.ikonex.ibs_api.customer.repository.PppoeSubscriptionRepository;
 import com.ikonex.ibs_api.networkdevice.entity.NetworkDevice;
 import com.ikonex.ibs_api.networkdevice.repository.NetworkDeviceRepository;
 import com.ikonex.ibs_api.networkdevice.util.AesEncryptionUtil;
@@ -18,6 +20,8 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
@@ -29,7 +33,10 @@ import java.util.stream.Collectors;
 @Service
 @RequiredArgsConstructor
 public class PppoeAccountService {
+    private static final ZoneId EAT_ZONE = ZoneId.of("Africa/Nairobi");
+
     private final PppoeAccountRepository pppoeAccountRepository;
+    private final PppoeSubscriptionRepository pppoeSubscriptionRepository;
     private final CustomerUserRepository customerUserRepository;
     private final NetworkDeviceRepository networkDeviceRepository;
     private final MikrotikService mikrotikService;
@@ -108,8 +115,9 @@ public class PppoeAccountService {
                     .physicalLocation(request.getPhysicalLocation().trim())
                     .routerUsername(request.getRouterUsername())
                     .routerPasswordEncrypted(hasText(request.getRouterPassword()) ? aesEncryptionUtil.encrypt(request.getRouterPassword()) : null)
-                    .status(PppoeAccountStatus.ACTIVE)
-                    .isActive(true)
+                    // waits for its first package (SubscriptionService.assignPackage)
+                    .status(PppoeAccountStatus.SUSPENDED)
+                    .isActive(false)
                     .stationId(parseStationIdToLong(stationId))
                     .companyId(companyId)
                     .build();
@@ -118,6 +126,8 @@ public class PppoeAccountService {
                 PppoeAccount savedAccount = pppoeAccountRepository.save(account);
                 pppoeAccountRepository.flush();
                 radiusUserService.createUser(savedAccount.getUsername(), plainPassword, null, null);
+                // no paid period yet: keep the password in RADIUS but refuse the connection
+                radiusUserService.disableUser(savedAccount.getUsername());
 
                 PppoeAccountResponse response = toResponse(savedAccount);
                 response.setGeneratedPassword(plainPassword);
@@ -164,7 +174,19 @@ public class PppoeAccountService {
         PppoeAccount account = pppoeAccountRepository.findById(id)
                 .orElseThrow(() -> new ApiException("Account not found", HttpStatus.NOT_FOUND));
         requireAccountScope(account);
+        // Lifting a suspension gives back a period that is still paid for, nothing more: an
+        // account with no package, an expired or a paused one is started by a package, a
+        // renewal or a resume.
+        boolean hasRunningSubscription = !pppoeSubscriptionRepository
+                .findByAccountIdInAndStatusAndExpiryDateGreaterThan(
+                        List.of(account.getId()), PppoeSubscriptionStatus.ACTIVE, LocalDate.now(EAT_ZONE))
+                .isEmpty();
+        if (!hasRunningSubscription) {
+            throw new ApiException("This account has no running subscription. Assign a package or renew it instead.",
+                    HttpStatus.CONFLICT);
+        }
         account.setStatus(PppoeAccountStatus.ACTIVE);
+        account.setIsActive(true);
         pppoeAccountRepository.save(account);
         radiusUserService.enableUser(account.getUsername());
         log.info("Activated PPPoE account {} on router {}", id, account.getRouterIp() != null ? account.getRouterIp() : "unknown");
