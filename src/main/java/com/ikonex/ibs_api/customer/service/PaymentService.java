@@ -2,6 +2,8 @@ package com.ikonex.ibs_api.customer.service;
 
 import com.ikonex.ibs_api.common.exception.ApiException;
 import com.ikonex.ibs_api.customer.dto.PppoePaymentRequest;
+import com.ikonex.ibs_api.customer.dto.PppoePaymentStatusResponse;
+import com.ikonex.ibs_api.customer.dto.PppoeStkPushResponse;
 import com.ikonex.ibs_api.customer.entity.Customer;
 import com.ikonex.ibs_api.customer.entity.PppoePayment;
 import com.ikonex.ibs_api.customer.enums.PppoePaymentStatus;
@@ -50,7 +52,7 @@ public class PaymentService {
 
     // noRollbackFor: a prompt that could not be sent is reported to the caller, and its FAILED row is kept
     @Transactional(noRollbackFor = ApiException.class)
-    public void initiateStkPush(PppoePaymentRequest request) {
+    public PppoeStkPushResponse initiateStkPush(PppoePaymentRequest request) {
         if (request.getCustomerId() == null) {
             throw new ApiException("Customer is required", HttpStatus.BAD_REQUEST);
         }
@@ -63,6 +65,7 @@ public class PaymentService {
                 .orElseThrow(() -> new ApiException("Customer not found", HttpStatus.NOT_FOUND));
         // a payment request can only be raised for a customer of the caller's company
         companyAccess.requireOrNotFound(customer.getCompanyId(), "Customer not found");
+        requireOwnerWhenCustomerRole(customer, "Customer not found");
         Long customerIdxno = customer.getIdxno();
 
         PppoeAccount account = null;
@@ -149,6 +152,11 @@ public class PaymentService {
             savedPayment.setCheckoutRequestId(stkResponse.getCheckoutRequestID());
             pppoePaymentRepository.save(savedPayment);
             log.info("STK Push sent successfully for payment {}: CheckoutRequestID: {}", savedPayment.getId(), stkResponse.getCheckoutRequestID());
+            return PppoeStkPushResponse.builder()
+                    .paymentId(savedPayment.getId())
+                    .checkoutRequestId(savedPayment.getCheckoutRequestId())
+                    .status(savedPayment.getStatus().name())
+                    .build();
         } catch (Exception e) {
             log.error("Failed to initiate STK Push for payment {}: {}", savedPayment.getId(), e.getMessage(), e);
             savedPayment.setStatus(PppoePaymentStatus.FAILED);
@@ -156,6 +164,44 @@ public class PaymentService {
             throw new ApiException("The M-Pesa payment prompt could not be sent. Check the company's M-Pesa settings and try again.",
                     HttpStatus.BAD_GATEWAY);
         }
+    }
+
+    /** A customer-role caller (05 / CUSTOMER) can act only on their own record; staff are not affected. */
+    private void requireOwnerWhenCustomerRole(CustomerUser owner, String notFoundMessage) {
+        var caller = com.ikonex.ibs_api.security.SecurityUtils.getCurrentUser();
+        if (caller != null && (com.ikonex.ibs_api.security.SecurityUtils.ROLE_CUSTOMER.equals(caller.getRole())
+                || "CUSTOMER".equalsIgnoreCase(caller.getRole()))
+                && (owner == null || owner.getUsername() == null || !owner.getUsername().equalsIgnoreCase(caller.getUsername()))) {
+            throw new ApiException(notFoundMessage, HttpStatus.NOT_FOUND);
+        }
+    }
+
+    /**
+     * Status of one payment. Another company's payment is answered like a missing one, and a
+     * customer (role 05) can only read their own.
+     */
+    @Transactional(readOnly = true)
+    public PppoePaymentStatusResponse getPaymentStatus(UUID paymentId) {
+        PppoePayment payment = pppoePaymentRepository.findById(paymentId)
+                .orElseThrow(() -> new ApiException("Payment not found", HttpStatus.NOT_FOUND));
+        CustomerUser owner = customerUserRepository.findByUserid(payment.getCustomerId().toString()).orElse(null);
+        if (payment.getTenantId() != null) {
+            companyAccess.requireTenantOrNotFound(payment.getTenantId(), "Payment not found");
+        } else {
+            companyAccess.requireOrNotFound(owner != null ? owner.getCompanyId() : null, "Payment not found");
+        }
+        requireOwnerWhenCustomerRole(owner, "Payment not found");
+        return PppoePaymentStatusResponse.builder()
+                .id(payment.getId())
+                .customerId(payment.getCustomerId())
+                .checkoutRequestId(payment.getCheckoutRequestId())
+                .mpesaReceipt(payment.getMpesaReceipt())
+                .phoneNumber(payment.getPhoneNumber())
+                .amount(payment.getAmount())
+                .status(payment.getStatus() != null ? payment.getStatus().name() : null)
+                .createdAt(payment.getCreatedAt())
+                .updatedAt(payment.getUpdatedAt())
+                .build();
     }
 
     @Transactional
@@ -168,6 +214,7 @@ public class PaymentService {
         String lockedStatus = pppoePaymentRepository.lockStatusByCheckoutRequestId(checkoutRequestId)
                 .orElseThrow(() -> new ApiException("Payment not found for checkout request: " + checkoutRequestId, HttpStatus.NOT_FOUND));
         if (PppoePaymentStatus.COMPLETED.name().equals(lockedStatus)) {
+            upgradeProvisionalReceipt(checkoutRequestId, stkCallback);
             log.info("PPPoE M-Pesa callback for {} ignored: the payment is already settled", checkoutRequestId);
             return;
         }
@@ -200,6 +247,29 @@ public class PaymentService {
         }
 
         completePayment(payment, trimmedReceipt);
+    }
+
+    /**
+     * The recovery sweep settles a paid payment whose STK query had no receipt under "STKQ-<checkoutRequestId>".
+     * When the real callback finally arrives, record the real receipt on that row (nothing else changes:
+     * the renewal and the ledger entry were already done once).
+     */
+    private void upgradeProvisionalReceipt(String checkoutRequestId, MpesaCallbackDto.StkCallback stkCallback) {
+        if (stkCallback.getResultCode() == null || stkCallback.getResultCode() != 0) {
+            return;
+        }
+        String real = extractMetadataValue(stkCallback, "MpesaReceiptNumber");
+        if (real == null || real.isBlank() || real.startsWith("STKQ-")) {
+            return;
+        }
+        pppoePaymentRepository.findByCheckoutRequestId(checkoutRequestId)
+                .filter(p -> p.getMpesaReceipt() != null && p.getMpesaReceipt().startsWith("STKQ-"))
+                .ifPresent(p -> {
+                    log.info("PPPoE payment {}: provisional receipt {} replaced by the real receipt {}",
+                            p.getId(), p.getMpesaReceipt(), real);
+                    p.setMpesaReceipt(real.trim());
+                    pppoePaymentRepository.save(p);
+                });
     }
 
     private void completePayment(PppoePayment payment, String mpesaReceipt) {
