@@ -338,13 +338,13 @@ public class SecurityConfig {
                             context.getRequest().getHeader("Authorization"),
                             getClientIp(context.getRequest())
                     )))
-                .requestMatchers(HttpMethod.POST, "/api/v1/pppoe/packages").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
-                .requestMatchers(HttpMethod.GET, "/api/v1/pppoe/packages/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
+                .requestMatchers("/api/v1/pppoe/packages", "/api/v1/pppoe/packages/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
                 .requestMatchers(HttpMethod.POST, "/api/v1/pppoe/accounts").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
                 .requestMatchers(HttpMethod.GET, "/api/v1/pppoe/accounts/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
                 .requestMatchers(HttpMethod.PATCH, "/api/v1/pppoe/accounts/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
                 .requestMatchers("/api/v1/pppoe/subscriptions/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "CUSTOMER", "05")
-                .requestMatchers(HttpMethod.POST, "/api/v1/pppoe/payments/stk-push").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "CUSTOMER", "05")
+                // stk-push and payment status; the M-Pesa callback is permitted earlier, so it never reaches this line
+                .requestMatchers("/api/v1/pppoe/payments/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "CUSTOMER", "05")
                 .requestMatchers("/api/v1/customer-devices/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "CUSTOMER")
                 // Customer care desk (staff, 03) reads payments to trace a customer's purchase.
                 // Must precede the finance catch-all below (first match wins).
