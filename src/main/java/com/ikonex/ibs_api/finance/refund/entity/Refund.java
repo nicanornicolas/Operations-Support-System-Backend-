@@ -22,8 +22,33 @@ public class Refund {
     @GeneratedValue(strategy = GenerationType.UUID)
     private UUID id;
 
-    @Column(name = "customer_id", nullable = false)
+    /** The registered customer, when the payer is one. A hotspot buyer usually is not. */
+    @Column(name = "customer_id")
     private UUID customerId;
+
+    @Column(name = "customer_idxno")
+    private Long customerIdxno;
+
+    /** HOTSPOT (trigger_payments) or PPPOE (pppoe_payments): the payment this refund reverses. */
+    @Column(name = "payment_type", length = 20)
+    private String paymentType;
+
+    @Column(name = "payment_id")
+    private UUID paymentId;
+
+    /** HOTSPOT, TV or PPPOE, copied from the payment. */
+    @Column(name = "service_type", length = 20)
+    private String serviceType;
+
+    /** network_device.id of the router the payment was made on, copied from the payment. */
+    @Column(name = "router_id")
+    private Long routerId;
+
+    @Column(name = "requested_by", length = 100)
+    private String requestedBy;
+
+    @Column(name = "processed_by", length = 100)
+    private String processedBy;
 
     @Column(nullable = false, precision = 19, scale = 2)
     private BigDecimal amount;
