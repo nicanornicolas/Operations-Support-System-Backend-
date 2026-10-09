@@ -22,6 +22,8 @@ import com.ikonex.ibs_api.customer.dto.PppoePackagePatchRequest;
 import com.ikonex.ibs_api.customer.dto.PppoePackageRequest;
 import com.ikonex.ibs_api.customer.dto.PppoePackageResponse;
 import com.ikonex.ibs_api.customer.dto.PppoePaymentRequest;
+import com.ikonex.ibs_api.customer.dto.PppoePaymentStatusResponse;
+import com.ikonex.ibs_api.customer.dto.PppoeStkPushResponse;
 import com.ikonex.ibs_api.customer.dto.PppoeSubscriptionResponse;
 import com.ikonex.ibs_api.customer.dto.RadiusAuthRequest;
 import com.ikonex.ibs_api.customer.dto.RadiusAuthResponse;
@@ -173,9 +175,16 @@ public class PppoeController {
     @Operation(summary = "Initiate M-Pesa STK Push", security = @SecurityRequirement(name = "bearerAuth"))
     @RequiresPermission(menu = "PORTAL_PPPOE")
     @PostMapping("/payments/stk-push")
-    public ResponseEntity<ApiResponse<Void>> pay(@RequestBody PppoePaymentRequest request) {
-        paymentService.initiateStkPush(request);
-        return ResponseFactory.success("Payment initiated successfully", null);
+    public ResponseEntity<ApiResponse<PppoeStkPushResponse>> pay(@RequestBody PppoePaymentRequest request) {
+        return ResponseFactory.success("Payment initiated successfully", paymentService.initiateStkPush(request));
+    }
+
+    @Tag(name = "PPPoE Payments")
+    @Operation(summary = "Get PPPoE payment status by ID", security = @SecurityRequirement(name = "bearerAuth"))
+    @RequiresPermission(menu = "PORTAL_PPPOE")
+    @GetMapping("/payments/{id}")
+    public ResponseEntity<ApiResponse<PppoePaymentStatusResponse>> getPaymentStatus(@PathVariable UUID id) {
+        return ResponseFactory.success("PPPoE payment fetched successfully", paymentService.getPaymentStatus(id));
     }
 
     @Tag(name = "PPPoE Payments")
