@@ -11,7 +11,11 @@ public interface DeviceMacHistoryRepository extends JpaRepository<DeviceMacHisto
 
     List<DeviceMacHistory> findByPhoneNumberOrderByLastUsedAtDesc(String phoneNumber);
 
-    Optional<DeviceMacHistory> findByPhoneNumberAndMacAddress(String phoneNumber, String macAddress);
+    /** One company's row for a device. There is one row per company, phone and MAC. */
+    Optional<DeviceMacHistory> findByPhoneNumberAndMacAddressAndTenantId(String phoneNumber, String macAddress, java.util.UUID tenantId);
+
+    /** Work with no company bound (a router still on the old login page): the row used last. */
+    Optional<DeviceMacHistory> findFirstByPhoneNumberAndMacAddressOrderByLastUsedAtDesc(String phoneNumber, String macAddress);
 
     List<DeviceMacHistory> findByMacAddress(String macAddress);
 }

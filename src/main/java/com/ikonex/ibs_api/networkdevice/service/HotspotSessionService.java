@@ -2762,8 +2762,14 @@ public class HotspotSessionService {
     // ── Save MAC history ──────────────────────────────────────────────────
     private void saveMacHistory(String phone, String mac, String deviceName, String deviceType) {
         try {
-            Optional<DeviceMacHistory> existing =
-                    macHistoryRepository.findByPhoneNumberAndMacAddress(phone, mac);
+            // one row per company: a device that buys from two companies has a row in each
+            java.util.UUID company = com.ikonex.ibs_api.platform.tenancy.TenantContext.current()
+                    .filter(binding -> binding.scope() == com.ikonex.ibs_api.platform.tenancy.TenantContext.Scope.TENANT)
+                    .map(com.ikonex.ibs_api.platform.tenancy.TenantContext.Binding::tenantId)
+                    .orElse(null);
+            Optional<DeviceMacHistory> existing = company != null
+                    ? macHistoryRepository.findByPhoneNumberAndMacAddressAndTenantId(phone, mac, company)
+                    : macHistoryRepository.findFirstByPhoneNumberAndMacAddressOrderByLastUsedAtDesc(phone, mac);
             if (existing.isPresent()) {
                 DeviceMacHistory h = existing.get();
                 h.setTimesUsed(h.getTimesUsed() + 1);

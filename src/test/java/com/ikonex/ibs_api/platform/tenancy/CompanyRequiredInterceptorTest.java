@@ -140,6 +140,10 @@ class CompanyRequiredInterceptorTest {
                 "MpesaPullTriggerController.triggerPull",
                 "NotificationProviderController",
                 "PaymentController.triggerReconciliation",
+                // platform fee book (2026-10-09): payments received, fee terms per company, refresh
+                "PlatformFeeController.recordPayment",
+                "PlatformFeeController.refresh",
+                "PlatformFeeController.updateTerms",
                 "RegionController",
                 "SettingsController",
                 "SystemSetupController.assignPermission",
