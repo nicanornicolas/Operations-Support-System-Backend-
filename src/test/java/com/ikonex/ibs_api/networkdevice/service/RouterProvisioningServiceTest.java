@@ -130,6 +130,8 @@ class RouterProvisioningServiceTest {
         assertEquals("10.8.16.1", storedRouter.getVpnIp());
         assertEquals(storedDevice.getPassword(), storedRouter.getRouterPassword());
         assertTrue(response.fetchCommand().startsWith("/tool fetch url=\"" + BASE + "/api/v1/provision/bootstrap?token="));
+        // the import runs detached from the terminal session, which the script itself interrupts
+        assertTrue(response.fetchCommand().contains(":execute script=\"/import ibs-init.rsc\" file=ibs-ztp-result"));
     }
 
     @Test
@@ -202,5 +204,51 @@ class RouterProvisioningServiceTest {
         savedSessions.get(0).setCompanyId("CMP-BDK-001");
 
         assertFalse(service.deliverProvisioningScript(token).contains("private-key"));
+    }
+
+    @Test
+    void everyRefusalTellsTheRouterWhy() {
+        String first = tokenOf(service.createBootstrapToken(request("westlands-02"), COMPANY, null));
+        // the same router registered again: the first command is replaced
+        when(devices.findByNameAndCompanyId("westlands-02", COMPANY)).thenAnswer(call -> Optional.of(storedDevice));
+        when(sessions.findByDeviceIdAndStatusIn(any(), any())).thenAnswer(call -> new ArrayList<>(savedSessions));
+        String second = tokenOf(service.createBootstrapToken(request("westlands-02"), COMPANY, null));
+
+        assertTrue(service.deliverProvisioningScript(first).contains("rejected (REPLACED)"));
+        assertTrue(service.deliverProvisioningScript("not-a-token").contains("rejected (UNKNOWN_COMMAND)"));
+
+        assertTrue(service.deliverProvisioningScript(second).contains("private-key"));
+        assertTrue(service.completeProvisioning(second));
+        assertTrue(service.deliverProvisioningScript(second).contains("rejected (ALREADY_USED)"));
+
+        String third = tokenOf(service.createBootstrapToken(request("westlands-02"), COMPANY, null));
+        savedSessions.get(savedSessions.size() - 1).setExpiresAt(java.time.LocalDateTime.now().minusDays(1));
+        assertTrue(service.deliverProvisioningScript(third).contains("rejected (EXPIRED)"));
+    }
+
+    @Test
+    void aTunnelTheServerCannotPrepareIsNamedAsTheServersFault() {
+        String token = tokenOf(service.createBootstrapToken(request("westlands-02"), COMPANY, null));
+        org.mockito.Mockito.doThrow(new IllegalStateException("wg set wg0 failed: Operation not permitted"))
+                .when(wireGuard).registerZtpPeer(anyString(), anyString());
+
+        String script = service.deliverProvisioningScript(token);
+
+        assertTrue(script.contains("rejected (TUNNEL_NOT_READY)"));
+        assertFalse(script.contains("Operation not permitted"), "server detail stays in the server log");
+        assertEquals(ProvisioningSessionStatus.PENDING, savedSessions.get(0).getStatus());
+    }
+
+    @Test
+    void noCommandIsIssuedWhileTheWireGuardInterfaceIsUnusable() {
+        org.mockito.Mockito.doThrow(new IllegalStateException("wg show wg0 failed: No such device"))
+                .when(wireGuard).requireInterfaceReady();
+
+        ApiException refused = assertThrows(ApiException.class,
+                () -> service.createBootstrapToken(request("westlands-02"), COMPANY, null));
+
+        assertTrue(refused.getMessage().contains("WireGuard interface"));
+        verify(allocator, never()).allocate(anyString());
+        verify(devices, never()).save(any());
     }
 }

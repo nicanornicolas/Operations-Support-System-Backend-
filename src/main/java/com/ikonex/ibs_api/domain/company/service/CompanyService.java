@@ -1,5 +1,7 @@
 package com.ikonex.ibs_api.domain.company.service;
 
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import com.ikonex.ibs_api.common.audit.AuditModules;
 import com.ikonex.ibs_api.common.exception.ApiException;
 import com.ikonex.ibs_api.domain.company.dto.CompanyRequest;
@@ -140,6 +142,7 @@ public class CompanyService {
                     + " account", HttpStatus.BAD_REQUEST);
         }
         requireShortCodeFree(provider, shortCode, company);
+        String nominatedNumber = nominatedNumberOrRefuse(request.getNominatedNumber());
 
         // The first collection account of a company becomes its default; a later one only when asked.
         boolean hasDefault = paymentAccountRepository.findByCompany_IdAndIsActiveTrue(company.getId()).stream()
@@ -160,6 +163,7 @@ public class CompanyService {
                 .encryptedConsumerKey(encryptOrNull(request.getClientKey()))
                 .encryptedConsumerSecret(encryptOrNull(request.getClientSecret()))
                 .encryptedPasskey(encryptOrNull(request.getPasskey()))
+                .pullNominatedNumber(nominatedNumber)
                 .isDefault(makeDefault)
                 .isActive(true)
                 .build();
@@ -176,7 +180,9 @@ public class CompanyService {
                 true
         );
 
-        registerPullBestEffort(account);
+        if (nominatedNumber != null && accountType != PaymentAccountType.BANK) {
+            registerPullAfterCommit(account);
+        }
 
         return toAccountResponse(account, company.getCode());
     }
@@ -205,6 +211,17 @@ public class CompanyService {
         if (!isBlank(request.getPasskey())) {
             account.setEncryptedPasskey(encryptionUtil.encrypt(request.getPasskey().trim()));
             changed.add("passkey");
+        }
+
+        String nominatedNumber = nominatedNumberOrRefuse(request.getNominatedNumber());
+        boolean registerNow = false;
+        if (nominatedNumber != null && !nominatedNumber.equals(account.getPullNominatedNumber())) {
+            account.setPullNominatedNumber(nominatedNumber);
+            changed.add("nominated number");
+            // a number is what an unregistered account was waiting for
+            registerNow = account.getAccountType() != PaymentAccountType.BANK
+                    && !DarajaPullRegistrationService.STATUS_REGISTERED.equals(account.getPullRegistrationStatus())
+                    && !DarajaPullRegistrationService.STATUS_ALREADY_REGISTERED.equals(account.getPullRegistrationStatus());
         }
 
         boolean wasDefaultAndActive = Boolean.TRUE.equals(account.getIsDefault()) && Boolean.TRUE.equals(account.getIsActive());
@@ -241,6 +258,9 @@ public class CompanyService {
                 "/api/v1/companies/" + companyCode + "/payment-accounts/" + accountId,
                 true
         );
+        if (registerNow && Boolean.TRUE.equals(account.getIsActive())) {
+            registerPullAfterCommit(account);
+        }
         return toAccountResponse(account, company.getCode());
     }
 
@@ -281,20 +301,43 @@ public class CompanyService {
         return value == null || value.isBlank();
     }
 
+    private static String nominatedNumberOrRefuse(String raw) {
+        try {
+            return DarajaPullRegistrationService.normalizeNominatedNumber(raw);
+        } catch (IllegalArgumentException invalid) {
+            throw new ApiException(invalid.getMessage(), HttpStatus.BAD_REQUEST);
+        }
+    }
+
     /**
-     * Registers the new shortcode for Daraja Transaction Pull. Runs AFTER the account is
-     * committed and never propagates a failure: onboarding a tenant must not depend on
-     * Safaricom being reachable, and an unregistered shortcode only degrades
-     * reconciliation. The outcome is recorded on the account row and can be retried from
+     * Registers the shortcode for Daraja Transaction Pull once the account is committed.
+     * The registration runs in its own transaction, which cannot see a row this transaction
+     * has not committed yet, so it is hooked to the commit. It never propagates a failure:
+     * adding a payment account must not depend on Safaricom being reachable. The outcome is
+     * recorded on the account and shown with it; it can be repeated from
      * POST /api/v1/payments/mpesa/pull/register/{paymentAccountId}.
      */
-    private void registerPullBestEffort(PaymentAccount account) {
-        try {
-            darajaPullRegistrationService.register(account.getId(), "SYSTEM");
-        } catch (Exception ex) {
-            log.warn("[Daraja-Pull] Could not register shortcode {} during onboarding: {}",
-                    account.getShortCode(), ex.getMessage());
+    private void registerPullAfterCommit(PaymentAccount account) {
+        UUID accountId = account.getId();
+        String shortCode = account.getShortCode();
+        String actor = SecurityUtils.getCurrentUsername();
+        Runnable register = () -> {
+            try {
+                darajaPullRegistrationService.register(accountId, actor);
+            } catch (Exception ex) {
+                log.warn("[Daraja-Pull] Could not register shortcode {}: {}", shortCode, ex.getMessage());
+            }
+        };
+        if (!TransactionSynchronizationManager.isSynchronizationActive()) {
+            register.run();
+            return;
         }
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCommit() {
+                register.run();
+            }
+        });
     }
 
     public List<CompanyPaymentAccountView> getCompanyPaymentAccounts(String code) {
@@ -326,7 +369,10 @@ public class CompanyService {
                             toResponse(company),
                             account.getId(),
                             paymentAccountReadinessService.credentialsComplete(account),
-                            account.getPullRegistrationStatus()
+                            account.getPullRegistrationStatus(),
+                            account.getPullRegisteredAt(),
+                            account.getPullRegistrationError(),
+                            account.getPullNominatedNumber()
                     );
                 })
                 .toList();

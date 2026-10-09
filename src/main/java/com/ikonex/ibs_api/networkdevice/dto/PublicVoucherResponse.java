@@ -42,4 +42,9 @@ public class PublicVoucherResponse {
 
     @Schema(description = "Bound device MAC with the last three octets masked (AA:BB:CC:••:••:••); null while unbound.")
     private String maskedMacAddress;
+    @Schema(description = "Only while sessionStatus is PENDING: what M-Pesa answered for the latest payment attempt, "
+            + "or null while it has not answered. UNREACHABLE (the phone could not be reached) | CANCELLED "
+            + "(dismissed on the phone) | NO_RESPONSE (prompt shown, PIN not entered in time) | INSUFFICIENT_FUNDS "
+            + "| WRONG_PIN | FAILED (anything else). A category only: no phone number, amount or M-Pesa text.")
+    private String paymentOutcome;
 }

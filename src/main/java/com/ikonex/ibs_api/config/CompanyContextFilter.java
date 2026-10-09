@@ -43,6 +43,7 @@ public class CompanyContextFilter extends OncePerRequestFilter {
 
     private final TenantBindingResolver bindingResolver;
     private final CompanyContextSwitchLog switchLog;
+    private final com.ikonex.ibs_api.platform.tenancy.AccountCompanyLookup accountCompanyLookup;
 
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
@@ -59,6 +60,16 @@ public class CompanyContextFilter extends OncePerRequestFilter {
             }
             String requested = sysadmin ? resolveRequestedCompany(request) : null;
             TenantContext.Binding binding = bindingResolver.resolve(principal, requested);
+            if (sysadmin) {
+                // Company administration (/api/v1/companies/{code}/...) names its company in the
+                // address. The SYSADMIN works on THAT company for the request, whatever is
+                // selected in the switcher: under row security a payment account can only be
+                // read or written by work bound to its own company.
+                TenantContext.Binding named = bindingForCompanyInPath(principal, request);
+                if (named != null) {
+                    binding = named;
+                }
+            }
             if (sysadmin && binding.scope() == TenantContext.Scope.TENANT && binding.tenantId() == null) {
                 // a company that does not exist is refused, never treated as "no company"
                 log.warn("Refusing unknown {}={} for {}", HEADER_COMPANY_CONTEXT, requested, principal.getUsername());
@@ -76,6 +87,34 @@ public class CompanyContextFilter extends OncePerRequestFilter {
         } finally {
             TenantContext.clear();
         }
+    }
+
+    private static final java.util.regex.Pattern ACCOUNT_IN_PATH =
+            java.util.regex.Pattern.compile("^/api(?:/v1)?/system-users/(\\d{1,18})(?:/.*)?$");
+
+    private static final java.util.regex.Pattern COMPANY_IN_PATH =
+            java.util.regex.Pattern.compile("^/api/v1/companies/([^/]+)(?:/.*)?$");
+
+    /** The binding for the company a company-administration address names, or null (not such an address, or no such company). */
+    private TenantContext.Binding bindingForCompanyInPath(UserPrincipal principal, HttpServletRequest request) {
+        java.util.regex.Matcher matcher = COMPANY_IN_PATH.matcher(request.getRequestURI());
+        String company;
+        if (matcher.matches()) {
+            company = matcher.group(1);
+        } else {
+            // Staff-account administration names an account: the SYSADMIN works on it under
+            // that account's company. An account with no company (an investor's login) stays
+            // in platform scope, the only scope that may write such an account.
+            java.util.regex.Matcher account = ACCOUNT_IN_PATH.matcher(request.getRequestURI());
+            company = account.matches() ? accountCompanyLookup.companyCodeByUserId(Long.valueOf(account.group(1))) : null;
+        }
+        if (company == null) {
+            return null;
+        }
+        TenantContext.Binding binding = bindingResolver.resolve(principal, company);
+        // "payment-readiness" and an unknown code are not companies: leave the normal binding,
+        // the controller answers them
+        return binding != null && binding.tenantId() != null ? binding : null;
     }
 
     private String resolveRequestedCompany(HttpServletRequest request) {

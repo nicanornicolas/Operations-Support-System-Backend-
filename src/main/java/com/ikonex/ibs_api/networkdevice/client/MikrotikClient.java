@@ -222,6 +222,9 @@ public class MikrotikClient {
                 }
             } else if (word.startsWith("!")) {
                 current.put("type", word);
+                // A record's own "type" attribute (interfaces: ether, bridge) overwrites the key
+                // above, so the reply marker is kept a second time where no attribute can reach it.
+                current.put(RouterOsReplies.REPLY_KEY, word);
             } else if (word.startsWith("=")) {
                 int eq = word.indexOf("=", 1);
                 if (eq > 0) {

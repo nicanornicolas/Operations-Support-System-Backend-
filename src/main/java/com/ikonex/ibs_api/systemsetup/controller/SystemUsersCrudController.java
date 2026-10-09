@@ -30,14 +30,30 @@ import java.time.LocalDateTime;
 @SecurityRequirement(name = "bearerAuth")
 public class SystemUsersCrudController {
     private final SystemUserService service;
+    private final com.ikonex.ibs_api.platform.tenancy.AccountCompanyLookup accountCompany;
 
     @PostMapping
     @PreAuthorize("hasAnyRole('SYSADMIN','ADMIN','01')")
     @RequiresPermission(menu = "SYSTEM_USERS")
     @Operation(summary = "Create a system user")
     public ResponseEntity<ApiResponse<SystemUserResponse>> create(@Valid @RequestBody CreateSystemUserRequest request) {
-        var created = service.createUser(request);
+        // everyone but a SYSADMIN creates in their own company, which the request is already bound to
+        var created = com.ikonex.ibs_api.security.SecurityUtils.isPlatformAdmin()
+                ? accountCompany.callUnder(companyOfNewAccount(request), "system-users:create", () -> service.createUser(request))
+                : service.createUser(request);
         return ResponseEntity.status(HttpStatus.CREATED).body(response(201, "System user created", created));
+    }
+
+    /**
+     * The company a SYSADMIN's new account will be written under: the one named in the
+     * request, else none for an investor's login, else the one selected in the switcher.
+     */
+    private String companyOfNewAccount(CreateSystemUserRequest request) {
+        if (request.getCompanyId() != null && !request.getCompanyId().isBlank()) {
+            return request.getCompanyId().trim();
+        }
+        boolean investor = "04".equals(com.ikonex.ibs_api.systemsetup.RoleCodes.normalizeOrOriginal(request.getRole()));
+        return investor ? null : com.ikonex.ibs_api.security.context.TenantContext.getCompanyCode();
     }
 
     @GetMapping

@@ -113,6 +113,24 @@ public class WireGuardService {
         return buildCommandResponse(publicKey, tunnelIp, vpnDnsName, vpnPort);
     }
    
+    /**
+     * Fails when the API cannot operate the server's WireGuard interface. Checked before a
+     * provisioning command is issued, so the fault shows in the dashboard and not on a router.
+     */
+    public void requireInterfaceReady() {
+        if (wireGuardInterface.isMock()) {
+            return;
+        }
+        wireGuardInterface.peers();
+        // a router given any other key can never connect; the configured value is not logged,
+        // because the usual mistake is to put the server's private key there
+        String actual = wireGuardInterface.publicKey();
+        if (actual != null && !actual.equals(serverPublicKey == null ? null : serverPublicKey.trim())) {
+            throw new IllegalStateException("WIREGUARD_SERVER_PUBLIC_KEY is not the public key of "
+                    + wireGuardInterface.name() + " (expected " + actual + ")");
+        }
+    }
+
     public void registerMikrotikPeer(String publicKey, String tunnelIp) {
         wireGuardInterface.addPeer(publicKey, tunnelIp);
     }

@@ -1,5 +1,6 @@
 package com.ikonex.ibs_api.network.monitoring.service;
 
+import com.ikonex.ibs_api.networkdevice.client.RouterOsReplies;
 import com.ikonex.ibs_api.common.exception.ApiException;
 import com.ikonex.ibs_api.customer.entity.CustomerUser;
 import com.ikonex.ibs_api.customer.entity.PppoeAccount;
@@ -172,7 +173,7 @@ public class RouterLiveService {
     }
 
     private static List<Map<String, String>> records(List<Map<String, String>> reply) {
-        return reply.stream().filter(r -> "!re".equals(r.get("type"))).toList();
+        return reply.stream().filter(RouterOsReplies::isRecord).toList();
     }
 
     private static String displayName(CustomerUser c) {

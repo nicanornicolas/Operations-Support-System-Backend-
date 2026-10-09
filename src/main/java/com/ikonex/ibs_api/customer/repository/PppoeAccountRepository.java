@@ -13,6 +13,10 @@ import java.util.UUID;
 public interface PppoeAccountRepository extends JpaRepository<PppoeAccount, UUID> {
     Optional<PppoeAccount> findByUsername(String username);
     List<PppoeAccount> findByUsernameIn(java.util.Collection<String> usernames);
+
+    /** Lower-cased usernames of PPPoE accounts (any company) matching the given lower-cased values. */
+    @org.springframework.data.jpa.repository.Query(value = "SELECT LOWER(username) FROM pppoe_accounts WHERE LOWER(username) IN (:usernames)", nativeQuery = true)
+    List<String> findUsernamesLowerIn(@org.springframework.data.repository.query.Param("usernames") java.util.Collection<String> usernames);
     List<PppoeAccount> findByCustomerId(UUID customerId);
     List<PppoeAccount> findByCustomerIdxno(Long customerIdxno);
     boolean existsByCustomerId(UUID customerId);

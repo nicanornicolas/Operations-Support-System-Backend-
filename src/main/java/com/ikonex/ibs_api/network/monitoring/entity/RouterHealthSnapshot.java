@@ -49,6 +49,29 @@ public class RouterHealthSnapshot {
     @Column(name = "latency_ms")
     private Integer latencyMs = 0;
 
+    /** False when the router did not answer this collection; the measurements are then zero. */
+    @Builder.Default
+    @Column(name = "reachable", nullable = false)
+    private Boolean reachable = true;
+
+    @Column(name = "packet_loss_pct")
+    private Integer packetLossPct;
+
+    @Column(name = "total_disk")
+    private Long totalDisk;
+
+    @Column(name = "free_disk")
+    private Long freeDisk;
+
+    @Column(name = "routeros_version", length = 60)
+    private String routerOsVersion;
+
+    @Column(name = "wan_rx_bps")
+    private Long wanRxBps;
+
+    @Column(name = "wan_tx_bps")
+    private Long wanTxBps;
+
     @Column(name = "created_at", updatable = false)
     private ZonedDateTime createdAt;
 

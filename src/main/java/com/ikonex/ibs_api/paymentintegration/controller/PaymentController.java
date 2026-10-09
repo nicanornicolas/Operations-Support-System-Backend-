@@ -33,6 +33,7 @@ public class PaymentController {
     private final MpesaReconciliationEntryRepository reconciliationRepository;
     private final org.springframework.jdbc.core.JdbcTemplate jdbcTemplate;
     private final com.ikonex.ibs_api.platform.tenancy.CompanyAccess companyAccess;
+    private final com.ikonex.ibs_api.security.service.ScopedQueryService scopedQueryService;
 
     /**
      * Asks M-Pesa for the state of one transaction and returns the stored answers for it.
@@ -60,7 +61,11 @@ public class PaymentController {
     @GetMapping("/reconciliation")
     @PreAuthorize("hasAnyRole('SYSADMIN','ADMIN','01','02','03')")
     public Map<String, Object> getReconciliation(@RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date) {
-        List<MpesaReconciliationEntry> entries = reconciliationRepository.findByReconciliationDate(date);
+        // the caller's company only; a SYSADMIN on "all companies" sees every company
+        String company = scopedQueryService.resolveEffectiveCompanyScope(null);
+        List<MpesaReconciliationEntry> entries = company == null
+                ? reconciliationRepository.findByReconciliationDate(date)
+                : reconciliationRepository.findByReconciliationDateAndCompanyId(date, company);
         return Map.of(
                 "date", date,
                 "entries", entries.stream().map(ReconciliationEntryDto::from).toList(),

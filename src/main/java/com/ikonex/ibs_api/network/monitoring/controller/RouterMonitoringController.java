@@ -30,6 +30,7 @@ public class RouterMonitoringController {
     private final RouterTelemetryBroker telemetryBroker;
     private final RouterScopeGuard routerScopeGuard;
     private final RouterLiveService routerLiveService;
+    private final com.ikonex.ibs_api.network.monitoring.service.RouterHealthHistoryService healthHistoryService;
 
     @GetMapping("/router/{routerId}/history")
     public ResponseEntity<ApiResponse<Page<RouterHealthSnapshot>>> getHistory(
@@ -67,6 +68,22 @@ public class RouterMonitoringController {
             }
         }
         return emitter;
+    }
+
+    /** Bucketed averages for the charts. range: 1h, 24h, 7d or 30d. */
+    @GetMapping("/router/{routerId}/series")
+    public ResponseEntity<ApiResponse<Map<String, Object>>> getSeries(
+            @PathVariable Long routerId, @RequestParam(defaultValue = "24h") String range) {
+        routerScopeGuard.require(routerId);
+        return ResponseFactory.success("Telemetry series retrieved", healthHistoryService.series(routerId, range));
+    }
+
+    /** Uptime percentage, hourly status strip and outage incidents for the last days (1-30). */
+    @GetMapping("/router/{routerId}/reachability")
+    public ResponseEntity<ApiResponse<Map<String, Object>>> getReachability(
+            @PathVariable Long routerId, @RequestParam(defaultValue = "7") int days) {
+        routerScopeGuard.require(routerId);
+        return ResponseFactory.success("Reachability retrieved", healthHistoryService.reachability(routerId, days));
     }
 
     /** Interfaces read live from the router, with a one-second traffic sample per running interface. */

@@ -37,5 +37,13 @@ public class PaymentAccountRequest {
     @Size(max = 30, message = "Provider must be at most 30 characters")
     private String provider;
 
+    /**
+     * Optional. A Safaricom line of the organisation that owns the paybill / till. With it
+     * the account is registered for Safaricom's transaction statement (Pull) as soon as it
+     * is added; without it that registration waits until the number is supplied.
+     */
+    @Size(max = 20, message = "Nominated number must be at most 20 characters")
+    private String nominatedNumber;
+
     private Boolean isDefault = false;
 }

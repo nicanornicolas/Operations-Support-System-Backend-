@@ -13,6 +13,8 @@ public interface NetPackageRepository extends JpaRepository<NetPackage, Long>, J
 
     List<NetPackage> findByActiveStatusTrue();
 
+    List<NetPackage> findByCompanyId(String companyId);
+
     List<NetPackage> findByPackageCategory(String packageCategory);
 
     List<NetPackage> findByPackageCategoryAndActiveStatusTrue(String packageCategory);

@@ -73,6 +73,22 @@ services:
       RADIUS_BASIC_AUTH_USERNAME: ${RADIUS_BASIC_AUTH_USERNAME:-}
       RADIUS_BASIC_AUTH_PASSWORD: ${RADIUS_BASIC_AUTH_PASSWORD:-}
       MPESA_CALLBACK_AUTH_TOKEN: ${MPESA_CALLBACK_AUTH_TOKEN:-}
+      # SMS stays off unless SMS_ENABLED=true is set in .env (see .env.example).
+      SMS_ENABLED: ${SMS_ENABLED:-false}
+      AFRICASTALKING_USERNAME: ${AFRICASTALKING_USERNAME:-}
+      AFRICASTALKING_API_KEY: ${AFRICASTALKING_API_KEY:-}
+      AFRICASTALKING_SENDER_ID: ${AFRICASTALKING_SENDER_ID:-}
+      SMS_PPPOE_REMINDERS_ENABLED: ${SMS_PPPOE_REMINDERS_ENABLED:-true}
+      SMS_DAILY_LIMIT_PER_COMPANY: ${SMS_DAILY_LIMIT_PER_COMPANY:-1000}
+      # Records router outages from the health checks; it only records, nothing acts on them yet.
+      OUTAGE_DETECTION_ENABLED: ${OUTAGE_DETECTION_ENABLED:-true}
+      # Gives hotspot time back after a power outage, and texts affected customers 10 minutes in.
+      OUTAGE_CREDIT_ENABLED: ${OUTAGE_CREDIT_ENABLED:-true}
+      OUTAGE_SMS_ENABLED: ${OUTAGE_SMS_ENABLED:-true}
+      OUTAGE_SMS_RESTORED_TEXT: ${OUTAGE_SMS_RESTORED_TEXT:-}
+      OUTAGE_SMS_RESTORED_ENABLED: ${OUTAGE_SMS_RESTORED_ENABLED:-true}
+      # Most minutes staff and management may add to a customer in one action (1440 = one day).
+      SUBSCRIBER_TIME_STAFF_MAX_MINUTES: ${SUBSCRIBER_TIME_STAFF_MAX_MINUTES:-1440}
       # ── Track 1: Network Edge Remote Access (WinBox relay + WebFig multiplexer) ──
       APP_PUBLIC_IP: ${APP_PUBLIC_IP:-92.205.59.234}
       TUNNEL_ENABLED: ${TUNNEL_ENABLED:-true}
@@ -96,6 +112,8 @@ services:
       RBAC_ENFORCE_MODULES: ${RBAC_ENFORCE_MODULES:-}
       # Tenancy R2: OFF | LOG | ENFORCE. LOG sends the company to the database and records unbound work.
       TENANCY_STRICT_BINDING: ${TENANCY_STRICT_BINDING:-LOG}
+      # System fees: true blocks NEW hotspot purchases and PPPoE renewals on routers suspended for unpaid fees.
+      PLATFORM_FEES_SUSPENSION_ENFORCED: ${PLATFORM_FEES_SUSPENSION_ENFORCED:-false}
       TENANCY_COMPANY_REQUIRED_WRITES: ${TENANCY_COMPANY_REQUIRED_WRITES:-LOG}
       # Passed through only when set in .env (a name without a value); otherwise the
       # application's own default applies. TV_PORTAL_TOKEN_SECRET is required in prod.
@@ -134,6 +152,7 @@ services:
       MPESA_SEED_COMPANIES_ON_STARTUP:
       MPESA_PULL_REGISTRATION_AUTO_ON_STARTUP:
       MPESA_PULL_REGISTER_AUTH:
+      MPESA_PULL_CALLBACK_URL:
       MPESA_PULL_REGISTER_TIMEOUT:
       MPESA_PULL_REGISTER_URL:
       MPESA_PULL_TRANSACTIONS_URL:

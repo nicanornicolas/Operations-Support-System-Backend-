@@ -50,6 +50,7 @@ public class InvestorBillingScheduler {
     private final CompanyRepository companyRepository;
     private final TenantRunner tenantRunner;
     private final TransactionTemplate transactionTemplate;
+    private final com.ikonex.ibs_api.domain.platformfee.PlatformFeeService platformFeeService;
 
     @Scheduled(cron = "0 0 1 1 * *")
     public void runMonthEndBilling() {
@@ -136,12 +137,14 @@ public class InvestorBillingScheduler {
         InvestorBillingSnapshot snapshot = buildSnapshot(agreement, periodStr, hotspotGrossRevenue,
                 hotspotMaintenanceFee, activePppoeSubscribers, pppoeMaintenanceFee, totalMaintenanceDue);
 
-        snapshotRepository.save(snapshot);
+        snapshotRepository.saveAndFlush(snapshot);   // written before the fee register refers to it
         log.info("Created billing snapshot {} for agreement {}", snapshot.getSnapshotNumber(), agreement.getAgreementCode());
 
         if (totalMaintenanceDue.compareTo(BigDecimal.ZERO) > 0) {
             postAccountingEntries(snapshot, agreement, hotspotMaintenanceFee, pppoeMaintenanceFee);
         }
+        // the platform's own record of what this investor now owes, with its due and suspension dates
+        platformFeeService.recordCharge(snapshot);
         return true;
     }
 
@@ -158,11 +161,13 @@ public class InvestorBillingScheduler {
         LocalDateTime end = period.plusMonths(1).atDay(1).atStartOfDay();
 
         String sql = """
-                SELECT COALESCE(ABS(SUM(amount)), 0)
+                -- income is recorded as a credit (negative) and a refund as a debit (positive):
+                -- the sum is income net of refunds, never below zero
+                SELECT GREATEST(COALESCE(-SUM(amount), 0), 0)
                 FROM account_postings
                 WHERE tenant_id = ?
                   AND investor_agreement_id = ?
-                  AND service_type = 'HOTSPOT'
+                  AND service_type IN ('HOTSPOT', 'TV')   -- hotspot income includes TV
                   AND account_code IN ('4100', '4110', '4120', '4130', 'HOTSPOT_REVENUE')
                   AND occurred_at >= ? AND occurred_at < ?
                 """;
@@ -170,26 +175,31 @@ public class InvestorBillingScheduler {
         return jdbcTemplate.queryForObject(sql, BigDecimal.class, agreement.getCompanyId(), agreement.getId(), start, end);
     }
 
-    /** PPPoE subscribers active at month end on routers held under this agreement at that moment. */
-    private int queryActivePppoeSubscribers(InvestorAgreement agreement, YearMonth asOfDate) {
-        LocalDateTime endOfMonth = asOfDate.atEndOfMonth().atTime(23, 59, 59);
+    /**
+     * PPPoE customers who PAID during the month on a router held under this agreement when
+     * they paid. A customer who pays twice in the month counts once; one who did not pay is
+     * not charged for (owner decision 2026-10-09).
+     */
+    private int queryActivePppoeSubscribers(InvestorAgreement agreement, YearMonth period) {
+        LocalDateTime start = period.atDay(1).atStartOfDay();
+        LocalDateTime end = period.plusMonths(1).atDay(1).atStartOfDay();
 
         String sql = """
-                SELECT COUNT(DISTINCT ps.id)
-                FROM router_ownership_history roh
-                JOIN pppoe_accounts pa ON pa.network_device_id = roh.router_id AND pa.tenant_id = roh.tenant_id
-                JOIN pppoe_subscriptions ps ON ps.account_id = pa.id
+                SELECT COUNT(DISTINCT pa.id)
+                FROM pppoe_payments pp
+                JOIN pppoe_accounts pa ON pa.id = pp.account_id AND pa.tenant_id = pp.tenant_id
+                JOIN router_ownership_history roh ON roh.router_id = pa.network_device_id AND roh.tenant_id = pp.tenant_id
                 WHERE roh.agreement_id = ?
-                  AND roh.tenant_id = ?
-                  AND ps.status = 'ACTIVE'
-                  AND ps.start_date <= ?
-                  AND (ps.expiry_date >= ? OR ps.expiry_date IS NULL)
-                  AND roh.start_date <= ?
-                  AND (roh.end_date IS NULL OR roh.end_date > ?)
+                  AND pp.tenant_id = ?
+                  AND pp.status = 'COMPLETED'
+                  AND COALESCE(pp.updated_at, pp.created_at) >= ?
+                  AND COALESCE(pp.updated_at, pp.created_at) < ?
+                  AND roh.start_date <= COALESCE(pp.updated_at, pp.created_at)
+                  AND (roh.end_date IS NULL OR roh.end_date > COALESCE(pp.updated_at, pp.created_at))
                 """;
 
         Integer count = jdbcTemplate.queryForObject(sql, Integer.class, agreement.getId(), agreement.getCompanyId(),
-                endOfMonth, endOfMonth, endOfMonth, endOfMonth);
+                start, end);
         return count == null ? 0 : count;
     }
 
@@ -232,15 +242,8 @@ public class InvestorBillingScheduler {
                 .serviceType(null)
                 .build();
 
-        if (hotspotFee.compareTo(BigDecimal.ZERO) > 0) {
-            accountingService.postInvestorLiability(transactionId, sourceType, hotspotFee,
-                    dimensions, EXPENSE_ACCOUNT_HOTSPOT, LIABILITY_ACCOUNT);
-        }
-
-        if (pppoeFee.compareTo(BigDecimal.ZERO) > 0) {
-            accountingService.postInvestorLiability(transactionId, sourceType, pppoeFee,
-                    dimensions, EXPENSE_ACCOUNT_PPPOE, LIABILITY_ACCOUNT);
-        }
+        accountingService.postInvestorFees(transactionId, sourceType, hotspotFee, pppoeFee, dimensions,
+                EXPENSE_ACCOUNT_HOTSPOT, EXPENSE_ACCOUNT_PPPOE, LIABILITY_ACCOUNT);
 
         log.info("Posted accounting entries for snapshot {}", snapshot.getSnapshotNumber());
     }

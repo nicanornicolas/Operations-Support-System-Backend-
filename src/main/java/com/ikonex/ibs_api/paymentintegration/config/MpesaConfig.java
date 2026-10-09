@@ -29,16 +29,19 @@ public class MpesaConfig {
      */
     private String pullRegisterUrl = "https://api.safaricom.co.ke/pulltransactions/v1/register";
     /**
-     * Auth scheme for the register call: BASIC (consumer key/secret, the scheme
-     * Safaricom documents for this endpoint) or BEARER (the OAuth token the query
-     * endpoint uses). The two endpoints differ and the difference is not discoverable
-     * from this repository -- there is no Postman collection or capture committed here.
-     * Defaulting to the documented scheme keeps it overridable if Safaricom's sandbox
-     * turns out to want the token.
+     * Auth scheme for the register call: BEARER (the OAuth token, as in Safaricom's Postman
+     * collection and Daraja reference) or BASIC (consumer key/secret). Kept as a setting
+     * because the two were confused before; BEARER is the documented one.
      */
-    private String pullRegisterAuth = "BASIC";
-    /** Poll-only registration: the sweep already polls, so no callback URL is registered. */
-    private String pullRegisterCallbackMethod = "Poll";
+    private String pullRegisterAuth = "BEARER";
+    /** RequestType of the register call. Daraja documents one value, "Pull". */
+    private String pullRegisterRequestType = "Pull";
+    /**
+     * CallBackURL of the register call (Daraja requires "a valid secure URL"). Empty means
+     * the STK callback address with /pull/callback in place of /callback. Nothing is served
+     * there: transactions are fetched with the query call, never pushed.
+     */
+    private String pullCallbackUrl;
     /** Per-request timeout for the register call. Never block indefinitely on the boot path. */
     private java.time.Duration pullRegisterTimeout = java.time.Duration.ofSeconds(20);
     private PaymentAccountType fallbackAccountType = PaymentAccountType.PAYBILL;
