@@ -256,7 +256,8 @@ public class RouterProvisioningService {
                     router == null || !Boolean.FALSE.equals(router.getHotspotEnabled()),
                     router == null || !Boolean.FALSE.equals(router.getPppoeEnabled()),
                     portalHosts(session.getCompanyId(), origin),
-                    loginPageService.fetchUrl(device).orElse(null),
+                    // the address this router is fetching from right now is the fallback
+                    loginPageService.fetchUrl(device, origin).orElse(null),
                     origin + "/api/v1/provision/bootstrap/complete?token=" + token,
                     checkCertificate));
         } catch (Rejection ex) {
@@ -280,7 +281,13 @@ public class RouterProvisioningService {
             NetworkDevice device = deviceRepository.findById(session.getDeviceId()).orElseThrow(() -> new IllegalArgumentException("Missing device"));
             device.setWireguardStatus(STATUS_CONNECTED);
             deviceRepository.save(device);
-            routerFor(device).ifPresent(router -> { router.setNodeStatus("ONLINE"); routerRepository.save(router); });
+            routerFor(device).ifPresent(router -> {
+                router.setNodeStatus("ONLINE");
+                // the telemetry collector only reads routers marked as authenticated: without this a
+                // linked router gets no readings and its page shows it offline with no figures
+                router.setAuthenticationStatus("AUTHENTICATED");
+                routerRepository.save(router);
+            });
             log.info("[ZTP] Router {} ({}) completed provisioning", device.getName(), device.getVpnIp());
             return true;
         } catch (Exception ex) {
