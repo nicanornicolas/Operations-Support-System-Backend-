@@ -1,0 +1,92 @@
+# Builds the mogada branch and releases it to the mogada VPS. Nothing else deploys there,
+# and this workflow deploys nowhere else.
+#
+# Image: ghcr.io/<owner>/internet-billing-systemb:mogada  (dev/prod use other tags, so they never collide)
+# Secrets live in the GitHub environment "mogada", which only the mogada branch may use.
+name: deploy-mogada
+
+on:
+  push:
+    branches: [mogada]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-mogada
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  IMAGE_NAME: internet-billing-systemb
+  IMAGE_TAG: mogada
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/mogada'
+    runs-on: ubuntu-latest
+    outputs:
+      image: ${{ steps.ref.outputs.image }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - id: ref
+        run: |
+          owner=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
+          echo "image=ghcr.io/${owner}/${IMAGE_NAME}:${IMAGE_TAG}" >> "$GITHUB_OUTPUT"
+          echo "image_sha=ghcr.io/${owner}/${IMAGE_NAME}:${IMAGE_TAG}-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: |
+            ${{ steps.ref.outputs.image }}
+            ${{ steps.ref.outputs.image_sha }}
+          labels: |
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+          cache-from: type=gha,scope=mogada
+          cache-to: type=gha,mode=max,scope=mogada
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment: mogada
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Release on the mogada VPS
+        env:
+          SSH_KEY: ${{ secrets.MOGADA_SSH_KEY }}
+          SSH_HOST: ${{ secrets.MOGADA_SSH_HOST }}
+          SSH_USER: ${{ secrets.MOGADA_SSH_USER }}
+          SSH_PORT: ${{ secrets.MOGADA_SSH_PORT }}
+          KNOWN_HOSTS: ${{ secrets.MOGADA_KNOWN_HOSTS }}
+          APP_DIR: ${{ secrets.MOGADA_APP_DIR }}
+          EXPECT_IMAGE: ${{ needs.build.outputs.image }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GHCR_USER: ${{ github.actor }}
+        run: |
+          set -euo pipefail
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/id_mogada && chmod 600 ~/.ssh/id_mogada
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          # Variables go in front of "bash -s"; the script itself is sent on stdin.
+          ssh -i ~/.ssh/id_mogada -p "${SSH_PORT:-22}" -o StrictHostKeyChecking=yes \
+            "$SSH_USER@$SSH_HOST" \
+            "APP_DIR='$APP_DIR' EXPECT_IMAGE='$EXPECT_IMAGE' GHCR_USER='$GHCR_USER' GHCR_TOKEN='$GHCR_TOKEN' bash -s -- deploy" \
+            < scripts/ops/deploy.sh
+
+      - name: Clean up key
+        if: always()
+        run: rm -f ~/.ssh/id_mogada
