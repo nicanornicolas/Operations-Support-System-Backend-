@@ -63,6 +63,37 @@ public class OperationsCockpitService {
     private static final String BALANCE_LOW_THRESHOLD_KEY = "sms.balance-low-threshold";
     private static final int DEFAULT_BALANCE_THRESHOLD = 100;
 
+    /**
+     * Money received today, newest first: completed PPPoE payments and hotspot/TV payments
+     * that M-Pesa confirmed (COMPLETED or PAID_*). An STK prompt is stored the moment it is
+     * sent, with no amount until M-Pesa confirms it, so listing every row showed unpaid,
+     * cancelled and pending prompts as "Ksh 0". A confirmed payment that still has no amount
+     * takes its package price, as the callback does.
+     */
+    private static final String RECEIVED_PAYMENTS_SQL = """
+            SELECT pp.id,
+                   pp.amount,
+                   pa.username AS account,
+                   pp.created_at AS pay_time
+              FROM pppoe_payments pp
+              JOIN pppoe_accounts pa ON pp.account_id = pa.id
+             WHERE pp.status = 'COMPLETED'
+               AND pp.created_at >= ? AND pp.created_at < ?
+               AND (CAST(? AS varchar) IS NULL OR pa.company_id = CAST(? AS varchar))
+            UNION ALL
+            SELECT tp.id,
+                   COALESCE(tp.amount, np.price) AS amount,
+                   COALESCE(tp.voucher_code, tp.mpesa_receipt) AS account,
+                   tp.datecreated AS pay_time
+              FROM trigger_payments tp
+              LEFT JOIN net_packages np ON np.idxno = tp.package_id
+             WHERE (tp.status = 'COMPLETED' OR tp.status LIKE 'PAID%%')
+               AND tp.datecreated >= ? AND tp.datecreated < ?
+               AND (CAST(? AS varchar) IS NULL OR tp.company_id = CAST(? AS varchar))
+             ORDER BY pay_time DESC
+             LIMIT %d
+            """;
+
     private final JdbcTemplate jdbcTemplate;
     private final ScopedQueryService scopedQueryService;
     private final CompanyRepository companyRepository;
@@ -138,17 +169,16 @@ public class OperationsCockpitService {
 
         double lastHourTrafficGb = computeLastHourTrafficGb(effectiveScope);
 
-        LocalDateTime todayFrom = BusinessTime.nowEat().toLocalDate().atStartOfDay();
+        LocalDateTime now = BusinessTime.nowEat();
+        LocalDateTime todayFrom = now.toLocalDate().atStartOfDay();
         LocalDateTime todayTo = todayFrom.plusDays(1);
         LocalDateTime yesterdayFrom = todayFrom.minusDays(1);
-        LocalDateTime yesterdayTo = todayFrom;
 
+        // Today so far against yesterday up to the same time of day. Comparing with the
+        // whole of yesterday made every morning read as a large drop (-83% at 10:00).
         double revenueToday = sumRevenue(effectiveScope, todayFrom, todayTo);
-        double revenueYesterday = sumRevenue(effectiveScope, yesterdayFrom, yesterdayTo);
-        double revenueTodayChangePercent = 0.0;
-        if (revenueYesterday != 0.0) {
-            revenueTodayChangePercent = Math.round(((revenueToday - revenueYesterday) / Math.abs(revenueYesterday)) * 1000) / 10.0;
-        }
+        double revenueYesterdaySameTime = sumRevenue(effectiveScope, yesterdayFrom, now.minusDays(1));
+        Double revenueTodayChangePercent = changePercent(revenueToday, revenueYesterdaySameTime);
 
         double mobileMoneyRevenueToday = sumMobileMoneyRevenue(effectiveScope, todayFrom, todayTo);
 
@@ -238,6 +268,15 @@ public class OperationsCockpitService {
         if (activePppoeSubscriptions <= 0) return 0.0;
         double pct = Math.round(pppoeOnline * 1000.0 / activePppoeSubscriptions) / 10.0;
         return Math.min(100.0, Math.max(0.0, pct));
+    }
+
+    /**
+     * Change against the comparison amount, to one decimal. Null when there is nothing
+     * to compare with (the comparison amount is zero): that is "no comparison", not 0%.
+     */
+    static Double changePercent(double current, double comparison) {
+        if (comparison == 0.0) return null;
+        return Math.round(((current - comparison) / Math.abs(comparison)) * 1000) / 10.0;
     }
 
     private long countActiveSubscriptions(String effectiveScope) {
@@ -488,26 +527,7 @@ public class OperationsCockpitService {
         LocalDateTime todayFrom = BusinessTime.nowEat().toLocalDate().atStartOfDay();
         LocalDateTime todayTo = todayFrom.plusDays(1);
 
-        String sql = """
-                SELECT pp.id,
-                       pp.amount,
-                       pa.username AS account,
-                       pp.created_at AS pay_time
-                  FROM pppoe_payments pp
-                  JOIN pppoe_accounts pa ON pp.account_id = pa.id
-                 WHERE pp.created_at >= ? AND pp.created_at < ?
-                   AND (CAST(? AS varchar) IS NULL OR pa.company_id = CAST(? AS varchar))
-                UNION ALL
-                SELECT tp.id,
-                       tp.amount,
-                       tp.voucher_code AS account,
-                       tp.datecreated AS pay_time
-                  FROM trigger_payments tp
-                 WHERE tp.datecreated >= ? AND tp.datecreated < ?
-                   AND (CAST(? AS varchar) IS NULL OR tp.company_id = CAST(? AS varchar))
-                 ORDER BY pay_time DESC
-                 LIMIT 1
-                """;
+        String sql = RECEIVED_PAYMENTS_SQL.formatted(1);
 
         List<OperationsCockpitResponse.TodayRecentPayment> payments;
         try {
@@ -615,26 +635,7 @@ public class OperationsCockpitService {
 
     private PaymentResult fetchTodayPayments(String effectiveScope, LocalDateTime todayFrom) {
         LocalDateTime todayTo = todayFrom.plusDays(1);
-        String sql = """
-                SELECT pp.id,
-                       pp.amount,
-                       pa.username AS account,
-                       pp.created_at AS pay_time
-                  FROM pppoe_payments pp
-                  JOIN pppoe_accounts pa ON pp.account_id = pa.id
-                 WHERE pp.created_at >= ? AND pp.created_at < ?
-                   AND (CAST(? AS varchar) IS NULL OR pa.company_id = CAST(? AS varchar))
-                UNION ALL
-                SELECT tp.id,
-                       tp.amount,
-                       tp.voucher_code AS account,
-                       tp.datecreated AS pay_time
-                  FROM trigger_payments tp
-                 WHERE tp.datecreated >= ? AND tp.datecreated < ?
-                   AND (CAST(? AS varchar) IS NULL OR tp.company_id = CAST(? AS varchar))
-                 ORDER BY pay_time DESC
-                 LIMIT 7
-                """;
+        String sql = RECEIVED_PAYMENTS_SQL.formatted(7);
 
         List<OperationsCockpitResponse.TodayRecentPayment> recent = jdbcTemplate.query(sql, (rs, rowNum) -> {
             UUID id = rs.getObject("id", java.util.UUID.class);
@@ -653,14 +654,16 @@ public class OperationsCockpitService {
                 SELECT COUNT(*)
                   FROM pppoe_payments pp
                   JOIN pppoe_accounts pa ON pp.account_id = pa.id
-                 WHERE pp.created_at >= ? AND pp.created_at < ?
+                 WHERE pp.status = 'COMPLETED'
+                   AND pp.created_at >= ? AND pp.created_at < ?
                    AND (CAST(? AS varchar) IS NULL OR pa.company_id = CAST(? AS varchar))
                 """;
         Integer pppoeCount = jdbcTemplate.queryForObject(countSql, Integer.class, todayFrom, todayTo, effectiveScope, effectiveScope);
         String countSqlTrigger = """
                 SELECT COUNT(*)
                   FROM trigger_payments tp
-                 WHERE tp.datecreated >= ? AND tp.datecreated < ?
+                 WHERE (tp.status = 'COMPLETED' OR tp.status LIKE 'PAID%')
+                   AND tp.datecreated >= ? AND tp.datecreated < ?
                    AND (CAST(? AS varchar) IS NULL OR tp.company_id = CAST(? AS varchar))
                 """;
         Integer triggerCount = jdbcTemplate.queryForObject(countSqlTrigger, Integer.class, todayFrom, todayTo, effectiveScope, effectiveScope);

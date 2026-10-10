@@ -53,19 +53,12 @@ public class RouterTelemetryWorker {
                 uptime = resources.getOrDefault("uptime", "0s");
             }
 
-            int pppoeActive = 0;
-            try {
-                pppoeActive = RouterOsReplies.countOnly(conn.executeCommand("/ppp/active/print", "=count-only="));
-            } catch (Exception e) {
-                log.debug("Could not get PPPoE active count from {}: {}", router.getName(), e.getMessage());
-            }
-
-            int hotspotActive = 0;
-            try {
-                hotspotActive = RouterOsReplies.countOnly(conn.executeCommand("/ip/hotspot/active/print", "=count-only="));
-            } catch (Exception e) {
-                log.debug("Could not get Hotspot active count from {}: {}", router.getName(), e.getMessage());
-            }
+            // Rows are counted here: "=count-only=" came back without a count from every
+            // router (all stored snapshots held 0 sessions while RADIUS had them online).
+            // 0 is also stored when the router refuses the command; the router list then
+            // shows the open RADIUS sessions instead.
+            int pppoeActive = activeEntries(conn, router, "/ppp/active/print");
+            int hotspotActive = activeEntries(conn, router, "/ip/hotspot/active/print");
 
             BigDecimal temperature = null;
             try {
@@ -111,6 +104,20 @@ public class RouterTelemetryWorker {
             } else {
                 outageTracker.observe(router, RouterOutageTracker.Observation.RESPONDING, null);
             }
+        }
+    }
+
+    private int activeEntries(MikrotikConnection conn, NetworkRouter router, String printCommand) {
+        try {
+            Integer count = RouterOsReplies.rowCount(conn.executeCommand(printCommand, "=.proplist=.id"));
+            if (count == null) {
+                log.warn("Router {} refused {}; active count not read", router.getName(), printCommand);
+                return 0;
+            }
+            return count;
+        } catch (Exception e) {
+            log.warn("Could not read {} from {}: {}", printCommand, router.getName(), e.getMessage());
+            return 0;
         }
     }
 
