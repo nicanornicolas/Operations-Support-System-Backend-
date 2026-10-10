@@ -5,6 +5,7 @@ import com.ikonex.ibs_api.domain.investor.dto.InvestorAgreementView;
 import com.ikonex.ibs_api.domain.investor.dto.InvestorBillingSnapshotView;
 import com.ikonex.ibs_api.domain.investor.dto.InvestorRevenueSummaryResponse;
 import com.ikonex.ibs_api.domain.investor.dto.InvestorRouterListItem;
+import com.ikonex.ibs_api.domain.investor.service.InvestorRouterViewService;
 import com.ikonex.ibs_api.domain.investor.service.InvestorService;
 import com.ikonex.ibs_api.security.SecurityUtils;
 import com.ikonex.ibs_api.security.context.TenantContext;
@@ -20,6 +21,7 @@ import org.springframework.web.bind.annotation.*;
 
 import java.time.YearMonth;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 /**
@@ -44,6 +46,7 @@ import java.util.UUID;
 public class InvestorController {
 
     private final InvestorService investorService;
+    private final InvestorRouterViewService routerViewService;
 
     /** Effective revenue scope: nullable company (platform/company) and investor (narrowing). */
     record RevenueScope(String companyId, UUID investorId) {
@@ -153,5 +156,53 @@ public class InvestorController {
         }
         log.info("Investor routers requested for investor: {}", effectiveInvestorId);
         return ResponseEntity.ok(investorService.getInvestorRouters(effectiveInvestorId));
+    }
+
+    /** Read-only router page: figures, revenue and health of a router the investor holds. */
+    @GetMapping("/routers/{deviceId}/overview")
+    @PreAuthorize("hasAnyRole('SYSADMIN','04')")
+    @RequiresPermission(menu = "nav-finance_investor_routers", action = Action.VIEW)
+    public ResponseEntity<Map<String, Object>> getRouterOverview(@PathVariable Long deviceId) {
+        return ResponseEntity.ok(routerViewService.overview(deviceId, viewerInvestorScope()));
+    }
+
+    /** Chart series of a router the investor holds. range: 1h, 24h, 7d or 30d. */
+    @GetMapping("/routers/{deviceId}/series")
+    @PreAuthorize("hasAnyRole('SYSADMIN','04')")
+    @RequiresPermission(menu = "nav-finance_investor_routers", action = Action.VIEW)
+    public ResponseEntity<Map<String, Object>> getRouterSeries(
+            @PathVariable Long deviceId, @RequestParam(defaultValue = "24h") String range) {
+        return ResponseEntity.ok(routerViewService.series(deviceId, viewerInvestorScope(), range));
+    }
+
+    /** Uptime and incidents of a router the investor holds. */
+    @GetMapping("/routers/{deviceId}/reachability")
+    @PreAuthorize("hasAnyRole('SYSADMIN','04')")
+    @RequiresPermission(menu = "nav-finance_investor_routers", action = Action.VIEW)
+    public ResponseEntity<Map<String, Object>> getRouterReachability(
+            @PathVariable Long deviceId, @RequestParam(defaultValue = "7") int days) {
+        return ResponseEntity.ok(routerViewService.reachability(deviceId, viewerInvestorScope(), days));
+    }
+
+    /** Revenue postings of a router the investor holds, newest first. */
+    @GetMapping("/routers/{deviceId}/payments")
+    @PreAuthorize("hasAnyRole('SYSADMIN','04')")
+    @RequiresPermission(menu = "nav-finance_investor_routers", action = Action.VIEW)
+    public ResponseEntity<List<Map<String, Object>>> getRouterPayments(
+            @PathVariable Long deviceId, @RequestParam(defaultValue = "30") int days) {
+        return ResponseEntity.ok(routerViewService.payments(deviceId, viewerInvestorScope(), days));
+    }
+
+    /** Null for a platform admin (any router); an investor is held to their own scope, never widened. */
+    private UUID viewerInvestorScope() {
+        if (SecurityUtils.isPlatformAdmin()) {
+            return null;
+        }
+        UserPrincipal user = SecurityUtils.getCurrentUser();
+        UUID scope = user != null ? user.getInvestorScope() : null;
+        if (scope == null) {
+            throw new ApiException("Investor scope is not linked to this account", HttpStatus.NOT_FOUND);
+        }
+        return scope;
     }
 }

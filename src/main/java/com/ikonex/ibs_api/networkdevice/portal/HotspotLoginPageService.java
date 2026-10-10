@@ -70,6 +70,35 @@ public class HotspotLoginPageService {
                 + "/login.html?sig=" + signer.sign(router.getPublicId()));
     }
 
+    /**
+     * Size in bytes of the page this router gets now, for {@link HotspotLoginPageCheck}.
+     * Empty when the page cannot be rendered (no signing key, no company).
+     */
+    public Optional<Integer> expectedBytes(NetworkDevice router) {
+        if (!signer.canSign() || router.getPublicId() == null) {
+            return Optional.empty();
+        }
+        try {
+            return Optional.of(render(router).getBytes(StandardCharsets.UTF_8).length);
+        } catch (RuntimeException e) {
+            return Optional.empty();
+        }
+    }
+
+    /** The device row reached at one of these management addresses. */
+    public Optional<NetworkDevice> deviceForAddress(String... addresses) {
+        for (String address : addresses) {
+            if (address == null || address.isBlank()) {
+                continue;
+            }
+            Optional<NetworkDevice> device = deviceRepository.findByIpAddress(address.trim());
+            if (device.isPresent()) {
+                return device;
+            }
+        }
+        return Optional.empty();
+    }
+
     /** {@link #fetchUrl} for the router reached at one of these management addresses. */
     public Optional<String> fetchUrlForAddress(String... addresses) {
         for (String address : addresses) {

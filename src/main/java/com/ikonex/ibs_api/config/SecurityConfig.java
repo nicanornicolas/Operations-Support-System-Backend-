@@ -370,6 +370,9 @@ public class SecurityConfig {
                 // investor set-up: SYSADMIN, and company admin for router assignment (method rules narrow it)
                 .requestMatchers("/api/v1/investors/**").hasAnyRole("SYSADMIN", "01")
                 // Network monitor: role 03 can read (GET) but never write
+                // router password and RADIUS secret: SYSADMIN only (owner decision 2026-10-10); refused
+                // here so a company admin is not first asked to step up for a call they cannot make
+                .requestMatchers(HttpMethod.POST, "/api/v1/network/routers/*/secrets/reveal").hasRole("SYSADMIN")
                 .requestMatchers(HttpMethod.GET, "/api/v1/network/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "03")
                 .requestMatchers(HttpMethod.GET, "/api/v1/network-devices/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "03")
                 .requestMatchers(HttpMethod.GET, "/api/v1/network-routers/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "03")
