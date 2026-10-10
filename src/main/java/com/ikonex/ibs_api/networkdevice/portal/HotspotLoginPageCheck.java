@@ -78,7 +78,7 @@ public final class HotspotLoginPageCheck {
                 .orElse("hotspot");
     }
 
-    static Long parseSize(String value) {
+    public static Long parseSize(String value) {
         if (value == null || value.isBlank()) return null;
         try {
             return Long.parseLong(value.trim());
