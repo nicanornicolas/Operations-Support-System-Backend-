@@ -109,15 +109,27 @@ public class MikrotikMaintenanceActionService {
     }
 
     /**
+     * Reads back the login page after a sync: a failed fetch inside the script is not
+     * reported over the API, so this is the only way to know the router got the page.
+     * See {@link com.ikonex.ibs_api.networkdevice.portal.HotspotLoginPageCheck}.
+     */
+    public Map<String, Object> verifyLoginPage(Integer expectedBytes) {
+        return com.ikonex.ibs_api.networkdevice.portal.HotspotLoginPageCheck.check(
+                mikrotikClient::executeCommand, expectedBytes);
+    }
+
+    /**
      * REPROVISION — non-destructive reapply of the IBS baseline: RADIUS client
      * + CoA, service ACLs to the mesh, firewall input rules, NTP/timezone.
+     * An existing RADIUS entry for the controller gets the current secret, so this is also
+     * how a rotated RADIUS secret reaches a router.
      * The web service stays open to subscribers: the hotspot redirect is served by it, and
      * limiting it to the mesh takes every captive portal on the router down.
      * Explicitly NO factory reset and no hotspot-user wipe.
      */
     public void reprovision() {
         String script = """
-                :if ([:len [/radius find where address="%s"]] = 0) do={/radius add service=hotspot,ppp address="%s" secret="%s" authentication-port=1812 accounting-port=1813}
+                :if ([:len [/radius find where address="%s"]] = 0) do={/radius add service=hotspot,ppp address="%s" secret="%s" authentication-port=1812 accounting-port=1813} else={/radius set [find where address="%s"] secret="%s"}
                 /radius incoming set accept=yes port=3799
                 /ip service set telnet disabled=yes
                 /ip service set ftp disabled=yes
@@ -136,6 +148,7 @@ public class MikrotikMaintenanceActionService {
                 /system clock set time-zone-name="%s"
                 """.formatted(
                 controllerTunnelIp, controllerTunnelIp, quote(radiusSecret),
+                controllerTunnelIp, quote(radiusSecret),
                 tunnelCidr, tunnelCidr,
                 controllerTunnelIp, controllerTunnelIp,
                 controllerTunnelIp, controllerTunnelIp,
