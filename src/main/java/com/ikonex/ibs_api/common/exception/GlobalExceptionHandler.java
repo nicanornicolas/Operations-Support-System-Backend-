@@ -21,6 +21,12 @@ public class GlobalExceptionHandler {
     /** Stable error codes for failures whose details must never reach the browser. */
     public static final String DATA_SOURCE_UNAVAILABLE = "DATA_SOURCE_UNAVAILABLE";
     public static final String DATA_CONFLICT = "DATA_CONFLICT";
+    /** A value was too long for its column (SQLSTATE 22001): the input is wrong, not in conflict. */
+    public static final String DATA_TOO_LONG = "DATA_TOO_LONG";
+    /** A value the column cannot hold: bad number or date, out of range. */
+    public static final String DATA_INVALID = "DATA_INVALID";
+    /** 22003 numeric out of range, 22007/22008 bad date or time, 22P02 bad text for the type. Other class 22 states can be server bugs, so they stay conflicts. */
+    private static final java.util.Set<String> INVALID_INPUT_SQLSTATES = java.util.Set.of("22003", "22007", "22008", "22P02");
     public static final String INTERNAL_ERROR = "INTERNAL_ERROR";
     public static final String UPSTREAM_UNAVAILABLE = "UPSTREAM_UNAVAILABLE";
 
@@ -65,13 +71,32 @@ public class GlobalExceptionHandler {
     /**
      * A write the data rejected (unique, foreign key, check, not null). The request is
      * wrong or raced another one, so retrying the same request cannot succeed: 409,
-     * never the retryable 503 below. Constraint details stay in the server log.
+     * never the retryable 503 below. A value the column cannot hold (SQLSTATE 22001 too long, or an
+     * unparseable number or date) is the caller's input, so it is a 400 with its own code. Constraint details stay in the server log.
      */
     @ExceptionHandler(org.springframework.dao.DataIntegrityViolationException.class)
     public ResponseEntity<?> handleDataIntegrity(org.springframework.dao.DataIntegrityViolationException ex) {
         String requestId = RequestIdFilter.currentRequestId();
-        log.warn("Data integrity violation requestId={}: {}", requestId, ex.getMostSpecificCause().getMessage());
+        String sqlState = sqlStateOf(ex);
+        log.warn("Data integrity violation requestId={} sqlState={}: {}", requestId, sqlState,
+                ex.getMostSpecificCause().getMessage());
+        if ("22001".equals(sqlState)) {
+            return ResponseFactory.error(HttpStatus.BAD_REQUEST, DATA_TOO_LONG, Map.of("requestId", requestId));
+        }
+        if (sqlState != null && INVALID_INPUT_SQLSTATES.contains(sqlState)) {
+            return ResponseFactory.error(HttpStatus.BAD_REQUEST, DATA_INVALID, Map.of("requestId", requestId));
+        }
         return ResponseFactory.error(HttpStatus.CONFLICT, DATA_CONFLICT, Map.of("requestId", requestId));
+    }
+
+    /** SQLSTATE of the database error behind {@code ex}, or null when there is none. */
+    static String sqlStateOf(Throwable ex) {
+        for (Throwable t = ex; t != null; t = t.getCause() == t ? null : t.getCause()) {
+            if (t instanceof java.sql.SQLException sql && sql.getSQLState() != null) {
+                return sql.getSQLState();
+            }
+        }
+        return null;
     }
 
     /**

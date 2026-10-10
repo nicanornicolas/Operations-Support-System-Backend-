@@ -18,9 +18,12 @@ import com.ikonex.ibs_api.common.response.ResponseFactory;
 import com.ikonex.ibs_api.customer.dto.AssignPackageRequest;
 import com.ikonex.ibs_api.customer.dto.PppoeAccountRequest;
 import com.ikonex.ibs_api.customer.dto.PppoeAccountResponse;
+import com.ikonex.ibs_api.customer.dto.PppoePackagePatchRequest;
 import com.ikonex.ibs_api.customer.dto.PppoePackageRequest;
 import com.ikonex.ibs_api.customer.dto.PppoePackageResponse;
 import com.ikonex.ibs_api.customer.dto.PppoePaymentRequest;
+import com.ikonex.ibs_api.customer.dto.PppoePaymentStatusResponse;
+import com.ikonex.ibs_api.customer.dto.PppoeStkPushResponse;
 import com.ikonex.ibs_api.customer.dto.PppoeSubscriptionResponse;
 import com.ikonex.ibs_api.customer.dto.RadiusAuthRequest;
 import com.ikonex.ibs_api.customer.dto.RadiusAuthResponse;
@@ -79,6 +82,16 @@ public class PppoeController {
     public ResponseEntity<ApiResponse<PppoePackageResponse>> getPackageById(@PathVariable UUID id) {
         PppoePackageResponse response = pppoePackageService.getPackageById(id);
         return ResponseFactory.success("PPPoE package fetched successfully", response);
+    }
+
+    @Tag(name = "PPPoE Packages")
+    @Operation(summary = "Update or deactivate PPPoE package", security = @SecurityRequirement(name = "bearerAuth"))
+    @RequiresPermission(menu = "PORTAL_PPPOE", action = Action.EDIT)
+    @PatchMapping("/packages/{id}")
+    public ResponseEntity<ApiResponse<PppoePackageResponse>> updatePackage(@PathVariable UUID id,
+                                                                           @RequestBody PppoePackagePatchRequest request) {
+        PppoePackageResponse response = pppoePackageService.updatePackage(id, request);
+        return ResponseFactory.success("PPPoE package updated successfully", response);
     }
 
     // Accounts
@@ -162,9 +175,16 @@ public class PppoeController {
     @Operation(summary = "Initiate M-Pesa STK Push", security = @SecurityRequirement(name = "bearerAuth"))
     @RequiresPermission(menu = "PORTAL_PPPOE")
     @PostMapping("/payments/stk-push")
-    public ResponseEntity<ApiResponse<Void>> pay(@RequestBody PppoePaymentRequest request) {
-        paymentService.initiateStkPush(request);
-        return ResponseFactory.success("Payment initiated successfully", null);
+    public ResponseEntity<ApiResponse<PppoeStkPushResponse>> pay(@RequestBody PppoePaymentRequest request) {
+        return ResponseFactory.success("Payment initiated successfully", paymentService.initiateStkPush(request));
+    }
+
+    @Tag(name = "PPPoE Payments")
+    @Operation(summary = "Get PPPoE payment status by ID", security = @SecurityRequirement(name = "bearerAuth"))
+    @RequiresPermission(menu = "PORTAL_PPPOE")
+    @GetMapping("/payments/{id}")
+    public ResponseEntity<ApiResponse<PppoePaymentStatusResponse>> getPaymentStatus(@PathVariable UUID id) {
+        return ResponseFactory.success("PPPoE payment fetched successfully", paymentService.getPaymentStatus(id));
     }
 
     @Tag(name = "PPPoE Payments")

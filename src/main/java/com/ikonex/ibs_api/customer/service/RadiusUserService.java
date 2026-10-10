@@ -78,6 +78,10 @@ public class RadiusUserService {
         String normalizedMac = normalizeNullableMac(macAddress);
         int effectiveAcctInterim = resolveAcctInterim(packageAcctInterimSeconds);
         jdbcTemplate.update("DELETE FROM radreply WHERE username = ?", username);
+        // The plan's own check rows are rewritten below (one row per attribute is allowed);
+        // the password rows and any refusal are kept.
+        jdbcTemplate.update(
+                "DELETE FROM radcheck WHERE username = ? AND attribute IN ('Max-Octets', 'Login-Time')", username);
         if (normalizedMac != null) {
             jdbcTemplate.update("DELETE FROM radcheck WHERE username = ?", normalizedMac);
             jdbcTemplate.update("DELETE FROM radreply WHERE username = ?", normalizedMac);

@@ -69,6 +69,7 @@ class InvestorRegistryServiceTest {
     @Mock CompanyAccess companyAccess;
     @Mock TenantRegistry tenantRegistry;
     @Mock AuditLogService audit;
+    @Mock com.ikonex.ibs_api.platform.tenancy.CompanyWork companyWork;
 
     InvestorRegistryService service;
     UUID investorId = UUID.randomUUID();
@@ -77,7 +78,10 @@ class InvestorRegistryServiceTest {
     @BeforeEach
     void setUp() {
         service = new InvestorRegistryService(investors, agreements, rules, ownership, jdbc, companyAssignment,
-                companyAccess, tenantRegistry, audit);
+                companyAccess, tenantRegistry, audit, companyWork);
+        // in a unit test there is no database binding to change: run the work in place
+        when(companyWork.callUnder(any(), anyString(), any())).thenAnswer(invocation ->
+                ((java.util.function.Supplier<?>) invocation.getArgument(2)).get());
         bedakAgreement = InvestorAgreement.builder().id(UUID.randomUUID()).agreementCode("AGR-000001")
                 .companyId(BEDAK).investorId(investorId).name("Westlands routers")
                 .effectiveStartDate(LocalDate.of(2026, 10, 1)).status(AgreementStatus.ACTIVE).build();

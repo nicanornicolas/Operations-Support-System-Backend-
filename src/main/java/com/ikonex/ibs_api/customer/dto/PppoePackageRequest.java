@@ -19,6 +19,10 @@ public class PppoePackageRequest {
     @NotNull(message = "Duration days is required")
     private Integer durationDays;
 
+    /** What one period costs, in KES. An M-Pesa renewal must pay at least this. */
+    @NotNull(message = "Price is required")
+    private java.math.BigDecimal price;
+
     private String mikrotikRateLimit;
 
     private Integer maxDevices;

@@ -14,8 +14,15 @@ import java.util.List;
 public class OperationsCockpitResponse {
     private String companyName;
     private String shiftName;
+    /** Sessions online now across every service (same source as /sessions/live). */
     private long onlineSubscribersCount;
+    /** Per-service split of onlineSubscribersCount; null when the live-session read failed. */
+    private Long onlineHotspotCount;
+    private Long onlinePppoeCount;
+    private Long onlineTvCount;
+    /** Currently valid PPPoE subscriptions. */
     private long activeSubscriptionsCount;
+    /** Share of active PPPoE subscriptions online now, 0..100. Hotspot is excluded: it has no subscription base. */
     private double onlinePercentage;
     private double lastHourTrafficGb;
     private double revenueToday;

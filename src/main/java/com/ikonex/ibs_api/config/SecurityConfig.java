@@ -338,13 +338,13 @@ public class SecurityConfig {
                             context.getRequest().getHeader("Authorization"),
                             getClientIp(context.getRequest())
                     )))
-                .requestMatchers(HttpMethod.POST, "/api/v1/pppoe/packages").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
-                .requestMatchers(HttpMethod.GET, "/api/v1/pppoe/packages/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
+                .requestMatchers("/api/v1/pppoe/packages", "/api/v1/pppoe/packages/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
                 .requestMatchers(HttpMethod.POST, "/api/v1/pppoe/accounts").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
                 .requestMatchers(HttpMethod.GET, "/api/v1/pppoe/accounts/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
                 .requestMatchers(HttpMethod.PATCH, "/api/v1/pppoe/accounts/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
                 .requestMatchers("/api/v1/pppoe/subscriptions/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "CUSTOMER", "05")
-                .requestMatchers(HttpMethod.POST, "/api/v1/pppoe/payments/stk-push").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "CUSTOMER", "05")
+                // stk-push and payment status; the M-Pesa callback is permitted earlier, so it never reaches this line
+                .requestMatchers("/api/v1/pppoe/payments/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "CUSTOMER", "05")
                 .requestMatchers("/api/v1/customer-devices/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "CUSTOMER")
                 // Customer care desk (staff, 03) reads payments to trace a customer's purchase.
                 // Must precede the finance catch-all below (first match wins).
@@ -370,6 +370,9 @@ public class SecurityConfig {
                 // investor set-up: SYSADMIN, and company admin for router assignment (method rules narrow it)
                 .requestMatchers("/api/v1/investors/**").hasAnyRole("SYSADMIN", "01")
                 // Network monitor: role 03 can read (GET) but never write
+                // router password and RADIUS secret: SYSADMIN only (owner decision 2026-10-10); refused
+                // here so a company admin is not first asked to step up for a call they cannot make
+                .requestMatchers(HttpMethod.POST, "/api/v1/network/routers/*/secrets/reveal").hasRole("SYSADMIN")
                 .requestMatchers(HttpMethod.GET, "/api/v1/network/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "03")
                 .requestMatchers(HttpMethod.GET, "/api/v1/network-devices/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "03")
                 .requestMatchers(HttpMethod.GET, "/api/v1/network-routers/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "03")

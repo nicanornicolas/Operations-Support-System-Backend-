@@ -29,6 +29,7 @@ public class AccountCompanyLookup {
 
     private final JdbcTemplate jdbcTemplate;
     private final TenantRunner tenantRunner;
+    private final CompanyWork companyWork;
 
     public UUID byUsername(String username) {
         return blank(username) ? null : lookup("SELECT tenant_id FROM users WHERE username = ? LIMIT 1", username.trim());
@@ -85,33 +86,7 @@ public class AccountCompanyLookup {
         if (companyCode != null && wanted == null) {
             return work.get();                      // unknown company: let the work answer it
         }
-        TenantContext.Binding current = TenantContext.current().orElse(null);
-        boolean alreadyThere = current != null && (wanted == null
-                ? current.scope() == TenantContext.Scope.PLATFORM
-                : current.scope() == TenantContext.Scope.TENANT && wanted.equals(current.tenantId()));
-        if (alreadyThere) {
-            return work.get();
-        }
-        Supplier<T> bound = () -> wanted == null
-                ? tenantRunner.callAsPlatform(actor, work)
-                : tenantRunner.callForTenant(wanted, actor, work);
-        // carries the signed-in user to the other thread; the company binding does NOT follow
-        java.util.concurrent.Callable<T> task =
-                new org.springframework.security.concurrent.DelegatingSecurityContextCallable<>(bound::get);
-        java.util.concurrent.ExecutorService thread = java.util.concurrent.Executors.newSingleThreadExecutor();
-        try {
-            return thread.submit(task).get();
-        } catch (java.util.concurrent.ExecutionException e) {
-            if (e.getCause() instanceof RuntimeException runtime) {
-                throw runtime;
-            }
-            throw new IllegalStateException(e.getCause());
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            throw new IllegalStateException("Interrupted while " + actor, e);
-        } finally {
-            thread.shutdown();
-        }
+        return companyWork.callUnder(wanted, actor, work);
     }
 
     private UUID lookup(String sql, Object key) {

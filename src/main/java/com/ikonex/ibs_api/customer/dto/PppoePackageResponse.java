@@ -24,4 +24,5 @@ public class PppoePackageResponse {
     private Integer acctInterimIntervalSeconds;
     private Long dataCapMb;
     private String loginTimeWindow;
+    private Boolean isActive;
 }

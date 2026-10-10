@@ -4,8 +4,10 @@ import com.ikonex.ibs_api.customer.entity.PppoePayment;
 import com.ikonex.ibs_api.customer.enums.PppoePaymentStatus;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.stereotype.Repository;
 
 import java.math.BigDecimal;
@@ -59,6 +61,32 @@ public interface PppoePaymentRepository extends JpaRepository<PppoePayment, UUID
     List<Object[]> findCompanyCodesByIdIn(@Param("ids") Collection<UUID> ids);
 
     Optional<PppoePayment> findByCheckoutRequestId(String checkoutRequestId);
+
+    /**
+     * Locks the payment row until the transaction ends and returns its committed status.
+     * Native on purpose: it reads the row itself, not an entity already loaded in this request.
+     */
+    @Query(value = "SELECT status FROM pppoe_payments WHERE checkout_request_id = :crid FOR UPDATE", nativeQuery = true)
+    Optional<String> lockStatusByCheckoutRequestId(@Param("crid") String checkoutRequestId);
+
+    /** One company's payments in {@code status} created before {@code before}, oldest first: the stuck-payment sweep. */
+    List<PppoePayment> findByStatusAndTenantIdAndCreatedAtBeforeOrderByCreatedAtAsc(PppoePaymentStatus status, UUID tenantId, LocalDateTime before);
+
+    /**
+     * FAILED only while the row is still PENDING. A conditional update, never a save of a loaded
+     * snapshot: a callback may have settled the row since it was read, and COMPLETED must never
+     * regress to FAILED. Returns 0 when it had already left PENDING.
+     */
+    @Transactional
+    @Modifying(clearAutomatically = true)
+    @Query("""
+            UPDATE PppoePayment p
+               SET p.status = com.ikonex.ibs_api.customer.enums.PppoePaymentStatus.FAILED,
+                   p.updatedAt = :now
+             WHERE p.id = :id
+               AND p.status = com.ikonex.ibs_api.customer.enums.PppoePaymentStatus.PENDING
+            """)
+    int markFailedIfPending(@Param("id") UUID id, @Param("now") LocalDateTime now);
 
     List<PppoePayment> findByCreatedAtBetween(LocalDateTime start, LocalDateTime end);
 

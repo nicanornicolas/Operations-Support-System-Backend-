@@ -33,6 +33,10 @@ public class HotspotLoginPageService {
     private final String brandingBaseUrl;
     private final String template;
 
+    /** Field-injected so the constructor used by existing callers and tests stays as it is. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ikonex.ibs_api.networkdevice.repository.ProvisioningSessionRepository sessionRepository;
+
     public HotspotLoginPageService(RouterIdSigner signer,
                                    CompanyRepository companyRepository,
                                    NetworkDeviceRepository deviceRepository,
@@ -63,11 +67,62 @@ public class HotspotLoginPageService {
      * part of the address, so only the holder of a router's signed id can get its page.
      */
     public Optional<String> fetchUrl(NetworkDevice router) {
-        if (!signer.canSign() || brandingBaseUrl.isEmpty() || router.getPublicId() == null) {
+        return fetchUrl(router, null);
+    }
+
+    /**
+     * {@link #fetchUrl(NetworkDevice)} with an address to use when none is configured. The
+     * page must never depend on one optional setting: without it a router keeps whatever
+     * {@code login.html} it had before, which on a reused router is another network's page.
+     * Order: the configured address, the caller's, then the address this router fetched its
+     * provisioning script from (it is known to reach that one).
+     */
+    public Optional<String> fetchUrl(NetworkDevice router, String fallbackBaseUrl) {
+        if (!signer.canSign() || router.getPublicId() == null) {
             return Optional.empty();
         }
-        return Optional.of(brandingBaseUrl + "/api/v1/hotspot/branding/router/" + router.getPublicId()
+        String base = brandingBaseUrl;
+        if (base.isEmpty()) {
+            base = trimSlash(fallbackBaseUrl);
+        }
+        if (base.isEmpty() && sessionRepository != null && router.getId() != null) {
+            base = sessionRepository.findFirstByDeviceIdOrderByCreatedAtDesc(router.getId())
+                    .map(session -> trimSlash(session.getBootstrapOrigin())).orElse("");
+        }
+        if (base.isEmpty()) {
+            return Optional.empty();
+        }
+        return Optional.of(base + "/api/v1/hotspot/branding/router/" + router.getPublicId()
                 + "/login.html?sig=" + signer.sign(router.getPublicId()));
+    }
+
+    /**
+     * Size in bytes of the page this router gets now, for {@link HotspotLoginPageCheck}.
+     * Empty when the page cannot be rendered (no signing key, no company).
+     */
+    public Optional<Integer> expectedBytes(NetworkDevice router) {
+        if (!signer.canSign() || router.getPublicId() == null) {
+            return Optional.empty();
+        }
+        try {
+            return Optional.of(render(router).getBytes(StandardCharsets.UTF_8).length);
+        } catch (RuntimeException e) {
+            return Optional.empty();
+        }
+    }
+
+    /** The device row reached at one of these management addresses. */
+    public Optional<NetworkDevice> deviceForAddress(String... addresses) {
+        for (String address : addresses) {
+            if (address == null || address.isBlank()) {
+                continue;
+            }
+            Optional<NetworkDevice> device = deviceRepository.findByIpAddress(address.trim());
+            if (device.isPresent()) {
+                return device;
+            }
+        }
+        return Optional.empty();
     }
 
     /** {@link #fetchUrl} for the router reached at one of these management addresses. */

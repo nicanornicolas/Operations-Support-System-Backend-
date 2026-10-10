@@ -25,9 +25,12 @@ public class ServicePlaneOrchestrator {
     @Value("${wireguard.server.tunnel-ip:10.8.0.1}")
     private String radiusServerIp;
 
-    // No committed default: docker-compose passes RADIUS_NAS_SECRET (required there), the same
-    // value FreeRADIUS uses. Startup fails if neither is set.
-    @Value("${radius.nas.default-secret:${RADIUS_NAS_SECRET}}")
+    // The secret FreeRADIUS accepts from the tunnel network. Same lookup order as router set-up
+    // scripts (ScriptTemplateEngine) and maintenance actions: RADIUS_CLIENT_SECRET first. On
+    // 2026-10-10 RADIUS_NAS_SECRET held a different value, so reading it first here would have
+    // replaced a working router's RADIUS entry with one FreeRADIUS rejects.
+    // No committed default: startup fails if none is set.
+    @Value("${radius.client.secret:${RADIUS_CLIENT_SECRET:${RADIUS_SHARED_SECRET:${radius.nas.default-secret:${RADIUS_NAS_SECRET}}}}}")
     private String radiusSecret;
 
     public void provisionAaaServicePlane(Long routerIdxno, String targetLanInterface) {

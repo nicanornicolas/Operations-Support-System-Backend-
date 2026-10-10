@@ -57,6 +57,7 @@ import java.util.UUID;
 public class InvestorRegistryController {
 
     private final InvestorRegistryService registry;
+    private final com.ikonex.ibs_api.platform.tenancy.CompanyWork companyWork;
     private final InvestorBillingScheduler billingScheduler;
     private final CompanyAssignment companyAssignment;
     private final TenantRegistry tenantRegistry;
@@ -75,7 +76,8 @@ public class InvestorRegistryController {
     @RequiresPermission(menu = "nav-finance_investors", action = Action.VIEW)
     @PreAuthorize("hasRole('SYSADMIN')")
     public ResponseEntity<ApiResponse<List<InvestorParty>>> parties() {
-        return ok(registry.listParties());
+        // every company's investors and accounts: read in platform scope whatever is selected
+        return ok(companyWork.callUnder(null, "investors:parties", registry::listParties));
     }
 
     @GetMapping("/{investorId}")
