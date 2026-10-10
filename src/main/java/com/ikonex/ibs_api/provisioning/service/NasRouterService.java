@@ -172,13 +172,15 @@ public class NasRouterService {
         return nodeStatus.equals("ONLINE") || nodeStatus.equals("UP") || nodeStatus.equals("ACTIVE");
     }
 
-    /** LIVE telemetry session counts when available, otherwise open RADIUS sessions on this NAS. */
-    private static int activeSessions(NasRouterRawRow raw, Instant now) {
+    /**
+     * The router's own LIVE count when it reports sessions, otherwise the open RADIUS
+     * sessions on this NAS. A live count of 0 is not trusted over RADIUS: a router whose
+     * count could not be read also stores 0, and the dashboard counts RADIUS sessions.
+     */
+    static int activeSessions(NasRouterRawRow raw, Instant now) {
         boolean live = "LIVE".equals(telemetryStatus(ApiTime.fromEat(raw.snapshotAt()), now));
-        if (live && (raw.snapshotPppoeSessions() != null || raw.snapshotHotspotSessions() != null)) {
-            return safeInt(raw.snapshotPppoeSessions()) + safeInt(raw.snapshotHotspotSessions());
-        }
-        return safeInt(raw.fallbackActiveSessions());
+        int reported = safeInt(raw.snapshotPppoeSessions()) + safeInt(raw.snapshotHotspotSessions());
+        return live && reported > 0 ? reported : safeInt(raw.fallbackActiveSessions());
     }
 
     private static Double memoryUsedPercent(Long freeMemory, Long totalMemory) {

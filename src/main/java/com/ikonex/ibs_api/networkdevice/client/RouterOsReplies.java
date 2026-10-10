@@ -45,19 +45,29 @@ public final class RouterOsReplies {
         return any ? (int) Math.round(millis) : null;
     }
 
-    /** Value of a {@code =count-only=} print ({@code !done =ret=N}); 0 when absent. */
-    public static int countOnly(List<Map<String, String>> reply) {
+    /**
+     * Number of entries a print returned: its data rows, or the {@code =ret=} of a
+     * count-only reply when the router sent one. Null when the router refused the
+     * command ({@code !trap}, {@code !fatal}): the count is unknown, which is not zero.
+     */
+    public static Integer rowCount(List<Map<String, String>> reply) {
+        int rows = 0;
         for (Map<String, String> sentence : reply) {
-            String ret = sentence.get("ret");
-            if (ret != null) {
+            String type = sentence.get(REPLY_KEY) != null ? sentence.get(REPLY_KEY) : sentence.get("type");
+            if ("!trap".equals(type) || "!fatal".equals(type)) {
+                return null;
+            }
+            if (isRecord(sentence)) {
+                rows++;
+            } else if (sentence.get("ret") != null) {
                 try {
-                    return Integer.parseInt(ret.trim());
+                    return Integer.parseInt(sentence.get("ret").trim());
                 } catch (NumberFormatException ignored) {
-                    return 0;
+                    return null;
                 }
             }
         }
-        return 0;
+        return rows;
     }
 
     /**
