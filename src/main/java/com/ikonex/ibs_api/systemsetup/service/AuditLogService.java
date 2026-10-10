@@ -13,18 +13,22 @@ import java.util.List;
 import java.util.stream.Collectors;
 
 @Service
+@lombok.extern.slf4j.Slf4j
 public class AuditLogService {
 
     private final AuditLogRepository auditLogRepository;
     private final PlatformAuditLogRepository platformAuditLogRepository;
     private final JwtUtil jwtUtil;
+    private final org.springframework.beans.factory.ObjectProvider<com.ikonex.ibs_api.platform.tenancy.CompanyWork> companyWork;
 
     public AuditLogService(AuditLogRepository auditLogRepository,
                            PlatformAuditLogRepository platformAuditLogRepository,
-                           JwtUtil jwtUtil) {
+                           JwtUtil jwtUtil,
+                           org.springframework.beans.factory.ObjectProvider<com.ikonex.ibs_api.platform.tenancy.CompanyWork> companyWork) {
         this.auditLogRepository = auditLogRepository;
         this.platformAuditLogRepository = platformAuditLogRepository;
         this.jwtUtil = jwtUtil;
+        this.companyWork = companyWork;
     }
 
     /** Platform events (no company). SYSADMIN only. */
@@ -83,7 +87,21 @@ public class AuditLogService {
         entry.setAccessTime(now);
         entry.setStationId(stationId);
         entry.setCompanyId(company);
-        auditLogRepository.save(entry);
+        // The row belongs to its company, which is not always the company the work is bound
+        // to (a SYSADMIN on "all companies" acting on one company's record). Under row
+        // security it is written under its own company; and an audit line that cannot be
+        // written is logged, never allowed to fail the action it records.
+        java.util.UUID tenant = com.ikonex.ibs_api.platform.tenancy.TenantRegistry.lookupId(company);
+        com.ikonex.ibs_api.platform.tenancy.CompanyWork work = companyWork.getIfAvailable();
+        try {
+            if (tenant == null || work == null) {
+                auditLogRepository.save(entry);
+            } else {
+                work.runUnder(tenant, "audit", () -> auditLogRepository.save(entry));
+            }
+        } catch (RuntimeException e) {
+            log.error("AUDIT_WRITE_FAILED company={} module={} action={}: {}", company, module, action, e.getMessage());
+        }
     }
 
    

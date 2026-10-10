@@ -28,6 +28,7 @@ public class SmsService {
     private static final Pattern KENYAN_MOBILE = Pattern.compile("^254[17]\\d{8}$");
 
     private final SmsMessageRepository smsMessageRepository;
+    private final com.ikonex.ibs_api.platform.tenancy.CompanyWork companyWork;
 
     /**
      * @param phone         any common format (07..., 2547..., +2547..., with separators)
@@ -59,6 +60,17 @@ public class SmsService {
             log.warn("[SMS] not queued: template {} has no valid Kenyan mobile number", request.templateCode());
             return Optional.empty();
         }
+        // Queued under the message's own company, whatever the work is bound to: under row
+        // security a row can only be written by work of its company.
+        java.util.UUID tenant = com.ikonex.ibs_api.platform.tenancy.TenantRegistry.lookupId(request.companyCode());
+        if (tenant == null) {
+            log.warn("[SMS] not queued: unknown company {} for template {}", request.companyCode(), request.templateCode());
+            return Optional.empty();
+        }
+        return companyWork.callUnder(tenant, "sms:enqueue", () -> store(request, normalized));
+    }
+
+    private Optional<SmsMessage> store(SmsRequest request, String normalized) {
         String dedupeKey = request.dedupeKey() == null || request.dedupeKey().isBlank() ? null : request.dedupeKey();
         if (dedupeKey != null) {
             Optional<SmsMessage> existing =
