@@ -36,8 +36,8 @@ public class NasRouterRow {
     private String managementIp;
     private String winboxTunnelAddress;
     private Integer winboxTunnelPort;
-    @Schema(description = "Active sessions: LIVE telemetry PPPoE + hotspot counts, otherwise open RADIUS accounting "
-            + "sessions on this NAS IP (also when telemetry is STALE).")
+    @Schema(description = "Active sessions: LIVE telemetry PPPoE + hotspot counts when the router reports any, "
+            + "otherwise open RADIUS accounting sessions on this NAS IP (also when telemetry is STALE or reports 0).")
     private Integer activeSessions;
     @Schema(description = "Latest CPU %, null when telemetryStatus is UNAVAILABLE.", nullable = true)
     private Integer cpuUsage;
