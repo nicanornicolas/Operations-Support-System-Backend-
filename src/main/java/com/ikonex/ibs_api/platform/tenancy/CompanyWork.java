@@ -22,9 +22,9 @@ import java.util.function.Supplier;
  * record from "all companies" (record a fee payment, change a company's fee terms, create a
  * staff account) therefore has to do the write under that company.
  * </p>
- * In a web request the database connection keeps the company it was first used under, so
- * the same thread cannot switch: the work then runs on a short-lived thread of its own,
- * carrying the signed-in user. Anywhere else (a scheduled job) it switches in place.
+ * In a web request, or inside an open transaction, the database connection keeps the company
+ * it was first used under, so the same thread cannot switch: the work then runs on a
+ * short-lived thread of its own, carrying the signed-in user. Otherwise it switches in place.
  */
 @Component
 @RequiredArgsConstructor
@@ -44,7 +44,11 @@ public class CompanyWork {
         Supplier<T> bound = () -> tenantId == null
                 ? tenantRunner.callAsPlatform(actor, work)
                 : tenantRunner.callForTenant(tenantId, actor, work);
-        if (!(RequestContextHolder.getRequestAttributes() instanceof ServletRequestAttributes)) {
+        // A connection already in use (a web request's, or an open transaction's) keeps the
+        // company it was taken under: then the work needs a thread, and a connection, of its own.
+        boolean connectionPinned = RequestContextHolder.getRequestAttributes() instanceof ServletRequestAttributes
+                || org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive();
+        if (!connectionPinned) {
             return bound.get();
         }
         Callable<T> task = new DelegatingSecurityContextCallable<>(bound::get);
