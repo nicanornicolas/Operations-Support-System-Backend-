@@ -13,13 +13,16 @@ import org.springframework.stereotype.Component;
 public class HotspotCorsCoverageValidator {
 
     private final NetworkDeviceRepository networkDeviceRepository;
+    private final com.ikonex.ibs_api.platform.tenancy.TenantRunner tenantRunner;
 
     @EventListener(ApplicationReadyEvent.class)
     public void warnOnUncoveredHotspotSubnets() {
         var patterns = SecurityConfig.HOTSPOT_ALLOWED_ORIGIN_PATTERNS;
 
         try {
-            networkDeviceRepository.findByActiveTrue().stream()
+            // start-up work has no company: read every company's routers in platform scope
+            // (under row security, unbound work sees no router at all)
+            tenantRunner.callAsPlatform("startup:cors-coverage", networkDeviceRepository::findByActiveTrue).stream()
                     .map(device -> device.getHotspotSubnet())
                     .filter(subnet -> subnet != null && !subnet.isBlank())
                     .filter(subnet -> !isSubnetCovered(subnet, patterns))
