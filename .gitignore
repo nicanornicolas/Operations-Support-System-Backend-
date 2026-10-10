@@ -40,7 +40,7 @@ build/
 .trae
 
 ### Documentation ###
-docs/
+/docs/
 **/*.md
 **/*.MD
 !README.md
@@ -141,3 +141,10 @@ src/test/java/com/ikonex/ibs_api/platform/tenancy/TenantBindingTest.java
 docs/multitenancy/tier2-ops-guide.md
 src/test/java/com/ikonex/ibs_api/config/CompanyContextFilterTest.java
 src/test/java/com/ikonex/ibs_api/platform/tenancy/TenantBindingTest.java
+
+### NEVER ignore application source code or migrations ###
+# Rules above (*IT.java, *secret*, *.sql, ...) were catching real code.
+# Windows git also matches them without regard to upper/lower case.
+# These lines come last, so they win.
+!src/main/java/**/*.java
+!src/main/resources/db/migration/*.sql
