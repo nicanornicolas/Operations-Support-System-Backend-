@@ -285,10 +285,7 @@ public class SecurityConfig {
                     .hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "03")
                 .requestMatchers("/api/v1/system/users/**")
                     .hasAnyRole("SYSADMIN", "ADMIN", "01")
-                .requestMatchers(
-                    "/swagger-ui/**", "/v3/api-docs/**", "/swagger-ui.html",
-                    "/actuator/**",                             // Allow health checks
-
+                .requestMatchers("/actuator/**",                         
                     // Authentication Endpoints (explicitly listed - no wildcards)
                     "/api/v1/auth/userlogin",
                     "/api/v1/auth/sysadminlogin",
