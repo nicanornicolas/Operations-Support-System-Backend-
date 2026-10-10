@@ -33,7 +33,8 @@ import static org.mockito.Mockito.when;
 class InvestorControllerScopeTest {
 
     private final InvestorService service = mock(InvestorService.class);
-    private final InvestorController controller = new InvestorController(service);
+    private final InvestorController controller = new InvestorController(service,
+            mock(com.ikonex.ibs_api.domain.investor.service.InvestorRouterViewService.class));
 
     @AfterEach
     void clear() {

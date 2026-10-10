@@ -38,6 +38,7 @@ public class CompanyPaymentAccountSeeder implements ApplicationRunner {
     private final PaymentAccountRepository paymentAccountRepository;
     private final EncryptionUtil encryptionUtil;
     private final CompanyMpesaCredentialsResolver credentialsResolver;
+    private final com.ikonex.ibs_api.platform.tenancy.TenantRunner tenantRunner;
 
     private record CompanySeed(String code, String name, String alias) {}
 
@@ -75,9 +76,22 @@ public class CompanyPaymentAccountSeeder implements ApplicationRunner {
 
             Company company = upsertCompany(seed, true);
             CompanyMpesaCredentialsResolver.EnvMpesaCredentials c = creds.get();
-            upsertPaybillAccount(company, c);
-            log.info("Seeder: company {} ({}) active with default PAYBILL {}.",
-                    seed.code(), seed.name(), c.shortCode());
+            // Start-up work has no company bound. Under row security it would see no payment
+            // account and try to create one again, which the database refuses (2026-10-09,
+            // production would not start). The account is read and written under its own
+            // company, and a failure here never stops the application.
+            try {
+                if (company.getId() == null) {
+                    upsertPaybillAccount(company, c);
+                } else {
+                    tenantRunner.runForTenant(company.getId(), "startup:payment-account-seed",
+                            () -> upsertPaybillAccount(company, c));
+                }
+                log.info("Seeder: company {} ({}) active with default PAYBILL {}.",
+                        seed.code(), seed.name(), c.shortCode());
+            } catch (RuntimeException e) {
+                log.error("Seeder: payment account of company {} not checked: {}", seed.code(), e.getMessage(), e);
+            }
         }
     }
 

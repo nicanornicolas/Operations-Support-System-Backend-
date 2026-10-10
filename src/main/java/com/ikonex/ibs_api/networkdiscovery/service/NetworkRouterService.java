@@ -449,7 +449,21 @@ public class NetworkRouterService {
                     maintenanceActionService.syncHotspotFiles(router.getCompanyId(),
                             hotspotLoginPageService.fetchUrlForAddress(router.getVpnIp(), router.getIpAddress()).orElse(null));
 
-                    message = "Hotspot branding files synchronized";
+                    // the fetch runs inside a script, whose failure the API does not report: read the file back
+                    details = maintenanceActionService.verifyLoginPage(hotspotLoginPageService
+                            .deviceForAddress(router.getVpnIp(), router.getIpAddress())
+                            .flatMap(hotspotLoginPageService::expectedBytes)
+                            .orElse(null));
+                    Object pageStatus = details.get("status");
+                    if ("MISSING".equals(pageStatus) || "OUTDATED".equals(pageStatus)) {
+                        throw new IllegalStateException("the router did not save our login page (" + pageStatus
+                                + " at " + details.get("path") + "). Check that it can reach the dashboard address,"
+                                + " or download the login page and upload it by hand");
+                    }
+
+                    message = "UNKNOWN".equals(pageStatus)
+                            ? "Hotspot login page fetched; its content could not be compared"
+                            : "Hotspot login page installed and verified";
 
                     break;
 
@@ -539,8 +553,10 @@ public class NetworkRouterService {
 
                 case BACKUP_CONFIG:
 
+                    // API words carry their arguments separately; "save name=x" as one word is refused
                     mikrotikClient.executeCommand(
-                            "/system/backup/save name=auto_backup"
+                            "/system/backup/save",
+                            "=name=auto_backup"
                     );
 
                     message = "Configuration backup started";

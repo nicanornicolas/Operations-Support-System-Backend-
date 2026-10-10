@@ -75,6 +75,7 @@ public class InvestorRegistryService {
     private final CompanyAccess companyAccess;
     private final TenantRegistry tenantRegistry;
     private final AuditLogService auditLogService;
+    private final com.ikonex.ibs_api.platform.tenancy.CompanyWork companyWork;
 
     // ------------------------------------------------------------------ register
 
@@ -146,13 +147,18 @@ public class InvestorRegistryService {
     public InvestorDetail createInvestor(InvestorRequest request) {
         requirePlatformAdmin();
         String name = request.legalName().trim();
-        if (investorRepository.existsByLegalNameIgnoreCase(name)) {
-            throw new ApiException("An investor named \"" + name + "\" is already registered.", HttpStatus.CONFLICT);
-        }
-        Investor saved = investorRepository.saveAndFlush(Investor.builder()
-                .legalName(name).contactName(clean(request.contactName())).phone(clean(request.phone()))
-                .email(clean(request.email())).notes(clean(request.notes()))
-                .createdBy(SecurityUtils.getCurrentUsername()).build());
+        // The register belongs to the platform: checked and written in platform scope even
+        // while a company is selected (under row security a company sees only its investors
+        // and writes none).
+        Investor saved = companyWork.callUnder(null, "investors:register", () -> {
+            if (investorRepository.existsByLegalNameIgnoreCase(name)) {
+                throw new ApiException("An investor named \"" + name + "\" is already registered.", HttpStatus.CONFLICT);
+            }
+            return investorRepository.saveAndFlush(Investor.builder()
+                    .legalName(name).contactName(clean(request.contactName())).phone(clean(request.phone()))
+                    .email(clean(request.email())).notes(clean(request.notes()))
+                    .createdBy(SecurityUtils.getCurrentUsername()).build());
+        });
         auditLogService.logPlatform(SecurityUtils.getCurrentUsername(), AUDIT_MODULE, "Register", "CREATE",
                 "Registered investor " + saved.getCode() + " " + name, "INVESTOR");
         // registered while working inside one company: link it there, or the new investor
@@ -167,29 +173,32 @@ public class InvestorRegistryService {
     @Transactional
     public InvestorDetail updateInvestor(UUID investorId, InvestorRequest request) {
         requirePlatformAdmin();
-        Investor investor = investorRepository.findById(investorId)
-                .orElseThrow(() -> new ApiException("Investor not found", HttpStatus.NOT_FOUND));
-        String name = request.legalName().trim();
-        if (investorRepository.existsByLegalNameIgnoreCaseAndIdNot(name, investorId)) {
-            throw new ApiException("An investor named \"" + name + "\" is already registered.", HttpStatus.CONFLICT);
-        }
-        if (request.status() != null && !request.status().isBlank()) {
-            String status = request.status().trim().toUpperCase();
-            if (!Investor.ACTIVE.equals(status) && !Investor.RETIRED.equals(status)) {
-                throw new ApiException("status must be ACTIVE or RETIRED", HttpStatus.BAD_REQUEST);
+        // the register is the platform's: read and written in platform scope (see createInvestor)
+        Investor investor = companyWork.callUnder(null, "investors:update", () -> {
+            Investor found = investorRepository.findById(investorId)
+                    .orElseThrow(() -> new ApiException("Investor not found", HttpStatus.NOT_FOUND));
+            String name = request.legalName().trim();
+            if (investorRepository.existsByLegalNameIgnoreCaseAndIdNot(name, investorId)) {
+                throw new ApiException("An found named \"" + name + "\" is already registered.", HttpStatus.CONFLICT);
             }
-            if (Investor.RETIRED.equals(status) && ownershipRepository.findByInvestorId(investorId).stream()
-                    .anyMatch(o -> o.getEndDate() == null)) {
-                throw new ApiException("This investor still owns routers. End those assignments first.", HttpStatus.CONFLICT);
+            if (request.status() != null && !request.status().isBlank()) {
+                String status = request.status().trim().toUpperCase();
+                if (!Investor.ACTIVE.equals(status) && !Investor.RETIRED.equals(status)) {
+                    throw new ApiException("status must be ACTIVE or RETIRED", HttpStatus.BAD_REQUEST);
+                }
+                if (Investor.RETIRED.equals(status) && ownershipRepository.findByInvestorId(investorId).stream()
+                        .anyMatch(o -> o.getEndDate() == null)) {
+                    throw new ApiException("This found still owns routers. End those assignments first.", HttpStatus.CONFLICT);
+                }
+                found.setStatus(status);
             }
-            investor.setStatus(status);
-        }
-        investor.setLegalName(name);
-        investor.setContactName(clean(request.contactName()));
-        investor.setPhone(clean(request.phone()));
-        investor.setEmail(clean(request.email()));
-        investor.setNotes(clean(request.notes()));
-        investorRepository.saveAndFlush(investor);
+            found.setLegalName(name);
+            found.setContactName(clean(request.contactName()));
+            found.setPhone(clean(request.phone()));
+            found.setEmail(clean(request.email()));
+            found.setNotes(clean(request.notes()));
+            return investorRepository.saveAndFlush(found);
+        });
         auditLogService.logPlatform(SecurityUtils.getCurrentUsername(), AUDIT_MODULE, "Register", "UPDATE",
                 "Updated investor " + investor.getCode() + " (" + investor.getStatus() + ")", "INVESTOR");
         return getInvestor(investorId);
@@ -374,7 +383,11 @@ public class InvestorRegistryService {
     }
 
     private Investor requireActiveInvestor(UUID investorId) {
-        Investor investor = investorRepository.findById(investorId)
+        // a SYSADMIN may name any registered investor (linking it to the selected company is
+        // what this call may be doing); a company admin only one already linked to it
+        Investor investor = (SecurityUtils.isPlatformAdmin()
+                ? companyWork.callUnder(null, "investors:lookup", () -> investorRepository.findById(investorId))
+                : investorRepository.findById(investorId))
                 .orElseThrow(() -> new ApiException("Investor not found", HttpStatus.NOT_FOUND));
         if (!Investor.ACTIVE.equals(investor.getStatus())) {
             throw new ApiException("Investor " + investor.getCode() + " is retired.", HttpStatus.CONFLICT);

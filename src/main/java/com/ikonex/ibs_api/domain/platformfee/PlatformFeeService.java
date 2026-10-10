@@ -51,6 +51,7 @@ public class PlatformFeeService {
 
     private final JdbcTemplate jdbc;
     private final TenantRunner tenantRunner;
+    private final com.ikonex.ibs_api.platform.tenancy.CompanyWork companyWork;
     private final AuditLogService auditLogService;
 
     public record Terms(BigDecimal hotspotFeePercent, BigDecimal pppoeFeePerCustomer, int dueDay, int suspendDay) { }
@@ -312,20 +313,39 @@ public class PlatformFeeService {
         });
     }
 
+    /**
+     * Reads every company's agreements (platform scope reads all), then updates each company
+     * under that company: under row security platform scope writes nothing.
+     */
     public int refreshAll() {
         LocalDate today = LocalDate.now(EAT);
         List<UUID[]> agreements = jdbc.query("SELECT id, tenant_id FROM investor_agreements WHERE status = 'ACTIVE'",
                 (rs, n) -> new UUID[]{rs.getObject(1, UUID.class), rs.getObject(2, UUID.class)});
-        java.util.Set<UUID> tenants = new java.util.LinkedHashSet<>();
+        java.util.Map<UUID, List<UUID>> byCompany = new java.util.LinkedHashMap<>();
         for (UUID[] agreement : agreements) {
-            refreshAgreement(agreement[0], today);
-            tenants.add(agreement[1]);
+            byCompany.computeIfAbsent(agreement[1], k -> new java.util.ArrayList<>()).add(agreement[0]);
         }
         // a company whose agreements all ended must not stay suspended
-        tenants.addAll(jdbc.queryForList("SELECT tenant_id FROM tenant_settings WHERE suspended_reason = ?",
-                UUID.class, REASON_FEES));
-        tenants.forEach(this::refreshCompany);
+        jdbc.queryForList("SELECT tenant_id FROM tenant_settings WHERE suspended_reason = ?", UUID.class, REASON_FEES)
+                .forEach(tenant -> byCompany.computeIfAbsent(tenant, k -> new java.util.ArrayList<>()));
+        byCompany.forEach((tenant, ids) -> {
+            try {
+                companyWork.runUnder(tenant, "job:platform-fee-standing", () -> {
+                    ids.forEach(id -> refreshAgreement(id, today));
+                    refreshCompany(tenant);
+                });
+            } catch (RuntimeException e) {
+                log.error("PLATFORM_FEES standing refresh failed for company {}: {}", tenant, e.getMessage(), e);
+            }
+        });
         return agreements.size();
+    }
+
+    /** Company of an agreement, read with plain JDBC (any company; null when there is no such agreement). */
+    public UUID companyOfAgreement(UUID agreementId) {
+        return tenantRunner.callAsPlatform("platform-fee:lookup", () -> jdbc.query(
+                "SELECT tenant_id FROM investor_agreements WHERE id = ?",
+                rs -> rs.next() ? rs.getObject(1, UUID.class) : null, agreementId));
     }
 
     // ------------------------------------------------------------------ helpers

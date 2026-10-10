@@ -20,6 +20,8 @@ import com.ikonex.ibs_api.paymentintegration.entity.TriggerPayment;
 import com.ikonex.ibs_api.paymentintegration.repository.TriggerPaymentRepository;
 import com.ikonex.ibs_api.radius.RadacctByteMath;
 import com.ikonex.ibs_api.security.service.ScopedQueryService;
+import com.ikonex.ibs_api.session.repository.LiveSessionKpiRow;
+import com.ikonex.ibs_api.session.repository.LiveSessionRepository;
 import com.ikonex.ibs_api.subscriber.repository.SubscriberHubRepository;
 import com.ikonex.ibs_api.settings.entity.SystemSetting;
 import com.ikonex.ibs_api.settings.repository.SystemSettingRepository;
@@ -77,6 +79,7 @@ public class OperationsCockpitService {
     private final AuditLogService auditLogService;
     private final RestTemplate restTemplate;
     private final SubscriberHubRepository subscriberHubRepository;
+    private final LiveSessionRepository liveSessionRepository;
 
     // Not readOnly: the view is audited (auditLogService.log INSERTs in this transaction),
     // and PostgreSQL rejects writes in a read-only transaction, which made every
@@ -94,12 +97,26 @@ public class OperationsCockpitService {
 
         String shiftName = resolveShiftName();
 
-        long onlineSubscribersCount;
+        // Same per-protocol counts as /sessions/live, so the cockpit and the live
+        // sessions page always agree. Falls back to a plain radacct count without a split.
+        LiveSessionKpiRow liveSessions;
         try {
-            onlineSubscribersCount = countOnlineSubscribers(effectiveScope);
+            liveSessions = liveSessionRepository.getLiveSessionKpis(effectiveScope, null);
         } catch (Exception ex) {
-            log.error("OperationsCockpit: failed to count online subscribers (scope={})", effectiveScope, ex);
-            onlineSubscribersCount = 0L;
+            log.error("OperationsCockpit: failed to read live session KPIs (scope={})", effectiveScope, ex);
+            liveSessions = null;
+        }
+
+        long onlineSubscribersCount;
+        if (liveSessions != null) {
+            onlineSubscribersCount = liveSessions.currentlyConnected();
+        } else {
+            try {
+                onlineSubscribersCount = countOnlineSubscribers(effectiveScope);
+            } catch (Exception ex) {
+                log.error("OperationsCockpit: failed to count online subscribers (scope={})", effectiveScope, ex);
+                onlineSubscribersCount = 0L;
+            }
         }
 
         long activeSubscriptionsCount;
@@ -113,7 +130,11 @@ public class OperationsCockpitService {
             log.debug("OperationsCockpit: activeSubscriptionsCount={}, onlineSubscribersCount={}, scope={}",
                     activeSubscriptionsCount, onlineSubscribersCount, effectiveScope);
         }
-        double onlinePercentage = activeSubscriptionsCount == 0 ? 0.0 : Math.round((onlineSubscribersCount * 100.0 / activeSubscriptionsCount) * 10) / 10.0;
+        // PPPoE online ÷ active PPPoE subscriptions. Dividing the all-service online
+        // count by PPPoE subscriptions mixed populations (41 hotspot / 1 PPPoE = 4100%).
+        double onlinePercentage = liveSessions == null
+                ? 0.0
+                : pppoeOnlineShare(liveSessions.pppoeCount(), activeSubscriptionsCount);
 
         double lastHourTrafficGb = computeLastHourTrafficGb(effectiveScope);
 
@@ -161,6 +182,9 @@ public class OperationsCockpitService {
                 .companyName(companyName)
                 .shiftName(shiftName)
                 .onlineSubscribersCount(onlineSubscribersCount)
+                .onlineHotspotCount(liveSessions == null ? null : liveSessions.hotspotCount())
+                .onlinePppoeCount(liveSessions == null ? null : liveSessions.pppoeCount())
+                .onlineTvCount(liveSessions == null ? null : liveSessions.tvCount())
                 .activeSubscriptionsCount(activeSubscriptionsCount)
                 .onlinePercentage(onlinePercentage)
                 .lastHourTrafficGb(lastHourTrafficGb)
@@ -204,6 +228,16 @@ public class OperationsCockpitService {
                    )
                 """;
         return jdbcTemplate.queryForObject(sql, Long.class, effectiveScope, effectiveScope);
+    }
+
+    /**
+     * Share of active PPPoE subscriptions online, 0..100 to one decimal. Capped because
+     * an account can stay connected briefly after its subscription lapses.
+     */
+    static double pppoeOnlineShare(long pppoeOnline, long activePppoeSubscriptions) {
+        if (activePppoeSubscriptions <= 0) return 0.0;
+        double pct = Math.round(pppoeOnline * 1000.0 / activePppoeSubscriptions) / 10.0;
+        return Math.min(100.0, Math.max(0.0, pct));
     }
 
     private long countActiveSubscriptions(String effectiveScope) {
