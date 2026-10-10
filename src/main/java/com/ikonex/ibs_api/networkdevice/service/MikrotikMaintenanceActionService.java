@@ -101,7 +101,8 @@ public class MikrotikMaintenanceActionService {
         }
         String base = brandingBaseUrl == null ? "" : brandingBaseUrl.trim();
         if (base.isBlank()) {
-            throw new RuntimeException("Hotspot branding base URL is not configured");
+            throw new RuntimeException("No address is set for routers to download their login page from. "
+                    + "Set HOTSPOT_BRANDING_BASE_URL (for example https://api.beesmartbedak.com) on the server.");
         }
         String company = (companyCode == null || companyCode.isBlank()) ? "default" : companyCode.trim();
         String url = base.replaceAll("/+$", "") + "/api/v1/hotspot/branding/" + company + "/login.html";

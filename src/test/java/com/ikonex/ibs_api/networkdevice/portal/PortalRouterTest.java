@@ -194,4 +194,28 @@ class PortalRouterTest {
         assertNull(new HotspotLoginPageService(new RouterIdSigner("", "", "ACCEPT"), companies, devices, "x", "y")
                 .fetchUrl(router).orElse(null));
     }
+
+    @Test
+    void aRouterStillGetsItsPageWhenNoBrandingAddressIsConfigured() {
+        HotspotLoginPageService pages = new HotspotLoginPageService(signer, mock(CompanyRepository.class), devices,
+                "https://portal.example/hotspot/", "");
+        String path = "/api/v1/hotspot/branding/router/" + router.getPublicId() + "/login.html?sig="
+                + signer.sign(router.getPublicId());
+
+        // nothing to fall back on: no page address, as before
+        assertNull(pages.fetchUrl(router).orElse(null));
+        // provisioning hands over the address the router is fetching its script from
+        assertEquals("https://api.example" + path, pages.fetchUrl(router, "https://api.example/").orElseThrow());
+
+        // a later sync has no caller address: the router's last provisioning address is used
+        com.ikonex.ibs_api.networkdevice.repository.ProvisioningSessionRepository sessions =
+                mock(com.ikonex.ibs_api.networkdevice.repository.ProvisioningSessionRepository.class);
+        com.ikonex.ibs_api.networkdevice.entity.ProvisioningSession session =
+                new com.ikonex.ibs_api.networkdevice.entity.ProvisioningSession();
+        session.setBootstrapOrigin("https://api.fromsession.example");
+        org.springframework.test.util.ReflectionTestUtils.setField(router, "id", 61L);
+        when(sessions.findFirstByDeviceIdOrderByCreatedAtDesc(61L)).thenReturn(Optional.of(session));
+        org.springframework.test.util.ReflectionTestUtils.setField(pages, "sessionRepository", sessions);
+        assertEquals("https://api.fromsession.example" + path, pages.fetchUrl(router).orElseThrow());
+    }
 }
