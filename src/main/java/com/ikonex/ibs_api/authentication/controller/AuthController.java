@@ -81,13 +81,9 @@ public class AuthController {
                 () -> login(request, ipAddress, userAgent));
     }
 
-    /**
-     * One sign-in for everyone: username + password only.
-     * A platform administrator (table apiuser) gets role SYSADMIN; anyone else is a company account
-     * (table users) and gets their own role and company. Usernames are unique in each table;
-     * if a name exists in both, the platform administrator account is used.
-     */
-    private ResponseEntity<ApiResponse<AuthResponse>> login(LoginRequest request, String ipAddress, String userAgent) {
+  
+    private ResponseEntity<ApiResponse<AuthResponse>> login(LoginRequest request, String ipAddress, String userAgent)
+    {
         String username = request.getUsername() == null ? "" : request.getUsername().trim();
         boolean platformAdmin = !username.isEmpty() && apiUserRepository.findByUsername(username).isPresent();
         String kind = platformAdmin ? "platform administrator" : "user";
@@ -128,6 +124,7 @@ public class AuthController {
             return ResponseFactory.error(HttpStatus.UNAUTHORIZED, e.getMessage());
         }
     }
+    
     /* ---mogada commented this -  it requires two differntn login calls: 
     private ResponseEntity<ApiResponse<AuthResponse>> login(LoginRequest request, String ipAddress, String userAgent) {
         try {
