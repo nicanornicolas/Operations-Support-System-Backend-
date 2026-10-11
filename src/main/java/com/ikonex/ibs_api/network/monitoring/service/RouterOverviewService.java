@@ -239,7 +239,7 @@ public class RouterOverviewService {
         if (!"AUTHENTICATED".equalsIgnoreCase(router.getAuthenticationStatus())) {
             return "No readings are collected: this router's API login has not been confirmed (status "
                     + (router.getAuthenticationStatus() == null ? "not set" : router.getAuthenticationStatus())
-                    + "). Reprovision it to confirm the login.";
+                    + "). Run Diagnose: a successful login confirms it and readings start within a few minutes.";
         }
         return latest == null
                 ? "No reading has been taken yet. The router's API may be refusing the stored login."

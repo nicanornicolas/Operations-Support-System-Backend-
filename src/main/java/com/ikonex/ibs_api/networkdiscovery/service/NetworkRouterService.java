@@ -27,6 +27,7 @@ import com.ikonex.ibs_api.security.stepup.StepUpTokenVerifier;
 
 import lombok.RequiredArgsConstructor;
 
+@lombok.extern.slf4j.Slf4j
 @Service
 @RequiredArgsConstructor
 public class NetworkRouterService {
@@ -422,6 +423,17 @@ public class NetworkRouterService {
                     login.username(),
                     login.password()
             );
+
+            // The router accepted its stored API login. Readings are collected only from
+            // routers marked AUTHENTICATED, and until now only the zero-touch completion call
+            // set that: a router whose completion call never arrived stayed PENDING for good,
+            // with no readings, although every action on it worked.
+            if (!"AUTHENTICATED".equalsIgnoreCase(router.getAuthenticationStatus())) {
+                router.setAuthenticationStatus("AUTHENTICATED");
+                networkRouterRepository.save(router);
+                log.info("[Router] {} API login confirmed by a successful {}: readings will now be collected",
+                        router.getName(), action);
+            }
 
             String message;
             Map<String, Object> details = null;
