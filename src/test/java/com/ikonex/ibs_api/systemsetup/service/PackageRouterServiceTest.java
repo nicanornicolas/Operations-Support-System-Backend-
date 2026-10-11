@@ -151,4 +151,30 @@ class PackageRouterServiceTest {
                 new PackageRouterService.RoutersRequest("SELECTED", List.of(WESTLANDS, 999L))));
         assertEquals("ALL", pkg.getRouterScope());
     }
+
+    @Test
+    void voucherStockIsOnlyMadeForARouterThePackageIsSoldOn() {
+        NetworkDevice westlands = router(WESTLANDS, "ADRINOLD-WESTLANDS");
+        NetworkDevice brazil = router(BRAZIL, "ADRINOLD-BRAZIL");
+
+        // sold everywhere: any router, or none named
+        assertDoesNotThrow(() -> service.requireMintableOn(pkg, brazil, true));
+        assertDoesNotThrow(() -> service.requireMintableOn(pkg, westlands, false));
+
+        pkg.setRouterScope("SELECTED");
+        when(jdbc.queryForObject(contains("FROM net_package_routers WHERE package_id = ? AND router_id = ?"),
+                eq(Integer.class), eq(7L), eq(WESTLANDS))).thenReturn(1);
+        when(jdbc.queryForObject(contains("FROM net_package_routers WHERE package_id = ? AND router_id = ?"),
+                eq(Integer.class), eq(7L), eq(BRAZIL))).thenReturn(0);
+
+        assertDoesNotThrow(() -> service.requireMintableOn(pkg, westlands, true));
+        CodedApiException elsewhere = assertThrows(CodedApiException.class,
+                () -> service.requireMintableOn(pkg, brazil, true));
+        assertEquals(PackageRouterService.PACKAGE_NOT_OFFERED_HERE, elsewhere.getCode());
+        assertTrue(elsewhere.getMessage().contains("ADRINOLD-BRAZIL"));
+        // not tied to a router: such a voucher could be redeemed at any site
+        CodedApiException unnamed = assertThrows(CodedApiException.class,
+                () -> service.requireMintableOn(pkg, westlands, false));
+        assertEquals(PackageRouterService.PACKAGE_NEEDS_ROUTER, unnamed.getCode());
+    }
 }

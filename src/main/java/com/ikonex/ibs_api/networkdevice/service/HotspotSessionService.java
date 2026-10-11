@@ -720,6 +720,10 @@ public class HotspotSessionService {
         String bandwidthProfile = resolveBandwidthProfile(pkg);
         Integer concurrentUserLimit = resolveConcurrentUserLimit(pkg);
         NetworkDevice device = resolveManualVoucherDevice(scope.companyId(), scope.stationId(), request.getDeviceId());
+        // stock is only made for a router the package is sold on; redemption is never refused for it
+        if (packageRouterService != null) {
+            packageRouterService.requireMintableOn(pkg, device, request.getDeviceId() != null);
+        }
         String stationId = scope.stationId() != null ? scope.stationId() : device.getStationId();
         LocalDateTime now = BusinessTime.nowEat();
         String batchId = generateVoucherBatchId();

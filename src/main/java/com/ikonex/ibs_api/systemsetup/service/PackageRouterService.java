@@ -114,6 +114,48 @@ public class PackageRouterService {
         }
     }
 
+    public static final String PACKAGE_NEEDS_ROUTER = "PACKAGE_NEEDS_ROUTER";
+
+    /**
+     * Vouchers are minted for a package on a router. A voucher is never refused at
+     * redemption because of where its package is sold (the customer already holds it), so
+     * the rule is applied here, when the stock is made:
+     * <ul>
+     *   <li>minted for a named router (every sale): the package must be offered on it;</li>
+     *   <li>minted for no particular router: only a package offered on every router, since
+     *       such a voucher can be redeemed at any site of the company.</li>
+     * </ul>
+     */
+    public void requireMintableOn(NetPackage pkg, NetworkDevice router, boolean routerNamed) {
+        if (!SCOPE_SELECTED.equals(scopeOf(pkg))) {
+            return;
+        }
+        if (!routerNamed) {
+            throw new CodedApiException(PACKAGE_NEEDS_ROUTER,
+                    "\"" + pkg.getPackageName() + "\" is sold only at chosen routers. Choose the router these "
+                            + "vouchers are for.", HttpStatus.BAD_REQUEST);
+        }
+        if (router == null || !offeredOn(pkg, router.getId())) {
+            throw new CodedApiException(PACKAGE_NOT_OFFERED_HERE,
+                    "\"" + pkg.getPackageName() + "\" is not sold at " + (router == null ? "this router" : router.getName())
+                            + ". Switch it on for that router under System > Packages, or choose another package.",
+                    HttpStatus.CONFLICT);
+        }
+    }
+
+    /** The packages of a list that are offered on one router ({@code null} router: the list as it is). */
+    public List<com.ikonex.ibs_api.systemsetup.dto.NetPackageResponse> offeredOn(
+            List<com.ikonex.ibs_api.systemsetup.dto.NetPackageResponse> packages, Long routerId) {
+        if (routerId == null || packages == null || packages.isEmpty()) {
+            return packages;
+        }
+        Set<Long> onThisRouter = new HashSet<>(jdbc.queryForList(
+                "SELECT package_id FROM net_package_routers WHERE router_id = ?", Long.class, routerId));
+        return packages.stream()
+                .filter(p -> !SCOPE_SELECTED.equalsIgnoreCase(p.getRouterScope()) || onThisRouter.contains(p.getIdxno()))
+                .toList();
+    }
+
     /** The portal's package list, without the packages that are not offered on its router. */
     public List<PublicPackageResponse> filterOfferedOn(List<PublicPackageResponse> catalog, Long routerId) {
         if (catalog == null || catalog.isEmpty()) {
