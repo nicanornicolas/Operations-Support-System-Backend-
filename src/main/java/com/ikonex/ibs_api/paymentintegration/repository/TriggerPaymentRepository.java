@@ -23,6 +23,18 @@ public interface TriggerPaymentRepository extends JpaRepository<TriggerPayment, 
 
     Optional<TriggerPayment> findByCheckoutRequestId(String checkoutRequestId);
 
+    /**
+     * True while an M-Pesa prompt sent to this number since {@code since} has not been
+     * answered yet. M-Pesa cannot show a second prompt on a phone that still shows one.
+     */
+    default boolean existsUnansweredPromptFor(String phone, java.time.LocalDateTime since) {
+        return existsByCustomerNumberAndIssuccessfullFalseAndStatusInAndDatecreatedAfter(
+                phone, List.of("INITIATING", "PENDING", "PENDING_USER_PIN"), since);
+    }
+
+    boolean existsByCustomerNumberAndIssuccessfullFalseAndStatusInAndDatecreatedAfter(
+            String customerNumber, java.util.Collection<String> statuses, java.time.LocalDateTime since);
+
     /** The latest payment attempt made for a hotspot session. */
     Optional<TriggerPayment> findFirstBySessionIdOrderByUpdatedAtDesc(Long sessionId);
 

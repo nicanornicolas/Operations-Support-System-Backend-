@@ -10,7 +10,9 @@ import java.sql.Date;
 import java.sql.Timestamp;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * Live session reads over RADIUS accounting (PPPoE, TV MAB) and hotspot sessions.
@@ -66,7 +68,8 @@ public class JdbcLiveSessionRepository implements LiveSessionRepository {
                         rs.getString("amount_paid"),
                         rs.getString("nas_ip"),
                         rs.getBoolean("online"),
-                        toLocalDateTime(rs.getTimestamp("last_seen"))
+                        toLocalDateTime(rs.getTimestamp("last_seen")),
+                        toLocalDateTime(rs.getTimestamp("offline_since"))
                 ),
                 scopeArgs(companyId, stationId, pageable.getPageSize(), pageable.getOffset()));
     }
@@ -91,7 +94,8 @@ public class JdbcLiveSessionRepository implements LiveSessionRepository {
                     COUNT(*) FILTER (WHERE online) AS currently_connected,
                     COUNT(*) FILTER (WHERE online AND protocol = 'PPPoE') AS pppoe_count,
                     COUNT(*) FILTER (WHERE online AND protocol = 'Hotspot') AS hotspot_count,
-                    COUNT(*) FILTER (WHERE NOT online AND last_seen IS NULL) AS paid_not_connected,
+                    COUNT(*) FILTER (WHERE NOT online AND last_seen IS NULL AND offline_since IS NULL) AS paid_not_connected,
+                    COUNT(*) FILTER (WHERE NOT online AND last_seen IS NULL AND offline_since IS NOT NULL) AS offline,
                     COUNT(*) FILTER (WHERE NOT online AND last_seen IS NOT NULL) AS lost_contact,
                     COUNT(*) FILTER (WHERE online AND protocol = 'TV_MAB') AS tv_count,
                     COUNT(*) FILTER (WHERE download_bytes IS NULL OR upload_bytes IS NULL) AS without_counters,
@@ -110,12 +114,39 @@ public class JdbcLiveSessionRepository implements LiveSessionRepository {
                         rs.getLong("tv_count"),
                         rs.getLong("paid_not_connected"),
                         rs.getLong("lost_contact"),
+                        rs.getLong("offline"),
                         rs.getLong("without_counters"),
                         rs.getString("download_bytes_total"),
                         rs.getString("upload_bytes_total"),
                         rs.getString("total_bytes_total")
                 ),
                 scopeArgs(companyId, stationId));
+    }
+
+    /**
+     * Sessions online now per router (network_device.id), under the same rules as the
+     * live sessions list and its KPIs: a hotspot session counts on the router it was
+     * bought on, a RADIUS session on the router its NAS address belongs to.
+     */
+    @Override
+    public Map<Long, RouterOnline> onlineByRouter(String companyId) {
+        String sql = """
+                SELECT router_device_id,
+                       COUNT(*) AS total,
+                       COUNT(*) FILTER (WHERE protocol = 'PPPoE') AS pppoe,
+                       COUNT(*) FILTER (WHERE protocol = 'Hotspot') AS hotspot
+                FROM (
+                %s
+                ) live
+                WHERE online AND router_device_id IS NOT NULL
+                GROUP BY router_device_id
+                """.formatted(liveSessionsSql());
+        Map<Long, RouterOnline> out = new HashMap<>();
+        jdbcTemplate.query(sql, rs -> {
+            out.put(rs.getLong("router_device_id"),
+                    new RouterOnline(rs.getLong("total"), rs.getLong("pppoe"), rs.getLong("hotspot")));
+        }, scopeArgs(companyId, null));
+        return out;
     }
 
     /**
@@ -165,6 +196,7 @@ public class JdbcLiveSessionRepository implements LiveSessionRepository {
                         split_part(CAST(ra.framedipaddress AS varchar), '/', 1) AS assigned_ip,
                         nd.name AS router_name,
                         COALESCE(nd.vpn_ip, nd.ip_address) AS router_management_ip,
+                        nd.id AS router_device_id,
                         CASE WHEN ra.acctoutputoctets IS NULL THEN NULL
                              ELSE %1$s END AS download_bytes,
                         CASE WHEN ra.acctinputoctets IS NULL THEN NULL
@@ -186,7 +218,8 @@ public class JdbcLiveSessionRepository implements LiveSessionRepository {
                             > LOCALTIMESTAMP - MAKE_INTERVAL(secs => %5$s * COALESCE(NULLIF(
                                 CASE WHEN COALESCE(ra.acctinterval, 0) <= 0 THEN NULL ELSE ra.acctinterval END,
                                 0), 300))) AS online,
-                        COALESCE(ra.acctupdatetime, ra.acctstarttime) AS last_seen
+                        COALESCE(ra.acctupdatetime, ra.acctstarttime) AS last_seen,
+                        CAST(NULL AS timestamp) AS offline_since
                     FROM radacct ra
                     LEFT JOIN pppoe_accounts pa ON pa.username = ra.username
                     LEFT JOIN users u ON u.idxno = pa.customer_idxno
@@ -232,7 +265,7 @@ public class JdbcLiveSessionRepository implements LiveSessionRepository {
                                    0), 300)))
                       AND NOT EXISTS (
                           SELECT 1 FROM hotspot_session hx
-                          WHERE hx.session_status = 'ACTIVE'
+                          WHERE hx.session_status IN ('ACTIVE', 'DISCONNECTED')
                             AND hx.redeemed_at IS NOT NULL
                             AND (hx.expires_at IS NULL OR hx.expires_at > LOCALTIMESTAMP)
                             AND (hx.voucher_code = ra.username
@@ -252,6 +285,7 @@ public class JdbcLiveSessionRepository implements LiveSessionRepository {
                         COALESCE(ra.assigned_ip, hs.ip_address) AS assigned_ip,
                         nd.name AS router_name,
                         COALESCE(nd.vpn_ip, nd.ip_address) AS router_management_ip,
+                        nd.id AS router_device_id,
                         CASE WHEN ra.acctstarttime IS NOT NULL THEN ra.download_bytes
                              WHEN hs_acct.never_reported THEN NULL
                              ELSE hs.data_downloaded_bytes END AS download_bytes,
@@ -272,7 +306,10 @@ public class JdbcLiveSessionRepository implements LiveSessionRepository {
                         -- No open accounting row -> last_seen NULL -> "paid, not connected";
                         -- an open row the router stopped reporting -> "lost contact".
                         COALESCE(ra.last_seen > LOCALTIMESTAMP - MAKE_INTERVAL(secs => %5$s * ra.interval_secs), FALSE) AS online,
-                        ra.last_seen AS last_seen
+                        ra.last_seen AS last_seen,
+                        -- Not reporting now, but the router did report this purchase and then a
+                        -- stop: the customer went offline and can come back. Shown as "offline".
+                        CASE WHEN ra.acctstarttime IS NULL THEN gone.stopped_at END AS offline_since
                     FROM hotspot_session hs
                     LEFT JOIN network_device nd ON nd.id = hs.device_id
                     LEFT JOIN LATERAL (
@@ -291,6 +328,13 @@ public class JdbcLiveSessionRepository implements LiveSessionRepository {
                         ORDER BY COALESCE(r.acctupdatetime, r.acctstarttime) DESC
                         LIMIT 1
                     ) ra ON TRUE
+                    LEFT JOIN LATERAL (
+                        SELECT MAX(r2.acctstoptime) AS stopped_at
+                        FROM radacct r2
+                        WHERE r2.acctstoptime IS NOT NULL
+                          AND r2.acctstarttime >= hs.started_at - INTERVAL '2 minutes'
+                          AND (r2.username = hs.voucher_code OR r2.username = UPPER(hs.mac_address))
+                    ) gone ON TRUE
                     CROSS JOIN LATERAL (
                         SELECT COALESCE(hs.data_downloaded_bytes, 0) = 0
                                AND COALESCE(hs.data_uploaded_bytes, 0) = 0
@@ -314,7 +358,12 @@ public class JdbcLiveSessionRepository implements LiveSessionRepository {
                         ORDER BY c0.full_name
                         LIMIT 1
                     ) c ON true
-                    WHERE hs.session_status = 'ACTIVE'
+                    -- A router stop marks the session DISCONNECTED although the package is still
+                    -- valid; it is kept while its RADIUS login still exists, which is what lets the
+                    -- customer back in. A session staff disconnected has no login left and is not.
+                    WHERE (hs.session_status = 'ACTIVE'
+                           OR (hs.session_status = 'DISCONNECTED'
+                               AND EXISTS (SELECT 1 FROM radcheck rc WHERE rc.username = hs.voucher_code)))
                       AND hs.redeemed_at IS NOT NULL
                       AND (hs.expires_at IS NULL OR hs.expires_at > LOCALTIMESTAMP)
                       AND (CAST(? AS varchar) IS NULL OR COALESCE(hs.company_id, nd.company_id) = CAST(? AS varchar))

@@ -69,6 +69,12 @@ public class AnalyticsDashboardResponse {
     @DecimalString
     private BigDecimal unattributedRevenue;
 
+    @Schema(description = "The report for the requested period, router, service and interval: the resolved "
+            + "context, the eight KPIs and the payments trend. This is what the period, from, to, routerId, service "
+            + "and interval parameters change. The fields above keep their fixed 30-day meaning and are null when "
+            + "the request sent legacy=false.")
+    private com.ikonex.ibs_api.analytics.report.AnalyticsReport.Summary report;
+
     @Data
     @Builder
     @NoArgsConstructor

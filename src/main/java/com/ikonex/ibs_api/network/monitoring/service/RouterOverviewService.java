@@ -2,6 +2,7 @@ package com.ikonex.ibs_api.network.monitoring.service;
 
 import com.ikonex.ibs_api.networkdiscovery.entity.NetworkRouter;
 import com.ikonex.ibs_api.radius.RadacctByteMath;
+import com.ikonex.ibs_api.session.repository.LiveSessionRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -21,6 +22,8 @@ import java.util.Map;
 /**
  * Figures for the router operations page: who uses the router, what it earned this month,
  * how available it was and a health score, all read from the database (no router call).
+ * Status and online users follow the same sources as the routers list and the live
+ * sessions page, so the screens agree.
  * <p>
  * Revenue is keyed on {@code network_device.id} (account_postings.router_id holds the device
  * id at every write site); telemetry is keyed on {@code network_routers.idxno}. Both ids are
@@ -39,6 +42,7 @@ public class RouterOverviewService {
     private static final int PAYMENTS_LIMIT = 100;
 
     private final JdbcTemplate jdbcTemplate;
+    private final LiveSessionRepository liveSessionRepository;
 
     public Map<String, Object> overview(NetworkRouter router) {
         Map<String, Object> device = device(router.getIdxno());
@@ -62,10 +66,18 @@ public class RouterOverviewService {
         boolean answered = latest != null && Boolean.TRUE.equals(latest.get("reachable"));
         boolean fresh = latest != null
                 && ((Timestamp) latest.get("created_at")).toInstant().isAfter(Instant.now().minus(FRESH));
-        boolean online = answered && fresh;
-        // a stale reading means nothing has been collected lately, which is not the same as the router not answering
+        // Two checks watch a router: the telemetry reading (taken with the router's API login)
+        // and the device health check the routers list shows. A recent reading decides; with
+        // none, the health check does, so this page and the list never disagree.
+        boolean healthCheckOnline = device != null && Boolean.TRUE.equals(device.get("online"));
+        boolean online = fresh ? answered : healthCheckOnline;
+        String statusSource = fresh ? "TELEMETRY" : device != null ? "HEALTH_CHECK" : "NONE";
+        // why there is no recent reading, in the operator's terms; null when there is one
+        String telemetryNote = fresh ? null : telemetryNote(router, latest);
+        // a score needs readings: without a recent one the router is either down (0) or unscored
         String offlineReason = online ? null : latest == null ? "no readings yet"
                 : !fresh ? "no reading in the last " + FRESH.toMinutes() + " minutes" : "not answering";
+        boolean scored = fresh || !online;
 
         Map<String, Object> routerInfo = new LinkedHashMap<>();
         routerInfo.put("routerId", router.getIdxno());
@@ -77,6 +89,8 @@ public class RouterOverviewService {
         routerInfo.put("vpnIp", router.getVpnIp());
         routerInfo.put("uptime", latestReading == null ? router.getUptime() : latestReading.get("uptime"));
         routerInfo.put("online", online);
+        routerInfo.put("statusSource", statusSource);
+        routerInfo.put("telemetryNote", telemetryNote);
         routerInfo.put("lastSeenAt", latest == null ? null : ((Timestamp) latest.get("created_at")).toInstant());
         routerInfo.put("companyId", router.getCompanyId());
         routerInfo.put("stationName", device == null ? null : device.get("station_name"));
@@ -84,12 +98,25 @@ public class RouterOverviewService {
         routerInfo.put("pppoeEnabled", device == null ? null : device.get("pppoe_enabled"));
 
         Map<String, Object> figures = new LinkedHashMap<>();
-        Integer pppoe = latestReading == null ? null : (Integer) latestReading.get("active_pppoe_sessions");
-        Integer hotspot = latestReading == null ? null : (Integer) latestReading.get("active_hotspot_sessions");
-        figures.put("activePppoe", pppoe);
-        figures.put("activeHotspot", hotspot);
-        figures.put("activeUsers", pppoe == null && hotspot == null ? null
-                : (pppoe == null ? 0 : pppoe) + (hotspot == null ? 0 : hotspot));
+        // Online now, as the dashboard and the live sessions page count it. The router's own
+        // count is used only when it is recent and higher: a count that cannot be read is stored as 0.
+        LiveSessionRepository.RouterOnline counted = deviceId == null ? null
+                : liveSessionRepository.onlineByRouter(router.getCompanyId()).get(deviceId);
+        long pppoe = counted == null ? 0 : counted.pppoe();
+        long hotspot = counted == null ? 0 : counted.hotspot();
+        long users = counted == null ? 0 : counted.total();
+        if (fresh && latestReading != null) {
+            long reportedPppoe = number(latestReading.get("active_pppoe_sessions"));
+            long reportedHotspot = number(latestReading.get("active_hotspot_sessions"));
+            if (reportedPppoe + reportedHotspot > users) {
+                pppoe = reportedPppoe;
+                hotspot = reportedHotspot;
+                users = reportedPppoe + reportedHotspot;
+            }
+        }
+        figures.put("activePppoe", deviceId == null ? null : pppoe);
+        figures.put("activeHotspot", deviceId == null ? null : hotspot);
+        figures.put("activeUsers", deviceId == null ? null : users);
         figures.put("registeredUsers", registeredUsers(nasIps));
         figures.put("registeredUsersDays", REGISTERED_DAYS);
         figures.put("dataThisMonthBytes", bytesSince(nasIps, monthStart));
@@ -101,7 +128,7 @@ public class RouterOverviewService {
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("router", routerInfo);
         result.put("figures", figures);
-        result.put("health", health(offlineReason, uptime24h,
+        result.put("health", !scored ? unscored(uptime24h) : health(offlineReason, uptime24h,
                 latestReading == null ? null : (Integer) latestReading.get("cpu_usage"),
                 latestReading == null ? null : usedPct(latestReading.get("free_memory"), latestReading.get("total_memory")),
                 latestReading == null ? null : usedPct(latestReading.get("free_disk"), latestReading.get("total_disk")),
@@ -185,6 +212,44 @@ public class RouterOverviewService {
         return health;
     }
 
+    /** Online by the health check but with no recent reading: there is nothing to score. */
+    static Map<String, Object> unscored(Double uptime24hPct) {
+        Map<String, Object> health = new LinkedHashMap<>();
+        health.put("score", null);
+        health.put("band", "UNKNOWN");
+        health.put("cpuPct", null);
+        health.put("memoryPct", null);
+        health.put("diskPct", null);
+        health.put("latencyMs", null);
+        health.put("packetLossPct", null);
+        health.put("uptime24hPct", uptime24hPct);
+        health.put("deductions", List.of());
+        return health;
+    }
+
+    /**
+     * Why no reading was taken in the last few minutes. Readings are collected only for
+     * routers with a stored API login whose login has been confirmed (AUTHENTICATED).
+     */
+    static String telemetryNote(NetworkRouter router, Map<String, Object> latest) {
+        boolean hasLogin = router.getRouterPassword() != null && !router.getRouterPassword().isBlank();
+        if (!hasLogin) {
+            return "No readings are collected: this router has no API login stored. Reprovision it to store one.";
+        }
+        if (!"AUTHENTICATED".equalsIgnoreCase(router.getAuthenticationStatus())) {
+            return "No readings are collected: this router's API login has not been confirmed (status "
+                    + (router.getAuthenticationStatus() == null ? "not set" : router.getAuthenticationStatus())
+                    + "). Run Diagnose: a successful login confirms it and readings start within a few minutes.";
+        }
+        return latest == null
+                ? "No reading has been taken yet. The router's API may be refusing the stored login."
+                : "No reading in the last " + FRESH.toMinutes() + " minutes. The router's API may be refusing the stored login.";
+    }
+
+    private static long number(Object value) {
+        return value instanceof Number n ? n.longValue() : 0L;
+    }
+
     private static int add(List<Map<String, Object>> deductions, String reading, String value, int points) {
         if (points > 0) {
             deductions.add(deduction(reading, value, points));
@@ -209,7 +274,8 @@ public class RouterOverviewService {
     /** The device row of this router; the most recently created one if several point at it. */
     private Map<String, Object> device(Long routerIdxno) {
         List<Map<String, Object>> rows = jdbcTemplate.queryForList("""
-                SELECT nd.id, nd.ip_address, nd.vpn_ip, nd.hotspot_enabled, nd.pppoe_enabled, s.name AS station_name
+                SELECT nd.id, nd.ip_address, nd.vpn_ip, nd.hotspot_enabled, nd.pppoe_enabled, nd.online,
+                       s.name AS station_name
                 FROM network_device nd
                 LEFT JOIN stations s ON s.idxno::text = nd.station_id
                 WHERE nd.router_id = ?

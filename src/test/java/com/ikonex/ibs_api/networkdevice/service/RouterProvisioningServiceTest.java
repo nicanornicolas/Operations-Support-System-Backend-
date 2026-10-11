@@ -84,7 +84,7 @@ class RouterProvisioningServiceTest {
         });
         when(sessions.findBySessionTokenId(anyString())).thenAnswer(call -> savedSessions.stream()
                 .filter(session -> session.getSessionTokenId().equals(call.getArgument(0))).findFirst());
-        when(loginPages.fetchUrl(any())).thenReturn(Optional.of(BASE + "/api/v1/hotspot/branding/router/rid/login.html?sig=s"));
+        when(loginPages.fetchUrl(any(), any())).thenReturn(Optional.of(BASE + "/api/v1/hotspot/branding/router/rid/login.html?sig=s"));
 
         ScriptTemplateEngine engine = new ScriptTemplateEngine();
         ReflectionTestUtils.setField(engine, "jwtSecret", "TestOnlyJwtSigningSecretMustHaveAtLeastThirtyTwoCharacters");
@@ -178,6 +178,8 @@ class RouterProvisioningServiceTest {
         assertNull(savedSessions.get(0).getEncryptedWireguardPrivateKey());
         assertEquals("CONNECTED", storedDevice.getWireguardStatus());
         assertEquals("ONLINE", storedRouter.getNodeStatus());
+        // without this the telemetry collector skips the router and its page shows it offline
+        assertEquals("AUTHENTICATED", storedRouter.getAuthenticationStatus());
 
         assertFalse(service.completeProvisioning(token));
         assertFalse(service.deliverProvisioningScript(token).contains("private-key"), "a spent token serves no keys");

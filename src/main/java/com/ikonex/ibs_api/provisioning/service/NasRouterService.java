@@ -7,6 +7,7 @@ import com.ikonex.ibs_api.provisioning.dto.NasRouterRow;
 import com.ikonex.ibs_api.provisioning.repository.NasRouterRawRow;
 import com.ikonex.ibs_api.provisioning.repository.NasRouterRepository;
 import com.ikonex.ibs_api.security.service.ScopedQueryService;
+import com.ikonex.ibs_api.session.repository.LiveSessionRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -18,6 +19,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
 
 @Service
@@ -33,6 +35,7 @@ public class NasRouterService {
 
     private final NasRouterRepository repository;
     private final ScopedQueryService scopedQueryService;
+    private final LiveSessionRepository liveSessionRepository;
     private Clock clock = Clock.systemUTC();
 
     void setClock(Clock clock) {
@@ -49,9 +52,10 @@ public class NasRouterService {
     @Transactional(readOnly = true)
     public NasRouterListResponse listNasRoutersForScope(String scope) {
         Instant now = clock.instant();
+        Map<Long, LiveSessionRepository.RouterOnline> online = liveSessionRepository.onlineByRouter(scope);
         List<NasRouterRow> rows = repository.findNasRouters().stream()
                 .filter(raw -> scope == null || scope.equals(raw.companyCode()))
-                .map(raw -> toRow(raw, now))
+                .map(raw -> toRow(raw, now, online))
                 .toList();
         return NasRouterListResponse.builder()
                 .kpis(kpis(rows))
@@ -60,6 +64,10 @@ public class NasRouterService {
     }
 
     NasRouterRow toRow(NasRouterRawRow raw, Instant now) {
+        return toRow(raw, now, Map.of());
+    }
+
+    NasRouterRow toRow(NasRouterRawRow raw, Instant now, Map<Long, LiveSessionRepository.RouterOnline> online) {
         boolean hasTelemetry = raw.snapshotAt() != null;
         Instant snapshotAt = ApiTime.fromEat(raw.snapshotAt());
         return NasRouterRow.builder()
@@ -73,7 +81,7 @@ public class NasRouterService {
                 .managementIp(raw.managementIp())
                 .winboxTunnelAddress(raw.winboxTunnelAddress())
                 .winboxTunnelPort(raw.winboxTunnelPort())
-                .activeSessions(activeSessions(raw, now))
+                .activeSessions(activeSessions(raw, now, raw.deviceId() == null ? null : online.get(raw.deviceId())))
                 .cpuUsage(hasTelemetry ? raw.cpuUsage() : null)
                 .latencyMs(hasTelemetry ? raw.latencyMs() : null)
                 .freeMemory(hasTelemetry ? raw.freeMemory() : null)
@@ -172,13 +180,21 @@ public class NasRouterService {
         return nodeStatus.equals("ONLINE") || nodeStatus.equals("UP") || nodeStatus.equals("ACTIVE");
     }
 
-    /** LIVE telemetry session counts when available, otherwise open RADIUS sessions on this NAS. */
-    private static int activeSessions(NasRouterRawRow raw, Instant now) {
+    /**
+     * Sessions online on this router, as the dashboard and the live sessions page count
+     * them: the larger of the router's own LIVE count and the live sessions attributed to
+     * it. The router's count alone is not trusted: a router whose count cannot be read
+     * stores 0. Without either, the open RADIUS sessions on its NAS address.
+     */
+    static int activeSessions(NasRouterRawRow raw, Instant now, LiveSessionRepository.RouterOnline online) {
         boolean live = "LIVE".equals(telemetryStatus(ApiTime.fromEat(raw.snapshotAt()), now));
-        if (live && (raw.snapshotPppoeSessions() != null || raw.snapshotHotspotSessions() != null)) {
-            return safeInt(raw.snapshotPppoeSessions()) + safeInt(raw.snapshotHotspotSessions());
-        }
-        return safeInt(raw.fallbackActiveSessions());
+        int reported = live ? safeInt(raw.snapshotPppoeSessions()) + safeInt(raw.snapshotHotspotSessions()) : 0;
+        int counted = online == null ? safeInt(raw.fallbackActiveSessions()) : (int) online.total();
+        return Math.max(reported, counted);
+    }
+
+    static int activeSessions(NasRouterRawRow raw, Instant now) {
+        return activeSessions(raw, now, null);
     }
 
     private static Double memoryUsedPercent(Long freeMemory, Long totalMemory) {

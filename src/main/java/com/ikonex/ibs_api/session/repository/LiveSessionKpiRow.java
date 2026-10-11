@@ -7,6 +7,7 @@ public record LiveSessionKpiRow(
         long tvCount,
         long paidNotConnected,
         long lostContact,
+        long offline,
         long sessionsWithoutCounters,
         String downloadBytesTotal,
         String uploadBytesTotal,

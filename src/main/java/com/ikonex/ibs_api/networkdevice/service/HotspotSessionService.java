@@ -84,6 +84,9 @@ public class HotspotSessionService {
     private final NetPackageGuard netPackageGuard;
     /** Injected by Spring; absent in unit tests that build this service by hand. */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ikonex.ibs_api.systemsetup.service.PackageRouterService packageRouterService;
+    /** Injected by Spring; absent in unit tests that build this service by hand. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ikonex.ibs_api.domain.platformfee.FeeSuspensionGuard feeSuspensionGuard;
     private final VoucherIdempotencyService voucherIdempotencyService;
     private final ScopedQueryService scopedQueryService;
@@ -111,6 +114,10 @@ public class HotspotSessionService {
 
     @Value("${mpesa.trusted-cidrs:}")
     private List<String> mpesaTrustedCidrs;
+
+    /** How long an unanswered M-Pesa prompt blocks another one to the same number. 0 switches it off. */
+    @Value("${hotspot.stk.resend-block-seconds:75}")
+    private long stkResendBlockSeconds = 75;
 
     public HotspotSession initiateSession(HotspotPaymentRequest request) {
         PreparedHotspotPayment prepared = prepareHotspotPayment(request);
@@ -179,9 +186,25 @@ public class HotspotSessionService {
 
         // Normalize phone to canonical 254XXXXXXXXX so the M-Pesa callback — which looks up
         // the PENDING session via PhoneUtil.normalizePhone(...) — matches on exact equality.
-        String phone = PhoneUtil.normalizePhone(request.getPhone());
-        if (phone == null || phone.isBlank()) {
+        if (request.getPhone() == null || request.getPhone().isBlank()) {
             throw new ApiException("Phone number is required", HttpStatus.BAD_REQUEST);
+        }
+        // Refused here, before anything is stored or sent: a number M-Pesa cannot use only
+        // comes back as a failed payment the customer does not understand.
+        String phone = PhoneUtil.toKenyanMobile(request.getPhone());
+        if (phone == null) {
+            throw new CodedApiException("INVALID_PHONE",
+                    "That is not a mobile number. Enter the M-Pesa number like 0712345678.",
+                    HttpStatus.BAD_REQUEST);
+        }
+        // A phone shows one M-Pesa prompt at a time. A second one sent while the first is
+        // still on screen fails at once ("user cannot be reached") and reads as a broken phone.
+        if (stkResendBlockSeconds > 0 && triggerPaymentRepository.existsUnansweredPromptFor(
+                phone, BusinessTime.nowEat().minusSeconds(stkResendBlockSeconds))) {
+            throw new CodedApiException("PROMPT_ALREADY_SENT",
+                    "An M-Pesa prompt was already sent to this number. Enter the PIN on that phone, "
+                            + "or cancel the prompt there and try again in a minute.",
+                    HttpStatus.CONFLICT);
         }
 
         // Resolve MikroTik device — uses subnet matching for multi-device setups
@@ -345,6 +368,10 @@ public class HotspotSessionService {
         log.info("[Hotspot] Company resolved via {} → company_id={}", resolvedVia, sessionCompanyId);
         // #17: a package from another tenant must never be sold on this router.
         netPackageGuard.requireCompany(pkg, sessionCompanyId);
+        // a package switched off for this router is not sold on it
+        if (packageRouterService != null) {
+            packageRouterService.requireOfferedOn(pkg, device != null ? device.getId() : null);
+        }
         // no new purchase on a router (or company) suspended for unpaid system fees
         if (feeSuspensionGuard != null) {
             feeSuspensionGuard.requireSalesAllowed(device != null ? device.getId() : null, sessionCompanyId);
@@ -713,6 +740,10 @@ public class HotspotSessionService {
         String bandwidthProfile = resolveBandwidthProfile(pkg);
         Integer concurrentUserLimit = resolveConcurrentUserLimit(pkg);
         NetworkDevice device = resolveManualVoucherDevice(scope.companyId(), scope.stationId(), request.getDeviceId());
+        // stock is only made for a router the package is sold on; redemption is never refused for it
+        if (packageRouterService != null) {
+            packageRouterService.requireMintableOn(pkg, device, request.getDeviceId() != null);
+        }
         String stationId = scope.stationId() != null ? scope.stationId() : device.getStationId();
         LocalDateTime now = BusinessTime.nowEat();
         String batchId = generateVoucherBatchId();
@@ -2646,6 +2677,36 @@ public class HotspotSessionService {
                     "The captive portal company does not match the connected router", HttpStatus.BAD_REQUEST);
         }
         return Optional.ofNullable(deviceCompany != null ? deviceCompany : requested);
+    }
+
+    /**
+     * The router a portal request comes from, by the same evidence as
+     * {@link #resolvePortalCompanyId}: the signed router id, else a unique RouterOS identity,
+     * else a unique hotspot-subnet match. Empty when none of them names exactly one router.
+     */
+    public Optional<Long> resolvePortalRouterId(String routerIdentity, String clientIp) {
+        Optional<Long> signed = PortalRouterContext.current().map(PortalRouterContext.Router::deviceId);
+        if (signed.isPresent()) {
+            return signed;
+        }
+        if (routerIdentity != null && !routerIdentity.isBlank()) {
+            List<NetworkDevice> byIdentity = deviceRepository
+                    .findByActiveTrueAndDeviceTypeIgnoreCaseAndNameIgnoreCase("MIKROTIK", routerIdentity.trim());
+            if (byIdentity.size() == 1) {
+                return Optional.of(byIdentity.get(0).getId());
+            }
+        }
+        if (clientIp != null && !clientIp.isBlank()) {
+            List<NetworkDevice> byIp = deviceRepository.findActiveMikrotikCandidatesByIpPrefix(subnetPrefix(clientIp))
+                    .stream()
+                    .filter(d -> (d.getHotspotSubnet() != null && isIpInSubnet(clientIp, d.getHotspotSubnet()))
+                            || subnetPrefix(clientIp).equals(subnetPrefix(d.getIpAddress())))
+                    .toList();
+            if (byIp.size() == 1) {
+                return Optional.of(byIp.get(0).getId());
+            }
+        }
+        return Optional.empty();
     }
 
     private String getDeviceName(HotspotSession session) {

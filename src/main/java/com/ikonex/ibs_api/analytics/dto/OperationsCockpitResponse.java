@@ -26,7 +26,8 @@ public class OperationsCockpitResponse {
     private double onlinePercentage;
     private double lastHourTrafficGb;
     private double revenueToday;
-    private double revenueTodayChangePercent;
+    /** Today so far against yesterday up to the same time of day; null when yesterday had no revenue by then. */
+    private Double revenueTodayChangePercent;
     private double mobileMoneyRevenueToday;
     private long expiriesDue24hCount;
     private List<RenewalDueItem> renewalsDue;
@@ -34,6 +35,7 @@ public class OperationsCockpitResponse {
     private List<WhatsNextItem> whatsNextQueue;
     private HeatmapSummary heatmap;
     private LivePaymentTicker liveTicker;
+    /** Payments received today (confirmed by M-Pesa or completed); unpaid prompts are not counted. */
     private long todayEventsCount;
     private List<TodayRecentPayment> todayRecentPayments;
     private Integer smsCreditsCount;

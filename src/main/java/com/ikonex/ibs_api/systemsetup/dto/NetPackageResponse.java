@@ -35,4 +35,6 @@ public class NetPackageResponse {
     private Integer acctInterimIntervalSeconds;
     private Long dataCapMb;
     private String loginTimeWindow;
+    /** ALL = offered on every router of the company; SELECTED = only on chosen routers. */
+    private String routerScope;
 }
