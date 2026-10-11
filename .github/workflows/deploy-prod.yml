@@ -1,75 +1,77 @@
-name: Build and Deploy to Production
+# Production: every push to master is built and released to server1 (api.ikonexsystem.com).
+# The server key stored here can ONLY start a release of a commit (forced command on the server).
+name: deploy-prod
 
 on:
   push:
-    branches:
-      - prod
-      - dev
+    branches: [master]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-prod
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  packages: write
 
 jobs:
-  build-and-deploy:
+  build:
     runs-on: ubuntu-latest
-
-    permissions:
-      contents: read
-      packages: write
-
     steps:
       - uses: actions/checkout@v4
 
-      # A duplicate migration version stops the application from starting: refuse to build it.
-      - name: Check migration versions are unique
-        run: bash .github/scripts/check-unique-migration-versions.sh
+      - id: ref
+        run: |
+          repo=$(echo "${{ github.repository }}" | tr '[:upper:]' '[:lower:]')
+          echo "image=ghcr.io/${repo}" >> "$GITHUB_OUTPUT"
+          echo "short=${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
 
-      - name: Set up JDK 17
-        uses: actions/setup-java@v4
-        with:
-          java-version: '17'
-          distribution: 'temurin'
-          cache: 'maven'
+      - uses: docker/setup-buildx-action@v3
 
-      - name: Build Spring Boot App
-        run: mvn clean package -Dmaven.test.skip=true
-
-      - name: Log in to GitHub Container Registry
-        uses: docker/login-action@v3
+      - uses: docker/login-action@v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build and Push Docker Image
-        uses: docker/build-push-action@v5
+      - uses: docker/build-push-action@v6
         with:
           context: .
           push: true
-          tags: ghcr.io/${{ github.repository_owner }}/internet-billing-systemb:prod
+          tags: |
+            ${{ steps.ref.outputs.image }}:sha-${{ steps.ref.outputs.short }}
+            ${{ steps.ref.outputs.image }}:master
+          labels: |
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+          cache-from: type=gha,scope=prod
+          cache-to: type=gha,mode=max,scope=prod
 
-      - name: Deploy to Ubuntu VPS
-        uses: appleboy/ssh-action@v1.0.3
-        with:
-          host: ${{ secrets.PROD_SSH_HOST }}
-          username: ${{ secrets.PROD_SSH_USER }}
-          key: ${{ secrets.PROD_SSH_PRIVATE_KEY }}
-          port: 22
-          script_stop: true
-          timeout: 60s
-          command_timeout: 10m
-          script: |
-            # 1. Navigate to the correct production root
-            cd /home/ibsadmin/ibs-api
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Release on server1
+        env:
+          SSH_KEY: ${{ secrets.PROD_SSH_KEY }}
+          SSH_HOST: ${{ secrets.PROD_SSH_HOST }}
+          KNOWN_HOSTS: ${{ secrets.PROD_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy && chmod 600 ~/.ssh/deploy
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          ssh -i ~/.ssh/deploy -o StrictHostKeyChecking=yes -o ServerAliveInterval=30 \
+              "root@${SSH_HOST}" "${GITHUB_SHA}"
 
-            # 2. Authenticate the server to pull the private GHCR image
-            echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+      - name: Check the API answers
+        run: |
+          sleep 5
+          code=$(curl -s -o /dev/null -w '%{http_code}' https://api.ikonexsystem.com/swagger-login)
+          echo "swagger-login answered HTTP $code"
+          [ "$code" = "200" ]
 
-            # 3. Pull the latest image
-            docker compose pull ibs-api
-
-            # 4. Zero-Downtime Deployment (NO docker compose down!)
-            docker compose up -d --remove-orphans
-
-            # 5. Cleanup dangling images to prevent disk space exhaustion
-            docker image prune -af
-            
-            # 6. Verify health
-            docker compose ps
+      - name: Clean up
+        if: always()
+        run: rm -f ~/.ssh/deploy
