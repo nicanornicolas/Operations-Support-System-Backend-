@@ -212,6 +212,9 @@ public class RouterTelemetryWorker {
         List<NetworkRouter> routers = networkRouterRepository.findAll().stream()
                 .filter(r -> r.getRouterPassword() != null && !r.getRouterPassword().isBlank())
                 .filter(r -> "AUTHENTICATED".equalsIgnoreCase(r.getAuthenticationStatus()))
+                // a retired router keeps its record for the history but is no longer watched:
+                // probing it only produces an outage that can never end
+                .filter(r -> !"RETIRED".equalsIgnoreCase(r.getNodeStatus()))
                 .toList();
 
         tenantRunner.forEachByCompany("job:router-telemetry", routers, NetworkRouter::getCompanyId,
@@ -223,6 +226,9 @@ public class RouterTelemetryWorker {
         List<NetworkRouter> routers = networkRouterRepository.findAll().stream()
                 .filter(r -> r.getRouterPassword() != null && !r.getRouterPassword().isBlank())
                 .filter(r -> "AUTHENTICATED".equalsIgnoreCase(r.getAuthenticationStatus()))
+                // a retired router keeps its record for the history but is no longer watched:
+                // probing it only produces an outage that can never end
+                .filter(r -> !"RETIRED".equalsIgnoreCase(r.getNodeStatus()))
                 .toList();
 
         return routers.stream()
