@@ -1,3 +1,4 @@
+# Production: every push to master is built and released to server1 (api.ikonexsystem.com).
 name: deploy-prod
 
 on:
@@ -55,14 +56,15 @@ jobs:
           SSH_KEY_B64: ${{ secrets.PROD_SSH_KEY_B64 }}
           SSH_HOST: ${{ secrets.PROD_SSH_HOST }}
           KNOWN_HOSTS: ${{ secrets.PROD_KNOWN_HOSTS }}
+          PULL_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
           install -m 700 -d ~/.ssh
           printf '%s' "$SSH_KEY_B64" | tr -d ' \r\n' | base64 -d > ~/.ssh/deploy
           chmod 600 ~/.ssh/deploy
-          ssh-keygen -y -f ~/.ssh/deploy > /dev/null && echo "deploy key OK"
           printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
-          ssh -i ~/.ssh/deploy -o StrictHostKeyChecking=yes -o ServerAliveInterval=30 \
+          # commit id as the command; GitHub's one-time token on stdin (server uses it to pull, never stores it)
+          printf '%s\n' "$PULL_TOKEN" | ssh -i ~/.ssh/deploy -o StrictHostKeyChecking=yes -o ServerAliveInterval=30 \
               "root@${SSH_HOST}" "${GITHUB_SHA}"
 
       - name: Check the API answers
