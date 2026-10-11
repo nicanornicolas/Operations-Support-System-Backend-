@@ -10,7 +10,9 @@ import java.sql.Date;
 import java.sql.Timestamp;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * Live session reads over RADIUS accounting (PPPoE, TV MAB) and hotspot sessions.
@@ -119,6 +121,32 @@ public class JdbcLiveSessionRepository implements LiveSessionRepository {
     }
 
     /**
+     * Sessions online now per router (network_device.id), under the same rules as the
+     * live sessions list and its KPIs: a hotspot session counts on the router it was
+     * bought on, a RADIUS session on the router its NAS address belongs to.
+     */
+    @Override
+    public Map<Long, RouterOnline> onlineByRouter(String companyId) {
+        String sql = """
+                SELECT router_device_id,
+                       COUNT(*) AS total,
+                       COUNT(*) FILTER (WHERE protocol = 'PPPoE') AS pppoe,
+                       COUNT(*) FILTER (WHERE protocol = 'Hotspot') AS hotspot
+                FROM (
+                %s
+                ) live
+                WHERE online AND router_device_id IS NOT NULL
+                GROUP BY router_device_id
+                """.formatted(liveSessionsSql());
+        Map<Long, RouterOnline> out = new HashMap<>();
+        jdbcTemplate.query(sql, rs -> {
+            out.put(rs.getLong("router_device_id"),
+                    new RouterOnline(rs.getLong("total"), rs.getLong("pppoe"), rs.getLong("hotspot")));
+        }, scopeArgs(companyId, null));
+        return out;
+    }
+
+    /**
      * Positional arguments for the two scope blocks in {@link #liveSessionsSql()}
      * (company, company, station, station) twice, plus any trailing arguments.
      */
@@ -165,6 +193,7 @@ public class JdbcLiveSessionRepository implements LiveSessionRepository {
                         split_part(CAST(ra.framedipaddress AS varchar), '/', 1) AS assigned_ip,
                         nd.name AS router_name,
                         COALESCE(nd.vpn_ip, nd.ip_address) AS router_management_ip,
+                        nd.id AS router_device_id,
                         CASE WHEN ra.acctoutputoctets IS NULL THEN NULL
                              ELSE %1$s END AS download_bytes,
                         CASE WHEN ra.acctinputoctets IS NULL THEN NULL
@@ -252,6 +281,7 @@ public class JdbcLiveSessionRepository implements LiveSessionRepository {
                         COALESCE(ra.assigned_ip, hs.ip_address) AS assigned_ip,
                         nd.name AS router_name,
                         COALESCE(nd.vpn_ip, nd.ip_address) AS router_management_ip,
+                        nd.id AS router_device_id,
                         CASE WHEN ra.acctstarttime IS NOT NULL THEN ra.download_bytes
                              WHEN hs_acct.never_reported THEN NULL
                              ELSE hs.data_downloaded_bytes END AS download_bytes,
