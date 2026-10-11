@@ -438,7 +438,7 @@ public class SecurityConfig {
         CorsConfiguration configuration = new CorsConfiguration();
 
         // Allows pattern wildcards WITH allowCredentials(true)
-        configuration.setAllowedOriginPatterns(HOTSPOT_ALLOWED_ORIGIN_PATTERNS);
+        configuration.setAllowedOriginPatterns(allowedOriginPatterns());
 
         configuration.setAllowedMethods(List.of("GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"));
         configuration.setAllowedHeaders(List.of("*"));
@@ -451,6 +451,30 @@ public class SecurityConfig {
         UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
         source.registerCorsConfiguration("/**", configuration);
         return source;
+    }
+
+    /**
+     * Sites whose browser pages may call this API: the hotspot/portal list above, the Ikonex
+     * domains, and any extra ones in CORS_ALLOWED_ORIGINS (comma separated, e.g.
+     * https://a.com,https://*.b.com). A bare "*" is ignored: with credentials allowed it
+     * would let every website call the API as the signed-in user.
+     */
+    private List<String> allowedOriginPatterns() {
+        List<String> origins = new java.util.ArrayList<>(HOTSPOT_ALLOWED_ORIGIN_PATTERNS);
+        origins.add("https://ikonexsystem.com");
+        origins.add("https://*.ikonexsystem.com");
+        origins.add("https://ikonexsystems.com");
+        origins.add("https://*.ikonexsystems.com");
+        String extra = environment.getProperty("cors.allowed-origins",
+                environment.getProperty("CORS_ALLOWED_ORIGINS", ""));
+        for (String origin : extra.split(",")) {
+            String o = origin.trim();
+            if (!o.isEmpty() && !"*".equals(o) && !origins.contains(o)) {
+                origins.add(o);
+            }
+        }
+        log.info("CORS allowed origins: {}", origins);
+        return origins;
     }
 
     @Bean
