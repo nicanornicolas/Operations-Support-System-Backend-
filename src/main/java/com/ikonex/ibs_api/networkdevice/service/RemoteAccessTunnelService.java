@@ -1,5 +1,6 @@
 package com.ikonex.ibs_api.networkdevice.service;
 
+import com.ikonex.ibs_api.common.exception.ApiException;
 import com.ikonex.ibs_api.common.util.BusinessTime;
 import com.ikonex.ibs_api.networkdevice.entity.NetworkDevice;
 import com.ikonex.ibs_api.networkdevice.repository.NetworkDeviceRepository;
@@ -7,6 +8,8 @@ import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.http.HttpStatus;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -28,6 +31,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import com.ikonex.ibs_api.platform.tenancy.TenantRunner;
 import com.ikonex.ibs_api.platform.tenancy.TenantTaskDecorator;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -63,8 +67,11 @@ public class RemoteAccessTunnelService {
     private static final Pattern WEBFIG_HOST = Pattern.compile("(?im)^Host:\\s*(?:webfig|wfig)-([0-9]+)\\.");
     private static final Pattern REAL_IP_HEADER = Pattern.compile("(?im)^X-Real-IP:\\s*(\\S+)\\s*$");
 
+    private static final String SWEEP_ACTOR = "job:tunnel-lease-sweep";
+
     private final NetworkDeviceRepository deviceRepository;
     private final TunnelSettings settings;
+    private final TenantRunner tenantRunner;
     private final ExecutorService relayExecutor = Executors.newCachedThreadPool();
 
     /**
@@ -79,12 +86,22 @@ public class RemoteAccessTunnelService {
     private final Map<Integer, WinBoxRelay> activeWinboxRelays = new ConcurrentHashMap<>();
     /** deviceId → relay port so deallocate/cleanup can find a relay by device. */
     private final Map<Long, Integer> deviceToPort = new ConcurrentHashMap<>();
+    /**
+     * Ports the database records against a device (port → device id), as last seen by the
+     * sweep. winbox_tunnel_port is unique across all companies, and a request can only see
+     * its own company's devices, so the sweep (platform scope) is what knows the ports of
+     * the others. A port recorded for another device is never handed out: saving it would
+     * break the unique rule (the 2026-10-11 DATA_CONFLICT on "Enable WinBox").
+     */
+    private final Map<Integer, Long> portsInDatabase = new ConcurrentHashMap<>();
 
     private volatile ServerSocket webfigMultiplexer;
 
-    public RemoteAccessTunnelService(NetworkDeviceRepository deviceRepository, TunnelSettings settings) {
+    public RemoteAccessTunnelService(NetworkDeviceRepository deviceRepository, TunnelSettings settings,
+                                     TenantRunner tenantRunner) {
         this.deviceRepository = deviceRepository;
         this.settings = settings;
+        this.tenantRunner = tenantRunner;
     }
 
     @PostConstruct
@@ -113,6 +130,7 @@ public class RemoteAccessTunnelService {
             throw new IllegalArgumentException("Device has no VPN IP for tunnel access");
         }
 
+        boolean hadRelay = deviceToPort.containsKey(deviceId);
         int port = allocateOrReusePort(deviceId, vpnIp, authorizedClientIp);
 
         LocalDateTime now = BusinessTime.nowEat();
@@ -121,7 +139,25 @@ public class RemoteAccessTunnelService {
         device.setTunnelAuthorizedIp(authorizedClientIp);
         device.setTunnelAllocatedAt(now);
         device.setTunnelExpiresAt(now.plusHours(settings.getLeaseHours()));
-        deviceRepository.save(device);
+        try {
+            // flushed here, not at commit: a refused port must be handled while the relay can still be closed
+            deviceRepository.saveAndFlush(device);
+        } catch (DataIntegrityViolationException e) {
+            // Another device still has this port on record (a lease from before a restart that
+            // the sweep has not cleared yet). Left open, the relay would make every retry pick
+            // the same port again; closed and remembered, the next try gets a different one.
+            log.warn("WinBox port {} refused for device {}: recorded against another device", port, deviceId);
+            portsInDatabase.putIfAbsent(port, -1L);
+            closeWinBoxRelay(deviceId, port);
+            throw new ApiException("WinBox port " + port + " is still recorded against another router from an"
+                    + " earlier session. Click Enable WinBox again to get a different port.", HttpStatus.CONFLICT);
+        } catch (RuntimeException e) {
+            if (!hadRelay) {
+                closeWinBoxRelay(deviceId, port);
+            }
+            throw e;
+        }
+        portsInDatabase.put(port, deviceId);
 
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("deviceId", deviceId);
@@ -140,6 +176,9 @@ public class RemoteAccessTunnelService {
         NetworkDevice device = deviceRepository.findById(deviceId)
                 .orElseThrow(() -> new IllegalArgumentException("Device not found: " + deviceId));
         closeWinBoxRelay(deviceId, device.getWinboxTunnelPort());
+        if (device.getWinboxTunnelPort() != null) {
+            portsInDatabase.remove(device.getWinboxTunnelPort(), deviceId);
+        }
         device.setWinboxTunnelPort(null);
         device.setWebfigProxyEnabled(false);
         device.setTunnelAuthorizedIp(null);
@@ -172,6 +211,8 @@ public class RemoteAccessTunnelService {
     private int startWinBoxRelay(Long deviceId, String vpnIp, String authorizedClientIp) {
         for (int port = settings.getWinboxPortRangeStart(); port <= settings.getWinboxPortRangeEnd(); port++) {
             if (activeWinboxRelays.containsKey(port)) continue;
+            Long recordedFor = portsInDatabase.get(port);
+            if (recordedFor != null && !recordedFor.equals(deviceId)) continue;
             try {
                 ServerSocket socket = new ServerSocket();
                 socket.setReuseAddress(false);
@@ -437,7 +478,8 @@ public class RemoteAccessTunnelService {
     // ─────────────────────────────────────────────────────────────────────────
 
     /**
-     * Lease sweep (5-minute fixed delay).
+     * Lease sweep (20 seconds after start, then every 5 minutes). The early first run clears
+     * the leases a restart left behind before anyone asks for a port.
      *
      * Lease expiry closes the WinBox listener — no new connections accepted —
      * and clears the device columns. Established sockets are terminated only
@@ -446,22 +488,30 @@ public class RemoteAccessTunnelService {
      * past the 2h mark. The kill-switch ({@code tunnel.enabled=false}) closes
      * every relay and multiplexer.
      */
-    @Scheduled(fixedDelay = 300_000)
-    @Transactional
+    @Scheduled(initialDelay = 20_000, fixedDelay = 300_000)
     public void cleanupExpiredLeases() {
+        // Read in platform scope (every company's devices). No transaction here: a device row
+        // can only be changed under its own company, so each clear opens its own below.
+        List<NetworkDevice> devices = deviceRepository.findAll();
+        Map<Long, NetworkDevice> byId = new LinkedHashMap<>();
+        for (NetworkDevice device : devices) byId.put(device.getId(), device);
+        Map<Long, NetworkDevice> toClear = new LinkedHashMap<>();
+
         if (!settings.isEnabled()) {
             log.warn("Remote-access tunnels disabled — closing all active relays");
             for (Long deviceId : List.copyOf(deviceToPort.keySet())) {
                 closeWinBoxRelay(deviceId, activeWinboxRelays.get(deviceToPort.get(deviceId)));
-                clearTunnelColumns(deviceId);
+            }
+            for (NetworkDevice device : devices) {
+                if (device.getWinboxTunnelPort() != null) toClear.put(device.getId(), device);
             }
             closeQuietly(webfigMultiplexer);
+            clearLeases(toClear, devices);
             return;
         }
 
         LocalDateTime now = BusinessTime.nowEat();
 
-        List<NetworkDevice> devices = deviceRepository.findAll();
         for (NetworkDevice device : devices) {
             Integer port = device.getWinboxTunnelPort();
             boolean leaseExpired = device.getTunnelExpiresAt() != null
@@ -472,13 +522,13 @@ public class RemoteAccessTunnelService {
                     closeQuietly(relay.serverSocket);
                     log.info("WinBox relay port {} lease expired — listener closed, established sockets pending idle sweep", port);
                 }
-                clearTunnelColumns(device.getId());
+                toClear.put(device.getId(), device);
                 continue;
             }
             if (port != null && !activeWinboxRelays.containsKey(port)) {
                 // Relays live in memory: after a restart the stored port has no listener.
                 log.info("WinBox relay port {} of device {} has no listener (restart) — clearing the lease", port, device.getId());
-                clearTunnelColumns(device.getId());
+                toClear.put(device.getId(), device);
             }
         }
 
@@ -488,9 +538,42 @@ public class RemoteAccessTunnelService {
             if (idleMillis > settings.getIdleMinutes() * 60_000L) {
                 log.info("WinBox relay port {} idle for {}ms — closing", entry.getKey(), idleMillis);
                 closeWinBoxRelay(relay.deviceId, relay);
-                clearTunnelColumns(relay.deviceId);
+                NetworkDevice device = byId.get(relay.deviceId);
+                if (device != null) toClear.put(device.getId(), device);
             }
         }
+
+        clearLeases(toClear, devices);
+    }
+
+    /**
+     * Clears the lease columns of {@code toClear}, each under its own company (row security
+     * refuses the change otherwise: before this, a lease left by a restart was never cleared
+     * and its port stayed taken), then records which ports the database still holds.
+     */
+    private void clearLeases(Map<Long, NetworkDevice> toClear, List<NetworkDevice> devices) {
+        Set<Long> cleared = ConcurrentHashMap.newKeySet();
+        tenantRunner.forEachByCompany(SWEEP_ACTOR, toClear.values(), NetworkDevice::getCompanyId, seen -> {
+            // read again under the company: a lease opened since the sweep read the list is left alone
+            NetworkDevice current = deviceRepository.findById(seen.getId()).orElse(null);
+            if (current != null && java.util.Objects.equals(current.getTunnelAllocatedAt(), seen.getTunnelAllocatedAt())) {
+                clearTunnelColumns(seen.getId());
+                cleared.add(seen.getId());
+            }
+        });
+        if (cleared.size() < toClear.size()) {
+            log.error("WinBox lease sweep: {} of {} stale lease(s) could not be cleared; their ports stay reserved",
+                    toClear.size() - cleared.size(), toClear.size());
+        }
+        Map<Integer, Long> held = new LinkedHashMap<>();
+        for (NetworkDevice device : devices) {
+            Integer port = device.getWinboxTunnelPort();
+            if (port != null && !cleared.contains(device.getId())) held.put(port, device.getId());
+        }
+        // relays opened while the sweep was reading are on record too
+        deviceToPort.forEach((deviceId, port) -> held.putIfAbsent(port, deviceId));
+        portsInDatabase.keySet().retainAll(held.keySet());
+        portsInDatabase.putAll(held);
     }
 
     private void clearTunnelColumns(Long deviceId) {
