@@ -81,6 +81,51 @@ public class AuthController {
                 () -> login(request, ipAddress, userAgent));
     }
 
+  
+    private ResponseEntity<ApiResponse<AuthResponse>> login(LoginRequest request, String ipAddress, String userAgent)
+    {
+        String username = request.getUsername() == null ? "" : request.getUsername().trim();
+        boolean platformAdmin = !username.isEmpty() && apiUserRepository.findByUsername(username).isPresent();
+        String kind = platformAdmin ? "platform administrator" : "user";
+        try {
+            AuthResponse response;
+            if (platformAdmin) {
+                SysAdminLoginRequest sysAdmin = new SysAdminLoginRequest();
+                sysAdmin.setUsername(username);
+                sysAdmin.setPassword(request.getPassword());
+                response = sysAdminAuthService.login(sysAdmin);
+            } else {
+                request.setUsername(username);
+                response = authService.login(request);
+            }
+
+            auditLogService.log(
+                    username,
+                    AuditModules.AUTHENTICATION,
+                    AuditModules.Sub.LOGIN,
+                    AuditModules.Action.LOGIN,
+                    "The " + kind + " '" + username + "' logged in successfully from IP " + ipAddress + " using " + userAgent,
+                    "/api/v1/auth/userlogin",
+                    true
+            );
+
+            return ResponseFactory.success("Login successful", response);
+
+        } catch (RuntimeException e) {
+            auditLogService.log(
+                    username,
+                    AuditModules.AUTHENTICATION,
+                    AuditModules.Sub.LOGIN,
+                    AuditModules.Action.LOGIN,
+                    "Failed login attempt for " + kind + " '" + username + "' from IP " + ipAddress + " using " + userAgent + ": " + e.getMessage(),
+                    "/api/v1/auth/userlogin",
+                    true
+            );
+            return ResponseFactory.error(HttpStatus.UNAUTHORIZED, e.getMessage());
+        }
+    }
+    
+    /* ---mogada commented this -  it requires two differntn login calls: 
     private ResponseEntity<ApiResponse<AuthResponse>> login(LoginRequest request, String ipAddress, String userAgent) {
         try {
             AuthResponse response = authService.login(request);
@@ -110,7 +155,7 @@ public class AuthController {
             return ResponseFactory.error(HttpStatus.UNAUTHORIZED, e.getMessage());
         }
     }
-
+*/
     @Operation(summary = "Determine account type for automatic login routing", security = {})
     @PostMapping("/account-type")
     public ResponseEntity<ApiResponse<AccountTypeResponse>> accountType(@RequestBody AccountTypeRequest request) {
