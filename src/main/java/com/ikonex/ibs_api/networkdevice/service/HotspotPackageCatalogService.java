@@ -38,6 +38,9 @@ public class HotspotPackageCatalogService {
 
     private final HotspotSessionService hotspotSessionService;
     private final NetPackageService netPackageService;
+    /** Injected by Spring; absent in unit tests that build this service by hand. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ikonex.ibs_api.systemsetup.service.PackageRouterService packageRouterService;
 
     @Value("${hotspot.public-packages.allow-unscoped:true}")
     private boolean allowUnscoped;
@@ -61,7 +64,14 @@ public class HotspotPackageCatalogService {
                             + "companyId resolved; set hotspot.public-packages.allow-unscoped=false once the portal sends them)",
                     callSite, RequestIdFilter.currentRequestId());
         }
-        return netPackageService.getPublicCatalog(company.orElse(null), category, serviceType);
+        List<PublicPackageResponse> packages = netPackageService.getPublicCatalog(company.orElse(null), category, serviceType);
+        if (packageRouterService == null) {
+            return packages;
+        }
+        // packages switched off for this router are left out; an unidentified router gets
+        // only the packages offered on every router
+        Long routerId = hotspotSessionService.resolvePortalRouterId(routerIdentity, clientIp).orElse(null);
+        return packageRouterService.filterOfferedOn(packages, routerId);
     }
 
     /** Test seam for the emergency switch. */

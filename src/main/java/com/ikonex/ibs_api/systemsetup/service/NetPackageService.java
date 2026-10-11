@@ -383,6 +383,7 @@ public class NetPackageService {
                 .idxno(pkg.getIdxno())
                 .packageName(pkg.getPackageName())
                 .companyId(pkg.getCompanyId())
+                .routerScope(pkg.getRouterScope() == null ? "ALL" : pkg.getRouterScope())
                 .price(pkg.getPrice())
                 .packageCategory(pkg.getPackageCategory())
                 .validityType(pkg.getValidityType())
