@@ -95,6 +95,14 @@ public class NetPackage {
     @Column(name = "login_time_window", length = 100)
     private String loginTimeWindow;
 
+    /**
+     * Where the package is offered: ALL = every router of the company (also routers added
+     * later); SELECTED = only the routers listed in net_package_routers.
+     */
+    @Column(name = "router_scope", nullable = false, length = 10)
+    @lombok.Builder.Default
+    private String routerScope = "ALL";
+
     @PrePersist
     public void prePersist() {
         if (dateCreated == null) dateCreated = LocalDateTime.now();

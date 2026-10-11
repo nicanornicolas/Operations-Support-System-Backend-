@@ -84,6 +84,9 @@ public class HotspotSessionService {
     private final NetPackageGuard netPackageGuard;
     /** Injected by Spring; absent in unit tests that build this service by hand. */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ikonex.ibs_api.systemsetup.service.PackageRouterService packageRouterService;
+    /** Injected by Spring; absent in unit tests that build this service by hand. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ikonex.ibs_api.domain.platformfee.FeeSuspensionGuard feeSuspensionGuard;
     private final VoucherIdempotencyService voucherIdempotencyService;
     private final ScopedQueryService scopedQueryService;
@@ -345,6 +348,10 @@ public class HotspotSessionService {
         log.info("[Hotspot] Company resolved via {} → company_id={}", resolvedVia, sessionCompanyId);
         // #17: a package from another tenant must never be sold on this router.
         netPackageGuard.requireCompany(pkg, sessionCompanyId);
+        // a package switched off for this router is not sold on it
+        if (packageRouterService != null) {
+            packageRouterService.requireOfferedOn(pkg, device != null ? device.getId() : null);
+        }
         // no new purchase on a router (or company) suspended for unpaid system fees
         if (feeSuspensionGuard != null) {
             feeSuspensionGuard.requireSalesAllowed(device != null ? device.getId() : null, sessionCompanyId);
@@ -2646,6 +2653,36 @@ public class HotspotSessionService {
                     "The captive portal company does not match the connected router", HttpStatus.BAD_REQUEST);
         }
         return Optional.ofNullable(deviceCompany != null ? deviceCompany : requested);
+    }
+
+    /**
+     * The router a portal request comes from, by the same evidence as
+     * {@link #resolvePortalCompanyId}: the signed router id, else a unique RouterOS identity,
+     * else a unique hotspot-subnet match. Empty when none of them names exactly one router.
+     */
+    public Optional<Long> resolvePortalRouterId(String routerIdentity, String clientIp) {
+        Optional<Long> signed = PortalRouterContext.current().map(PortalRouterContext.Router::deviceId);
+        if (signed.isPresent()) {
+            return signed;
+        }
+        if (routerIdentity != null && !routerIdentity.isBlank()) {
+            List<NetworkDevice> byIdentity = deviceRepository
+                    .findByActiveTrueAndDeviceTypeIgnoreCaseAndNameIgnoreCase("MIKROTIK", routerIdentity.trim());
+            if (byIdentity.size() == 1) {
+                return Optional.of(byIdentity.get(0).getId());
+            }
+        }
+        if (clientIp != null && !clientIp.isBlank()) {
+            List<NetworkDevice> byIp = deviceRepository.findActiveMikrotikCandidatesByIpPrefix(subnetPrefix(clientIp))
+                    .stream()
+                    .filter(d -> (d.getHotspotSubnet() != null && isIpInSubnet(clientIp, d.getHotspotSubnet()))
+                            || subnetPrefix(clientIp).equals(subnetPrefix(d.getIpAddress())))
+                    .toList();
+            if (byIp.size() == 1) {
+                return Optional.of(byIp.get(0).getId());
+            }
+        }
+        return Optional.empty();
     }
 
     private String getDeviceName(HotspotSession session) {
