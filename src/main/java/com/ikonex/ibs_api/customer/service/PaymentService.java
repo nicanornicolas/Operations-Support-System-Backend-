@@ -59,6 +59,12 @@ public class PaymentService {
         if (request.getAmount() == null || request.getAmount().signum() <= 0) {
             throw new ApiException("Payment amount must be greater than zero", HttpStatus.BAD_REQUEST);
         }
+        // a number M-Pesa cannot use is refused here, not after a failed prompt
+        String payerPhone = com.ikonex.ibs_api.common.util.PhoneUtil.toKenyanMobile(request.getPhoneNumber());
+        if (payerPhone == null) {
+            throw new com.ikonex.ibs_api.common.exception.CodedApiException("INVALID_PHONE",
+                    "That is not a mobile number. Enter the M-Pesa number like 0712345678.", HttpStatus.BAD_REQUEST);
+        }
         subscriptionService.validatePppoeCustomer(request.getCustomerId());
 
         CustomerUser customer = customerUserRepository.findByUserid(request.getCustomerId().toString())
@@ -126,7 +132,7 @@ public class PaymentService {
                 .customerIdxno(customerIdxno)
                 .account(account)
                 .subscription(subscription)
-                .phoneNumber(request.getPhoneNumber())
+                .phoneNumber(payerPhone)
                 .amount(request.getAmount())
                 .status(PppoePaymentStatus.PENDING)
                 .isActive(true)
@@ -140,7 +146,7 @@ public class PaymentService {
             String accountRef = "IBS_PPPOE_" + (request.getAccountId() != null ? request.getAccountId() : "DEFAULT");
             String transactionDesc = "PPPoE Internet Package";
             var stkResponse = mpesaService.initiateStkPush(
-                    request.getPhoneNumber(),
+                    payerPhone,
                     request.getAmount().toBigInteger().toString(),
                     accountRef,
                     transactionDesc,
