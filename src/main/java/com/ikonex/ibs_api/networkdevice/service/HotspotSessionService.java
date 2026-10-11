@@ -115,6 +115,10 @@ public class HotspotSessionService {
     @Value("${mpesa.trusted-cidrs:}")
     private List<String> mpesaTrustedCidrs;
 
+    /** How long an unanswered M-Pesa prompt blocks another one to the same number. 0 switches it off. */
+    @Value("${hotspot.stk.resend-block-seconds:75}")
+    private long stkResendBlockSeconds = 75;
+
     public HotspotSession initiateSession(HotspotPaymentRequest request) {
         PreparedHotspotPayment prepared = prepareHotspotPayment(request);
         StkPushResponseDto stkResponse = sendHotspotStkPush(prepared);
@@ -182,9 +186,25 @@ public class HotspotSessionService {
 
         // Normalize phone to canonical 254XXXXXXXXX so the M-Pesa callback — which looks up
         // the PENDING session via PhoneUtil.normalizePhone(...) — matches on exact equality.
-        String phone = PhoneUtil.normalizePhone(request.getPhone());
-        if (phone == null || phone.isBlank()) {
+        if (request.getPhone() == null || request.getPhone().isBlank()) {
             throw new ApiException("Phone number is required", HttpStatus.BAD_REQUEST);
+        }
+        // Refused here, before anything is stored or sent: a number M-Pesa cannot use only
+        // comes back as a failed payment the customer does not understand.
+        String phone = PhoneUtil.toKenyanMobile(request.getPhone());
+        if (phone == null) {
+            throw new CodedApiException("INVALID_PHONE",
+                    "That is not a mobile number. Enter the M-Pesa number like 0712345678.",
+                    HttpStatus.BAD_REQUEST);
+        }
+        // A phone shows one M-Pesa prompt at a time. A second one sent while the first is
+        // still on screen fails at once ("user cannot be reached") and reads as a broken phone.
+        if (stkResendBlockSeconds > 0 && triggerPaymentRepository.existsUnansweredPromptFor(
+                phone, BusinessTime.nowEat().minusSeconds(stkResendBlockSeconds))) {
+            throw new CodedApiException("PROMPT_ALREADY_SENT",
+                    "An M-Pesa prompt was already sent to this number. Enter the PIN on that phone, "
+                            + "or cancel the prompt there and try again in a minute.",
+                    HttpStatus.CONFLICT);
         }
 
         // Resolve MikroTik device — uses subnet matching for multi-device setups
