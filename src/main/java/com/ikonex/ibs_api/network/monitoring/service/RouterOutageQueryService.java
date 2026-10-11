@@ -50,6 +50,8 @@ public class RouterOutageQueryService {
                     WHERE nd.router_id = o.router_idxno AND nd.active
                 ) d ON TRUE
                 WHERE o.status IN ('IN_PROGRESS', 'RESOLVED')
+                  -- a retired router is not part of the network any more: its outages are not shown
+                  AND COALESCE(r.node_status, '') <> 'RETIRED'
                   AND (CAST(? AS varchar) IS NULL OR lower(o.company_id) = lower(CAST(? AS varchar)))
                   AND (CAST(? AS bigint) IS NULL OR o.router_idxno = CAST(? AS bigint))
                   AND (o.status = 'IN_PROGRESS'

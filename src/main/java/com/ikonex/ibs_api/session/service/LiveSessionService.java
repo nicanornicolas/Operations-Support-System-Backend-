@@ -36,7 +36,7 @@ public class LiveSessionService {
     private final ScopedQueryService scopedQueryService;
 
     // REPEATABLE READ: rows, count and KPIs come from one snapshot, so
-    // sessions.totalElements = currentlyConnected + paidNotConnected + lostContact.
+    // sessions.totalElements = currentlyConnected + paidNotConnected + lostContact + offline.
     @Transactional(readOnly = true, isolation = org.springframework.transaction.annotation.Isolation.REPEATABLE_READ)
     public LiveSessionListResponse listLiveSessions(Pageable pageable, String companyId, String stationId) {
         // Tenant boundary: a non-SYSADMIN caller is always pinned to their own
@@ -110,6 +110,10 @@ public class LiveSessionService {
                 .nasIp(row.nasIp())
                 .online(row.online())
                 .lastSeenAt(ApiTime.fromEat(row.lastSeen()))
+                .offlineSince(ApiTime.fromEat(row.offlineSince()))
+                .connectionState(row.online() ? "ONLINE"
+                        : row.lastSeen() != null ? "LOST_CONTACT"
+                        : row.offlineSince() != null ? "OFFLINE" : "PAID_NOT_CONNECTED")
                 .minutesRemaining(row.expiresAt() != null
                         ? Math.max(0L, Duration.between(now, ApiTime.fromEat(row.expiresAt())).toMinutes())
                         : null)
@@ -124,6 +128,7 @@ public class LiveSessionService {
                 .tvCount(kpis != null ? kpis.tvCount() : 0L)
                 .paidNotConnected(kpis != null ? kpis.paidNotConnected() : 0L)
                 .lostContact(kpis != null ? kpis.lostContact() : 0L)
+                .offline(kpis != null ? kpis.offline() : 0L)
                 .sessionsWithoutCounters(kpis != null ? kpis.sessionsWithoutCounters() : 0L)
                 .downloadBytesTotal(kpis != null ? kpis.downloadBytesTotal() : "0")
                 .uploadBytesTotal(kpis != null ? kpis.uploadBytesTotal() : "0")

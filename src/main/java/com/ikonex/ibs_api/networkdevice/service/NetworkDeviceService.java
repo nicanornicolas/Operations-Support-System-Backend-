@@ -51,6 +51,9 @@ public class NetworkDeviceService {
     private final TunnelSettings tunnelSettings;
     private final com.ikonex.ibs_api.networkdevice.util.TunnelIpAllocator tunnelIpAllocator;
     private final com.ikonex.ibs_api.networkdiscovery.repository.NetworkRouterRepository networkRouterRepository;
+    /** Set by Spring; absent where the service is built by hand, and then outages are left as they are. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private org.springframework.jdbc.core.JdbcTemplate jdbcTemplate;
 
     public NetworkDeviceService(NetworkDeviceRepository deviceRepository,
                                 AesEncryptionUtil aesEncryptionUtil,
@@ -243,6 +246,34 @@ public class NetworkDeviceService {
     static final String STATUS_RETIRED = "RETIRED";
 
     /**
+     * An outage still open for a router that is being removed can never end by itself: the
+     * router will not answer again. It is closed here, with nothing to give back for it,
+     * the same way an operator closes one by hand.
+     */
+    private void closeOpenOutages(Long deviceId,
+                                  java.util.List<com.ikonex.ibs_api.networkdiscovery.entity.NetworkRouter> companions) {
+        if (jdbcTemplate == null) {
+            return;
+        }
+        java.util.Set<Long> routerIds = new java.util.LinkedHashSet<>();
+        companions.forEach(router -> routerIds.add(router.getIdxno()));
+        routerIds.addAll(jdbcTemplate.queryForList(
+                "SELECT router_id FROM network_device WHERE id = ? AND router_id IS NOT NULL", Long.class, deviceId));
+        for (Long routerId : routerIds) {
+            int closed = jdbcTemplate.update("""
+                    UPDATE network_outages
+                       SET status = 'RESOLVED', resolved_at = (now() AT TIME ZONE 'Africa/Nairobi'),
+                           updated_at = (now() AT TIME ZONE 'Africa/Nairobi'), closed_by = 'router removed',
+                           credit_status = 'NOT_ELIGIBLE', credit_decided_at = now(), credit_decided_by = 'router removed'
+                     WHERE router_idxno = ? AND status = 'IN_PROGRESS'
+                    """, routerId);
+            if (closed > 0) {
+                log.info("Closed {} open outage(s) of removed router {}", closed, routerId);
+            }
+        }
+    }
+
+    /**
      * Removes a router. One that customers have used (hotspot sessions point at it) is
      * RETIRED instead of deleted: its record stays for the history, hidden from the router
      * list, and its name, tunnel address and WireGuard peer are freed, so the same name can
@@ -310,6 +341,7 @@ public class NetworkDeviceService {
             networkRouterRepository.saveAndFlush(router);
         }
         tunnelIpAllocator.release(tunnelAddress);
+        closeOpenOutages(id, companions);
 
         Map<String, Object> result = new java.util.HashMap<>();
         result.put("id", id);
