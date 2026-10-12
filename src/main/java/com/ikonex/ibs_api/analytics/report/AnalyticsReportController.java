@@ -1,5 +1,6 @@
 package com.ikonex.ibs_api.analytics.report;
 
+import com.ikonex.ibs_api.security.permission.RequiresPermission;
 import com.ikonex.ibs_api.analytics.report.AnalyticsReport.*;
 import com.ikonex.ibs_api.common.response.ApiResponse;
 import com.ikonex.ibs_api.common.response.ResponseFactory;
@@ -35,6 +36,7 @@ import java.nio.charset.StandardCharsets;
  * The resolved filters come back in {@code context}. The summary (eight KPIs and the
  * payments trend) is {@code GET /analytics/unified}.
  */
+@RequiresPermission(menu = "nav-analytics")
 @RestController
 @RequestMapping("/api/v1/analytics")
 @RequiredArgsConstructor

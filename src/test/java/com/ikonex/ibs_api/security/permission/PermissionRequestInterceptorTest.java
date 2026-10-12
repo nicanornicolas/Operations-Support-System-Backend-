@@ -29,7 +29,8 @@ class PermissionRequestInterceptorTest {
     private final PermissionService permissionService = mock(PermissionService.class);
     private final RbacProperties properties = new RbacProperties();
     private final PermissionRequestInterceptor interceptor =
-            new PermissionRequestInterceptor(permissionService, properties, new ObjectMapper());
+            new PermissionRequestInterceptor(permissionService, properties, new ObjectMapper(),
+                    new PermissionShadowRecorder(org.mockito.Mockito.mock(org.springframework.jdbc.core.JdbcTemplate.class)));
 
     static class TestHandlers {
         @RequiresPermission(menu = "SYSTEM_USERS")

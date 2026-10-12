@@ -1,5 +1,6 @@
 package com.ikonex.ibs_api.session.controller;
 
+import com.ikonex.ibs_api.security.permission.RequiresPermission;
 import com.ikonex.ibs_api.common.response.ApiResponse;
 import com.ikonex.ibs_api.common.response.ResponseFactory;
 import com.ikonex.ibs_api.common.web.RequestIdFilter;
@@ -21,6 +22,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 import java.util.Map;
 
+@RequiresPermission(menu = "nav-network_live-sessions")
 @RestController
 @RequestMapping("/api/v1/sessions")
 @RequiredArgsConstructor

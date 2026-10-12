@@ -1,5 +1,6 @@
 package com.ikonex.ibs_api.network.monitoring.controller;
 
+import com.ikonex.ibs_api.security.permission.RequiresPermission;
 import com.ikonex.ibs_api.common.response.ApiResponse;
 import com.ikonex.ibs_api.common.response.ResponseFactory;
 import com.ikonex.ibs_api.network.monitoring.dto.RouterOutageDTO;
@@ -22,6 +23,7 @@ import java.util.List;
  * Read-only: staff at the customer care desk need to see that a site is down while they are
  * looking at Live Sessions, so this is open to role 03 as well as the network roles.
  */
+@RequiresPermission(menu = "NETWORK_ROUTERS")
 @RestController
 @RequestMapping("/api/v1/network/outages")
 @RequiredArgsConstructor

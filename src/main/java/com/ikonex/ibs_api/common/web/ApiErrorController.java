@@ -1,5 +1,6 @@
 package com.ikonex.ibs_api.common.web;
 
+import com.ikonex.ibs_api.security.permission.PublicEndpoint;
 import com.ikonex.ibs_api.common.response.ApiResponse;
 import com.ikonex.ibs_api.common.response.ResponseFactory;
 import jakarta.servlet.RequestDispatcher;
@@ -18,6 +19,7 @@ import java.util.Map;
  * everything else. Only the status and a stable code are returned; exception text
  * stays in the server log, correlated by requestId.
  */
+@PublicEndpoint("error page")
 @RestController
 public class ApiErrorController implements ErrorController {
 

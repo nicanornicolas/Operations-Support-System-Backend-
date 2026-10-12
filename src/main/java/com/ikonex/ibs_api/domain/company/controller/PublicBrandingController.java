@@ -1,5 +1,6 @@
 package com.ikonex.ibs_api.domain.company.controller;
 
+import com.ikonex.ibs_api.security.permission.PublicEndpoint;
 import com.ikonex.ibs_api.common.exception.ApiException;
 import com.ikonex.ibs_api.common.response.ApiResponse;
 import com.ikonex.ibs_api.common.response.ResponseFactory;
@@ -24,6 +25,7 @@ import org.springframework.web.bind.annotation.RestController;
  * secrets, no API docs, no payment accounts. Unknown/inactive tenants return
  * 404 — never the payload.
  */
+@PublicEndpoint("GET /api/v1/public/branding — sign-in page branding")
 @RestController
 @RequestMapping("/api/v1/public")
 @RequiredArgsConstructor

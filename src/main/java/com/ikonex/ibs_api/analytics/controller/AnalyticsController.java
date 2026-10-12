@@ -1,5 +1,6 @@
 package com.ikonex.ibs_api.analytics.controller;
 
+import com.ikonex.ibs_api.security.permission.RequiresPermission;
 import com.ikonex.ibs_api.analytics.dto.PaymentAnalyticsSummary;
 import com.ikonex.ibs_api.analytics.dto.PaymentTrendItem;
 import com.ikonex.ibs_api.analytics.dto.ProfitAndLossResponse;
@@ -24,6 +25,7 @@ import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
 
+@RequiresPermission(menu = "nav-analytics")
 @RestController
 @RequestMapping("/api/v1/analytics")
 @RequiredArgsConstructor

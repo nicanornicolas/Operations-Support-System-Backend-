@@ -1,5 +1,6 @@
 package com.ikonex.ibs_api.domain.company.controller;
 
+import com.ikonex.ibs_api.security.permission.RequiresPermission;
 import com.ikonex.ibs_api.common.response.ApiResponse;
 import com.ikonex.ibs_api.common.response.ResponseFactory;
 import com.ikonex.ibs_api.domain.company.dto.CompanyRequest;
@@ -29,6 +30,7 @@ import org.springframework.web.bind.annotation.RestController;
 import java.util.List;
 
 @com.ikonex.ibs_api.platform.tenancy.PlatformWrite("Companies and their payment accounts are administered by the platform; the company is named in the path")
+@RequiresPermission(menu = "nav-system_companies")
 @RestController
 @RequestMapping("/api/v1/companies")
 @RequiredArgsConstructor
