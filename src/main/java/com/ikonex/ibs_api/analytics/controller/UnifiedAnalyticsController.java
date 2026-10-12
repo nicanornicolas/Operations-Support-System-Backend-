@@ -1,5 +1,6 @@
 package com.ikonex.ibs_api.analytics.controller;
 
+import com.ikonex.ibs_api.security.permission.RequiresPermission;
 import com.ikonex.ibs_api.analytics.dto.AnalyticsDashboardResponse;
 import com.ikonex.ibs_api.analytics.report.AnalyticsQuery;
 import com.ikonex.ibs_api.analytics.report.AnalyticsQueryResolver;
@@ -20,6 +21,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+@RequiresPermission(menu = "nav-analytics")
 @RestController
 @RequestMapping("/api/v1/analytics")
 @RequiredArgsConstructor

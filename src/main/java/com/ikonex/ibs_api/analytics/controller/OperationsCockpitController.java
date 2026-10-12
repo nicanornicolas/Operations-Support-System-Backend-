@@ -1,5 +1,6 @@
 package com.ikonex.ibs_api.analytics.controller;
 
+import com.ikonex.ibs_api.security.permission.RequiresPermission;
 import com.ikonex.ibs_api.analytics.dto.OperationsCockpitResponse;
 import com.ikonex.ibs_api.analytics.service.OperationsCockpitService;
 import com.ikonex.ibs_api.common.response.ApiResponse;
@@ -15,6 +16,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+@RequiresPermission(menu = "DASHBOARD_MANAGEMENT")
 @RestController
 @RequestMapping("/api/v1/dashboard")
 @RequiredArgsConstructor

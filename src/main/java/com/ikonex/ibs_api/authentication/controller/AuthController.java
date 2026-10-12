@@ -9,6 +9,8 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+import com.ikonex.ibs_api.security.permission.PublicEndpoint;
+import com.ikonex.ibs_api.security.permission.RequiresPermission;
 import com.ikonex.ibs_api.authentication.dto.AuthResponse;
 import com.ikonex.ibs_api.authentication.dto.LoginRequest;
 import com.ikonex.ibs_api.authentication.dto.AccountTypeRequest;
@@ -68,6 +70,7 @@ public class AuthController {
 
     @Operation(summary = "User Login", security = {})
     @PostMapping("/userlogin")
+    @PublicEndpoint("POST /api/v1/auth/userlogin — sign-in")
     public ResponseEntity<ApiResponse<AuthResponse>> login(
             @RequestHeader(value = "X-Forwarded-For", required = false) String forwardedFor,
             @RequestHeader(value = "User-Agent", required = false) String userAgent,
@@ -113,6 +116,7 @@ public class AuthController {
 
     @Operation(summary = "Determine account type for automatic login routing", security = {})
     @PostMapping("/account-type")
+    @PublicEndpoint("POST /api/v1/auth/account-type — sign-in: which kind of account")
     public ResponseEntity<ApiResponse<AccountTypeResponse>> accountType(@RequestBody AccountTypeRequest request) {
         AccountTypeResponse response = accountCompany.runForAccount(
                 accountCompany.byUsername(request.getUsername()), "auth:account-type",
@@ -121,6 +125,7 @@ public class AuthController {
     }
 
     @PostMapping("/forgot-password")
+    @PublicEndpoint("POST /api/v1/auth/forgot-password — password reset request")
     public ResponseEntity<ApiResponse<Void>> forgotPassword(@RequestBody ForgotPasswordRequest request) {
         return accountCompany.runForAccount(accountCompany.byEmail(request.getEmail()), "auth:forgot-password",
                 () -> sendPasswordResetCode(request));
@@ -148,6 +153,7 @@ public class AuthController {
     }
 
     @PostMapping("/reset-password")
+    @PublicEndpoint("POST /api/v1/auth/reset-password — password reset")
     public ResponseEntity<ApiResponse<Void>> resetPassword(@RequestBody ResetPasswordWithOtpRequest request) {
         return accountCompany.runForAccount(accountCompany.byEmail(request.getEmail()), "auth:reset-password",
                 () -> resetPasswordWithCode(request));
@@ -175,6 +181,7 @@ public class AuthController {
     }
 
     @PostMapping("/refresh-token")
+    @PublicEndpoint("POST /api/v1/auth/refresh-token — token renewal for a signed-in account")
     @Operation(summary = "Refresh an active JWT token before expiration")
     public ResponseEntity<ApiResponse<Map<String, String>>> refreshToken(HttpServletRequest request) {
         String authHeader = request.getHeader("Authorization");
@@ -248,6 +255,7 @@ public class AuthController {
     }
 
     @PostMapping("/logout")
+    @PublicEndpoint("POST /api/v1/auth/logout — sign-out")
     @Operation(summary = "Revoke current JWT token and log out")
     public ResponseEntity<ApiResponse<String>> logout(HttpServletRequest request) {
         String authHeader = request.getHeader("Authorization");
@@ -264,6 +272,7 @@ public class AuthController {
     @Operation(summary = "Step-up re-authentication — verifies the password and issues a 10-minute step-up token",
                security = @SecurityRequirement(name = "bearerAuth"))
     @PostMapping("/step-up/verify")
+    @PublicEndpoint("POST /api/v1/auth/step-up/verify — re-entering the password before a sensitive action")
     public ResponseEntity<ApiResponse<StepUpVerifyResponse>> stepUpVerify(
             @RequestBody StepUpVerifyRequest request) {
         UserPrincipal principal = SecurityUtils.getCurrentUser();
@@ -277,6 +286,7 @@ public class AuthController {
 @Operation(summary = "SysAdmin login — validates password and returns JWT directly",
                 security = @SecurityRequirement(name = "bearerAuth"))
     @PostMapping("/sysadminlogin")
+    @PublicEndpoint("POST /api/v1/auth/sysadminlogin — SYSADMIN sign-in")
     public ResponseEntity<ApiResponse<AuthResponse>> sysAdminLogin(@RequestBody SysAdminLoginRequest request) {
         AuthResponse response = sysAdminAuthService.login(request);
         return ResponseFactory.success("SysAdmin login successful", response);
@@ -285,6 +295,7 @@ public class AuthController {
     @Operation(summary = "SysAdmin OTP verification — validates OTP and issues JWT",
                security = @SecurityRequirement(name = "bearerAuth"))
     @PostMapping("/sysadminlogin/verify")
+    @PublicEndpoint("POST /api/v1/auth/sysadminlogin/verify — SYSADMIN sign-in, second step")
     public ResponseEntity<ApiResponse<AuthResponse>> sysAdminVerify(@RequestBody SysAdminOtpVerifyRequest request) {
         AuthResponse response = sysAdminAuthService.verify(request);
         return ResponseFactory.success("SysAdmin login successful", response);
@@ -293,6 +304,7 @@ public class AuthController {
     @Operation(summary = "Bootstrap the first SYSADMIN account — only works when apiuser table is empty",
                security = @SecurityRequirement(name = "bearerAuth"))
     @PostMapping("/bootstrap-sysadmin")
+    @PublicEndpoint("POST /api/v1/auth/bootstrap-sysadmin — first SYSADMIN; guarded by its own token and only while no SYSADMIN exists")
     public ResponseEntity<ApiResponse<AuthResponse>> bootstrapSysAdmin(
             @RequestHeader(value = "X-Bootstrap-Token", required = false) String bootstrapToken,
             @RequestBody BootstrapSysAdminRequest request) {
@@ -304,6 +316,7 @@ public class AuthController {
                security = @SecurityRequirement(name = "bearerAuth"))
     @PreAuthorize("hasRole('SYSADMIN')")
     @PostMapping("/sysadmins")
+    @RequiresPermission(menu = "SYSTEM_USERS")
     public ResponseEntity<ApiResponse<AuthResponse>> createSysAdmin(@RequestBody CreateSysAdminRequest request) {
         String caller = SecurityUtils.getCurrentUsername();
         AuthResponse response = sysAdminAuthService.createSysAdmin(

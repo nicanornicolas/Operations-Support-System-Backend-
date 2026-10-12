@@ -32,6 +32,7 @@ public class PermissionRequestInterceptor implements HandlerInterceptor {
     private final PermissionService permissionService;
     private final RbacProperties rbacProperties;
     private final ObjectMapper objectMapper;
+    private final PermissionShadowRecorder shadowRecorder;
 
     @Override
     public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler)
@@ -85,6 +86,7 @@ public class PermissionRequestInterceptor implements HandlerInterceptor {
         if (mode == RbacProperties.Enforcement.SHADOW) {
             log.info("RBAC_SHADOW decision={} role={} menu={} action={} path={} requestId={}",
                     allowed ? "ALLOW" : "DENY", role, requires.menu(), action, path, requestId(request));
+            shadowRecorder.record(role, requires.menu(), action, allowed, request.getMethod(), pattern(request, path));
             return true;
         }
 
@@ -122,6 +124,12 @@ public class PermissionRequestInterceptor implements HandlerInterceptor {
             return dot < 0 ? rest : rest.substring(0, dot);
         }
         return packageName;
+    }
+
+    /** The endpoint's pattern ({@code /customers/{id}}), so one endpoint is one line whatever the id. */
+    private static String pattern(HttpServletRequest request, String path) {
+        Object best = request.getAttribute(org.springframework.web.servlet.HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE);
+        return best != null ? best.toString() : path;
     }
 
     private boolean isInfrastructure(String path) {

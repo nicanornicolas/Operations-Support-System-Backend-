@@ -1,5 +1,6 @@
 package com.ikonex.ibs_api.paymentintegration.controller;
 
+import com.ikonex.ibs_api.security.permission.RequiresPermission;
 import com.ikonex.ibs_api.common.response.ResponseFactory;
 import com.ikonex.ibs_api.common.util.BusinessTime;
 import com.ikonex.ibs_api.paymentintegration.service.DarajaPullRegistrationService;
@@ -23,6 +24,7 @@ import java.time.LocalDate;
 import java.util.Map;
 import java.util.UUID;
 
+@RequiresPermission(menu = "MENU-FINANCE-RECONCILIATION")
 @RestController
 @RequestMapping("/api/v1/payments/mpesa/pull")
 @RequiredArgsConstructor
