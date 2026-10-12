@@ -19,7 +19,9 @@ import java.util.List;
 @com.ikonex.ibs_api.platform.tenancy.PlatformWrite("Notification providers are shared by every company")
 // Until 2026-10-12 nothing limited this controller: any signed-in account, a customer or an
 // investor included, could list the providers with their API key, and change them after
-// re-entering its own password. Now the roles that have the Alert Channels screen. No
+// re-entering its own password. Now the roles that have the Alert Channels screen may
+// read them, and only SYSADMIN may change them (owner, 2026-10-12): the providers are
+// shared by every company. The API key is shown to SYSADMIN only (see the service). No
 // @RequiresPermission yet: that screen's key is not created by a migration, and a key
 // missing from menu_items stops the application at start-up.
 @PreAuthorize("hasAnyRole('SYSADMIN','ADMIN','01')")
@@ -31,6 +33,7 @@ public class NotificationProviderController {
     private NotificationProviderService service;
 
     @Operation(summary = "Create Notification Provider", security = @SecurityRequirement(name = "bearerAuth"))
+    @PreAuthorize("hasRole('SYSADMIN')")
     @PostMapping
     @RequireStepUp
     public ResponseEntity<ApiResponse<NotificationProviderResponse>> create(
@@ -74,6 +77,7 @@ public class NotificationProviderController {
     }
 
     @Operation(summary = "Update Notification Provider", security = @SecurityRequirement(name = "bearerAuth"))
+    @PreAuthorize("hasRole('SYSADMIN')")
     @PutMapping("/{id}")
     @RequireStepUp
     public ResponseEntity<ApiResponse<NotificationProviderResponse>> update(
@@ -87,6 +91,7 @@ public class NotificationProviderController {
     }
 
     @Operation(summary = "Delete Notification Provider", security = @SecurityRequirement(name = "bearerAuth"))
+    @PreAuthorize("hasRole('SYSADMIN')")
     @DeleteMapping("/{id}")
     @RequireStepUp
     public ResponseEntity<ApiResponse<String>> delete(@PathVariable Long id) {
