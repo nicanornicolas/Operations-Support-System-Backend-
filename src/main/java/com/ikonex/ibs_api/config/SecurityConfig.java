@@ -294,7 +294,7 @@ public class SecurityConfig {
                     "/api/v1/auth/sysadminlogin/verify",
                     "/api/v1/auth/step-up/verify",
                     "/api/v1/auth/account-type",
-
+                    "/api/v1/auth/identify",
                     // ==========================================================
                     // PUBLIC ALLOW-LIST (captive portal + Safaricom only)
                     // Hotspot admin ops are role-gated below. /api/payments/**

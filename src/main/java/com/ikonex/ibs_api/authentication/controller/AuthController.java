@@ -65,6 +65,7 @@ public class AuthController {
     private final CompanyRepository companyRepository;
     private final StepUpAuthService stepUpAuthService;
     private final com.ikonex.ibs_api.platform.tenancy.AccountCompanyLookup accountCompany;
+    private final com.ikonex.ibs_api.platform.identity.LoginIdentity loginIdentity;
 
     @Operation(summary = "User Login", security = {})
     @PostMapping("/userlogin")
@@ -72,11 +73,9 @@ public class AuthController {
             @RequestHeader(value = "X-Forwarded-For", required = false) String forwardedFor,
             @RequestHeader(value = "User-Agent", required = false) String userAgent,
             @RequestBody LoginRequest request) {
-        String ipAddress = forwardedFor != null && !forwardedFor.isBlank()
-                ? forwardedFor.split(",")[0].trim()
-                : "unknown";
-        // nobody is signed in yet: the sign-in (and its audit line) runs under the company
-        // of the account being signed in to
+        request.setUsername(loginIdentity.toUsername(request.getUsername()));
+        String ipAddress = forwardedFor != null && !forwardedFor.isBlank() ? forwardedFor.split(",")[0].trim(): "unknown";
+        
         return accountCompany.runForAccount(accountCompany.byUsername(request.getUsername()), "auth:login",
                 () -> login(request, ipAddress, userAgent));
     }

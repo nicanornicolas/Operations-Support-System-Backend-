@@ -76,6 +76,13 @@ public class GlobalExceptionHandler {
      */
     @ExceptionHandler(org.springframework.dao.DataIntegrityViolationException.class)
     public ResponseEntity<?> handleDataIntegrity(org.springframework.dao.DataIntegrityViolationException ex) {
+        String dbMessage = String.valueOf(ex.getMostSpecificCause().getMessage());
+        java.util.regex.Matcher login = java.util.regex.Pattern.compile("(LOGIN_[A-Z]+): ([^\\r\\n]+)").matcher(dbMessage);
+        if (login.find()) {
+            HttpStatus status = "LOGIN_DOMAIN".equals(login.group(1)) ? HttpStatus.BAD_REQUEST : HttpStatus.CONFLICT;
+            return ResponseFactory.error(status, login.group(2).trim(),
+                    Map.of("code", login.group(1), "requestId", String.valueOf(RequestIdFilter.currentRequestId())));
+        }
         String requestId = RequestIdFilter.currentRequestId();
         String sqlState = sqlStateOf(ex);
         log.warn("Data integrity violation requestId={} sqlState={}: {}", requestId, sqlState,
