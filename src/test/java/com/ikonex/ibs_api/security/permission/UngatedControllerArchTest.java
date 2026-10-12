@@ -34,7 +34,7 @@ class UngatedControllerArchTest {
             "AuthController", "CompanyController", "EquipmentController",
             "LegacyPaymentController", "LiveSessionController",
             "MpesaPullTriggerController", "NasRouterController", "NetworkRouterController",
-            "NotificationProviderController", "OmniSearchController", "OperationsCockpitController",
+            "OmniSearchController", "OperationsCockpitController",
             "PaymentController", "PaymentProgressController", "PublicBrandingController",
             "SettingsController", "SubscriberHubController", "ThreeWayReconciliationController",
             "TicketController", "TriggerPaymentController", "TvPrepaymentController",
