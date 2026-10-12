@@ -10,12 +10,19 @@ import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import jakarta.validation.Valid;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
 import java.time.LocalDateTime;
 import java.util.List;
 
 @com.ikonex.ibs_api.platform.tenancy.PlatformWrite("Notification providers are shared by every company")
+// Until 2026-10-12 nothing limited this controller: any signed-in account, a customer or an
+// investor included, could list the providers with their API key, and change them after
+// re-entering its own password. Now the roles that have the Alert Channels screen. No
+// @RequiresPermission yet: that screen's key is not created by a migration, and a key
+// missing from menu_items stops the application at start-up.
+@PreAuthorize("hasAnyRole('SYSADMIN','ADMIN','01')")
 @RestController
 @RequestMapping("/api/v1/notification-providers")
 public class NotificationProviderController {
