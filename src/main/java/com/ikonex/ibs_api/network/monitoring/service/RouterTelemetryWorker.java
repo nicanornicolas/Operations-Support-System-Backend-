@@ -28,6 +28,7 @@ public class RouterTelemetryWorker {
     private final MikrotikClientManager mikrotikClientManager;
     private final RouterTelemetryBroker telemetryBroker;
     private final TenantRunner tenantRunner;
+    private final java.util.Set<String> reportedRefusals = java.util.concurrent.ConcurrentHashMap.newKeySet();
     private final RouterOutageTracker outageTracker;
 
     @Async("taskExecutor")
@@ -109,15 +110,28 @@ public class RouterTelemetryWorker {
 
     private int activeEntries(MikrotikConnection conn, NetworkRouter router, String printCommand) {
         try {
-            Integer count = RouterOsReplies.rowCount(conn.executeCommand(printCommand, "=.proplist=.id"));
+            List<Map<String, String>> reply = conn.executeCommand(printCommand, "=.proplist=.id");
+            Integer count = RouterOsReplies.rowCount(reply);
             if (count == null) {
-                log.warn("Router {} refused {}; active count not read", router.getName(), printCommand);
+                reportRefusal(router, printCommand, RouterOsReplies.refusalReason(reply));
                 return 0;
             }
             return count;
         } catch (Exception e) {
             log.warn("Could not read {} from {}: {}", printCommand, router.getName(), e.getMessage());
             return 0;
+        }
+    }
+
+    /**
+     * A refusal repeats on every cycle (30 s) for as long as its cause lasts, so it is
+     * logged once per router, command and reason, with the router's own words.
+     */
+    private void reportRefusal(NetworkRouter router, String printCommand, String reason) {
+        String key = router.getIdxno() + "|" + printCommand + "|" + reason;
+        if (reportedRefusals.add(key)) {
+            log.warn("Router {} refused {}: {}; active count not read (logged once per reason)",
+                    router.getName(), printCommand, reason);
         }
     }
 

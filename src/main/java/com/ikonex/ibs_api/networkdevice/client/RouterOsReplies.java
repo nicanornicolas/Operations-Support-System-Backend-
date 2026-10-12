@@ -70,6 +70,21 @@ public final class RouterOsReplies {
         return rows;
     }
 
+    /** The router's own words for a refused command ({@code !trap} / {@code !fatal}), or "no reason given". */
+    public static String refusalReason(List<Map<String, String>> reply) {
+        for (Map<String, String> sentence : reply) {
+            String type = sentence.get(REPLY_KEY) != null ? sentence.get(REPLY_KEY) : sentence.get("type");
+            if ("!trap".equals(type) || "!fatal".equals(type)) {
+                String message = sentence.get("message");
+                String category = sentence.get("category");
+                if (message != null && !message.isBlank()) {
+                    return category != null ? message.trim() + " (category " + category.trim() + ")" : message.trim();
+                }
+            }
+        }
+        return "no reason given";
+    }
+
     /**
      * Board temperature from {@code /system/health/print}, or null when the board
      * has no sensor. RouterOS v6 returns one row with a {@code temperature}
