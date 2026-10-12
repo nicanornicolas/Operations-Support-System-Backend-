@@ -1,5 +1,6 @@
 package com.ikonex.ibs_api.customer.service;
 
+import com.ikonex.ibs_api.radius.service.RadiusLoginEntries;
 import com.ikonex.ibs_api.common.exception.ApiException;
 import com.ikonex.ibs_api.common.util.MacUtils;
 import com.ikonex.ibs_api.customer.dto.CustomerDeviceRequest;
@@ -256,6 +257,7 @@ public class CustomerDeviceService {
     }
 
     private void syncRadiusUserForServiceType(String macAddress, String rateLimit, String serviceType) {
+        RadiusLoginEntries.claim(jdbcTemplate, java.util.List.of(macAddress));
         deleteRadiusUser(macAddress);
         jdbcTemplate.update(
                 "INSERT INTO radcheck (username, attribute, op, value) VALUES (?, 'Cleartext-Password', ':=', ?)",
