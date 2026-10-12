@@ -57,12 +57,18 @@ public class SessionRecordRetention {
             return;
         }
         try {
-            // radacct carries no company: it is platform housekeeping
+            // Accounting rows belong to the company of the router that sent them, so each
+            // company's rows are handled under that company; platform scope handles only
+            // the rows without a company (it may read every row but change none of a
+            // company's once radacct is under row security, wave 7 stage 7.3).
             int[] accounting = tenantRunner.callAsPlatform(ACTOR,
-                    () -> new int[] {closeSilentAccounting(), deleteOldAccounting()});
+                    () -> new int[] {closeSilentAccounting(null), deleteOldAccounting(null)});
             int[] abandoned = new int[1];
-            tenantRunner.forEachTenant(ACTOR,
-                    company -> abandoned[0] += deleteAbandonedPurchases(company.getId()));
+            tenantRunner.forEachTenant(ACTOR, company -> {
+                accounting[0] += closeSilentAccounting(company.getId());
+                accounting[1] += deleteOldAccounting(company.getId());
+                abandoned[0] += deleteAbandonedPurchases(company.getId());
+            });
             log.info("SESSION_RETENTION closed_silent_accounting={} deleted_old_accounting={} "
                             + "deleted_abandoned_purchases={}", accounting[0], accounting[1], abandoned[0]);
         } catch (RuntimeException ex) {
@@ -75,14 +81,15 @@ public class SessionRecordRetention {
      * the last moment it was heard from. Rows of a router that is in an outage right now are
      * left alone: its sessions are silent because the router is down, and it may come back.
      */
-    int closeSilentAccounting() {
+    int closeSilentAccounting(java.util.UUID tenantId) {
         return jdbcTemplate.update("""
                 UPDATE radacct ra
                    SET acctstoptime = COALESCE(ra.acctupdatetime, ra.acctstarttime),
                        acctsessiontime = COALESCE(ra.acctsessiontime, GREATEST(0, CAST(EXTRACT(EPOCH FROM
                            (COALESCE(ra.acctupdatetime, ra.acctstarttime) - ra.acctstarttime)) AS bigint))),
                        acctterminatecause = COALESCE(NULLIF(ra.acctterminatecause, ''), 'Lost-Carrier')
-                 WHERE ra.acctstoptime IS NULL
+                 WHERE ra.tenant_id IS NOT DISTINCT FROM CAST(? AS uuid)
+                   AND ra.acctstoptime IS NULL
                    AND COALESCE(ra.acctupdatetime, ra.acctstarttime) < LOCALTIMESTAMP - MAKE_INTERVAL(hours => ?)
                    AND NOT EXISTS (
                        SELECT 1
@@ -90,18 +97,19 @@ public class SessionRecordRetention {
                        JOIN network_device d ON d.router_id = o.router_idxno
                        WHERE o.status = 'IN_PROGRESS'
                          AND split_part(CAST(ra.nasipaddress AS varchar), '/', 1) IN (d.ip_address, d.vpn_ip))
-                """, closeSilentAfterHours);
+                """, tenantId, closeSilentAfterHours);
     }
 
-    int deleteOldAccounting() {
+    int deleteOldAccounting(java.util.UUID tenantId) {
         return inBatches("""
                 DELETE FROM radacct
                  WHERE radacctid IN (
                        SELECT radacctid FROM radacct
-                        WHERE acctstoptime IS NOT NULL
+                        WHERE tenant_id IS NOT DISTINCT FROM CAST(? AS uuid)
+                          AND acctstoptime IS NOT NULL
                           AND acctstoptime < LOCALTIMESTAMP - MAKE_INTERVAL(days => ?)
                         LIMIT ?)
-                """, accountingDays, BATCH);
+                """, tenantId, accountingDays, BATCH);
     }
 
     /**
