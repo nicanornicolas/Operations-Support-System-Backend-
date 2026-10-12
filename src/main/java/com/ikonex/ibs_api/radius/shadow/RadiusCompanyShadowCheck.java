@@ -81,7 +81,7 @@ public class RadiusCompanyShadowCheck {
 
     /**
      * Stage 7.3 in shadow: application writes to the RADIUS tables that row security would
-     * have refused or skipped, recorded by the database (V2026101101). The tables are
+     * have refused or skipped, recorded by the database (V2026101201). The tables are
      * secured only after days with {@code kinds=0}.
      */
     void reportWriteShadow() {
