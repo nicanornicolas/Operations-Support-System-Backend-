@@ -430,6 +430,19 @@ public class SecurityConfig {
                         "/api/v1/customers/*/notes")
                         .hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "03")
                 .requestMatchers(HttpMethod.POST, "/api/v1/customers/*/notes").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "03")
+                // The customer register is a staff screen: no investor (04) or customer (05) login.
+                // Finance (03) reads and edits but does not create or delete a customer.
+                .requestMatchers(HttpMethod.POST, "/api/v1/customers").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
+                .requestMatchers(HttpMethod.DELETE, "/api/v1/customers/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
+                .requestMatchers("/api/v1/customers", "/api/v1/customers/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "03")
+                // Package catalogue: staff read it, the company admin and management change it.
+                // (/api/v1/system/packages/active is public, permitted above.)
+                .requestMatchers(HttpMethod.GET, "/api/v1/system/packages", "/api/v1/system/packages/**")
+                    .hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "03")
+                .requestMatchers("/api/v1/system/packages", "/api/v1/system/packages/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
+                // Tickets: staff, and a customer for their own (TicketService). No investor login.
+                .requestMatchers("/api/v1/tickets", "/api/v1/tickets/**")
+                    .hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "03", "CUSTOMER", "05")
                 .anyRequest().authenticated()
             )
             .addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class)
