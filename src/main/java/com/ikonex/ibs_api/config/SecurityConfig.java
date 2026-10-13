@@ -343,6 +343,10 @@ public class SecurityConfig {
                 .requestMatchers(HttpMethod.POST, "/api/v1/pppoe/accounts").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
                 .requestMatchers(HttpMethod.GET, "/api/v1/pppoe/accounts/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
                 .requestMatchers(HttpMethod.PATCH, "/api/v1/pppoe/accounts/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
+                // assigning a package and renewing give service without a payment: staff only
+                .requestMatchers(HttpMethod.POST, "/api/v1/pppoe/subscriptions/activate", "/api/v1/pppoe/subscriptions/renew")
+                    .hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
+                // a customer reads their own subscriptions (owner checked in SubscriptionService)
                 .requestMatchers("/api/v1/pppoe/subscriptions/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "CUSTOMER", "05")
                 // stk-push and payment status; the M-Pesa callback is permitted earlier, so it never reaches this line
                 .requestMatchers("/api/v1/pppoe/payments/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "CUSTOMER", "05")
