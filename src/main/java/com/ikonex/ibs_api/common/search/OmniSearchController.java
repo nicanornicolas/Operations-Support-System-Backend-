@@ -13,7 +13,8 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
-@RequiresPermission(menu = "DASHBOARD")
+// search finds subscribers: whoever may view customers may search (no screen of its own)
+@RequiresPermission(menu = "CUSTOMERS")
 @RestController
 @RequestMapping("/api/v1/search")
 @RequiredArgsConstructor
