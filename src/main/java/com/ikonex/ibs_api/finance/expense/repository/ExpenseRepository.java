@@ -17,6 +17,9 @@ import java.util.UUID;
 
 @Repository
 public interface ExpenseRepository extends JpaRepository<Expense, UUID>, JpaSpecificationExecutor<Expense> {
+
+    /** Within the caller's company: row security shows no other company's expenses. */
+    boolean existsByExpenseNumber(String expenseNumber);
     Page<Expense> findByExpenseDateBetween(LocalDate startDate, LocalDate endDate, Pageable pageable);
     Page<Expense> findByCategoryAndExpenseDateBetween(ExpenseCategory category, LocalDate startDate, LocalDate endDate, Pageable pageable);
     Page<Expense> findByExpenseDateBetweenAndStationIdAndCompanyId(LocalDate startDate, LocalDate endDate, String stationId, String companyId, Pageable pageable);
