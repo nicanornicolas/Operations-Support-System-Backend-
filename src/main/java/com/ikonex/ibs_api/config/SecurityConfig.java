@@ -278,6 +278,7 @@ public class SecurityConfig {
                     return new AuthorizationDecision(isIpValid || isTokenValid);
                 })
                 .requestMatchers(HttpMethod.POST, "/api/v1/auth/sysadmins").hasRole("SYSADMIN")
+                .requestMatchers(HttpMethod.POST, "/api/v1/auth/sysadmins/*/unlock").hasRole("SYSADMIN")
                 .requestMatchers(HttpMethod.GET, "/api/system-users", "/api/system-users/**")
                     .hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "03")
                 .requestMatchers("/api/system-users", "/api/system-users/**")
