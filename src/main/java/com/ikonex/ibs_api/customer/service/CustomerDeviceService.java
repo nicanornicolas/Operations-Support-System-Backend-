@@ -78,7 +78,7 @@ public class CustomerDeviceService {
     public CustomerDeviceResponse registerMabDevice(CustomerDeviceRequest request, String serviceType, String bandwidthProfile, Long packageId) {
         String normalizedMac = normalizeMacAddress(request.getMacAddress());
 
-        CustomerDevice device = customerDeviceRepository.findByMacAddress(normalizedMac)
+        CustomerDevice device = customerDeviceRepository.findInBoundCompany(normalizedMac)
                 .orElseGet(() -> CustomerDevice.builder()
                         .customerIdxno(request.getCustomerIdxno())
                         .macAddress(normalizedMac)
@@ -112,7 +112,7 @@ public class CustomerDeviceService {
     @Transactional
     public CustomerDeviceResponse registerDevice(CustomerDeviceRequest request) {
         String normalizedMac = normalizeMacAddress(request.getMacAddress());
-        if (customerDeviceRepository.existsByMacAddress(normalizedMac)) {
+        if (customerDeviceRepository.findInBoundCompany(normalizedMac).isPresent()) {
             throw new ApiException("MAC address is already registered", HttpStatus.CONFLICT);
         }
 
