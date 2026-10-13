@@ -176,6 +176,13 @@ public AuthResponse verify(
                 .build();
     }
 
+    static void requirePasswordPolicy(String password) {
+        if (password == null || password.isBlank() || !PASSWORD_POLICY.matcher(password).matches()) {
+            throw new ApiException("Password must be at least 12 characters with at least one number, one lowercase, and one uppercase letter",
+                    HttpStatus.BAD_REQUEST);
+        }
+    }
+
     @Transactional
     public synchronized AuthResponse createSysAdmin(
             String username,
@@ -183,10 +190,7 @@ public AuthResponse verify(
             String password,
             String auditAction,
             String auditEndpoint) {
-        if (password == null || password.isBlank() || !PASSWORD_POLICY.matcher(password).matches()) {
-            throw new ApiException("Password must be at least 12 characters with at least one number, one lowercase, and one uppercase letter",
-                    HttpStatus.BAD_REQUEST);
-        }
+        requirePasswordPolicy(password);
 
         if (apiUserRepository.findByUsername(username).isPresent()) {
             throw new ApiException("Username already exists", HttpStatus.CONFLICT);

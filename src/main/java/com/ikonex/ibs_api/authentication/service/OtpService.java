@@ -71,6 +71,9 @@ public class OtpService {
                 .orElseThrow(() -> new RuntimeException("User not found"));
 
         user.setPassword(passwordEncoder.encode(request.getNewPassword()));
+        // the emailed code proves ownership, so a lock from wrong passwords ends with it
+        user.setAccountLocked(false);
+        user.setFailedLoginAttempts(0);
         userRepository.save(user);
 
         log.info("Password reset successfully for {}", email);

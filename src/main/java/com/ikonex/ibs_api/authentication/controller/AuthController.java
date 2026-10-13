@@ -57,6 +57,7 @@ public class AuthController {
 
     private final AuthService authService;
     private final OtpService otpService;
+    private final com.ikonex.ibs_api.authentication.service.AccountRecoveryService accountRecoveryService;
     private final AuditLogService auditLogService;
     private final SysAdminAuthService sysAdminAuthService;
     private final PasswordEncoder passwordEncoder;
@@ -267,6 +268,25 @@ public class AuthController {
             jwtBlacklistService.blacklistToken(token, username, expiration);
         }
         return ResponseFactory.success("Logged out successfully", "Token revoked");
+    }
+
+    @Operation(summary = "Change my own password while signed in", security = @SecurityRequirement(name = "bearerAuth"))
+    @PostMapping("/change-password")
+    @PublicEndpoint("POST /api/v1/auth/change-password — any signed-in account changes its own password; the current password is checked")
+    public ResponseEntity<ApiResponse<Void>> changeOwnPassword(
+            @jakarta.validation.Valid @RequestBody com.ikonex.ibs_api.authentication.dto.ChangeOwnPasswordRequest request) {
+        accountRecoveryService.changeOwnPassword(request.getCurrentPassword(), request.getNewPassword());
+        return ResponseFactory.success("Password changed", null);
+    }
+
+    @Operation(summary = "Unlock a SYSADMIN account locked after repeated wrong passwords",
+               security = @SecurityRequirement(name = "bearerAuth"))
+    @PreAuthorize("hasRole('SYSADMIN')")
+    @PostMapping("/sysadmins/{username}/unlock")
+    @RequiresPermission(menu = "SYSTEM_USERS", action = com.ikonex.ibs_api.security.permission.Action.EDIT)
+    public ResponseEntity<ApiResponse<Void>> unlockSysAdmin(@org.springframework.web.bind.annotation.PathVariable String username) {
+        accountRecoveryService.unlockSysAdmin(username);
+        return ResponseFactory.success("System administrator unlocked", null);
     }
 
     @Operation(summary = "Step-up re-authentication — verifies the password and issues a 10-minute step-up token",
