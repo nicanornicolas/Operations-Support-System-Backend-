@@ -63,6 +63,11 @@ public class Investor {
     @Builder.Default
     private String status = ACTIVE;
 
+    /** INVESTOR, or COMPANY for the record that stands for a company as payer of its own system fee. */
+    @Column(name = "kind", nullable = false, length = 20, updatable = false)
+    @Builder.Default
+    private String kind = "INVESTOR";
+
     @Column(name = "created_by", length = 100, updatable = false)
     private String createdBy;
 

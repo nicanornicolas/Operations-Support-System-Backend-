@@ -64,6 +64,19 @@ public class FeeSuspensionGuard {
                     blockedBy = "router " + routerId;
                 }
             }
+            // a router no investor holds is the company's own: its standing agreement decides
+            if (blockedBy == null && companyCode != null && !companyCode.isBlank()) {
+                Integer own = jdbc.queryForObject("SELECT count(*) FROM investor_agreements a JOIN companies c "
+                        + "ON c.id = a.tenant_id WHERE lower(btrim(c.code)) = lower(btrim(?)) AND a.kind = 'COMPANY' "
+                        + "AND a.status = 'ACTIVE' AND a.fee_status = 'SUSPENDED' "
+                        + "AND (CAST(? AS bigint) IS NULL OR NOT EXISTS (SELECT 1 FROM router_ownership_history roh "
+                        + "WHERE roh.router_id = CAST(? AS bigint) AND roh.start_date <= now() "
+                        + "AND (roh.end_date IS NULL OR roh.end_date > now())))", Integer.class,
+                        companyCode, routerId, routerId);
+                if (own != null && own > 0) {
+                    blockedBy = "the own routers of company " + companyCode;
+                }
+            }
         } catch (DataAccessException ex) {
             log.error("PLATFORM_FEES suspension check failed, sale allowed: {}", ex.getMessage());
             return;

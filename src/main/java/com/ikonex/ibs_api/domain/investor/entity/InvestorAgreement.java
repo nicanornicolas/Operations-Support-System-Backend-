@@ -28,6 +28,11 @@ public class InvestorAgreement {
     @Column(name = "investor_id", nullable = false)
     private UUID investorId;
 
+    /** INVESTOR, or COMPANY for a company's own standing agreement (what no investor holds). */
+    @Column(name = "kind", nullable = false, length = 20)
+    @Builder.Default
+    private String kind = "INVESTOR";
+
     @Column(name = "name", nullable = false, length = 120)
     private String name;
 

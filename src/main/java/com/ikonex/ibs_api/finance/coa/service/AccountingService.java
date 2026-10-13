@@ -202,6 +202,34 @@ public class AccountingService {
                 : postingRepository.sumAllAmountsByCompany(scope);
     }
 
+    /**
+     * One balanced entry between two accounts of one company's books, with no other
+     * dimension (so it is attributed to no router and no investor). Safe to repeat: an entry
+     * already posted for this source is left alone.
+     *
+     * @return true when the entry was posted now, false when it was there already
+     */
+    @Transactional
+    public boolean postEntry(UUID sourceId, String sourceType, BigDecimal amount, String companyCode,
+                             String debitAccountCode, String creditAccountCode, String memo,
+                             LocalDateTime occurredAt) {
+        if (sourceId == null || sourceType == null || sourceType.isBlank() || companyCode == null || companyCode.isBlank()) {
+            throw new IllegalArgumentException("A ledger entry needs its source and its company");
+        }
+        String debit = canonical(debitAccountCode);
+        String credit = canonical(creditAccountCode);
+        if (postingRepository.existsBySourceTypeAndSourceIdAndAccountCode(sourceType, sourceId, debit)) {
+            return false;
+        }
+        BigDecimal value = requirePositive(amount, "Entry amount");
+        AccountPosting d = posting(debit, sourceType, sourceId, value, occurredAt, memo);
+        AccountPosting c = posting(credit, sourceType, sourceId, value.negate(), occurredAt, memo);
+        d.setCompanyId(companyCode);
+        c.setCompanyId(companyCode);
+        postingRepository.saveAll(List.of(d, c));
+        return true;
+    }
+
     private AccountPosting posting(String accountCode,
                                    String sourceType,
                                    java.util.UUID sourceId,

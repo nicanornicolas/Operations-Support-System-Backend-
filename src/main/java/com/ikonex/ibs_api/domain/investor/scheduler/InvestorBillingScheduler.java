@@ -51,11 +51,14 @@ public class InvestorBillingScheduler {
     private final TenantRunner tenantRunner;
     private final TransactionTemplate transactionTemplate;
     private final com.ikonex.ibs_api.domain.platformfee.PlatformFeeService platformFeeService;
+    private final com.ikonex.ibs_api.domain.platformfee.CompanyAgreementService companyAgreements;
 
     @Scheduled(cron = "0 0 1 1 * *")
     public void runMonthEndBilling() {
         YearMonth previousMonth = YearMonth.now().minusMonths(1);
         log.info("Starting month-end billing for period: {}", previousMonth);
+        // every company is billed through its own standing agreement for what no investor holds
+        companyAgreements.ensureAllQuietly();
 
         List<InvestorAgreement> activeAgreements = agreementRepository.findAll().stream()
                 .filter(a -> a.getStatus() == AgreementStatus.ACTIVE)
@@ -124,8 +127,12 @@ public class InvestorBillingScheduler {
             return false;
         }
 
-        BigDecimal hotspotGrossRevenue = queryHotspotGrossRevenue(agreement, period);
-        int activePppoeSubscribers = queryActivePppoeSubscribers(agreement, period);
+        // a company's own standing agreement is charged on what no investor agreement holds
+        boolean own = "COMPANY".equals(agreement.getKind());
+        BigDecimal hotspotGrossRevenue = own ? queryUnheldHotspotRevenue(agreement, period)
+                : queryHotspotGrossRevenue(agreement, period);
+        int activePppoeSubscribers = own ? queryUnheldPppoePayers(agreement, period)
+                : queryActivePppoeSubscribers(agreement, period);
 
         List<RevenueShareRule> hotspotRules = rulesFor(agreement, RevenueShareServiceType.HOTSPOT);
         List<RevenueShareRule> pppoeRules = rulesFor(agreement, RevenueShareServiceType.PPPOE);
@@ -200,6 +207,45 @@ public class InvestorBillingScheduler {
 
         Integer count = jdbcTemplate.queryForObject(sql, Integer.class, agreement.getId(), agreement.getCompanyId(),
                 start, end);
+        return count == null ? 0 : count;
+    }
+
+    /** Hotspot income of the company in the month that was posted under no investor agreement. */
+    private BigDecimal queryUnheldHotspotRevenue(InvestorAgreement agreement, YearMonth period) {
+        LocalDateTime start = period.atDay(1).atStartOfDay();
+        LocalDateTime end = period.plusMonths(1).atDay(1).atStartOfDay();
+        return jdbcTemplate.queryForObject("""
+                SELECT GREATEST(COALESCE(-SUM(amount), 0), 0)
+                FROM account_postings
+                WHERE tenant_id = ?
+                  AND investor_agreement_id IS NULL
+                  AND service_type IN ('HOTSPOT', 'TV')
+                  AND account_code IN ('4100', '4110', '4120', '4130', 'HOTSPOT_REVENUE')
+                  AND occurred_at >= ? AND occurred_at < ?
+                """, BigDecimal.class, agreement.getCompanyId(), start, end);
+    }
+
+    /**
+     * PPPoE customers who paid in the month on an account whose router no investor held when
+     * they paid (or that has no router). Each customer counts once.
+     */
+    private int queryUnheldPppoePayers(InvestorAgreement agreement, YearMonth period) {
+        LocalDateTime start = period.atDay(1).atStartOfDay();
+        LocalDateTime end = period.plusMonths(1).atDay(1).atStartOfDay();
+        Integer count = jdbcTemplate.queryForObject("""
+                SELECT COUNT(DISTINCT pa.id)
+                FROM pppoe_payments pp
+                JOIN pppoe_accounts pa ON pa.id = pp.account_id AND pa.tenant_id = pp.tenant_id
+                WHERE pp.tenant_id = ?
+                  AND pp.status = 'COMPLETED'
+                  AND COALESCE(pp.updated_at, pp.created_at) >= ?
+                  AND COALESCE(pp.updated_at, pp.created_at) < ?
+                  AND NOT EXISTS (
+                      SELECT 1 FROM router_ownership_history roh
+                       WHERE roh.router_id = pa.network_device_id AND roh.tenant_id = pp.tenant_id
+                         AND roh.start_date <= COALESCE(pp.updated_at, pp.created_at)
+                         AND (roh.end_date IS NULL OR roh.end_date > COALESCE(pp.updated_at, pp.created_at)))
+                """, Integer.class, agreement.getCompanyId(), start, end);
         return count == null ? 0 : count;
     }
 
