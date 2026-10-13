@@ -141,8 +141,14 @@ class CompanyRequiredInterceptorTest {
                 "NotificationProviderController",
                 "PaymentController.triggerReconciliation",
                 // platform fee book (2026-10-09): payments received, fee terms per company, refresh
+                // platform fees: the platform's own book and settings (owner, 2026-10-12)
+                "PlatformFeeController.chooseReceivingAccount",
+                "PlatformFeeController.ensureCompanyAgreements",
+                "PlatformFeeController.payNow",
                 "PlatformFeeController.recordPayment",
                 "PlatformFeeController.refresh",
+                "PlatformFeeController.runReminders",
+                "PlatformFeeController.syncLedger",
                 "PlatformFeeController.updateTerms",
                 "RegionController",
                 "SettingsController",
