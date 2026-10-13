@@ -52,6 +52,7 @@ public class PlatformFeeController {
     private final PlatformLedgerService platformLedger;
     private final CompanyAgreementService companyAgreements;
     private final PlatformFeeCollectionService collection;
+    private final PlatformFeeReminderService reminders;
     private final com.ikonex.ibs_api.platform.tenancy.CompanyWork companyWork;
     private final CompanyAssignment companyAssignment;
     private final TenantRegistry tenantRegistry;
@@ -164,6 +165,17 @@ public class PlatformFeeController {
                     .error("PLATFORM_FEE_CALLBACK failed; the status check will settle it: {}", e.getMessage(), e);
         }
         return ResponseEntity.ok("OK");
+    }
+
+    @PostMapping("/reminders/run")
+    @io.swagger.v3.oas.annotations.Operation(summary = "Send today's system fee reminders now",
+            description = "The same run as each morning's. A reminder already queued for a charge, stage and "
+                    + "phone is not queued again, so running it twice sends nothing twice.")
+    @PreAuthorize("hasRole('SYSADMIN')")
+    @PlatformWrite(PLATFORM_BOOK)
+    public ResponseEntity<ApiResponse<PlatformFeeReminderService.RunResult>> runReminders() {
+        return ResponseFactory.success("Reminders queued",
+                reminders.run(java.time.LocalDate.now(java.time.ZoneId.of("Africa/Nairobi"))));
     }
 
     /** Terms of one company; they apply to agreements made after the change. */

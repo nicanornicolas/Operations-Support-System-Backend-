@@ -25,6 +25,10 @@ public class FeeSuspensionGuard {
     public static final String MESSAGE =
             "New purchases are paused on this network. Please contact your internet provider.";
 
+    public static final String STAFF_MESSAGE = "Sales on this router are suspended because the system fee is unpaid. "
+            + "They resume as soon as it is paid: the company admin pays under Finance > Expenses, an investor "
+            + "in the investor portal.";
+
     private final JdbcTemplate jdbc;
     private final boolean enforced;
 
@@ -40,8 +44,26 @@ public class FeeSuspensionGuard {
      * @param companyCode the company the sale belongs to
      */
     public void requireSalesAllowed(Long routerId, String companyCode) {
+        if (blockedBy(routerId, companyCode) != null) {
+            throw new ApiException(MESSAGE, HttpStatus.FORBIDDEN);
+        }
+    }
+
+    /**
+     * The same rule for what staff do in place of a customer's purchase: minting vouchers and
+     * recording a cash or bank payment that renews a subscription. Without it a suspended
+     * company would simply sell by hand. Answers staff, so it says why.
+     */
+    public void requireStaffSaleAllowed(Long routerId, String companyCode) {
+        if (blockedBy(routerId, companyCode) != null) {
+            throw new ApiException(STAFF_MESSAGE, HttpStatus.FORBIDDEN);
+        }
+    }
+
+    /** What is suspended, or null when the sale may go ahead (always null while not enforced). */
+    private String blockedBy(Long routerId, String companyCode) {
         if (!enforced) {
-            return;
+            return null;
         }
         String blockedBy = null;
         try {
@@ -79,11 +101,11 @@ public class FeeSuspensionGuard {
             }
         } catch (DataAccessException ex) {
             log.error("PLATFORM_FEES suspension check failed, sale allowed: {}", ex.getMessage());
-            return;
+            return null;
         }
         if (blockedBy != null) {
             log.warn("PLATFORM_FEES sale refused: {} is suspended for unpaid system fees", blockedBy);
-            throw new ApiException(MESSAGE, HttpStatus.FORBIDDEN);
         }
+        return blockedBy;
     }
 }

@@ -660,6 +660,10 @@ public class HotspotSessionService {
                     + "Use voucherType DEMO or MIGRATION here.", HttpStatus.BAD_REQUEST);
         }
         MintScope scope = resolveMintScope(request.getCompanyId(), request.getStationId(), request.getDeviceId());
+        // free vouchers would be a way round the cut-off; compensation for an outage is not minted here
+        if (feeSuspensionGuard != null) {
+            feeSuspensionGuard.requireStaffSaleAllowed(request.getDeviceId(), scope.companyId());
+        }
 
         Optional<String> key = voucherIdempotencyService.normalizeKey(idempotencyKey);
         VoucherIdempotencyService.Claim claim = null;

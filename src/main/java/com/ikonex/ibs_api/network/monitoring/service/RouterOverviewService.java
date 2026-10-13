@@ -34,7 +34,8 @@ import java.util.Map;
 public class RouterOverviewService {
 
     static final ZoneId NAIROBI = ZoneId.of("Africa/Nairobi");
-    private static final String REVENUE_CODE = "(ap.account_code LIKE '4%' OR ap.account_code IN ('HOTSPOT_REVENUE', 'PPPOE_REVENUE'))";
+    /** 4700 is the platform's own system fee income: never part of a company's, or all companies', revenue. */
+    private static final String REVENUE_CODE = "((ap.account_code LIKE '4%' AND ap.account_code <> '4700') OR ap.account_code IN ('HOTSPOT_REVENUE', 'PPPOE_REVENUE'))";
     /** A router whose last reading is older than this is reported offline. */
     private static final Duration FRESH = Duration.ofMinutes(3);
     /** Accounting rows are deleted 90 days after they end, so "registered" cannot reach further back. */

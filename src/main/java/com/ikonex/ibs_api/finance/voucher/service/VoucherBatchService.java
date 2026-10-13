@@ -49,6 +49,10 @@ public class VoucherBatchService {
     public static final long DUPLICATE_WINDOW_SECONDS = 60;
     public static final String POSSIBLE_DUPLICATE_BATCH = "POSSIBLE_DUPLICATE_BATCH";
 
+    /** Optional so the unit tests that build this service by hand need not supply it. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ikonex.ibs_api.domain.platformfee.FeeSuspensionGuard feeSuspensionGuard;
+
     private final VoucherBatchRepository voucherBatchRepository;
     private final HotspotSessionService hotspotSessionService;
     private final HotspotSessionRepository hotspotSessionRepository;
@@ -82,6 +86,10 @@ public class VoucherBatchService {
             throw new CodedApiException(HotspotSessionService.COMPANY_CONTEXT_REQUIRED,
                     "Select a company (companyId or tenant context) before minting a voucher batch",
                     HttpStatus.BAD_REQUEST);
+        }
+        // vouchers are sales made ahead: none are minted where sales are suspended for unpaid system fees
+        if (feeSuspensionGuard != null) {
+            feeSuspensionGuard.requireStaffSaleAllowed(request.getDeviceId(), companyScope);
         }
         String channel = normalizeChannel(request.getChannel());
         int quantity = clampQuantity(request.getQuantity());
