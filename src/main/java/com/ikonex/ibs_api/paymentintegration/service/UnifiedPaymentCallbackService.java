@@ -239,6 +239,8 @@ public class UnifiedPaymentCallbackService {
             if (isTv) {
                 eventPublisher.publishEvent(new TvPaymentSettledEvent(payment.getId()));
             }
+            eventPublisher.publishEvent(new com.ikonex.ibs_api.paymentintegration.event.PaymentConfirmedEvent(
+                    phone, payment.getCompanyId(), payment.getAmount(), mpesaReceipt, isTv ? "TV" : "HOTSPOT", null));
 
             // Internet access follows the money, not the GL write: a PAID_GL_PENDING
             // payment is still paid and must be connected; the GL is force-posted later.

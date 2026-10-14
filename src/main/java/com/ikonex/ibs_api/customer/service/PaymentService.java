@@ -36,6 +36,7 @@ import java.util.UUID;
 @Service
 @RequiredArgsConstructor
 public class PaymentService {
+    private final org.springframework.context.ApplicationEventPublisher eventPublisher;
     private final PppoePaymentRepository pppoePaymentRepository;
     private final MpesaService mpesaService;
     private final SubscriptionService subscriptionService;
@@ -333,6 +334,8 @@ public class PaymentService {
         UUID accountId = payment.getAccount() != null ? payment.getAccount().getId() : null;
         UUID subscriptionId = payment.getSubscription() != null ? payment.getSubscription().getId() : null;
         subscriptionService.renewOrReactivateSubscriptionForPayment(payment.getCustomerId(), accountId, subscriptionId);
+        eventPublisher.publishEvent(new com.ikonex.ibs_api.paymentintegration.event.PaymentConfirmedEvent(
+                payment.getPhoneNumber(), companyId, payment.getAmount(), trimmedReceipt, "PPPOE", payment.getCustomerIdxno()));
     }
 
     /**
