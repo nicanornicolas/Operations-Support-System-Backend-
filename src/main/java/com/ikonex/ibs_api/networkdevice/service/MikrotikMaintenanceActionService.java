@@ -126,6 +126,9 @@ public class MikrotikMaintenanceActionService {
      * how a rotated RADIUS secret reaches a router.
      * The web service stays open to subscribers: the hotspot redirect is served by it, and
      * limiting it to the mesh takes every captive portal on the router down.
+     * Customer ports on bridge-subscribers get split horizon (horizon=1): they reach the router
+     * but not each other, as on routers linked by ZTP. Routers whose customer bridge has another
+     * name are left as they are.
      * Explicitly NO factory reset and no hotspot-user wipe.
      */
     public void reprovision() {
@@ -147,6 +150,7 @@ public class MikrotikMaintenanceActionService {
                 :do {/system ntp client servers remove [find]} on-error={}
                 /system ntp client servers add address="%s"
                 /system clock set time-zone-name="%s"
+                :do {/interface bridge port set [find where bridge="bridge-subscribers"] horizon=1} on-error={}
                 """.formatted(
                 controllerTunnelIp, controllerTunnelIp, quote(radiusSecret),
                 controllerTunnelIp, quote(radiusSecret),

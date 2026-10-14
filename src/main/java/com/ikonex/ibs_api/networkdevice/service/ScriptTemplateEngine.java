@@ -186,7 +186,12 @@ public class ScriptTemplateEngine {
 /snmp community add name="{{community}}" addresses="{{controller}}/32" read-access=yes write-access=no security=none
 /snmp set enabled=yes trap-community="{{community}}" trap-version=2
 
-# 5. One subscriber bridge over every port except the WAN port, untagged
+# 5. One subscriber bridge over every port except the WAN port, untagged.
+# Split horizon: a port forwards to the router only, never to another customer port. A customer's
+# own router on one port can then not disturb customers on the others (ADRINOLD-WESTLANDS,
+# 9-13 Oct 2026: hotspot sign-ins on ether2 collapsed while a PPPoE customer's router sat on ether3,
+# and recovered once it was unplugged). Hotspot, PPPoE and DHCP all talk to the router, so
+# nothing customers use needs one port to reach another.
 :if ([:len [/interface bridge find name="bridge-subscribers"]] = 0) do={
     /interface bridge add name="bridge-subscribers" protocol-mode=rstp vlan-filtering=no igmp-snooping=no comment="IBS subscriber bridge"
 }
@@ -201,7 +206,7 @@ public class ScriptTemplateEngine {
 :foreach port in=[/interface ethernet find] do={
     :local portName [/interface ethernet get $port name]
     :if ($portName != "{{wan}}") do={
-        :do { /interface bridge port add bridge="bridge-subscribers" interface=$portName comment="IBS subscriber port" } on-error={}
+        :do { /interface bridge port add bridge="bridge-subscribers" interface=$portName horizon=1 comment="IBS subscriber port" } on-error={}
     }
 }
 """;

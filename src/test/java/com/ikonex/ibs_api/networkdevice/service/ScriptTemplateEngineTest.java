@@ -55,6 +55,8 @@ class ScriptTemplateEngineTest {
         assertTrue(script.contains("endpoint-address=\"198.51.100.10\" endpoint-port=51820"));
         // one untagged bridge, no VLANs
         assertTrue(script.contains("bridge=\"bridge-subscribers\" interface=$portName"));
+        // split horizon: customer ports reach the router, never each other
+        assertTrue(script.contains("interface=$portName horizon=1"));
         assertFalse(script.contains("vlan-id"));
         // a technician on a customer port keeps WinBox by MAC address
         assertTrue(script.contains("/interface list member add list=\"LAN\" interface=\"bridge-subscribers\""));
