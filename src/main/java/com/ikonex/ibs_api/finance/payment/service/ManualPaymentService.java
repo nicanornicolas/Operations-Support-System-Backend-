@@ -43,6 +43,7 @@ import java.util.UUID;
 @Service
 @RequiredArgsConstructor
 public class ManualPaymentService {
+    private final org.springframework.context.ApplicationEventPublisher eventPublisher;
 
     private static final ZoneId EAT_ZONE = ZoneId.of("Africa/Nairobi");
     private static final Set<String> ALLOWED_CHANNELS = Set.of("CASH", "BANK_TRANSFER");
@@ -117,6 +118,8 @@ public class ManualPaymentService {
             settleInvoice(request.getInvoiceId(), targetCompany, referenceNumber);
         }
 
+        eventPublisher.publishEvent(new com.ikonex.ibs_api.paymentintegration.event.PaymentConfirmedEvent(
+                customer.getPhoneNumber(), targetCompany, amount, referenceNumber, "MANUAL", customer.getIdxno()));
         log.info("[MANUAL-PAYMENT] Recorded {} payment {} for customer idxno {} amounting {}",
                 channel, referenceNumber, customer.getIdxno(), amount);
 
