@@ -293,6 +293,7 @@ public class SecurityConfig {
 
                     // Authentication Endpoints (explicitly listed - no wildcards)
                     "/api/v1/auth/userlogin",
+                    "/api/v1/auth/userlogin/verify",
                     "/api/v1/auth/sysadminlogin",
                     "/api/v1/auth/forgot-password",
                     "/api/v1/auth/reset-password",

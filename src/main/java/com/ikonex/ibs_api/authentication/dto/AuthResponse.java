@@ -9,5 +9,7 @@ public class AuthResponse {
 
     private String username;
     private String role;
-    private String token; 
+    private String token;
+    /** True when the password was accepted and an emailed sign-in code must be entered next; no token yet. */
+    private Boolean codeRequired;
 }

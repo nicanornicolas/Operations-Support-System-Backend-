@@ -46,6 +46,7 @@ public class AuthService {
     private final com.ikonex.ibs_api.systemsetup.repository.RoleAssignableRepository roleAssignableRepository;
     private final com.ikonex.ibs_api.domain.investor.repository.InvestorAgreementRepository investorAgreementRepository;
     private final com.ikonex.ibs_api.domain.investor.repository.RouterOwnershipHistoryRepository routerOwnershipHistoryRepository;
+    private final SignInCodeService signInCode;
     private static final int MAX_FAILED_LOGIN_ATTEMPTS = 5;
 
     public AuthResponse register(RegisterRequest request) {
@@ -164,17 +165,53 @@ public class AuthService {
         }
 
         user.setFailedLoginAttempts(0);
-        user.setLastLoginAt(java.time.LocalDateTime.now());
         userRepository.save(user);
 
-        UserPrincipal userPrincipal = buildUserPrincipal(user);
-        String token = jwtUtil.generateToken(userPrincipal);
+        if (isStaff(user)) {
+            if (signInCode.requiredForStaff()) {
+                signInCode.issue(user.getEmail());
+                return AuthResponse.builder()
+                        .username(user.getUsername())
+                        .role(user.getRole())
+                        .codeRequired(true)
+                        .build();
+            }
+            if (signInCode.deliveryCheckForStaff()) {
+                signInCode.checkDelivery(user.getUsername(), user.getEmail());
+            }
+        }
+        return session(user);
+    }
 
+    /** Second step for staff when sign-in codes are on. Wrong codes are counted, so they are not rolled back. */
+    @org.springframework.transaction.annotation.Transactional(noRollbackFor = ApiException.class)
+    public AuthResponse verifySignInCode(String username, String code) {
+        CustomerUser user = userRepository.findByUsername(username)
+                .orElseThrow(() -> new ApiException("No sign-in code is waiting. Sign in again.", HttpStatus.UNAUTHORIZED));
+        if (Boolean.TRUE.equals(user.getAccountLocked())) {
+            throw new ApiException("Account locked. Contact administrator.", HttpStatus.FORBIDDEN);
+        }
+        if (!Boolean.TRUE.equals(user.getIsactive())) {
+            throw new ApiException("Account is inactive", HttpStatus.FORBIDDEN);
+        }
+        signInCode.verify(user.getEmail(), code);
+        return session(user);
+    }
+
+    private AuthResponse session(CustomerUser user) {
+        user.setLastLoginAt(java.time.LocalDateTime.now());
+        userRepository.save(user);
         return AuthResponse.builder()
                 .username(user.getUsername())
                 .role(user.getRole())
-                .token(token)                  
+                .token(jwtUtil.generateToken(buildUserPrincipal(user)))
                 .build();
+    }
+
+    /** Company admin, management and finance. Investors (04) and customers (05) stay on password only. */
+    private static boolean isStaff(CustomerUser user) {
+        return java.util.Set.of("01", "02", "03").contains(
+                com.ikonex.ibs_api.systemsetup.RoleCodes.normalizeOrOriginal(user.getRole()));
     }
 
     /**
