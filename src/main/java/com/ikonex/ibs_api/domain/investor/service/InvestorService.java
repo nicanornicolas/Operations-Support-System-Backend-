@@ -30,9 +30,9 @@ public class InvestorService {
     private final InvestorBillingSnapshotRepository investorBillingSnapshotRepository;
     private final RouterHealthSnapshotRepository routerHealthSnapshotRepository;
     private final org.springframework.jdbc.core.JdbcTemplate jdbcTemplate;
-
-    private static final BigDecimal HOTSPOT_MAINTENANCE_RATE = new BigDecimal("0.03");
-    private static final BigDecimal PPPOE_MAINTENANCE_FEE = new BigDecimal("25.00");
+    private final InvestorChargeEngine chargeEngine;
+    private final com.ikonex.ibs_api.domain.investor.repository.RevenueShareRuleRepository ruleRepository;
+    private final com.ikonex.ibs_api.platform.tenancy.TenantRegistry tenantRegistry;
 
     /**
      * RB-5.1 scope-aware revenue summary. A null {@code companyId} means platform scope
@@ -51,9 +51,36 @@ public class InvestorService {
         BigDecimal pppoeGrossRevenue = calculateRevenueByServiceType(postings, "PPPOE");
         BigDecimal totalGrossRevenue = hotspotGrossRevenue.add(pppoeGrossRevenue);
 
-        BigDecimal hotspotMaintenanceFee = hotspotGrossRevenue.multiply(HOTSPOT_MAINTENANCE_RATE);
         Integer activePppoeSubscribers = countActivePppoeSubscribers(postings);
-        BigDecimal pppoeMaintenanceFee = PPPOE_MAINTENANCE_FEE.multiply(new BigDecimal(activePppoeSubscribers));
+        // the fee each month-end statement will charge, worked out now with the same rules:
+        // revenue on an investor's routers by that agreement, the rest by the company's own one
+        BigDecimal hotspotMaintenanceFee = BigDecimal.ZERO;
+        BigDecimal pppoeMaintenanceFee = BigDecimal.ZERO;
+        java.util.Map<UUID, List<AccountPosting>> byAgreement = new java.util.HashMap<>();
+        java.util.Map<String, UUID> companyAgreements = new java.util.HashMap<>();
+        for (AccountPosting posting : postings) {
+            UUID agreement = posting.getInvestorAgreementId();
+            if (agreement == null) {
+                String company = posting.getCompanyId();
+                if (!companyAgreements.containsKey(company)) {
+                    companyAgreements.put(company, companyAgreementOf(company));
+                }
+                agreement = companyAgreements.get(company);
+            }
+            if (agreement != null) {
+                byAgreement.computeIfAbsent(agreement, k -> new ArrayList<>()).add(posting);
+            }
+        }
+        for (var entry : byAgreement.entrySet()) {
+            hotspotMaintenanceFee = hotspotMaintenanceFee.add(chargeEngine.calculateMaintenanceFee(
+                    ruleRepository.findByAgreementIdAndServiceTypeAndIsActiveTrue(entry.getKey(),
+                            com.ikonex.ibs_api.domain.investor.entity.RevenueShareServiceType.HOTSPOT),
+                    calculateRevenueByServiceType(entry.getValue(), "HOTSPOT"), 0));
+            pppoeMaintenanceFee = pppoeMaintenanceFee.add(chargeEngine.calculateMaintenanceFee(
+                    ruleRepository.findByAgreementIdAndServiceTypeAndIsActiveTrue(entry.getKey(),
+                            com.ikonex.ibs_api.domain.investor.entity.RevenueShareServiceType.PPPOE),
+                    BigDecimal.ZERO, countActivePppoeSubscribers(entry.getValue())));
+        }
         BigDecimal totalMaintenanceDue = hotspotMaintenanceFee.add(pppoeMaintenanceFee);
 
         BigDecimal netInvestorPayout = totalGrossRevenue.subtract(totalMaintenanceDue);
@@ -113,6 +140,18 @@ public class InvestorService {
                     lastOnline == null ? null : lastOnline.toLocalDateTime(), rs.getString("uptime"),
                     routerRow == null ? null : routerHealthSnapshotRepository.findLatestByRouterId(routerRow));
         }, investorId);
+    }
+
+    /** The company's own standing agreement (kind COMPANY), which is charged on revenue no investor holds. */
+    private UUID companyAgreementOf(String companyCode) {
+        UUID tenantId = companyCode == null ? null : tenantRegistry.getId(companyCode);
+        if (tenantId == null) {
+            return null;
+        }
+        return investorAgreementRepository.findByCompanyIdAndStatus(tenantId, AgreementStatus.ACTIVE).stream()
+                .filter(a -> "COMPANY".equals(a.getKind()))
+                .map(com.ikonex.ibs_api.domain.investor.entity.InvestorAgreement::getId)
+                .findFirst().orElse(null);
     }
 
     private BigDecimal calculateRevenueByServiceType(List<AccountPosting> postings, String serviceType) {
