@@ -41,6 +41,14 @@ public class RegionController {
         return ResponseFactory.success("Region retrieved successfully", response);
     }
 
+    /** Regions are shared by every company, so only the platform renames one. */
+    @PutMapping("/{id}")
+    @org.springframework.security.access.prepost.PreAuthorize("hasRole('SYSADMIN')")
+    public ResponseEntity<ApiResponse<RegionResponse>> updateRegion(@PathVariable Long id,
+            @Valid @RequestBody com.ikonex.ibs_api.network.infrastructure.dto.RegionUpdateRequest request) {
+        return ResponseFactory.success("Region updated successfully", infrastructureService.updateRegion(id, request));
+    }
+
     @DeleteMapping("/{id}")
     public ResponseEntity<ApiResponse<Void>> deleteRegion(@PathVariable Long id) {
         infrastructureService.deleteRegion(id);
