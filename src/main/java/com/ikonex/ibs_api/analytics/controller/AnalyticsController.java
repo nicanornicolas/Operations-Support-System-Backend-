@@ -31,7 +31,8 @@ import java.util.Map;
 @RequiredArgsConstructor
 @Tag(name = "Analytics", description = "Payment and profit-and-loss analytics APIs")
 @SecurityRequirement(name = "bearerAuth")
-@PreAuthorize("hasAnyRole('SYSADMIN','ADMIN','01','02')")
+// finance (03) reads analytics, nothing more (owner decision 2026-10-12); writes are narrowed per action
+@PreAuthorize("hasAnyRole('SYSADMIN','ADMIN','01','02','03')")
 public class AnalyticsController {
 
     private final AnalyticsService analyticsService;
