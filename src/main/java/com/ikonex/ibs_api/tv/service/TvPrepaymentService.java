@@ -95,6 +95,7 @@ public class TvPrepaymentService {
     private final ObjectMapper objectMapper;
     private final TvRateLimiter rateLimiter;
     private final com.ikonex.ibs_api.networkdevice.service.HotspotSessionService hotspotSessionService;
+    private final com.ikonex.ibs_api.domain.platformfee.FeeSuspensionGuard feeSuspensionGuard;
 
     /** A PENDING payment older than this reads as TIMED_OUT (reconciliation window 30 min + slack). */
     @Value("${tv.payment.pending-timeout-minutes:35}")
@@ -257,6 +258,12 @@ public class TvPrepaymentService {
         }
         if (tvProvisioningService.phoneOwnedByOtherTenant(ownerPhone, company)) {
             throw phoneOtherTenant();
+        }
+        // no new purchase on a router (or company) suspended for unpaid system fees, as for hotspot
+        try {
+            feeSuspensionGuard.requireSalesAllowed(caller.routerId(), company);
+        } catch (com.ikonex.ibs_api.common.exception.ApiException paused) {
+            throw new TvApiException(HttpStatus.FORBIDDEN, TvErrorCodes.SALES_PAUSED, paused.getMessage());
         }
         // customerId is honoured only for staff JWTs (never portal, never CUSTOMER/05).
         Long staffCustomerId = caller.isPortal() || caller.isCustomer() ? null : request.getCustomerId();
