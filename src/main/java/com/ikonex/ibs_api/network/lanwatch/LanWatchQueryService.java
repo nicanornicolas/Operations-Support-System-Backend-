@@ -31,6 +31,10 @@ public class LanWatchQueryService {
     @Value("${lan-watch.dhcp-flag-minutes:20}")
     private int dhcpFlagMinutes;
 
+    /** Sign-in health compares the latest check with one about this many minutes older. */
+    @Value("${lan-watch.sign-in-window-minutes:10}")
+    private int signInWindowMinutes;
+
     /** A check older than this is not trusted: the status becomes UNKNOWN. */
     @Value("${lan-watch.stale-after-minutes:15}")
     private int staleAfterMinutes;
@@ -43,6 +47,11 @@ public class LanWatchQueryService {
         return jdbcTemplate.query("""
                 SELECT r.idxno, r.name, r.company_id, last.ok, last.error, good.checked_at,
                        good.hotspot_hosts, good.foreign_hosts, good.rogue_dhcp_servers,
+                       good.radius_requests, good.radius_accepts, good.radius_rejects, good.radius_timeouts,
+                       good.radius_bad_replies, good.radius_note,
+                       ref.radius_requests AS ref_requests, ref.radius_accepts AS ref_accepts,
+                       ref.radius_rejects AS ref_rejects, ref.radius_timeouts AS ref_timeouts,
+                       ref.radius_bad_replies AS ref_bad_replies,
                        COALESCE(ap.seen, 0) AS ap_seen, COALESCE(ap.not_seen, 0) AS ap_not_seen,
                        (good.checked_at IS NULL OR good.checked_at < now() - make_interval(mins => ?)) AS stale
                 FROM network_routers r
@@ -51,9 +60,22 @@ public class LanWatchQueryService {
                     WHERE s.router_idxno = r.idxno ORDER BY s.checked_at DESC LIMIT 1
                 ) last ON TRUE
                 LEFT JOIN LATERAL (
-                    SELECT s.checked_at, s.hotspot_hosts, s.foreign_hosts, s.rogue_dhcp_servers FROM router_lan_scans s
+                    SELECT s.checked_at, s.hotspot_hosts, s.foreign_hosts, s.rogue_dhcp_servers,
+                           s.radius_requests, s.radius_accepts, s.radius_rejects, s.radius_timeouts,
+                           s.radius_bad_replies, s.radius_note
+                    FROM router_lan_scans s
                     WHERE s.router_idxno = r.idxno AND s.ok ORDER BY s.checked_at DESC LIMIT 1
                 ) good ON TRUE
+                -- the reading to compare with: the newest one at least the window older than the
+                -- latest, and no older than an hour (a longer gap says nothing about now)
+                LEFT JOIN LATERAL (
+                    SELECT s.radius_requests, s.radius_accepts, s.radius_rejects, s.radius_timeouts, s.radius_bad_replies
+                    FROM router_lan_scans s
+                    WHERE s.router_idxno = r.idxno AND s.ok AND s.radius_requests IS NOT NULL
+                      AND s.checked_at <= good.checked_at - make_interval(mins => ?)
+                      AND s.checked_at >= good.checked_at - interval '1 hour'
+                    ORDER BY s.checked_at DESC LIMIT 1
+                ) ref ON TRUE
                 LEFT JOIN LATERAL (
                     SELECT count(*) FILTER (WHERE a.last_seen_at >= now() - make_interval(mins => ?)) AS seen,
                            count(*) FILTER (WHERE a.last_seen_at < now() - make_interval(mins => ?)) AS not_seen
@@ -70,14 +92,25 @@ public class LanWatchQueryService {
             Integer foreign = (Integer) rs.getObject("foreign_hosts");
             Integer rogue = (Integer) rs.getObject("rogue_dhcp_servers");
             int notSeen = rs.getInt("ap_not_seen");
+            RadiusHealth.Verdict signIn = RadiusHealth.judge(
+                    counters(rs, "radius_requests", "radius_accepts", "radius_rejects", "radius_timeouts", "radius_bad_replies"),
+                    counters(rs, "ref_requests", "ref_accepts", "ref_rejects", "ref_timeouts", "ref_bad_replies"),
+                    rs.getString("radius_note"));
+            boolean signInBroken = signIn.status() == RadiusHealth.Status.NOT_WORKING
+                    || signIn.status() == RadiusHealth.Status.NOT_SET_UP;
             String status = stale ? "UNKNOWN"
-                    : (rogue != null && rogue > 0) || (foreign != null && foreign > 0) || notSeen > 0 ? "ATTENTION"
+                    : signInBroken || (rogue != null && rogue > 0) || (foreign != null && foreign > 0) || notSeen > 0
+                    ? "ATTENTION"
                     : "OK";
+            String note = rs.getString("radius_note");
             return new RouterLanHealth(rs.getLong("idxno"), rs.getString("name"), rs.getString("company_id"), status,
                     instant(rs, "checked_at"), ok ? null : rs.getString("error"),
                     (Integer) rs.getObject("hotspot_hosts"), foreign, rogue,
-                    rs.getInt("ap_seen"), notSeen, notSeenAfterMinutes);
-        }, staleAfterMinutes, notSeenAfterMinutes, notSeenAfterMinutes, companyCode, companyCode, routerId, routerId);
+                    rs.getInt("ap_seen"), notSeen, notSeenAfterMinutes,
+                    signIn.status().name(), signIn.answered(), signIn.unanswered(),
+                    RadiusHealth.NO_RADIUS_ENTRY.equals(note) ? null : note, signInWindowMinutes);
+        }, staleAfterMinutes, signInWindowMinutes, notSeenAfterMinutes, notSeenAfterMinutes,
+                companyCode, companyCode, routerId, routerId);
     }
 
     public List<AccessPoint> accessPoints(long routerId) {
@@ -144,6 +177,15 @@ public class LanWatchQueryService {
                 rs.getString("vendor"), rs.getString("label"), watched, status, rs.getBoolean("dhcp_now"),
                 instant(rs, "dhcp_server_seen_at"), rs.getString("on_interface"),
                 instant(rs, "first_seen_at"), instant(rs, "last_seen_at"));
+    }
+
+    private static RadiusHealth.Counters counters(ResultSet rs, String requests, String accepts, String rejects,
+                                                  String timeouts, String badReplies) throws SQLException {
+        if (rs.getObject(requests) == null) {
+            return null;
+        }
+        return new RadiusHealth.Counters(rs.getLong(requests), rs.getLong(accepts), rs.getLong(rejects),
+                rs.getLong(timeouts), rs.getLong(badReplies));
     }
 
     private static Instant instant(ResultSet rs, String column) throws SQLException {

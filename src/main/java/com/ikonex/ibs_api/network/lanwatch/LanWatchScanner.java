@@ -75,6 +75,7 @@ public class LanWatchScanner {
         String ip = router.getVpnIp() != null ? router.getVpnIp() : router.getIpAddress();
         int port = router.getApiPort() != null ? router.getApiPort() : 8728;
         LanScanAnalyser.Result result;
+        RadiusReading radius;
         try (MikrotikConnection conn = clientManager.openConnectionWithTimeout(
                 ip, port, router.getRouterUsername(), router.getRouterPassword(), ROUTER_TIMEOUT_MS)) {
             List<Map<String, String>> hotspots = records(conn.executeCommand("/ip/hotspot/print"));
@@ -90,6 +91,7 @@ public class LanWatchScanner {
                     records(conn.executeCommand("/interface/bridge/host/print")),
                     alerts,
                     optional(conn, "/ppp/active/print")), vendors);
+            radius = readRadius(conn);
             if (manageDhcpAlert) {
                 ensureDhcpAlerts(conn, router, result.hotspotInterfaces(), alerts);
             }
@@ -106,7 +108,7 @@ public class LanWatchScanner {
 
         try {
             Integer before = store.previousRogueCount(router.getIdxno());
-            store.recordScan(router.getIdxno(), router.getCompanyId(), result);
+            store.recordScan(router.getIdxno(), router.getCompanyId(), result, radius.counters(), radius.note());
             store.prune(router.getIdxno(), KEEP_DAYS);
             int rogue = result.rogueDhcpServers().size();
             if (rogue > 0 && (before == null || before == 0)) {
@@ -142,9 +144,62 @@ public class LanWatchScanner {
         }
     }
 
-    private static List<Map<String, String>> optional(MikrotikConnection conn, String command) {
+    record RadiusReading(RadiusHealth.Counters counters, String note) {
+    }
+
+    /**
+     * The router's own RADIUS counters for the entries that serve the hotspot, added up.
+     * Never fails the check: counters that cannot be read are recorded as unknown.
+     */
+    private static RadiusReading readRadius(MikrotikConnection conn) {
+        List<Map<String, String>> entries = optional(conn, "/radius/print").stream()
+                .filter(e -> !"true".equals(e.get("disabled")))
+                .filter(e -> e.getOrDefault("service", "").contains("hotspot"))
+                .toList();
+        if (entries.isEmpty()) {
+            return new RadiusReading(null, RadiusHealth.NO_RADIUS_ENTRY);
+        }
+        long requests = 0, accepts = 0, rejects = 0, timeouts = 0, badReplies = 0;
+        boolean read = false;
+        String note = null;
+        for (Map<String, String> entry : entries) {
+            String status = entry.get("status");
+            if (status != null && !status.isBlank()) {
+                note = status.trim();
+            }
+            String id = entry.get(".id");
+            if (id == null) {
+                continue;
+            }
+            List<Map<String, String>> monitor = optional(conn, "/radius/monitor", "=numbers=" + id, "=once=");
+            if (monitor.isEmpty()) {
+                monitor = optional(conn, "/radius/monitor", "=.id=" + id, "=once=");
+            }
+            if (monitor.isEmpty()) {
+                continue;
+            }
+            Map<String, String> m = monitor.get(0);
+            requests += number(m.get("requests"));
+            accepts += number(m.get("accepts"));
+            rejects += number(m.get("rejects"));
+            timeouts += number(m.get("timeouts"));
+            badReplies += number(m.get("bad-replies"));
+            read = true;
+        }
+        return new RadiusReading(read ? new RadiusHealth.Counters(requests, accepts, rejects, timeouts, badReplies) : null, note);
+    }
+
+    private static long number(String value) {
         try {
-            return records(conn.executeCommand(command));
+            return value == null ? 0 : Long.parseLong(value.trim());
+        } catch (NumberFormatException ex) {
+            return 0;
+        }
+    }
+
+    private static List<Map<String, String>> optional(MikrotikConnection conn, String command, String... params) {
+        try {
+            return records(conn.executeCommand(command, params));
         } catch (IOException | RuntimeException ex) {
             return List.of();
         }

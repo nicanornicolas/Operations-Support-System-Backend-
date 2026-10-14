@@ -25,7 +25,15 @@ public final class LanWatchDtos {
             @Schema(description = "Devices answering as a DHCP server besides the router. Must be 0.") Integer unauthorisedDhcpServers,
             @Schema(description = "Watched access points seen recently.") int accessPointsSeen,
             @Schema(description = "Watched access points not seen for longer than the limit.") int accessPointsNotSeen,
-            @Schema(description = "Minutes without being seen after which an access point counts as not seen.") int notSeenAfterMinutes) {
+            @Schema(description = "Minutes without being seen after which an access point counts as not seen.") int notSeenAfterMinutes,
+            @Schema(description = "Can the router sign customers in? WORKING: the RADIUS server answered its requests "
+                    + "lately. NOT_WORKING: requests went unanswered and none was answered, so no customer can sign in. "
+                    + "NO_ATTEMPTS: nobody tried lately. NOT_SET_UP: the hotspot has no RADIUS server on the router. "
+                    + "UNKNOWN: the counters could not be read, or there are not two checks to compare yet.") String signInStatus,
+            @Schema(description = "Sign-in requests the server answered in the last minutes (yes or no).") long signInAnswered,
+            @Schema(description = "Sign-in requests that got no usable answer in the last minutes.") long signInUnanswered,
+            @Schema(description = "What the router says is wrong with its RADIUS entry; null when nothing.") String signInNote,
+            @Schema(description = "Length of the window the sign-in figures cover, in minutes.") int signInWindowMinutes) {
     }
 
     @Schema(description = "One access point (or other network equipment) seen behind a router.")
