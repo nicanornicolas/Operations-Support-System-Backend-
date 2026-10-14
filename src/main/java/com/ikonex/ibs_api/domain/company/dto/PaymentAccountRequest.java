@@ -46,4 +46,11 @@ public class PaymentAccountRequest {
     private String nominatedNumber;
 
     private Boolean isDefault = false;
+
+    /**
+     * This paybill or till is used by other companies too (system administrator only). The
+     * accounts already holding it are marked shared as well; credentials left blank are taken
+     * from the account already saved for it.
+     */
+    private Boolean shared = false;
 }

@@ -25,4 +25,7 @@ public class CompanyPaymentAccountView {
     private final java.time.LocalDateTime pullRegisteredAt;
     private final String pullRegistrationError;
     private final String pullNominatedNumber;
+    private final Boolean shared;
+    /** The other companies using this short code, by name; empty when it is the company's alone. */
+    private final java.util.List<String> sharedWith;
 }
