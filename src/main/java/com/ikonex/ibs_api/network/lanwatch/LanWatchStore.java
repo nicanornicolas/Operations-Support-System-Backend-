@@ -24,7 +24,8 @@ public class LanWatchStore {
     }
 
     @Transactional
-    public void recordScan(long routerIdxno, String companyCode, LanScanAnalyser.Result result) {
+    public void recordScan(long routerIdxno, String companyCode, LanScanAnalyser.Result result,
+                           RadiusHealth.Counters radius, String radiusNote) {
         for (LanScanAnalyser.SeenDevice device : result.accessPoints()) {
             jdbcTemplate.update("""
                     INSERT INTO router_access_points (company_id, router_idxno, mac_address, vendor, on_interface,
@@ -39,10 +40,16 @@ public class LanWatchStore {
         }
         jdbcTemplate.update("""
                 INSERT INTO router_lan_scans (company_id, router_idxno, ok, hotspot_hosts, foreign_hosts,
-                                              rogue_dhcp_servers, access_points_seen)
-                VALUES (?, ?, TRUE, ?, ?, ?, ?)
+                                              rogue_dhcp_servers, access_points_seen,
+                                              radius_requests, radius_accepts, radius_rejects, radius_timeouts,
+                                              radius_bad_replies, radius_note)
+                VALUES (?, ?, TRUE, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """, companyCode, routerIdxno, result.hotspotHosts(), result.foreignHosts(),
-                result.rogueDhcpServers().size(), result.accessPoints().size());
+                result.rogueDhcpServers().size(), result.accessPoints().size(),
+                radius == null ? null : radius.requests(), radius == null ? null : radius.accepts(),
+                radius == null ? null : radius.rejects(), radius == null ? null : radius.timeouts(),
+                radius == null ? null : radius.badReplies(),
+                radiusNote == null ? null : radiusNote.substring(0, Math.min(radiusNote.length(), 160)));
     }
 
     public void recordFailure(long routerIdxno, String companyCode, String error) {
