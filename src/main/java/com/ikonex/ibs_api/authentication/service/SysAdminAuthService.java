@@ -1,6 +1,5 @@
 package com.ikonex.ibs_api.authentication.service;
 
-import java.security.SecureRandom;
 import java.time.LocalDateTime;
 import java.util.regex.Pattern;
 
@@ -17,11 +16,8 @@ import com.ikonex.ibs_api.authentication.dto.SysAdminLoginRequest;
 import com.ikonex.ibs_api.authentication.dto.SysAdminOtpVerifyRequest;
 import com.ikonex.ibs_api.authentication.dto.BootstrapSysAdminRequest;
 import com.ikonex.ibs_api.authentication.entity.ApiUser;
-import com.ikonex.ibs_api.authentication.entity.OtpToken;
 import com.ikonex.ibs_api.authentication.repository.ApiUserRepository;
-import com.ikonex.ibs_api.authentication.repository.OtpTokenRepository;
 import com.ikonex.ibs_api.common.audit.AuditModules;
-import com.ikonex.ibs_api.notification.service.EmailSenderService;
 import com.ikonex.ibs_api.security.jwt.JwtUtil;
 import com.ikonex.ibs_api.security.jwt.UserPrincipal;
 import com.ikonex.ibs_api.systemsetup.service.AuditLogService;
@@ -34,15 +30,12 @@ import lombok.extern.slf4j.Slf4j;
 @RequiredArgsConstructor
 public class SysAdminAuthService
 {
-private static final int OTP_LENGTH = 6;
-private static final int OTP_EXPIRY_MINS = 10;
 private static final Pattern PASSWORD_POLICY = Pattern.compile("^(?=.*[0-9])(?=.*[a-z])(?=.*[A-Z]).{12,}$");
 
 private final ApiUserRepository apiUserRepository;
-private final OtpTokenRepository otpTokenRepository;
-private final EmailSenderService emailSenderService;
 private final JwtUtil jwtUtil;
 private final PasswordEncoder passwordEncoder;
+private final SignInCodeService signInCode;
 private final AuditLogService auditLogService;
 private final Environment environment;
 
@@ -91,13 +84,38 @@ private String bootstrapEmail;
 
         // Success
         user.setLoginattempts(0);
-        // Invalidate all existing OTP tokens for the user's email
-        otpTokenRepository.invalidateAllByEmail(user.getEmail());
-        // Update the user's accesstime to the current time
         user.setAccesstime(LocalDateTime.now());
         apiUserRepository.save(user);
 
-        // Create UserPrincipal
+        if (signInCode.requiredForSysAdmin()) {
+            signInCode.issue(user.getEmail());
+            log.info("System Admin password accepted for {}; sign-in code sent", user.getUsername());
+            return AuthResponse.builder()
+                    .username(user.getUsername())
+                    .role("SYSADMIN")
+                    .codeRequired(true)
+                    .build();
+        }
+
+        log.info("System Admin login successful for {} (auth.signin-code=OFF)", user.getUsername());
+        return session(user);
+    }
+
+    /** Second step: the emailed sign-in code. Wrong codes are counted, so they are not rolled back. */
+    @Transactional(noRollbackFor = ApiException.class)
+    public AuthResponse verify(SysAdminOtpVerifyRequest request) {
+        ApiUser user = apiUserRepository.findByUsername(request.getUsername())
+                .orElseThrow(() -> new ApiException("No sign-in code is waiting. Sign in again.", HttpStatus.UNAUTHORIZED));
+        if (Boolean.TRUE.equals(user.getLocked())) {
+            throw new ApiException("Account locked. Contact administrator.", HttpStatus.FORBIDDEN);
+        }
+        signInCode.verify(user.getEmail(), request.getOtp());
+        user.setAccesstime(LocalDateTime.now());
+        apiUserRepository.save(user);
+        return session(user);
+    }
+
+    private AuthResponse session(ApiUser user) {
         UserPrincipal userPrincipal = UserPrincipal.builder()
                 .username(user.getUsername())
                 .role("SYSADMIN")
@@ -107,72 +125,10 @@ private String bootstrapEmail;
                 .investorScope(null)
                 .regionScope(null)
                 .build();
-
-        // Generate JWT token
-        String jwtToken = jwtUtil.generateToken(userPrincipal);
-
-        // Log that OTP bypass is active
-        log.info("System Admin login successful for {} (OTP bypass active)", user.getUsername());
-
-        // Return AuthResponse
         return AuthResponse.builder()
                 .username(user.getUsername())
                 .role("SYSADMIN")
-                .token(jwtToken)
-                .build();
-    }
-
-@Transactional
-public AuthResponse verify(
-        SysAdminOtpVerifyRequest request)
-{
-    ApiUser user = apiUserRepository
-            .findByUsername(request.getUsername())
-            .orElseThrow(() ->
-                    new RuntimeException("User not found"));
-
-    OtpToken token =
-            otpTokenRepository
-                    .findTopByEmailAndUsedFalseOrderByCreatedAtDesc(
-                            user.getEmail())
-                    .orElseThrow(() ->
-                            new RuntimeException(
-                                    "No active OTP found"));
-
-    if(token.getExpiresAt()
-            .isBefore(LocalDateTime.now()))
-    {
-        throw new RuntimeException(
-                "OTP has expired");
-    }
-
-    if(!token.getOtp()
-            .equals(request.getOtp()))
-    {
-        throw new RuntimeException(
-                "Invalid OTP");
-    }
-
-    token.setUsed(true);
-    otpTokenRepository.save(token);
-
-        user.setAccesstime(LocalDateTime.now());
-        apiUserRepository.save(user);
-
-        UserPrincipal userPrincipal = UserPrincipal.builder()
-            .username(user.getUsername())
-            .role("SYSADMIN")
-            .stationId(null)
-            .companyId(null)
-            .companyScope(null)
-            .investorScope(null)
-            .regionScope(null)
-            .build();
-        
-        String jwtToken = jwtUtil.generateToken(userPrincipal);
-
-        return AuthResponse.builder()
-                .token(jwtToken)
+                .token(jwtUtil.generateToken(userPrincipal))
                 .build();
     }
 
@@ -269,49 +225,4 @@ public AuthResponse verify(
                 "/api/v1/auth/bootstrap-sysadmin"
         );
     }
-
-private String generateOtp()
-{
-    SecureRandom random = new SecureRandom();
-
-    int bound = (int)Math.pow(10, OTP_LENGTH);
-
-    int value = random.nextInt(bound);
-
-    return String.format(
-            "%0" + OTP_LENGTH + "d",
-            value);
-}
-
-private String buildOtpEmailBody(String otp)
-{
-    return """
-            <html>
-              <body style="font-family: Arial, sans-serif;">
-                <h2>System Administrator Login</h2>
-
-                <p>
-                    Use the OTP below to complete your login.
-                </p>
-
-                <div style="
-                    font-size:32px;
-                    font-weight:bold;
-                    letter-spacing:8px;
-                    padding:16px;
-                    background:#f4f4f4;
-                    display:inline-block;
-                    border-radius:8px;">
-                    %s
-                </div>
-
-                <p>
-                    This OTP expires in %d minutes.
-                </p>
-              </body>
-            </html>
-            """.formatted(
-                    otp,
-                    OTP_EXPIRY_MINS);
-}
 }

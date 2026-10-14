@@ -37,7 +37,7 @@ public class OtpService {
         
         userRepository.findByEmail(email).orElseThrow(() -> new RuntimeException("No account found for email: " + email));
        
-        otpTokenRepository.invalidateAllByEmail(email);
+        otpTokenRepository.invalidateAllByEmailAndPurpose(email, OtpToken.PASSWORD_RESET);
 
         String otp = generateOtp();
     
@@ -81,7 +81,7 @@ public class OtpService {
 
     private OtpToken validateOtp(String email, String otp) {
         OtpToken token = otpTokenRepository
-                .findTopByEmailAndUsedFalseOrderByCreatedAtDesc(email)
+                .findTopByEmailAndPurposeAndUsedFalseOrderByCreatedAtDesc(email, OtpToken.PASSWORD_RESET)
                 .orElseThrow(() -> new RuntimeException("No active OTP found. Please request a new one."));
 
         if (token.getExpiresAt().isBefore(LocalDateTime.now())) {

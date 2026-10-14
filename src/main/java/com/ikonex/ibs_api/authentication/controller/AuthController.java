@@ -85,6 +85,29 @@ public class AuthController {
                 () -> login(request, ipAddress, userAgent));
     }
 
+    @Operation(summary = "Sign-in, second step: the emailed sign-in code (only when auth.signin-code asks for one)", security = {})
+    @PostMapping("/userlogin/verify")
+    @PublicEndpoint("POST /api/v1/auth/userlogin/verify — sign-in, second step")
+    public ResponseEntity<ApiResponse<AuthResponse>> verifySignInCode(
+            @RequestHeader(value = "X-Forwarded-For", required = false) String forwardedFor,
+            @RequestBody com.ikonex.ibs_api.authentication.dto.SignInCodeRequest request) {
+        String ipAddress = forwardedFor != null && !forwardedFor.isBlank() ? forwardedFor.split(",")[0].trim() : "unknown";
+        return accountCompany.runForAccount(accountCompany.byUsername(request.getUsername()), "auth:login-code", () -> {
+            try {
+                AuthResponse response = authService.verifySignInCode(request.getUsername(), request.getCode());
+                auditLogService.log(request.getUsername(), AuditModules.AUTHENTICATION, AuditModules.Sub.LOGIN, AuditModules.Action.LOGIN,
+                        "User '" + request.getUsername() + "' entered a valid sign-in code from IP " + ipAddress,
+                        "/api/v1/auth/userlogin/verify", true);
+                return ResponseFactory.success("Login successful", response);
+            } catch (RuntimeException e) {
+                auditLogService.log(request.getUsername(), AuditModules.AUTHENTICATION, AuditModules.Sub.LOGIN, AuditModules.Action.LOGIN,
+                        "Sign-in code refused for '" + request.getUsername() + "' from IP " + ipAddress + ": " + e.getMessage(),
+                        "/api/v1/auth/userlogin/verify", true);
+                return ResponseFactory.error(HttpStatus.UNAUTHORIZED, e.getMessage());
+            }
+        });
+    }
+
     private ResponseEntity<ApiResponse<AuthResponse>> login(LoginRequest request, String ipAddress, String userAgent) {
         try {
             AuthResponse response = authService.login(request);
@@ -94,7 +117,9 @@ public class AuthController {
                     AuditModules.AUTHENTICATION,
                     AuditModules.Sub.LOGIN,
                     AuditModules.Action.LOGIN,
-                    "User '" + request.getUsername() + "' logged in successfully from IP " + ipAddress + " using " + userAgent,
+                    "User '" + request.getUsername() + "' " + (Boolean.TRUE.equals(response.getCodeRequired())
+                            ? "entered the right password; sign-in code sent" : "logged in successfully")
+                            + " from IP " + ipAddress + " using " + userAgent,
                     "/api/v1/auth/userlogin",
                     true
             );
