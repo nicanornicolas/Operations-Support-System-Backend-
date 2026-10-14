@@ -149,6 +149,13 @@ public class AuthService {
         if (Boolean.TRUE.equals(user.getAccountLocked())) {
             throw new ApiException("Account locked. Contact administrator.", HttpStatus.FORBIDDEN);
         }
+        // the sign-in page names an organisation: an account of another company is answered
+        // exactly like a wrong password, so the answer does not reveal where the account lives
+        if (request.getOrganisation() != null && !request.getOrganisation().isBlank()
+                && user.getCompanyId() != null
+                && !user.getCompanyId().trim().equalsIgnoreCase(request.getOrganisation().trim())) {
+            throw new ApiException("Invalid username or password", HttpStatus.UNAUTHORIZED);
+        }
 
         if (!passwordEncoder.matches(request.getPassword(), user.getPassword())) {
             int attempts = user.getFailedLoginAttempts() == null ? 1 : user.getFailedLoginAttempts() + 1;

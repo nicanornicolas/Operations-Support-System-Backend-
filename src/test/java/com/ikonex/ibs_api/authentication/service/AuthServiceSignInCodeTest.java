@@ -103,6 +103,23 @@ class AuthServiceSignInCodeTest {
         assertEquals("jwt", response.getToken());
     }
 
+    @Test
+    void anAccountOfAnotherOrganisationIsRefusedLikeAWrongPassword() {
+        CustomerUser user = CustomerUser.builder().username("jane").role("02").email("jane@example.test")
+                .password("hash").isActive(true).companyId("CMP-BEDAK").build();
+        when(users.findByUsername("jane")).thenReturn(Optional.of(user));
+        LoginRequest request = login("jane");
+        request.setOrganisation("CMP-ADRINOLD");
+
+        com.ikonex.ibs_api.common.exception.ApiException e =
+                org.junit.jupiter.api.Assertions.assertThrows(com.ikonex.ibs_api.common.exception.ApiException.class, () -> service.login(request));
+        assertEquals("Invalid username or password", e.getMessage());
+        assertEquals(0, user.getFailedLoginAttempts() == null ? 0 : user.getFailedLoginAttempts());
+
+        request.setOrganisation("cmp-bedak");
+        assertEquals("jwt", service.login(request).getToken());
+    }
+
     private void account(String username, String role) {
         CustomerUser user = CustomerUser.builder().username(username).role(role).email(username + "@example.test")
                 .password("hash").isActive(true).build();
