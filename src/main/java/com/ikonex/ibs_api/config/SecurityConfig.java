@@ -380,6 +380,11 @@ public class SecurityConfig {
                 // router password and RADIUS secret: SYSADMIN only (owner decision 2026-10-10); refused
                 // here so a company admin is not first asked to step up for a call they cannot make
                 .requestMatchers(HttpMethod.POST, "/api/v1/network/routers/*/secrets/reveal").hasRole("SYSADMIN")
+                // remote access to a router (temporary tunnel, WinBox on or off): company admin and
+                // SYSADMIN only; management does not open routers (owner decision 2026-10-13)
+                .requestMatchers(HttpMethod.POST, "/api/v1/network-devices/*/tunnel/allocate",
+                        "/api/v1/network-devices/*/tunnel/deallocate").hasAnyRole("SYSADMIN", "ADMIN", "01")
+                .requestMatchers(HttpMethod.PUT, "/api/v1/network/routers/*/services/winbox").hasAnyRole("SYSADMIN", "ADMIN", "01")
                 .requestMatchers(HttpMethod.GET, "/api/v1/network/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "03")
                 .requestMatchers(HttpMethod.GET, "/api/v1/network-devices/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "03")
                 .requestMatchers(HttpMethod.GET, "/api/v1/network-routers/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "03")
