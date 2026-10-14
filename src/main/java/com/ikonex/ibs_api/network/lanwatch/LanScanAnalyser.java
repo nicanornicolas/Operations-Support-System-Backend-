@@ -12,14 +12,19 @@ import java.util.Set;
  * Turns what a MikroTik reports about its customer network into the three things we watch.
  * Pure: no router and no database, so the rules can be tested on recorded router output.
  * <ul>
- *   <li><b>Foreign hosts</b>: devices on the hotspot holding an address the router did not
- *       give out (not inside any network configured on the hotspot's interface). They got
- *       it from someone else's DHCP server, or carry it over from another network.</li>
+ *   <li><b>Foreign hosts</b>: customer devices on the hotspot holding an address the router
+ *       did not give out (not inside any network configured on the hotspot's interface). They
+ *       got it from someone else's DHCP server, or carry it over from another network.
+ *       Equipment (access points, DHCP servers) is not counted: on ADRINOLD-WESTLANDS on
+ *       2026-10-14 every "foreign" host turned out to be a Tenda showing its own 192.168.0.1,
+ *       not a customer.</li>
  *   <li><b>Rogue DHCP servers</b>: devices the router's DHCP alert caught answering as a
  *       DHCP server. Only the router may do that on the customer network.</li>
  *   <li><b>Access points</b>: devices behind the hotspot's bridge whose MAC address belongs
  *       to an access-point maker, plus every rogue DHCP server (whatever it is, it is
- *       equipment, not a phone). Routers of PPPoE customers are left out.</li>
+ *       equipment, not a phone). Customers' own routers are left out: those holding a PPPoE
+ *       session, and those signed in to the hotspot (a Tenda in router mode signs in as one
+ *       customer).</li>
  * </ul>
  */
 public final class LanScanAnalyser {
@@ -34,14 +39,20 @@ public final class LanScanAnalyser {
             List<Map<String, String>> hotspotHosts,
             List<Map<String, String>> bridgeHosts,
             List<Map<String, String>> dhcpAlerts,
-            List<Map<String, String>> pppActive) {
+            List<Map<String, String>> pppActive,
+            List<Map<String, String>> hotspotActive) {
     }
 
     public record SeenDevice(String mac, String vendor, String onInterface, boolean dhcpServer) {
     }
 
+    /**
+     * @param hotspotHosts   customer devices seen on the hotspot (equipment left out)
+     * @param foreignHosts   of those, devices holding an address the router did not give out
+     * @param signedInMacs   devices signed in to the hotspot: customers, never access points
+     */
     public record Result(Set<String> hotspotInterfaces, int hotspotHosts, int foreignHosts,
-                         Set<String> rogueDhcpServers, List<SeenDevice> accessPoints) {
+                         Set<String> rogueDhcpServers, List<SeenDevice> accessPoints, Set<String> signedInMacs) {
     }
 
     public static Result analyse(RouterReplies replies, Map<String, String> vendorByPrefix) {
@@ -60,15 +71,6 @@ public final class LanScanAnalyser {
                 if (range != null) {
                     networks.add(range);
                 }
-            }
-        }
-
-        int hosts = 0;
-        int foreign = 0;
-        for (Map<String, String> host : replies.hotspotHosts()) {
-            hosts++;
-            if (isForeign(host, networks)) {
-                foreign++;
             }
         }
 
@@ -98,11 +100,19 @@ public final class LanScanAnalyser {
             }
         }
 
+        Set<String> signedIn = new LinkedHashSet<>();
+        for (Map<String, String> session : replies.hotspotActive()) {
+            String mac = normaliseMac(session.get("mac-address"));
+            if (mac != null) {
+                signedIn.add(mac);
+            }
+        }
+
         Map<String, SeenDevice> accessPoints = new LinkedHashMap<>();
         for (Map<String, String> host : replies.bridgeHosts()) {
             String mac = normaliseMac(host.get("mac-address"));
             if (mac == null || "true".equals(host.get("local")) || !interfaces.contains(host.get("bridge"))
-                    || pppoeCustomerRouters.contains(mac)) {
+                    || pppoeCustomerRouters.contains(mac) || (signedIn.contains(mac) && !rogue.contains(mac))) {
                 continue;
             }
             String vendor = vendorOf(mac, vendorByPrefix);
@@ -115,7 +125,23 @@ public final class LanScanAnalyser {
             accessPoints.putIfAbsent(mac, new SeenDevice(mac, vendorOf(mac, vendorByPrefix), null, true));
         }
 
-        return new Result(interfaces, hosts, foreign, rogue, List.copyOf(accessPoints.values()));
+        // customer counts leave equipment out: an access point showing its own LAN address is not
+        // a customer stuck on a wrong one
+        Set<String> equipment = new LinkedHashSet<>(rogue);
+        equipment.addAll(accessPoints.keySet());
+        int hosts = 0;
+        int foreign = 0;
+        for (Map<String, String> host : replies.hotspotHosts()) {
+            if (equipment.contains(normaliseMac(host.get("mac-address")))) {
+                continue;
+            }
+            hosts++;
+            if (isForeign(host, networks)) {
+                foreign++;
+            }
+        }
+
+        return new Result(interfaces, hosts, foreign, rogue, List.copyOf(accessPoints.values()), signedIn);
     }
 
     private static boolean isForeign(Map<String, String> host, List<long[]> networks) {

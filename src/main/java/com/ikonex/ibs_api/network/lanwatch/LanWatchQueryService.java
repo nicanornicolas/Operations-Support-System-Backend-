@@ -44,7 +44,7 @@ public class LanWatchQueryService {
      * @param routerId    limit to one router; null for all with at least one check
      */
     public List<RouterLanHealth> overview(String companyCode, Long routerId) {
-        return jdbcTemplate.query("""
+        List<RouterLanHealth> routers = jdbcTemplate.query("""
                 SELECT r.idxno, r.name, r.company_id, last.ok, last.error, good.checked_at,
                        good.hotspot_hosts, good.foreign_hosts, good.rogue_dhcp_servers,
                        good.radius_requests, good.radius_accepts, good.radius_rejects, good.radius_timeouts,
@@ -52,7 +52,6 @@ public class LanWatchQueryService {
                        ref.radius_requests AS ref_requests, ref.radius_accepts AS ref_accepts,
                        ref.radius_rejects AS ref_rejects, ref.radius_timeouts AS ref_timeouts,
                        ref.radius_bad_replies AS ref_bad_replies,
-                       COALESCE(ap.seen, 0) AS ap_seen, COALESCE(ap.not_seen, 0) AS ap_not_seen,
                        (good.checked_at IS NULL OR good.checked_at < now() - make_interval(mins => ?)) AS stale
                 FROM network_routers r
                 JOIN LATERAL (
@@ -76,12 +75,6 @@ public class LanWatchQueryService {
                       AND s.checked_at >= good.checked_at - interval '1 hour'
                     ORDER BY s.checked_at DESC LIMIT 1
                 ) ref ON TRUE
-                LEFT JOIN LATERAL (
-                    SELECT count(*) FILTER (WHERE a.last_seen_at >= now() - make_interval(mins => ?)) AS seen,
-                           count(*) FILTER (WHERE a.last_seen_at < now() - make_interval(mins => ?)) AS not_seen
-                    FROM router_access_points a
-                    WHERE a.router_idxno = r.idxno AND a.watched
-                ) ap ON TRUE
                 WHERE (CAST(? AS varchar) IS NULL OR lower(r.company_id) = lower(CAST(? AS varchar)))
                   AND (CAST(? AS bigint) IS NULL OR r.idxno = CAST(? AS bigint))
                   AND COALESCE(r.node_status, '') <> 'RETIRED'
@@ -91,38 +84,104 @@ public class LanWatchQueryService {
             boolean stale = rs.getBoolean("stale");
             Integer foreign = (Integer) rs.getObject("foreign_hosts");
             Integer rogue = (Integer) rs.getObject("rogue_dhcp_servers");
-            int notSeen = rs.getInt("ap_not_seen");
             RadiusHealth.Verdict signIn = RadiusHealth.judge(
                     counters(rs, "radius_requests", "radius_accepts", "radius_rejects", "radius_timeouts", "radius_bad_replies"),
                     counters(rs, "ref_requests", "ref_accepts", "ref_rejects", "ref_timeouts", "ref_bad_replies"),
                     rs.getString("radius_note"));
             boolean signInBroken = signIn.status() == RadiusHealth.Status.NOT_WORKING
                     || signIn.status() == RadiusHealth.Status.NOT_SET_UP;
+            // access points are counted below, by unit; ATTENTION for them is added there
             String status = stale ? "UNKNOWN"
-                    : signInBroken || (rogue != null && rogue > 0) || (foreign != null && foreign > 0) || notSeen > 0
+                    : signInBroken || (rogue != null && rogue > 0) || (foreign != null && foreign > 0)
                     ? "ATTENTION"
                     : "OK";
             String note = rs.getString("radius_note");
             return new RouterLanHealth(rs.getLong("idxno"), rs.getString("name"), rs.getString("company_id"), status,
                     instant(rs, "checked_at"), ok ? null : rs.getString("error"),
                     (Integer) rs.getObject("hotspot_hosts"), foreign, rogue,
-                    rs.getInt("ap_seen"), notSeen, notSeenAfterMinutes,
+                    0, 0, notSeenAfterMinutes,
                     signIn.status().name(), signIn.answered(), signIn.unanswered(),
                     RadiusHealth.NO_RADIUS_ENTRY.equals(note) ? null : note, signInWindowMinutes);
-        }, staleAfterMinutes, signInWindowMinutes, notSeenAfterMinutes, notSeenAfterMinutes,
-                companyCode, companyCode, routerId, routerId);
+        }, staleAfterMinutes, signInWindowMinutes, companyCode, companyCode, routerId, routerId);
+
+        java.util.Map<Long, List<AccessPoint>> units = new java.util.HashMap<>();
+        for (AccessPoint unit : units(companyCode, routerId)) {
+            units.computeIfAbsent(unit.routerId(), k -> new java.util.ArrayList<>()).add(unit);
+        }
+        return routers.stream().map(h -> {
+            List<AccessPoint> mine = units.getOrDefault(h.routerId(), List.of());
+            int seen = (int) mine.stream().filter(a -> "SEEN".equals(a.status())).count();
+            int notSeen = (int) mine.stream().filter(a -> "NOT_SEEN".equals(a.status())).count();
+            String status = "OK".equals(h.status()) && notSeen > 0 ? "ATTENTION" : h.status();
+            return new RouterLanHealth(h.routerId(), h.routerName(), h.companyId(), status, h.checkedAt(), h.error(),
+                    h.devicesOnHotspot(), h.devicesOnWrongAddress(), h.unauthorisedDhcpServers(), seen, notSeen,
+                    h.notSeenAfterMinutes(), h.signInStatus(), h.signInAnswered(), h.signInUnanswered(),
+                    h.signInNote(), h.signInWindowMinutes());
+        }).toList();
     }
 
-    public List<AccessPoint> accessPoints(long routerId) {
+    /** One row per address, as stored; customers' own routers left out. */
+    private record ApRow(long id, long routerId, String mac, String vendor, String label, boolean watched,
+                         boolean silent, boolean dhcpNow, Instant dhcpSeenAt, String onInterface,
+                         Instant firstSeen, Instant lastSeen) {
+    }
+
+    private List<ApRow> rows(String companyCode, Long routerId) {
         return jdbcTemplate.query("""
                 SELECT a.*,
                        (a.last_seen_at < now() - make_interval(mins => ?)) AS silent,
-                       (a.dhcp_server_seen_at >= now() - make_interval(mins => ?)) AS dhcp_now
+                       COALESCE(a.dhcp_server_seen_at >= now() - make_interval(mins => ?), FALSE) AS dhcp_now
                 FROM router_access_points a
-                WHERE a.router_idxno = ?
-                ORDER BY (a.dhcp_server_seen_at >= now() - make_interval(mins => ?)) DESC NULLS LAST,
-                         a.watched DESC, a.label NULLS LAST, a.mac_address
-                """, (rs, i) -> toAccessPoint(rs), notSeenAfterMinutes, dhcpFlagMinutes, routerId, dhcpFlagMinutes);
+                WHERE (CAST(? AS varchar) IS NULL OR lower(a.company_id) = lower(CAST(? AS varchar)))
+                  AND (CAST(? AS bigint) IS NULL OR a.router_idxno = CAST(? AS bigint))
+                  -- a customer's PPPoE router recorded by the CPE register is not one of our access points
+                  AND NOT EXISTS (
+                      SELECT 1 FROM network_routers c
+                      WHERE c.router_role = 'CPE'
+                        AND a.mac_address IN (upper(replace(COALESCE(c.cpe_mac_address, ''), '-', ':')),
+                                              upper(replace(COALESCE(c.mac_address, ''), '-', ':'))))
+                """, (rs, i) -> new ApRow(rs.getLong("id"), rs.getLong("router_idxno"), rs.getString("mac_address"),
+                rs.getString("vendor"), rs.getString("label"), rs.getBoolean("watched"), rs.getBoolean("silent"),
+                rs.getBoolean("dhcp_now"), instant(rs, "dhcp_server_seen_at"), rs.getString("on_interface"),
+                instant(rs, "first_seen_at"), instant(rs, "last_seen_at")),
+                notSeenAfterMinutes, dhcpFlagMinutes, companyCode, companyCode, routerId, routerId);
+    }
+
+    /** Access points as physical units: the addresses of one device grouped (see {@link AccessPointUnits}). */
+    private List<AccessPoint> units(String companyCode, Long routerId) {
+        java.util.Map<Long, List<ApRow>> byRouter = new java.util.LinkedHashMap<>();
+        for (ApRow row : rows(companyCode, routerId)) {
+            byRouter.computeIfAbsent(row.routerId(), k -> new java.util.ArrayList<>()).add(row);
+        }
+        List<AccessPoint> result = new java.util.ArrayList<>();
+        byRouter.values().forEach(routerRows ->
+                AccessPointUnits.group(routerRows, ApRow::mac).forEach(unit -> result.add(toUnit(unit))));
+        return result;
+    }
+
+    private static AccessPoint toUnit(List<ApRow> unit) {
+        // the address a person named, else the lowest: the one printed on the label
+        ApRow main = unit.stream().filter(r -> r.label() != null).findFirst().orElse(unit.get(0));
+        boolean watched = unit.stream().anyMatch(ApRow::watched);
+        boolean seen = unit.stream().anyMatch(r -> !r.silent());
+        String status = !watched ? "IGNORED" : seen ? "SEEN" : "NOT_SEEN";
+        return new AccessPoint(main.id(), main.routerId(), main.mac(), main.vendor(), main.label(), watched, status,
+                unit.stream().anyMatch(ApRow::dhcpNow),
+                unit.stream().map(ApRow::dhcpSeenAt).filter(java.util.Objects::nonNull).max(Instant::compareTo).orElse(null),
+                unit.stream().map(ApRow::onInterface).filter(java.util.Objects::nonNull).findFirst().orElse(null),
+                unit.stream().map(ApRow::firstSeen).filter(java.util.Objects::nonNull).min(Instant::compareTo).orElse(null),
+                unit.stream().map(ApRow::lastSeen).filter(java.util.Objects::nonNull).max(Instant::compareTo).orElse(null),
+                unit.stream().map(ApRow::mac).filter(m -> !m.equals(main.mac())).toList());
+    }
+
+    /** Handing out addresses first, then watched ones, named before unnamed. */
+    public List<AccessPoint> accessPoints(long routerId) {
+        return units(null, routerId).stream()
+                .sorted(java.util.Comparator.comparing((AccessPoint a) -> !a.actingAsDhcpServer())
+                        .thenComparing(a -> !a.watched())
+                        .thenComparing(a -> a.label() == null)
+                        .thenComparing(AccessPoint::macAddress))
+                .toList();
     }
 
     /** Hourly worst case, so a problem that came and went inside the hour still shows. */
@@ -153,30 +212,26 @@ public class LanWatchQueryService {
         if (cleaned != null && cleaned.length() > 120) {
             throw new ApiException("The name can be at most 120 characters.", HttpStatus.BAD_REQUEST);
         }
-        jdbcTemplate.update("""
-                UPDATE router_access_points
-                SET label = CASE WHEN ? THEN NULLIF(?, '') ELSE label END,
-                    watched = COALESCE(?, watched),
-                    updated_by = ?, updated_at = now()
-                WHERE id = ?
-                """, label != null, cleaned, watched, actor, accessPointId);
-        return jdbcTemplate.query("""
-                SELECT a.*,
-                       (a.last_seen_at < now() - make_interval(mins => ?)) AS silent,
-                       (a.dhcp_server_seen_at >= now() - make_interval(mins => ?)) AS dhcp_now
-                FROM router_access_points a WHERE a.id = ?
-                """, (rs, i) -> toAccessPoint(rs), notSeenAfterMinutes, dhcpFlagMinutes, accessPointId)
-                .stream().findFirst()
+        long routerId = routerOf(accessPointId);
+        // a name or watch change applies to every address of the same device
+        List<List<ApRow>> units = AccessPointUnits.group(rows(null, routerId), ApRow::mac);
+        List<ApRow> unit = units.stream().filter(u -> u.stream().anyMatch(r -> r.id() == accessPointId))
+                .findFirst()
                 .orElseThrow(() -> new ApiException("Access point not found", HttpStatus.NOT_FOUND));
-    }
-
-    private AccessPoint toAccessPoint(ResultSet rs) throws SQLException {
-        boolean watched = rs.getBoolean("watched");
-        String status = !watched ? "IGNORED" : rs.getBoolean("silent") ? "NOT_SEEN" : "SEEN";
-        return new AccessPoint(rs.getLong("id"), rs.getLong("router_idxno"), rs.getString("mac_address"),
-                rs.getString("vendor"), rs.getString("label"), watched, status, rs.getBoolean("dhcp_now"),
-                instant(rs, "dhcp_server_seen_at"), rs.getString("on_interface"),
-                instant(rs, "first_seen_at"), instant(rs, "last_seen_at"));
+        for (ApRow row : unit) {
+            jdbcTemplate.update("""
+                    UPDATE router_access_points
+                    SET label = CASE WHEN ? THEN NULLIF(?, '') ELSE label END,
+                        watched = COALESCE(?, watched),
+                        updated_by = ?, updated_at = now()
+                    WHERE id = ?
+                    """, label != null, row.id() == accessPointId ? cleaned : null, watched, actor, row.id());
+        }
+        String mac = unit.stream().filter(r -> r.id() == accessPointId).findFirst().orElseThrow().mac();
+        return units(null, routerId).stream()
+                .filter(u -> u.macAddress().equals(mac) || u.otherMacAddresses().contains(mac))
+                .findFirst()
+                .orElseThrow(() -> new ApiException("Access point not found", HttpStatus.NOT_FOUND));
     }
 
     private static RadiusHealth.Counters counters(ResultSet rs, String requests, String accepts, String rejects,

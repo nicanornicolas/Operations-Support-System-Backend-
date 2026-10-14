@@ -19,12 +19,15 @@ public final class LanWatchDtos {
                     + "(the router could not be read at the last check, or the last check is old).") String status,
             @Schema(description = "When the router was last read successfully; null when it never was.") Instant checkedAt,
             @Schema(description = "Why the latest check failed; null when it succeeded.") String error,
-            @Schema(description = "Devices currently seen on the hotspot, signed in or not.") Integer devicesOnHotspot,
-            @Schema(description = "Of those, devices holding an address the router did not give out. They cannot "
-                    + "reach the payment page or the internet properly. Should be 0.") Integer devicesOnWrongAddress,
+            @Schema(description = "Customer devices currently seen on the hotspot, signed in or not. Access points and "
+                    + "other equipment are not counted.") Integer devicesOnHotspot,
+            @Schema(description = "Of those, customer devices holding an address the router did not give out. They "
+                    + "cannot reach the payment page or the internet properly. Should be 0. Equipment showing its own "
+                    + "address is not counted here.") Integer devicesOnWrongAddress,
             @Schema(description = "Devices answering as a DHCP server besides the router. Must be 0.") Integer unauthorisedDhcpServers,
-            @Schema(description = "Watched access points seen recently.") int accessPointsSeen,
-            @Schema(description = "Watched access points not seen for longer than the limit.") int accessPointsNotSeen,
+            @Schema(description = "Watched access points seen recently, counted per device (a device's several "
+                    + "addresses count once).") int accessPointsSeen,
+            @Schema(description = "Watched access points not seen for longer than the limit, per device.") int accessPointsNotSeen,
             @Schema(description = "Minutes without being seen after which an access point counts as not seen.") int notSeenAfterMinutes,
             @Schema(description = "Can the router sign customers in? WORKING: the RADIUS server answered its requests "
                     + "lately. NOT_WORKING: requests went unanswered and none was answered, so no customer can sign in. "
@@ -49,7 +52,9 @@ public final class LanWatchDtos {
             Instant dhcpServerSeenAt,
             String onInterface,
             Instant firstSeenAt,
-            Instant lastSeenAt) {
+            Instant lastSeenAt,
+            @Schema(description = "The device's other addresses (its other ports and radios). One device, counted once.")
+            List<String> otherMacAddresses) {
     }
 
     public record HistoryPoint(Instant at, Integer devicesOnHotspot, Integer devicesOnWrongAddress,

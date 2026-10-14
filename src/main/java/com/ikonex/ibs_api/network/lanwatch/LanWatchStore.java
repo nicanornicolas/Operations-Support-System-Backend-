@@ -38,6 +38,18 @@ public class LanWatchStore {
                         dhcp_server_seen_at = COALESCE(EXCLUDED.dhcp_server_seen_at, router_access_points.dhcp_server_seen_at)
                     """, companyCode, routerIdxno, device.mac(), device.vendor(), device.onInterface(), device.dhcpServer());
         }
+        // a device signed in to the hotspot is a customer (e.g. a Tenda in router mode), not one of
+        // our access points; a person's own choice is left alone
+        for (String mac : result.signedInMacs()) {
+            if (result.rogueDhcpServers().contains(mac)) {
+                continue;
+            }
+            jdbcTemplate.update("""
+                    UPDATE router_access_points
+                    SET watched = FALSE, updated_by = 'system: signed in to the hotspot as a customer', updated_at = now()
+                    WHERE router_idxno = ? AND mac_address = ? AND watched AND updated_by IS NULL
+                    """, routerIdxno, mac);
+        }
         jdbcTemplate.update("""
                 INSERT INTO router_lan_scans (company_id, router_idxno, ok, hotspot_hosts, foreign_hosts,
                                               rogue_dhcp_servers, access_points_seen,

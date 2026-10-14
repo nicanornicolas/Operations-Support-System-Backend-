@@ -23,7 +23,13 @@ class LanScanAnalyserTest {
 
     private static LanScanAnalyser.Result analyse(List<Map<String, String>> hosts, List<Map<String, String>> bridge,
                                                   List<Map<String, String>> alerts, List<Map<String, String>> ppp) {
-        return LanScanAnalyser.analyse(new LanScanAnalyser.RouterReplies(HOTSPOT, ADDRESSES, hosts, bridge, alerts, ppp), VENDORS);
+        return analyse(hosts, bridge, alerts, ppp, List.of());
+    }
+
+    private static LanScanAnalyser.Result analyse(List<Map<String, String>> hosts, List<Map<String, String>> bridge,
+                                                  List<Map<String, String>> alerts, List<Map<String, String>> ppp,
+                                                  List<Map<String, String>> signedIn) {
+        return LanScanAnalyser.analyse(new LanScanAnalyser.RouterReplies(HOTSPOT, ADDRESSES, hosts, bridge, alerts, ppp, signedIn), VENDORS);
     }
 
     @Test
@@ -83,7 +89,7 @@ class LanScanAnalyserTest {
     void aRouterWithoutHotspotAddressesFallsBackToTheTranslationMark() {
         LanScanAnalyser.Result result = LanScanAnalyser.analyse(new LanScanAnalyser.RouterReplies(HOTSPOT, List.of(), List.of(
                 Map.of("address", "10.50.50.48", "to-address", "10.50.50.48"),
-                Map.of("address", "192.168.0.110", "to-address", "10.50.50.20")), List.of(), List.of(), List.of()), VENDORS);
+                Map.of("address", "192.168.0.110", "to-address", "10.50.50.20")), List.of(), List.of(), List.of(), List.of()), VENDORS);
         assertEquals(1, result.foreignHosts());
     }
 
@@ -93,5 +99,41 @@ class LanScanAnalyserTest {
         assertNull(LanScanAnalyser.normaliseMac("192.168.0.1"));
         assertNull(LanScanAnalyser.normaliseMac(null));
         assertEquals(2, LanScanAnalyser.parseVendors("04:95:E6=Tenda, nonsense, 50-0f-f5").size());
+    }
+
+    @Test
+    void equipmentShowingItsOwnAddressIsNotACustomerOnAWrongAddress() {
+        // ADRINOLD-WESTLANDS, 2026-10-14: every "foreign" host was a Tenda showing its own 192.168.0.1
+        LanScanAnalyser.Result result = analyse(List.of(
+                Map.of("address", "10.50.50.48", "mac-address", "7A:BB:E8:30:74:34"),
+                Map.of("address", "192.168.0.1", "to-address", "10.50.50.23", "mac-address", "E8:65:D4:00:E2:80"),
+                Map.of("address", "192.168.0.1", "to-address", "10.50.50.31", "mac-address", "08:40:F3:00:FE:88"),
+                Map.of("address", "192.168.0.102", "to-address", "10.50.50.40", "mac-address", "F0:67:28:93:E1:47")),
+                List.of(Map.of("mac-address", "08:40:F3:00:FE:88", "bridge", "bridge-subscribers", "on-interface", "ether2", "local", "false")),
+                List.of(Map.of("interface", "bridge-subscribers", "valid-server", "F4:1E:57:FD:67:7D",
+                        "unknown-server", "E8:65:D4:00:E2:80")),
+                List.of());
+        assertEquals(2, result.hotspotHosts(), "the two Tendas are equipment, not customers");
+        assertEquals(1, result.foreignHosts(), "only the phone holding 192.168.0.102 is a customer on a wrong address");
+    }
+
+    @Test
+    void aTendaSignedInAsACustomerIsNotOneOfOurAccessPoints() {
+        // BEESMART C - WESTLANDS, 2026-10-14: a Tenda in router mode paid and signed in like a phone
+        LanScanAnalyser.Result result = analyse(List.of(),
+                List.of(Map.of("mac-address", "E8:65:D4:8C:C8:48", "bridge", "bridge-subscribers", "on-interface", "ether2", "local", "false"),
+                        Map.of("mac-address", "04:95:E6:00:31:48", "bridge", "bridge-subscribers", "on-interface", "ether2", "local", "false")),
+                List.of(), List.of(), List.of(Map.of("user", "1E165395", "mac-address", "E8:65:D4:8C:C8:48")));
+        assertEquals(List.of("04:95:E6:00:31:48"), result.accessPoints().stream().map(LanScanAnalyser.SeenDevice::mac).toList());
+        assertTrue(result.signedInMacs().contains("E8:65:D4:8C:C8:48"));
+    }
+
+    @Test
+    void aSignedInDeviceThatHandsOutAddressesIsStillReported() {
+        LanScanAnalyser.Result result = analyse(List.of(),
+                List.of(Map.of("mac-address", "E8:65:D4:8C:C8:48", "bridge", "bridge-subscribers", "on-interface", "ether2", "local", "false")),
+                List.of(Map.of("interface", "bridge-subscribers", "valid-server", "F4:1E:57:FD:67:7D", "unknown-server", "E8:65:D4:8C:C8:48")),
+                List.of(), List.of(Map.of("mac-address", "E8:65:D4:8C:C8:48")));
+        assertTrue(result.accessPoints().stream().anyMatch(d -> d.mac().equals("E8:65:D4:8C:C8:48") && d.dhcpServer()));
     }
 }

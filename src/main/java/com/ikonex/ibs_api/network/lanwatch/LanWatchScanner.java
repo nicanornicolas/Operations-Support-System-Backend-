@@ -90,7 +90,8 @@ public class LanWatchScanner {
                     records(conn.executeCommand("/ip/hotspot/host/print")),
                     records(conn.executeCommand("/interface/bridge/host/print")),
                     alerts,
-                    optional(conn, "/ppp/active/print")), vendors);
+                    optional(conn, "/ppp/active/print"),
+                    optional(conn, "/ip/hotspot/active/print")), vendors);
             radius = readRadius(conn);
             if (manageDhcpAlert) {
                 ensureDhcpAlerts(conn, router, result.hotspotInterfaces(), alerts);
