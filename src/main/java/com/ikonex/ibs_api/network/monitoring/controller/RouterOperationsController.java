@@ -93,6 +93,7 @@ public class RouterOperationsController {
     }
 
     @Operation(summary = "Turn the router's WinBox service on or off")
+    @org.springframework.security.access.prepost.PreAuthorize("hasAnyRole('SYSADMIN','ADMIN','01')")
     @PutMapping("/services/winbox")
     public ResponseEntity<ApiResponse<List<Map<String, Object>>>> setWinbox(
             @PathVariable Long routerId, @RequestBody Map<String, Boolean> body) {
