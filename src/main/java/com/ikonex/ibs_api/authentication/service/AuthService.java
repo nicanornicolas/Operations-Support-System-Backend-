@@ -401,7 +401,10 @@ public class AuthService {
         if (customerUserOpt.isPresent()) {
             CustomerUser customerUser = customerUserOpt.get();
             if (passwordEncoder.matches(password, customerUser.getPassword())) {
-                return new AccountTypeResponse("CUSTOMER");
+                // an investor's login that belongs to no company signs in without naming an organisation
+                boolean companyLessInvestor = "04".equals(com.ikonex.ibs_api.systemsetup.RoleCodes.normalizeOrOriginal(customerUser.getRole()))
+                        && (customerUser.getCompanyId() == null || customerUser.getCompanyId().isBlank());
+                return new AccountTypeResponse(companyLessInvestor ? "INVESTOR" : "CUSTOMER");
             }
             return new AccountTypeResponse("INVALID");
         }
