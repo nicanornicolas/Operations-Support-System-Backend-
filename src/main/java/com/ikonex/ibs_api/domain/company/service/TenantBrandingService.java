@@ -61,7 +61,12 @@ public class TenantBrandingService {
         if (companyCode == null || companyCode.isBlank()) {
             return Optional.empty();
         }
-        return companyRepository.findByCode(companyCode.trim())
+        // what a person types on the sign-in page: the code, the short name or the subdomain
+        String value = companyCode.trim();
+        return companyRepository.findByCode(value.toUpperCase(java.util.Locale.ROOT))
+                .or(() -> companyRepository.findByCode(value))
+                .or(() -> companyRepository.findByAliasIgnoreCase(value))
+                .or(() -> companyRepository.findBySubdomainIgnoreCase(value))
                 .filter(Company::getIsActive)
                 .map(this::toBranding);
     }
