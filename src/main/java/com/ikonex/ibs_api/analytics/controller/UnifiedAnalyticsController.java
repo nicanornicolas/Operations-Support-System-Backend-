@@ -27,7 +27,8 @@ import org.springframework.web.bind.annotation.RestController;
 @RequiredArgsConstructor
 @Tag(name = "Unified Analytics", description = "Unified dashboard analytics endpoint")
 @SecurityRequirement(name = "bearerAuth")
-@PreAuthorize("hasAnyRole('SYSADMIN','ADMIN','01','02')")
+// finance (03) reads analytics, nothing more (owner decision 2026-10-12); writes are narrowed per action
+@PreAuthorize("hasAnyRole('SYSADMIN','ADMIN','01','02','03')")
 public class UnifiedAnalyticsController {
 
     private final UnifiedAnalyticsService unifiedAnalyticsService;
