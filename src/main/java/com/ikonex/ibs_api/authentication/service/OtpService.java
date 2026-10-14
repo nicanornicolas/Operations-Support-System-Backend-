@@ -30,12 +30,23 @@ public class OtpService {
     private final PasswordEncoder      passwordEncoder;
 
    
+    /**
+     * Sends a password-reset code when an account uses this email.
+     *
+     * @return false when no account uses it; the caller answers the same either way, so the
+     *         answer never tells an outsider which emails are registered
+     */
     @Transactional
-    public void sendOtp(ForgotPasswordRequest request) {
+    public boolean sendOtp(ForgotPasswordRequest request) {
+        if (request.getEmail() == null || request.getEmail().isBlank()) {
+            throw new IllegalArgumentException("Enter your email address");
+        }
         String email = request.getEmail().trim().toLowerCase();
 
-        
-        userRepository.findByEmail(email).orElseThrow(() -> new RuntimeException("No account found for email: " + email));
+        if (userRepository.findByEmail(email).isEmpty()) {
+            log.info("Password reset asked for an email no account uses");
+            return false;
+        }
        
         otpTokenRepository.invalidateAllByEmailAndPurpose(email, OtpToken.PASSWORD_RESET);
 
@@ -54,6 +65,7 @@ public class OtpService {
         emailSenderService.send(email, subject, body, true);
 
         log.info("OTP sent to {}", email);
+        return true;
     }
 
     public void verifyOtp(VerifyOtpRequest request) {

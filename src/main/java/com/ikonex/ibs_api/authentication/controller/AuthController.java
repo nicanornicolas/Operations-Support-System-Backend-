@@ -150,6 +150,10 @@ public class AuthController {
         return ResponseFactory.success("Account type resolved", response);
     }
 
+    /** The same answer whether or not an account uses the email. */
+    static final String PASSWORD_RESET_ANSWER =
+            "If an account uses this email address, a reset code has been sent to it. The code is valid for 10 minutes.";
+
     @PostMapping("/forgot-password")
     @PublicEndpoint("POST /api/v1/auth/forgot-password — password reset request")
     public ResponseEntity<ApiResponse<Void>> forgotPassword(@RequestBody ForgotPasswordRequest request) {
@@ -159,7 +163,9 @@ public class AuthController {
 
     private ResponseEntity<ApiResponse<Void>> sendPasswordResetCode(ForgotPasswordRequest request) {
         try {
-            otpService.sendOtp(request);
+            if (!otpService.sendOtp(request)) {
+                return ResponseFactory.success(PASSWORD_RESET_ANSWER, null);
+            }
 
             auditLogService.log(
                     request.getEmail(),
@@ -171,7 +177,7 @@ public class AuthController {
                     true
             );
 
-            return ResponseFactory.success("OTP sent to " + request.getEmail() + ". Valid for 10 minutes.", null);
+            return ResponseFactory.success(PASSWORD_RESET_ANSWER, null);
 
         } catch (RuntimeException e) {
             return ResponseFactory.error(HttpStatus.BAD_REQUEST, e.getMessage());
