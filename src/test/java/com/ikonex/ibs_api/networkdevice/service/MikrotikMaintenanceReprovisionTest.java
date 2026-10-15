@@ -37,5 +37,9 @@ class MikrotikMaintenanceReprovisionTest {
         String source = params.getAllValues().stream().filter(p -> p.startsWith("=source=")).findFirst().orElseThrow();
         assertTrue(source.contains("/interface bridge port set [find where bridge=\"bridge-subscribers\"] horizon=1"));
         assertTrue(source.contains("secret=\"secret-under-test\""));
+        // a stuck RADIUS entry is switched off and on now, and again a minute after every restart
+        assertTrue(source.contains("/radius disable [find where address=\"10.8.0.1\"]; :delay 2s; /radius enable"));
+        assertTrue(source.contains("name=\"ibs-radius-rearm\" start-time=startup"));
+        assertTrue(source.contains("on-event=\":delay 60s; /radius disable [find where address=\\\"10.8.0.1\\\"]"));
     }
 }

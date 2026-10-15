@@ -32,6 +32,15 @@ import lombok.RequiredArgsConstructor;
 @RequiredArgsConstructor
 public class NetworkRouterService {
 
+    /** Optional so that tests building this class by hand need not supply it. */
+    private com.ikonex.ibs_api.network.radiuspassword.RadiusPasswordTracker radiusSecretTracker;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setRadiusPasswordTracker(com.ikonex.ibs_api.network.radiuspassword.RadiusPasswordTracker tracker) {
+        this.radiusSecretTracker = tracker;
+    }
+
+
     private final NetworkRouterRepository networkRouterRepository;
     private final NetworkDeviceRepository networkDeviceRepository;
     private final NetworkCredentialRepository networkCredentialRepository;
@@ -482,6 +491,7 @@ public class NetworkRouterService {
                 case REPROVISION:
 
                     maintenanceActionService.reprovision();
+                    if (radiusSecretTracker != null) radiusSecretTracker.recordCurrent(router.getIdxno(), "REPROVISION");
 
                     message = "Router re-provisioned to IBS baseline";
 

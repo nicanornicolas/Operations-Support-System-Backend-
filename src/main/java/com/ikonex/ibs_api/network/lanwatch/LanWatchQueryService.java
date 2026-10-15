@@ -22,6 +22,7 @@ import java.util.List;
 public class LanWatchQueryService {
 
     private final JdbcTemplate jdbcTemplate;
+    private final com.ikonex.ibs_api.network.radiuspassword.RadiusPasswordTracker radiusSecretTracker;
 
     /** An access point that sent nothing for this long is reported as not seen. */
     @Value("${lan-watch.not-seen-after-minutes:15}")
@@ -46,6 +47,7 @@ public class LanWatchQueryService {
     public List<RouterLanHealth> overview(String companyCode, Long routerId) {
         List<RouterLanHealth> routers = jdbcTemplate.query("""
                 SELECT r.idxno, r.name, r.company_id, last.ok, last.error, good.checked_at,
+                       r.radius_secret_fp, r.radius_secret_set_at, r.radius_secret_set_by,
                        good.hotspot_hosts, good.foreign_hosts, good.rogue_dhcp_servers,
                        good.radius_requests, good.radius_accepts, good.radius_rejects, good.radius_timeouts,
                        good.radius_bad_replies, good.radius_note,
@@ -90,9 +92,12 @@ public class LanWatchQueryService {
                     rs.getString("radius_note"));
             boolean signInBroken = signIn.status() == RadiusHealth.Status.NOT_WORKING
                     || signIn.status() == RadiusHealth.Status.NOT_SET_UP;
+            com.ikonex.ibs_api.network.radiuspassword.RadiusPasswordTracker.Status password =
+                    radiusSecretTracker.statusOf(rs.getString("radius_secret_fp"));
+            boolean passwordOld = password == com.ikonex.ibs_api.network.radiuspassword.RadiusPasswordTracker.Status.OUT_OF_DATE;
             // access points are counted below, by unit; ATTENTION for them is added there
             String status = stale ? "UNKNOWN"
-                    : signInBroken || (rogue != null && rogue > 0) || (foreign != null && foreign > 0)
+                    : signInBroken || passwordOld || (rogue != null && rogue > 0) || (foreign != null && foreign > 0)
                     ? "ATTENTION"
                     : "OK";
             String note = rs.getString("radius_note");
@@ -101,7 +106,8 @@ public class LanWatchQueryService {
                     (Integer) rs.getObject("hotspot_hosts"), foreign, rogue,
                     0, 0, notSeenAfterMinutes,
                     signIn.status().name(), signIn.answered(), signIn.unanswered(),
-                    RadiusHealth.NO_RADIUS_ENTRY.equals(note) ? null : note, signInWindowMinutes);
+                    RadiusHealth.NO_RADIUS_ENTRY.equals(note) ? null : note, signInWindowMinutes,
+                    password.name(), instant(rs, "radius_secret_set_at"), rs.getString("radius_secret_set_by"));
         }, staleAfterMinutes, signInWindowMinutes, companyCode, companyCode, routerId, routerId);
 
         java.util.Map<Long, List<AccessPoint>> units = new java.util.HashMap<>();
@@ -116,7 +122,8 @@ public class LanWatchQueryService {
             return new RouterLanHealth(h.routerId(), h.routerName(), h.companyId(), status, h.checkedAt(), h.error(),
                     h.devicesOnHotspot(), h.devicesOnWrongAddress(), h.unauthorisedDhcpServers(), seen, notSeen,
                     h.notSeenAfterMinutes(), h.signInStatus(), h.signInAnswered(), h.signInUnanswered(),
-                    h.signInNote(), h.signInWindowMinutes());
+                    h.signInNote(), h.signInWindowMinutes(), h.radiusPasswordStatus(), h.radiusPasswordSetAt(),
+                    h.radiusPasswordSetBy());
         }).toList();
     }
 

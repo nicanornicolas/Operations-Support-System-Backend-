@@ -35,6 +35,9 @@ services:
     depends_on:
       db:
         condition: service_healthy
+    # Application log files survive a deploy (see logback-spring.xml, profile prod).
+    volumes:
+      - ./logs:/app/logs
     environment:
       SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-prod}
       SERVER_PORT: ${SERVER_PORT:-8381}

@@ -68,6 +68,9 @@ class ScriptTemplateEngineTest {
         assertTrue(script.contains("/ip hotspot walled-garden ip add action=accept dst-host=\"portal.example.test\""));
         assertTrue(script.contains("dst-address=196.201.212.0/24"));
         assertTrue(script.contains("src-address=\"10.8.16.7\""));
+        // a RADIUS entry stuck on its tunnel address after a restart is re-armed a minute later
+        assertTrue(script.contains("/system scheduler add name=\"ibs-radius-rearm\" start-time=startup"));
+        assertTrue(script.contains("/radius enable [find where address=\\\"10.8.0.1\\\"]"));
         assertTrue(script.contains("new-mss=1360"));
         // NAT and the firewall follow the uplink list, so a PPPoE dial-up on the WAN port is covered
         assertTrue(script.contains("/interface list member add list=\"ibs-wan\" interface=\"ether1\""));

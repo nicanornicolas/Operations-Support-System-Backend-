@@ -250,6 +250,11 @@ public class ScriptTemplateEngine {
 :do { /radius remove [find] } on-error={}
 /radius add service=hotspot,ppp address="{{controller}}" secret="{{radiusSecret}}" authentication-port=1812 accounting-port=1813 timeout=3s src-address="{{vpnIp}}" comment="IBS RADIUS"
 /radius incoming set accept=yes port=3799
+# The RADIUS entry sends from the tunnel address. If the router starts it before the tunnel is up,
+# RouterOS can keep it stuck on "binding: Address not available" and every sign-in times out
+# (seen on BEESMART C - WESTLANDS, 2026-10-14). A minute after every start it is switched off and on.
+:do { /system scheduler remove [find name="ibs-radius-rearm"] } on-error={}
+/system scheduler add name="ibs-radius-rearm" start-time=startup interval=0 comment="IBS: re-arm RADIUS once the tunnel is up" on-event=":delay 60s; /radius disable [find where address=\\\"{{controller}}\\\"]; :delay 2s; /radius enable [find where address=\\\"{{controller}}\\\"]"
 
 # 9. NAT, MSS clamp and firewall. No FastTrack: it would bypass the per-subscriber queues.
 :do { /ip firewall nat remove [find dynamic=no] } on-error={}

@@ -36,7 +36,12 @@ public final class LanWatchDtos {
             @Schema(description = "Sign-in requests the server answered in the last minutes (yes or no).") long signInAnswered,
             @Schema(description = "Sign-in requests that got no usable answer in the last minutes.") long signInUnanswered,
             @Schema(description = "What the router says is wrong with its RADIUS entry; null when nothing.") String signInNote,
-            @Schema(description = "Length of the window the sign-in figures cover, in minutes.") int signInWindowMinutes) {
+            @Schema(description = "Length of the window the sign-in figures cover, in minutes.") int signInWindowMinutes,
+            @Schema(description = "Was the router given the RADIUS password the server uses now? CURRENT, OUT_OF_DATE "
+                    + "(the server refuses every sign-in from it: run Reprovision Router) or UNKNOWN (set up before this "
+                    + "was recorded, and not reprovisioned since).") String radiusPasswordStatus,
+            @Schema(description = "When the router was last given a RADIUS password; null when unknown.") Instant radiusPasswordSetAt,
+            @Schema(description = "How: ZTP, REPROVISION, DIRECT_LINK or MANUAL_PUSH; null when unknown.") String radiusPasswordSetBy) {
     }
 
     @Schema(description = "One access point (or other network equipment) seen behind a router.")
