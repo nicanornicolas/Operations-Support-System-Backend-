@@ -1,5 +1,6 @@
 package com.ikonex.ibs_api.analytics.report;
 
+import com.ikonex.ibs_api.security.permission.RequiresPermission;
 import com.ikonex.ibs_api.analytics.report.AnalyticsReport.*;
 import com.ikonex.ibs_api.common.response.ApiResponse;
 import com.ikonex.ibs_api.common.response.ResponseFactory;
@@ -35,12 +36,14 @@ import java.nio.charset.StandardCharsets;
  * The resolved filters come back in {@code context}. The summary (eight KPIs and the
  * payments trend) is {@code GET /analytics/unified}.
  */
+@RequiresPermission(menu = "nav-analytics")
 @RestController
 @RequestMapping("/api/v1/analytics")
 @RequiredArgsConstructor
 @Tag(name = "Analytics Report", description = "Period and router scoped analytics sections, targets and export")
 @SecurityRequirement(name = "bearerAuth")
-@PreAuthorize("hasAnyRole('SYSADMIN','ADMIN','01','02')")
+// finance (03) reads analytics, nothing more (owner decision 2026-10-12); writes are narrowed per action
+@PreAuthorize("hasAnyRole('SYSADMIN','ADMIN','01','02','03')")
 public class AnalyticsReportController {
 
     private final AnalyticsQueryResolver resolver;
@@ -149,6 +152,7 @@ public class AnalyticsReportController {
                 targetService.targets(query(companyId, null, null, null, routerId, null, null), month));
     }
 
+    @PreAuthorize("hasAnyRole('SYSADMIN','ADMIN','01','02')")
     @PutMapping("/targets")
     @Operation(summary = "Set a monthly target",
             description = "Body: metric (REVENUE_COLLECTED or NEW_SUBSCRIBERS), value (0 or more; whole for "

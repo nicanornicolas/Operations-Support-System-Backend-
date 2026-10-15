@@ -1,0 +1,21 @@
+# Every screen that reads radcheck, radreply, radacct, radpostauth or nas.
+/sessions/live
+/hotspot/sessions/active
+/hotspot/sessions/history
+/hotspot/vouchers
+/dashboard/admin
+/dashboard/operations-cockpit
+/analytics/unified
+/analytics/subscribers
+/analytics/network
+/analytics/routers
+/analytics/revenue
+/subscribers/hub
+/provisioning/nas-routers
+/network/routers
+/network/ip-mappings
+/network/routers/90/overview
+/network/monitoring/router/90/sessions
+/network/monitoring/router/90/latest
+/finance/payments/received
+/customers

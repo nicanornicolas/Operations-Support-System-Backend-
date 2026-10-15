@@ -109,7 +109,8 @@ public class NotificationProviderService {
         dto.setChannel(p.getChannel());
         dto.setProviderName(p.getProviderName());
         dto.setApiUrl(p.getApiUrl());
-        dto.setApiKey(p.getApiKey());
+        // only the account that may change a provider sees its key
+        dto.setApiKey(com.ikonex.ibs_api.security.SecurityUtils.isPlatformAdmin() ? p.getApiKey() : null);
         dto.setSenderId(p.getSenderId());
         dto.setFromEmail(p.getFromEmail());
         dto.setFromName(p.getFromName());

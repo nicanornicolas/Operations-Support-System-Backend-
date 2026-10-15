@@ -1,5 +1,6 @@
 package com.ikonex.ibs_api.analytics.controller;
 
+import com.ikonex.ibs_api.security.permission.RequiresPermission;
 import com.ikonex.ibs_api.analytics.dto.AnalyticsDashboardResponse;
 import com.ikonex.ibs_api.analytics.report.AnalyticsQuery;
 import com.ikonex.ibs_api.analytics.report.AnalyticsQueryResolver;
@@ -20,12 +21,14 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+@RequiresPermission(menu = "nav-analytics")
 @RestController
 @RequestMapping("/api/v1/analytics")
 @RequiredArgsConstructor
 @Tag(name = "Unified Analytics", description = "Unified dashboard analytics endpoint")
 @SecurityRequirement(name = "bearerAuth")
-@PreAuthorize("hasAnyRole('SYSADMIN','ADMIN','01','02')")
+// finance (03) reads analytics, nothing more (owner decision 2026-10-12); writes are narrowed per action
+@PreAuthorize("hasAnyRole('SYSADMIN','ADMIN','01','02','03')")
 public class UnifiedAnalyticsController {
 
     private final UnifiedAnalyticsService unifiedAnalyticsService;

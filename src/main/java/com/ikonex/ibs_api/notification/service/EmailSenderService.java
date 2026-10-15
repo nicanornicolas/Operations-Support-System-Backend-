@@ -68,6 +68,34 @@ public class EmailSenderService {
         }
     }
 
+    /**
+     * Sends through the active EMAIL provider or throws. Nothing is printed: used for
+     * sign-in codes, where a silent fallback would lock people out and put the code in the log.
+     */
+    public void sendStrict(String toEmail, String subject, String body, boolean isHtml) {
+        NotificationProvider provider = providerRepository.findByChannelAndIsActiveTrue("EMAIL")
+                .orElseThrow(() -> new IllegalStateException("No active email provider"));
+        String smtpPassword;
+        try {
+            smtpPassword = encryptionUtil.decrypt(provider.getApiSecret());
+        } catch (Exception e) {
+            throw new IllegalStateException("The email provider's password could not be read", e);
+        }
+        try {
+            JavaMailSenderImpl mailSender = buildMailSender(provider, smtpPassword);
+            MimeMessage message = mailSender.createMimeMessage();
+            MimeMessageHelper helper = new MimeMessageHelper(message, true, "UTF-8");
+            helper.setFrom(provider.getFromEmail(), provider.getFromName());
+            helper.setTo(toEmail);
+            helper.setSubject(subject);
+            helper.setText(body, isHtml);
+            mailSender.send(message);
+        } catch (Exception e) {
+            throw new IllegalStateException("The email could not be sent: " + e.getMessage(), e);
+        }
+        log.info("[EMAIL] Dispatched to {}", toEmail);
+    }
+
     private JavaMailSenderImpl buildMailSender(NotificationProvider provider, String password) {
         JavaMailSenderImpl sender = new JavaMailSenderImpl();
 

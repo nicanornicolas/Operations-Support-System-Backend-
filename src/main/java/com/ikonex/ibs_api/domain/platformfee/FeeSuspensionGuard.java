@@ -25,6 +25,10 @@ public class FeeSuspensionGuard {
     public static final String MESSAGE =
             "New purchases are paused on this network. Please contact your internet provider.";
 
+    public static final String STAFF_MESSAGE = "Sales on this router are suspended because the system fee is unpaid. "
+            + "They resume as soon as it is paid: the company admin pays under Finance > Expenses, an investor "
+            + "in the investor portal.";
+
     private final JdbcTemplate jdbc;
     private final boolean enforced;
 
@@ -40,8 +44,26 @@ public class FeeSuspensionGuard {
      * @param companyCode the company the sale belongs to
      */
     public void requireSalesAllowed(Long routerId, String companyCode) {
+        if (blockedBy(routerId, companyCode) != null) {
+            throw new ApiException(MESSAGE, HttpStatus.FORBIDDEN);
+        }
+    }
+
+    /**
+     * The same rule for what staff do in place of a customer's purchase: minting vouchers and
+     * recording a cash or bank payment that renews a subscription. Without it a suspended
+     * company would simply sell by hand. Answers staff, so it says why.
+     */
+    public void requireStaffSaleAllowed(Long routerId, String companyCode) {
+        if (blockedBy(routerId, companyCode) != null) {
+            throw new ApiException(STAFF_MESSAGE, HttpStatus.FORBIDDEN);
+        }
+    }
+
+    /** What is suspended, or null when the sale may go ahead (always null while not enforced). */
+    private String blockedBy(Long routerId, String companyCode) {
         if (!enforced) {
-            return;
+            return null;
         }
         String blockedBy = null;
         try {
@@ -64,13 +86,26 @@ public class FeeSuspensionGuard {
                     blockedBy = "router " + routerId;
                 }
             }
+            // a router no investor holds is the company's own: its standing agreement decides
+            if (blockedBy == null && companyCode != null && !companyCode.isBlank()) {
+                Integer own = jdbc.queryForObject("SELECT count(*) FROM investor_agreements a JOIN companies c "
+                        + "ON c.id = a.tenant_id WHERE lower(btrim(c.code)) = lower(btrim(?)) AND a.kind = 'COMPANY' "
+                        + "AND a.status = 'ACTIVE' AND a.fee_status = 'SUSPENDED' "
+                        + "AND (CAST(? AS bigint) IS NULL OR NOT EXISTS (SELECT 1 FROM router_ownership_history roh "
+                        + "WHERE roh.router_id = CAST(? AS bigint) AND roh.start_date <= now() "
+                        + "AND (roh.end_date IS NULL OR roh.end_date > now())))", Integer.class,
+                        companyCode, routerId, routerId);
+                if (own != null && own > 0) {
+                    blockedBy = "the own routers of company " + companyCode;
+                }
+            }
         } catch (DataAccessException ex) {
             log.error("PLATFORM_FEES suspension check failed, sale allowed: {}", ex.getMessage());
-            return;
+            return null;
         }
         if (blockedBy != null) {
             log.warn("PLATFORM_FEES sale refused: {} is suspended for unpaid system fees", blockedBy);
-            throw new ApiException(MESSAGE, HttpStatus.FORBIDDEN);
         }
+        return blockedBy;
     }
 }

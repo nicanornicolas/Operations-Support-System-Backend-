@@ -1,14 +1,46 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <configuration>
     <springProperty scope="context" name="appName" source="spring.application.name" defaultValue="ibs-api"/>
-    
+    <!-- Folder of the log files (profile prod only). Mount it from the host, or the files go with the container. -->
+    <springProperty scope="context" name="logDir" source="ibs.log.dir" defaultValue="/app/logs"/>
+
+    <property name="LOG_PATTERN"
+              value="%d{yyyy-MM-dd HH:mm:ss.SSS, Africa/Nairobi} [%thread] [%X{requestId:-}] %-5level %logger{36} - %msg%n"/>
+
     <appender name="CONSOLE" class="ch.qos.logback.core.ConsoleAppender">
         <encoder>
-            <pattern>%d{yyyy-MM-dd HH:mm:ss.SSS, Africa/Nairobi} [%thread] [%X{requestId:-}] %-5level %logger{36} - %msg%n</pattern>
+            <pattern>${LOG_PATTERN}</pattern>
         </encoder>
     </appender>
-    
-    <root level="INFO">
-        <appender-ref ref="CONSOLE" />
-    </root>
+
+    <!--
+        Production also writes to files, because `docker logs` starts empty after every deploy
+        (the container is recreated): on 2026-10-09 the log of the hour that mattered was gone by
+        the time it was needed. One file a day, a new file past 50 MB, 30 days kept, 3 GB at most.
+        Read with: tail -f /home/ibsadmin/ibs-api/logs/ibs-api.log (the host folder mounted on logDir).
+    -->
+    <springProfile name="prod">
+        <appender name="FILE" class="ch.qos.logback.core.rolling.RollingFileAppender">
+            <file>${logDir}/ibs-api.log</file>
+            <rollingPolicy class="ch.qos.logback.core.rolling.SizeAndTimeBasedRollingPolicy">
+                <fileNamePattern>${logDir}/ibs-api.%d{yyyy-MM-dd, Africa/Nairobi}.%i.log.gz</fileNamePattern>
+                <maxFileSize>50MB</maxFileSize>
+                <maxHistory>30</maxHistory>
+                <totalSizeCap>3GB</totalSizeCap>
+            </rollingPolicy>
+            <encoder>
+                <pattern>${LOG_PATTERN}</pattern>
+            </encoder>
+        </appender>
+        <root level="INFO">
+            <appender-ref ref="CONSOLE"/>
+            <appender-ref ref="FILE"/>
+        </root>
+    </springProfile>
+
+    <springProfile name="!prod">
+        <root level="INFO">
+            <appender-ref ref="CONSOLE"/>
+        </root>
+    </springProfile>
 </configuration>

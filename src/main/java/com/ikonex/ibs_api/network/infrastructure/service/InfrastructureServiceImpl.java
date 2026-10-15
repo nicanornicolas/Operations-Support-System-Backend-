@@ -87,6 +87,15 @@ public class InfrastructureServiceImpl implements InfrastructureService {
     }
 
     @Override
+    public RegionResponse updateRegion(Long id, RegionUpdateRequest request) {
+        Region region = regionRepository.findById(id)
+                .orElseThrow(() -> new ApiException("Region not found", HttpStatus.NOT_FOUND));
+        region.setName(request.getName().trim());
+        region.setDescription(request.getDescription());
+        return mapToRegionResponse(regionRepository.save(region), false, currentCompanyScopeOrNull());
+    }
+
+    @Override
     public LocationResponse createLocation(LocationRequest request) {
         Region region = regionRepository.findById(request.getRegionIdxno())
                 .orElseThrow(() -> new ApiException("Target Region not found with ID: " + request.getRegionIdxno(), HttpStatus.NOT_FOUND));
@@ -126,6 +135,27 @@ public class InfrastructureServiceImpl implements InfrastructureService {
     }
 
     @Override
+    public LocationResponse updateLocation(Long id, LocationUpdateRequest request) {
+        Location location = stationScopeGuard.requireLocation(id, "Location not found");
+        location.setName(request.getName().trim());
+        location.setLatitude(request.getLatitude());
+        location.setLongitude(request.getLongitude());
+        return mapToLocationResponse(locationRepository.save(location), false, location.getCompanyId());
+    }
+
+    /** Every location of the caller's company, or of every company for a SYSADMIN on "all companies". */
+    @Override
+    @Transactional(readOnly = true)
+    public List<LocationResponse> getCompanyLocations() {
+        String scope = currentCompanyScopeOrNull();
+        List<Location> locations = scope != null ? locationRepository.findByCompanyId(scope) : locationRepository.findAll();
+        return locations.stream()
+                .sorted(java.util.Comparator.comparing(Location::getName, String.CASE_INSENSITIVE_ORDER))
+                .map(l -> mapToLocationResponse(l, false, scope))
+                .collect(Collectors.toList());
+    }
+
+    @Override
     public StationResponse createStation(StationRequest request) {
         // a station can only be added under a location of the caller's company
         Location location = stationScopeGuard.requireLocation(request.getLocationIdxno(),
@@ -152,6 +182,31 @@ public class InfrastructureServiceImpl implements InfrastructureService {
             }
         }
         return stationRepository.findByLocationIdxno(locationId).stream()
+                .map(this::mapToStationResponse)
+                .collect(Collectors.toList());
+    }
+
+    @Override
+    public StationResponse updateStation(Long id, StationUpdateRequest request) {
+        Station station = stationScopeGuard.requireStation(id);
+        station.setName(request.getName().trim());
+        if (request.getPowerType() != null && !request.getPowerType().isBlank()) {
+            station.setPowerType(request.getPowerType().trim().toUpperCase());
+        }
+        if (request.getBackhaulType() != null && !request.getBackhaulType().isBlank()) {
+            station.setBackhaulType(request.getBackhaulType().trim().toUpperCase());
+        }
+        return mapToStationResponse(stationRepository.save(station));
+    }
+
+    /** Every station of the caller's company, or of every company for a SYSADMIN on "all companies". */
+    @Override
+    @Transactional(readOnly = true)
+    public List<StationResponse> getCompanyStations() {
+        String scope = currentCompanyScopeOrNull();
+        List<Station> stations = scope != null ? stationRepository.findByLocation_CompanyId(scope) : stationRepository.findAll();
+        return stations.stream()
+                .sorted(java.util.Comparator.comparing(Station::getName, String.CASE_INSENSITIVE_ORDER))
                 .map(this::mapToStationResponse)
                 .collect(Collectors.toList());
     }

@@ -1,5 +1,6 @@
 package com.ikonex.ibs_api.subscriber.controller;
 
+import com.ikonex.ibs_api.security.permission.RequiresPermission;
 import com.ikonex.ibs_api.common.response.ApiResponse;
 import com.ikonex.ibs_api.common.response.ResponseFactory;
 import com.ikonex.ibs_api.subscriber.dto.SubscriberHubResponse;
@@ -16,6 +17,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+@RequiresPermission(menu = "CUSTOMERS")
 @RestController
 @RequestMapping("/api/v1/subscribers")
 @RequiredArgsConstructor

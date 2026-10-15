@@ -186,7 +186,12 @@ public class ScriptTemplateEngine {
 /snmp community add name="{{community}}" addresses="{{controller}}/32" read-access=yes write-access=no security=none
 /snmp set enabled=yes trap-community="{{community}}" trap-version=2
 
-# 5. One subscriber bridge over every port except the WAN port, untagged
+# 5. One subscriber bridge over every port except the WAN port, untagged.
+# Split horizon: a port forwards to the router only, never to another customer port. A customer's
+# own router on one port can then not disturb customers on the others (ADRINOLD-WESTLANDS,
+# 9-13 Oct 2026: hotspot sign-ins on ether2 collapsed while a PPPoE customer's router sat on ether3,
+# and recovered once it was unplugged). Hotspot, PPPoE and DHCP all talk to the router, so
+# nothing customers use needs one port to reach another.
 :if ([:len [/interface bridge find name="bridge-subscribers"]] = 0) do={
     /interface bridge add name="bridge-subscribers" protocol-mode=rstp vlan-filtering=no igmp-snooping=no comment="IBS subscriber bridge"
 }
@@ -201,7 +206,7 @@ public class ScriptTemplateEngine {
 :foreach port in=[/interface ethernet find] do={
     :local portName [/interface ethernet get $port name]
     :if ($portName != "{{wan}}") do={
-        :do { /interface bridge port add bridge="bridge-subscribers" interface=$portName comment="IBS subscriber port" } on-error={}
+        :do { /interface bridge port add bridge="bridge-subscribers" interface=$portName horizon=1 comment="IBS subscriber port" } on-error={}
     }
 }
 """;
@@ -245,6 +250,11 @@ public class ScriptTemplateEngine {
 :do { /radius remove [find] } on-error={}
 /radius add service=hotspot,ppp address="{{controller}}" secret="{{radiusSecret}}" authentication-port=1812 accounting-port=1813 timeout=3s src-address="{{vpnIp}}" comment="IBS RADIUS"
 /radius incoming set accept=yes port=3799
+# The RADIUS entry sends from the tunnel address. If the router starts it before the tunnel is up,
+# RouterOS can keep it stuck on "binding: Address not available" and every sign-in times out
+# (seen on BEESMART C - WESTLANDS, 2026-10-14). A minute after every start it is switched off and on.
+:do { /system scheduler remove [find name="ibs-radius-rearm"] } on-error={}
+/system scheduler add name="ibs-radius-rearm" start-time=startup interval=0 comment="IBS: re-arm RADIUS once the tunnel is up" on-event=":delay 60s; /radius disable [find where address=\\\"{{controller}}\\\"]; :delay 2s; /radius enable [find where address=\\\"{{controller}}\\\"]"
 
 # 9. NAT, MSS clamp and firewall. No FastTrack: it would bypass the per-subscriber queues.
 :do { /ip firewall nat remove [find dynamic=no] } on-error={}

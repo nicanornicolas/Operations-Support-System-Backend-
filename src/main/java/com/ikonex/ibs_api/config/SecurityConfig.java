@@ -268,7 +268,8 @@ public class SecurityConfig {
                     "/api/v1/pppoe/payments/callback",
                     "/api/v1/hotspot/payment/callback",
                     "/api/payments/mpesa/callback",
-                    "/api/v1/payments/mpesa/callback"
+                    "/api/v1/payments/mpesa/callback",
+                    "/api/v1/platform-fees/mpesa/callback"
                 ).access((authentication, context) -> {
                     HttpServletRequest req = context.getRequest();
                     String tokenHeader = context.getRequest().getHeader("X-Callback-Auth-Token");
@@ -277,6 +278,7 @@ public class SecurityConfig {
                     return new AuthorizationDecision(isIpValid || isTokenValid);
                 })
                 .requestMatchers(HttpMethod.POST, "/api/v1/auth/sysadmins").hasRole("SYSADMIN")
+                .requestMatchers(HttpMethod.POST, "/api/v1/auth/sysadmins/*/unlock").hasRole("SYSADMIN")
                 .requestMatchers(HttpMethod.GET, "/api/system-users", "/api/system-users/**")
                     .hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "03")
                 .requestMatchers("/api/system-users", "/api/system-users/**")
@@ -291,6 +293,7 @@ public class SecurityConfig {
 
                     // Authentication Endpoints (explicitly listed - no wildcards)
                     "/api/v1/auth/userlogin",
+                    "/api/v1/auth/userlogin/verify",
                     "/api/v1/auth/sysadminlogin",
                     "/api/v1/auth/forgot-password",
                     "/api/v1/auth/reset-password",
@@ -342,6 +345,10 @@ public class SecurityConfig {
                 .requestMatchers(HttpMethod.POST, "/api/v1/pppoe/accounts").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
                 .requestMatchers(HttpMethod.GET, "/api/v1/pppoe/accounts/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
                 .requestMatchers(HttpMethod.PATCH, "/api/v1/pppoe/accounts/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
+                // assigning a package and renewing give service without a payment: staff only
+                .requestMatchers(HttpMethod.POST, "/api/v1/pppoe/subscriptions/activate", "/api/v1/pppoe/subscriptions/renew")
+                    .hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
+                // a customer reads their own subscriptions (owner checked in SubscriptionService)
                 .requestMatchers("/api/v1/pppoe/subscriptions/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "CUSTOMER", "05")
                 // stk-push and payment status; the M-Pesa callback is permitted earlier, so it never reaches this line
                 .requestMatchers("/api/v1/pppoe/payments/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "CUSTOMER", "05")
@@ -353,6 +360,7 @@ public class SecurityConfig {
                 .requestMatchers("/api/v1/finance/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "03")
                 .requestMatchers("/api/v1/expenses/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "03")
                 .requestMatchers("/api/v1/statements/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "03")
+                .requestMatchers(HttpMethod.GET, "/api/v1/analytics/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "03")
                 .requestMatchers("/api/v1/analytics/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
                 .requestMatchers(HttpMethod.GET, "/api/v1/sessions/live").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "03")
                 .requestMatchers(HttpMethod.GET, "/api/v1/subscribers/hub").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "03")
@@ -373,6 +381,11 @@ public class SecurityConfig {
                 // router password and RADIUS secret: SYSADMIN only (owner decision 2026-10-10); refused
                 // here so a company admin is not first asked to step up for a call they cannot make
                 .requestMatchers(HttpMethod.POST, "/api/v1/network/routers/*/secrets/reveal").hasRole("SYSADMIN")
+                // remote access to a router (temporary tunnel, WinBox on or off): company admin and
+                // SYSADMIN only; management does not open routers (owner decision 2026-10-13)
+                .requestMatchers(HttpMethod.POST, "/api/v1/network-devices/*/tunnel/allocate",
+                        "/api/v1/network-devices/*/tunnel/deallocate").hasAnyRole("SYSADMIN", "ADMIN", "01")
+                .requestMatchers(HttpMethod.PUT, "/api/v1/network/routers/*/services/winbox").hasAnyRole("SYSADMIN", "ADMIN", "01")
                 .requestMatchers(HttpMethod.GET, "/api/v1/network/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "03")
                 .requestMatchers(HttpMethod.GET, "/api/v1/network-devices/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "03")
                 .requestMatchers(HttpMethod.GET, "/api/v1/network-routers/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "03")
@@ -425,6 +438,19 @@ public class SecurityConfig {
                         "/api/v1/customers/*/notes")
                         .hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "03")
                 .requestMatchers(HttpMethod.POST, "/api/v1/customers/*/notes").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "03")
+                // The customer register is a staff screen: no investor (04) or customer (05) login.
+                // Finance (03) reads and edits but does not create or delete a customer.
+                .requestMatchers(HttpMethod.POST, "/api/v1/customers").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
+                .requestMatchers(HttpMethod.DELETE, "/api/v1/customers/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
+                .requestMatchers("/api/v1/customers", "/api/v1/customers/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "03")
+                // Package catalogue: staff read it, the company admin and management change it.
+                // (/api/v1/system/packages/active is public, permitted above.)
+                .requestMatchers(HttpMethod.GET, "/api/v1/system/packages", "/api/v1/system/packages/**")
+                    .hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "03")
+                .requestMatchers("/api/v1/system/packages", "/api/v1/system/packages/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
+                // Tickets: staff, and a customer for their own (TicketService). No investor login.
+                .requestMatchers("/api/v1/tickets", "/api/v1/tickets/**")
+                    .hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "03", "CUSTOMER", "05")
                 .anyRequest().authenticated()
             )
             .addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class)

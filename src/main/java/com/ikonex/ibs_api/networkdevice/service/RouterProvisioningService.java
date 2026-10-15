@@ -100,6 +100,14 @@ public class RouterProvisioningService {
         this.checkCertificate = checkCertificate;
     }
 
+    /** Optional so that tests building this class by hand need not supply it. */
+    private com.ikonex.ibs_api.network.radiuspassword.RadiusPasswordTracker radiusSecretTracker;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setRadiusPasswordTracker(com.ikonex.ibs_api.network.radiuspassword.RadiusPasswordTracker tracker) {
+        this.radiusSecretTracker = tracker;
+    }
+
     /** True for a router this service created: its records, credentials and tunnel belong to zero-touch provisioning. */
     public static boolean isZtpManaged(NetworkDevice device) {
         return device != null && device.getWireguardStatus() != null && ZTP_STATUSES.contains(device.getWireguardStatus());
@@ -287,6 +295,8 @@ public class RouterProvisioningService {
                 // linked router gets no readings and its page shows it offline with no figures
                 router.setAuthenticationStatus("AUTHENTICATED");
                 routerRepository.save(router);
+                // the script it just ran was built when it was fetched, with the server's password then
+                if (radiusSecretTracker != null) radiusSecretTracker.recordCurrent(router.getIdxno(), "ZTP");
             });
             log.info("[ZTP] Router {} ({}) completed provisioning", device.getName(), device.getVpnIp());
             return true;

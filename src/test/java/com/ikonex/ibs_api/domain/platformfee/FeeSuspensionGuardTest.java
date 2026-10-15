@@ -65,4 +65,13 @@ class FeeSuspensionGuardTest {
                 .thenThrow(new DataAccessResourceFailureException("database away"));
         assertDoesNotThrow(() -> new FeeSuspensionGuard(jdbc, true).requireSalesAllowed(54L, "CMP-ADR-001"));
     }
+
+    @Test
+    void staffSalesFollowTheSameRuleAndAreToldWhy() {
+        assertDoesNotThrow(() -> new FeeSuspensionGuard(jdbc, false).requireStaffSaleAllowed(54L, "CMP-ADR-001"));
+        company(1);
+        ApiException refused = org.junit.jupiter.api.Assertions.assertThrows(ApiException.class,
+                () -> new FeeSuspensionGuard(jdbc, true).requireStaffSaleAllowed(null, "CMP-ADR-001"));
+        org.junit.jupiter.api.Assertions.assertEquals(FeeSuspensionGuard.STAFF_MESSAGE, refused.getMessage());
+    }
 }

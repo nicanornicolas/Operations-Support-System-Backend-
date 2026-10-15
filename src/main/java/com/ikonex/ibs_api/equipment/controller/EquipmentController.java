@@ -1,5 +1,6 @@
 package com.ikonex.ibs_api.equipment.controller;
 
+import com.ikonex.ibs_api.security.permission.RequiresPermission;
 import com.ikonex.ibs_api.common.response.ResponseFactory;
 import com.ikonex.ibs_api.equipment.dto.AssetItemResponse;
 import com.ikonex.ibs_api.equipment.dto.CreateEquipmentRequest;
@@ -29,6 +30,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
 
+@RequiresPermission(menu = "NETWORK_EQUIPMENT")
 @RestController
 @RequestMapping("/api/v1/equipment")
 @RequiredArgsConstructor

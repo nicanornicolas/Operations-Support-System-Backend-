@@ -1,5 +1,6 @@
 package com.ikonex.ibs_api.domain.reconciliation.controller;
 
+import com.ikonex.ibs_api.security.permission.PublicEndpoint;
 import com.ikonex.ibs_api.common.response.ApiResponse;
 import com.ikonex.ibs_api.common.response.ResponseFactory;
 import com.ikonex.ibs_api.domain.entitlement.entity.ServiceEntitlement;
@@ -20,6 +21,7 @@ import org.springframework.web.bind.annotation.*;
 
 import java.util.UUID;
 
+@PublicEndpoint("GET /api/v1/payment-intents/{id}/progress — the payer polls its own payment")
 @RestController
 @RequestMapping("/api/v1/payment-intents")
 @RequiredArgsConstructor

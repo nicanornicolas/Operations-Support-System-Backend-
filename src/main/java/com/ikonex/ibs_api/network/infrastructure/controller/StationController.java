@@ -33,6 +33,18 @@ public class StationController {
         return ResponseFactory.success("Stations retrieved successfully", response);
     }
 
+    /** Every station of the company (a SYSADMIN on "all companies" sees every company's). */
+    @GetMapping
+    public ResponseEntity<ApiResponse<List<StationResponse>>> getCompanyStations() {
+        return ResponseFactory.success("Stations retrieved successfully", infrastructureService.getCompanyStations());
+    }
+
+    @PutMapping("/{id}")
+    public ResponseEntity<ApiResponse<StationResponse>> updateStation(@PathVariable Long id,
+            @Valid @RequestBody com.ikonex.ibs_api.network.infrastructure.dto.StationUpdateRequest request) {
+        return ResponseFactory.success("Station updated successfully", infrastructureService.updateStation(id, request));
+    }
+
     @DeleteMapping("/{id}")
     public ResponseEntity<ApiResponse<Void>> deleteStation(@PathVariable Long id) {
         infrastructureService.deleteStation(id);

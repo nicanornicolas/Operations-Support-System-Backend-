@@ -35,7 +35,9 @@ import java.util.List;
 @Repository
 public class DashboardMetricsRepository {
 
-    private static final String REVENUE_CODE = "(ap.account_code LIKE '4%' OR ap.account_code IN ('HOTSPOT_REVENUE', 'PPPOE_REVENUE'))";
+    /** 4700 is the platform's own system fee income: never part of a company's, or all companies', revenue. */
+
+    private static final String REVENUE_CODE = "((ap.account_code LIKE '4%' AND ap.account_code <> '4700') OR ap.account_code IN ('HOTSPOT_REVENUE', 'PPPOE_REVENUE'))";
     private static final String EXPENSE_CODE = "(ap.account_code LIKE '5%' OR ap.account_code LIKE '6%' OR ap.account_code LIKE '7%' OR ap.account_code = 'BAD_DEBT_EXPENSE')";
     private static final String TRIGGER_PAID = "(tp.status = 'COMPLETED' OR tp.status LIKE 'PAID%')";
     private static final String TRIGGER_FAILED = "(tp.status LIKE 'FAILED%' OR tp.status = 'INITIATION_FAILED')";

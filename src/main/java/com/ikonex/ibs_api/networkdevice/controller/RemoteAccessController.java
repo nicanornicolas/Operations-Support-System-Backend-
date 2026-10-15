@@ -29,7 +29,7 @@ import java.util.Map;
  */
 @RestController
 @RequestMapping("/api/v1/network-devices")
-@PreAuthorize("hasAnyRole('SYSADMIN','ADMIN','01','02')")
+@PreAuthorize("hasAnyRole('SYSADMIN','ADMIN','01')")
 @RequiresPermission(menu = "NETWORK")
 @RequiredArgsConstructor
 @Tag(name = "Network Devices", description = "Manage Network devices")

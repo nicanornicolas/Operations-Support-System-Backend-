@@ -25,7 +25,8 @@ public class MpesaCallbackIpFilter extends OncePerRequestFilter {
             "/api/payments/mpesa/callback",
             "/api/v1/payments/mpesa/callback",
             "/api/v1/hotspot/payment/callback",
-            "/api/v1/pppoe/payments/callback"
+            "/api/v1/pppoe/payments/callback",
+            "/api/v1/platform-fees/mpesa/callback"
     );
 
     /**

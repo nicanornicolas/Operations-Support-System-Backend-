@@ -38,10 +38,18 @@ public class CoaController {
     private final AccountPostingRepository postingRepository;
     private final AccountingService accountingService;
     private final ScopedQueryService scopedQueryService;
+    private final com.ikonex.ibs_api.domain.platformfee.PlatformEntity platformEntity;
 
     @GetMapping({"", "/"})
     public Map<String, List<AccountNode>> getChartOfAccounts() {
-        List<ChartOfAccount> accounts = accountRepository.findAll();
+        // The platform's own accounts are part of its books only: a company's chart never
+        // lists them. A system administrator sees them with the platform selected, or with
+        // no company selected.
+        String scope = scopedQueryService.resolveEffectiveCompanyScope(null);
+        boolean platformBooks = scope == null || platformEntity.isPlatform(scope);
+        List<ChartOfAccount> accounts = accountRepository.findAll().stream()
+                .filter(account -> platformBooks || !account.isPlatformOnly())
+                .toList();
         Map<String, List<ChartOfAccount>> childrenByParent = accounts.stream()
                 .filter(account -> account.getParentCode() != null)
                 .collect(Collectors.groupingBy(ChartOfAccount::getParentCode));

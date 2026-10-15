@@ -49,7 +49,46 @@ public class TicketService {
         Ticket ticket = ticketRepository.findById(ticketId)
                 .orElseThrow(() -> new ApiException("Ticket not found", HttpStatus.NOT_FOUND));
         companyAccess.requireOrNotFound(ticket.getCompanyId(), "Ticket not found");
+        // a customer reaches only their own tickets; another customer's is "not found"
+        if (callerIsCustomer() && !ownedBy(ticket, callerCustomer().orElse(null))) {
+            throw new ApiException("Ticket not found", HttpStatus.NOT_FOUND);
+        }
         return ticket;
+    }
+
+    /**
+     * Customers (role 05) use the same endpoints as staff. Until 2026-10-13 nothing told
+     * them apart: a signed-in customer could list, open and comment on every ticket of
+     * their company, and assign or close them. A customer now sees and writes only tickets
+     * raised by or for their own account, and staff actions are refused.
+     */
+    private boolean callerIsCustomer() {
+        var user = com.ikonex.ibs_api.security.SecurityUtils.getCurrentUser();
+        return user != null && com.ikonex.ibs_api.security.Roles.CUSTOMER.equals(
+                com.ikonex.ibs_api.systemsetup.RoleKeys.resolve(user.getRole()).orElse(""));
+    }
+
+    /** The signed-in customer's own account; empty when it cannot be found (then nothing is theirs). */
+    private java.util.Optional<CustomerUser> callerCustomer() {
+        var user = com.ikonex.ibs_api.security.SecurityUtils.getCurrentUser();
+        return user == null || user.getUsername() == null
+                ? java.util.Optional.empty()
+                : customerUserRepository.findByUsername(user.getUsername());
+    }
+
+    private static boolean ownedBy(Ticket ticket, CustomerUser customer) {
+        if (customer == null || customer.getIdxno() == null) {
+            return false;
+        }
+        return (ticket.getCustomer() != null && customer.getIdxno().equals(ticket.getCustomer().getIdxno()))
+                || (ticket.getCreatorCustomer() != null
+                        && customer.getIdxno().equals(ticket.getCreatorCustomer().getIdxno()));
+    }
+
+    private void refuseCustomers() {
+        if (callerIsCustomer()) {
+            throw new ApiException("This action is for staff", HttpStatus.FORBIDDEN);
+        }
     }
 
     /** People and routers attached to a ticket must belong to the ticket's own company. */
@@ -78,21 +117,31 @@ public class TicketService {
         ticket.setStationId(stationId);
         ticket.setCompanyId(companyId);
 
-        if (request.getCreatorUserId() != null) {
+        // A customer raises a ticket for themself only: whoever the request names is ignored.
+        boolean byCustomer = callerIsCustomer();
+        if (byCustomer) {
+            CustomerUser self = callerCustomer()
+                    .orElseThrow(() -> new ApiException("Customer account not found", HttpStatus.NOT_FOUND));
+            requireSameCompany(companyId, self.getCompanyId(), "Customer account not found");
+            ticket.setCreatorCustomer(self);
+            ticket.setCustomer(self);
+        }
+
+        if (!byCustomer && request.getCreatorUserId() != null) {
             CustomerUser creator = userRepository.findById(request.getCreatorUserId())
                     .orElseThrow(() -> new ApiException("Creator user not found", HttpStatus.NOT_FOUND));
             requireSameCompany(companyId, creator.getCompanyId(), "Creator user not found");
             ticket.setCreatorUser(creator);
         }
 
-        if (request.getCreatorCustomerId() != null) {
+        if (!byCustomer && request.getCreatorCustomerId() != null) {
             CustomerUser creator = customerUserRepository.findById(request.getCreatorCustomerId())
                     .orElseThrow(() -> new ApiException("Creator customer not found", HttpStatus.NOT_FOUND));
             requireSameCompany(companyId, creator.getCompanyId(), "Creator customer not found");
             ticket.setCreatorCustomer(creator);
         }
 
-        if (request.getCustomerId() != null) {
+        if (!byCustomer && request.getCustomerId() != null) {
             CustomerUser customer = customerUserRepository.findById(request.getCustomerId())
                     .orElseThrow(() -> new ApiException("Customer not found", HttpStatus.NOT_FOUND));
             requireSameCompany(companyId, customer.getCompanyId(), "Customer not found");
@@ -120,6 +169,7 @@ public class TicketService {
 
     @Transactional
     public TicketResponse assignTicket(Long ticketId, Long agentId) {
+        refuseCustomers();
         Ticket ticket = findTicket(ticketId);
 
         if (ticket.getStatus() != TicketStatus.OPEN) {
@@ -139,6 +189,7 @@ public class TicketService {
 
     @Transactional
     public TicketResponse updateStatus(Long ticketId, TicketStatus newStatus) {
+        refuseCustomers();
         Ticket ticket = findTicket(ticketId);
 
         validateStatusTransition(ticket.getStatus(), newStatus);
@@ -190,13 +241,19 @@ public class TicketService {
                 .comment(request.getComment())
                 .build();
 
-        if (request.getAuthorUserId() != null) {
+        // a customer's comment is always signed with their own account
+        boolean byCustomer = callerIsCustomer();
+        if (byCustomer) {
+            callerCustomer().ifPresent(comment::setAuthorCustomer);
+        }
+
+        if (!byCustomer && request.getAuthorUserId() != null) {
             CustomerUser author = userRepository.findById(request.getAuthorUserId())
                     .orElseThrow(() -> new ApiException("Author user not found", HttpStatus.NOT_FOUND));
             comment.setAuthorUser(author);
         }
 
-        if (request.getAuthorCustomerId() != null) {
+        if (!byCustomer && request.getAuthorCustomerId() != null) {
             CustomerUser author = customerUserRepository.findById(request.getAuthorCustomerId())
                     .orElseThrow(() -> new ApiException("Author customer not found", HttpStatus.NOT_FOUND));
             comment.setAuthorCustomer(author);
@@ -218,6 +275,10 @@ public class TicketService {
             case STATION -> ticketRepository.findByStationIdAndCompanyId(scope.stationId(), scope.companyId());
             case NONE -> List.of();
         };
+        if (callerIsCustomer()) {
+            CustomerUser self = callerCustomer().orElse(null);
+            tickets = tickets.stream().filter(ticket -> ownedBy(ticket, self)).toList();
+        }
         return tickets.stream()
                 .map(this::mapToResponse)
                 .collect(Collectors.toList());
@@ -241,8 +302,18 @@ public class TicketService {
         }
         String stationId = scope.stationId();   // null unless station-scoped
         String companyId = scope.companyId();   // null only for platform admins viewing all companies
-        return ticketRepository.findAll(ticketSearchSpec(status, priority, assignedAgentId, customerId, routerId,
-                        startDate, endDate, stationId, companyId), pageable)
+        Specification<Ticket> spec = ticketSearchSpec(status, priority, assignedAgentId, customerId, routerId,
+                startDate, endDate, stationId, companyId);
+        if (callerIsCustomer()) {
+            Long self = callerCustomer().map(CustomerUser::getIdxno).orElse(null);
+            if (self == null) {
+                return Page.empty(pageable);
+            }
+            spec = spec.and((root, query, cb) -> cb.or(
+                    cb.equal(root.get("customer").get("idxno"), self),
+                    cb.equal(root.get("creatorCustomer").get("idxno"), self)));
+        }
+        return ticketRepository.findAll(spec, pageable)
                 .map(this::mapToResponse);
     }
 
@@ -293,7 +364,7 @@ public class TicketService {
         // no company selected counts every company
         com.ikonex.ibs_api.security.SecurityUtils.DataScope scope =
                 com.ikonex.ibs_api.security.SecurityUtils.currentDataScope();
-        if (scope.isNone()) {
+        if (scope.isNone() || callerIsCustomer()) {   // the counts are a staff figure
             return TicketMetricsResponse.builder().build();
         }
         LocalDateTime now = BusinessTime.nowEat();

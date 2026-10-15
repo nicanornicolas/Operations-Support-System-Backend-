@@ -126,6 +126,11 @@ public class MikrotikMaintenanceActionService {
      * how a rotated RADIUS secret reaches a router.
      * The web service stays open to subscribers: the hotspot redirect is served by it, and
      * limiting it to the mesh takes every captive portal on the router down.
+     * Customer ports on bridge-subscribers get split horizon (horizon=1): they reach the router
+     * but not each other, as on routers linked by ZTP. Routers whose customer bridge has another
+     * name are left as they are.
+     * The RADIUS entry is switched off and on (clears a stuck "binding: Address not available"),
+     * and a startup task does the same a minute after every restart.
      * Explicitly NO factory reset and no hotspot-user wipe.
      */
     public void reprovision() {
@@ -147,6 +152,10 @@ public class MikrotikMaintenanceActionService {
                 :do {/system ntp client servers remove [find]} on-error={}
                 /system ntp client servers add address="%s"
                 /system clock set time-zone-name="%s"
+                :do {/interface bridge port set [find where bridge="bridge-subscribers"] horizon=1} on-error={}
+                :do {/radius disable [find where address="%s"]; :delay 2s; /radius enable [find where address="%s"]} on-error={}
+                :do {/system scheduler remove [find name="ibs-radius-rearm"]} on-error={}
+                /system scheduler add name="ibs-radius-rearm" start-time=startup interval=0 comment="IBS: re-arm RADIUS once the tunnel is up" on-event=":delay 60s; /radius disable [find where address=\\\"%s\\\"]; :delay 2s; /radius enable [find where address=\\\"%s\\\"]"
                 """.formatted(
                 controllerTunnelIp, controllerTunnelIp, quote(radiusSecret),
                 controllerTunnelIp, quote(radiusSecret),
@@ -154,7 +163,8 @@ public class MikrotikMaintenanceActionService {
                 controllerTunnelIp, controllerTunnelIp,
                 controllerTunnelIp, controllerTunnelIp,
                 controllerTunnelIp, controllerTunnelIp,
-                NTP_SERVER, TIME_ZONE);
+                NTP_SERVER, TIME_ZONE,
+                controllerTunnelIp, controllerTunnelIp, controllerTunnelIp, controllerTunnelIp);
         runScript(script);
     }
 

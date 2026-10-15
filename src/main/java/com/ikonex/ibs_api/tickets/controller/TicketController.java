@@ -1,5 +1,6 @@
 package com.ikonex.ibs_api.tickets.controller;
 
+import com.ikonex.ibs_api.security.permission.RequiresPermission;
 import com.ikonex.ibs_api.common.audit.AuditModules;
 import com.ikonex.ibs_api.common.response.ResponseFactory;
 import com.ikonex.ibs_api.security.jwt.JwtUtil;
@@ -28,6 +29,7 @@ import org.springframework.web.bind.annotation.*;
 import java.time.LocalDateTime;
 import java.util.List;
 
+@RequiresPermission(menu = "CUSTOMERS_TICKETS")
 @RestController
 @RequestMapping("/api/v1/tickets")
 @RequiredArgsConstructor

@@ -20,8 +20,7 @@ import java.util.Map;
  * refused. The switch is made only after seven days with none.
  * </p>
  * Log lines: {@code RADIUS_SHADOW checked=… mismatches=… router_unknown=… entry_without_company=…},
- * and one {@code RADIUS_SHADOW_MISMATCH} line per user with a mismatch; then
- * {@code RADIUS_WRITE_SHADOW kinds=… seen_last_hour=…} (see {@link #reportWriteShadow}).
+ * and one {@code RADIUS_SHADOW_MISMATCH} line per user with a mismatch.
  */
 @Slf4j
 @Component
@@ -36,7 +35,6 @@ public class RadiusCompanyShadowCheck {
         try {
             tenantRunner.callAsPlatform("job:radius-shadow", () -> {
                 run();
-                reportWriteShadow();
                 return null;
             });
         } catch (RuntimeException e) {
@@ -79,24 +77,4 @@ public class RadiusCompanyShadowCheck {
                 rows.size(), mismatches, routerUnknown, entryWithout);
     }
 
-    /**
-     * Stage 7.3 in shadow: application writes to the RADIUS tables that row security would
-     * have refused or skipped, recorded by the database (V2026101201). The tables are
-     * secured only after days with {@code kinds=0}.
-     */
-    void reportWriteShadow() {
-        List<Map<String, Object>> kinds = jdbcTemplate.queryForList("""
-                SELECT table_name, operation, scope, problem, times, sample_username,
-                       (last_seen > now() - interval '1 hour') AS recent
-                  FROM app.radius_write_shadow
-                 ORDER BY last_seen DESC
-                """);
-        long recent = kinds.stream().filter(kind -> Boolean.TRUE.equals(kind.get("recent"))).count();
-        log.info("RADIUS_WRITE_SHADOW kinds={} seen_last_hour={}", kinds.size(), recent);
-        for (Map<String, Object> kind : kinds) {
-            log.warn("RADIUS_WRITE_SHADOW_PROBLEM table={} operation={} bound={} problem={} times={} sample_user={} last_hour={}",
-                    kind.get("table_name"), kind.get("operation"), kind.get("scope"), kind.get("problem"),
-                    kind.get("times"), kind.get("sample_username"), kind.get("recent"));
-        }
-    }
 }

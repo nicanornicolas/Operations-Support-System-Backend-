@@ -1,5 +1,6 @@
 package com.ikonex.ibs_api.analytics.controller;
 
+import com.ikonex.ibs_api.security.permission.RequiresPermission;
 import com.ikonex.ibs_api.analytics.service.AdminDashboardService;
 import com.ikonex.ibs_api.common.response.ApiResponse;
 import com.ikonex.ibs_api.common.response.ResponseFactory;
@@ -20,6 +21,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 import java.util.Map;
 
+@RequiresPermission(menu = "MENU_10")
 @RestController
 @RequestMapping("/api/v1/dashboard")
 @RequiredArgsConstructor

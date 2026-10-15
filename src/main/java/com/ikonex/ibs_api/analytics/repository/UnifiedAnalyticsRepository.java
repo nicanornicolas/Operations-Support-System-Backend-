@@ -24,7 +24,8 @@ import java.util.Map;
 public class UnifiedAnalyticsRepository {
 
     private static final String SCOPE = "CAST(:scope AS varchar) IS NULL";
-    private static final String REVENUE_CODE = "(ap.account_code LIKE '4%' OR ap.account_code IN ('HOTSPOT_REVENUE', 'PPPOE_REVENUE'))";
+    /** 4700 is the platform's own system fee income: never part of a company's, or all companies', revenue. */
+    private static final String REVENUE_CODE = "((ap.account_code LIKE '4%' AND ap.account_code <> '4700') OR ap.account_code IN ('HOTSPOT_REVENUE', 'PPPOE_REVENUE'))";
 
     private final NamedParameterJdbcTemplate jdbc;
 

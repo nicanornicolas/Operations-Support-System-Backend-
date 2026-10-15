@@ -1,5 +1,6 @@
 package com.ikonex.ibs_api.tv.controller;
 
+import com.ikonex.ibs_api.security.permission.PublicEndpoint;
 import com.ikonex.ibs_api.common.response.ResponseFactory;
 import com.ikonex.ibs_api.common.web.RequestIdFilter;
 import com.ikonex.ibs_api.security.SecurityUtils;
@@ -57,6 +58,7 @@ import java.util.Map;
  * portal token. Errors use the standard envelope with {@code message} = stable code
  * and {@code data} = {code, detail, requestId, ...}.
  */
+@PublicEndpoint("TV portal — device check, packages and payment before sign-in")
 @RestController
 @RequestMapping("/api/v1/tv")
 @RequiredArgsConstructor

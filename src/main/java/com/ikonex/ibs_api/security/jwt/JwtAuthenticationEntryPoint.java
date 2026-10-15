@@ -20,6 +20,7 @@ public class JwtAuthenticationEntryPoint implements AuthenticationEntryPoint {
                 || "/api/v1/hotspot/payment/callback".equals(path)
                 || "/api/payments/mpesa/callback".equals(path)
                 || "/api/v1/payments/mpesa/callback".equals(path)
+                || "/api/v1/platform-fees/mpesa/callback".equals(path)
                 || "/api/v1/pppoe/radius/auth".equals(path)) {
             JwtAuthResponseWriter.writeForbidden(response, "Access denied from untrusted source.");
             return;

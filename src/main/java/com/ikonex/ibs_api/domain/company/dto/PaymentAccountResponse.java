@@ -19,4 +19,5 @@ public class PaymentAccountResponse {
     private final String provider;
     /** Key, secret and passkey are all stored: the account can request payments. */
     private final Boolean credentialsComplete;
+    private final Boolean shared;
 }

@@ -1,5 +1,6 @@
 package com.ikonex.ibs_api.domain.session.controller;
 
+import com.ikonex.ibs_api.security.permission.RequiresPermission;
 import com.ikonex.ibs_api.common.response.ApiResponse;
 import com.ikonex.ibs_api.common.response.ResponseFactory;
 import io.swagger.v3.oas.annotations.Operation;
@@ -18,6 +19,7 @@ import org.springframework.web.bind.annotation.*;
 import java.math.BigDecimal;
 import java.util.Optional;
 
+@RequiresPermission(menu = "MENU-FINANCE-RECONCILIATION")
 @RestController
 @RequestMapping("/api/v1/finance/reconciliation")
 @RequiredArgsConstructor

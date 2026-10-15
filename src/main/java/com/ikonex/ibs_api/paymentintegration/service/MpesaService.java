@@ -187,7 +187,26 @@ public class MpesaService {
     public PreparedStkPush prepareStkPush(String phoneNumber, String amount, String accountRef, String transactionDesc, String companyCode) {
         // Resolve the account before OAuth: each company must authenticate with its
         // own Daraja consumer key and secret.
-        MpesaCredentials credentials = resolvePaymentCredentials(companyCode);
+        return prepare(resolvePaymentCredentials(companyCode), phoneNumber, amount, accountRef, transactionDesc,
+                mpesaConfig.getCallbackUrl());
+    }
+
+    /**
+     * An STK request to one SPECIFIC payment account, answered on {@code callbackUrl}. For money
+     * that is not a company's own sale: the system fee is paid into the platform's receiving
+     * account, whichever company's paybill or till that is, and answered on its own callback
+     * address so it never enters a company's sales.
+     */
+    public PreparedStkPush prepareStkPushForAccount(PaymentAccount account, String phoneNumber, String amount,
+                                                    String accountRef, String transactionDesc, String callbackUrl) {
+        if (callbackUrl == null || callbackUrl.isBlank()) {
+            throw new IllegalStateException("Missing M-Pesa callback address");
+        }
+        return prepare(credentialsFor(account), phoneNumber, amount, accountRef, transactionDesc, callbackUrl);
+    }
+
+    private PreparedStkPush prepare(MpesaCredentials credentials, String phoneNumber, String amount, String accountRef,
+                                    String transactionDesc, String callbackUrl) {
         String token = getAccessToken(credentials);
 
         // 1. Force Nairobi TimeZone for Timestamp (UTC+3)
@@ -210,7 +229,7 @@ public class MpesaService {
         requestBody.put("PartyA", formattedPhone);
         requestBody.put("PartyB", credentials.partyB());
         requestBody.put("PhoneNumber", formattedPhone);
-        requestBody.put("CallBackURL", mpesaConfig.getCallbackUrl());
+        requestBody.put("CallBackURL", callbackUrl);
         requestBody.put("AccountReference", accountRef != null ? accountRef : "IBS_WIFI");
         requestBody.put("TransactionDesc", transactionDesc != null ? transactionDesc : "Payment");
 
@@ -262,7 +281,18 @@ public class MpesaService {
             throw new IllegalArgumentException("CheckoutRequestID is required for an STK query");
         }
 
-        MpesaCredentials credentials = resolvePaymentCredentials(companyCode);
+        return query(resolvePaymentCredentials(companyCode), checkoutRequestId);
+    }
+
+    /** The final state of an STK request that was sent to one specific payment account. */
+    public StkPushQueryResponseDto queryStkPushForAccount(PaymentAccount account, String checkoutRequestId) {
+        if (checkoutRequestId == null || checkoutRequestId.isBlank()) {
+            throw new IllegalArgumentException("CheckoutRequestID is required for an STK query");
+        }
+        return query(credentialsFor(account), checkoutRequestId);
+    }
+
+    private StkPushQueryResponseDto query(MpesaCredentials credentials, String checkoutRequestId) {
         String token = getAccessToken(credentials);
         String timestamp = ZonedDateTime.now(ZoneId.of("Africa/Nairobi"))
                 .format(DateTimeFormatter.ofPattern("yyyyMMddHHmmss"));
