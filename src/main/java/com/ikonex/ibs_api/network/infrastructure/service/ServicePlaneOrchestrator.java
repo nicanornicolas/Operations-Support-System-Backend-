@@ -19,6 +19,15 @@ import java.util.Map;
 @Slf4j
 public class ServicePlaneOrchestrator {
 
+    /** Optional so that tests building this class by hand need not supply it. */
+    private com.ikonex.ibs_api.network.radiuspassword.RadiusPasswordTracker radiusSecretTracker;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setRadiusPasswordTracker(com.ikonex.ibs_api.network.radiuspassword.RadiusPasswordTracker tracker) {
+        this.radiusSecretTracker = tracker;
+    }
+
+
     private final MikrotikClientManager mikrotikClientManager;
     private final NetworkRouterRepository networkRouterRepository;
 
@@ -70,6 +79,7 @@ public class ServicePlaneOrchestrator {
                     "=secret=" + radiusSecret,
                     "=service=ppp,hotspot",
                     "=timeout=3s");
+            if (radiusSecretTracker != null) radiusSecretTracker.recordGiven(router.getIdxno(), radiusSecret, "DIRECT_LINK");
 
             conn.executeCommand("/ppp/aaa/set",
                     "=use-radius=yes",

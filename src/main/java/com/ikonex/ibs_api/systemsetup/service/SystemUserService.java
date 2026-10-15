@@ -160,6 +160,38 @@ public class SystemUserService {
         systemUserRepository.save(user);
     }
 
+    /** Clears the lock set after repeated wrong passwords. The password is not changed. */
+    @Transactional
+    public SystemUserResponse unlockUser(Long id) {
+        CustomerUser user = manageableAccount(id);
+        user.setAccountLocked(false);
+        user.setFailedLoginAttempts(0);
+        systemUserRepository.save(user);
+        return mapToResponse(user, roleRepository.findByRoleCode(user.getRole()).orElse(null));
+    }
+
+    /** An administrator sets a new password for an account they may manage; this also clears a lock. */
+    @Transactional
+    public SystemUserResponse resetPassword(Long id, String newPassword) {
+        CustomerUser user = manageableAccount(id);
+        var caller = com.ikonex.ibs_api.security.SecurityUtils.getCurrentUser();
+        if (caller != null && caller.getUsername() != null && caller.getUsername().equalsIgnoreCase(user.getUsername())) {
+            throw new ApiException("Use \"Change my password\" for your own account", HttpStatus.BAD_REQUEST);
+        }
+        user.setPassword(passwordEncoder.encode(newPassword));
+        user.setAccountLocked(false);
+        user.setFailedLoginAttempts(0);
+        systemUserRepository.save(user);
+        return mapToResponse(user, roleRepository.findByRoleCode(user.getRole()).orElse(null));
+    }
+
+    private CustomerUser manageableAccount(Long id) {
+        CustomerUser user = systemUserRepository.findById(id).orElseThrow(() -> coded(com.ikonex.ibs_api.systemsetup.SystemUserErrorCode.ENTITY_NOT_FOUND, "System user not found", HttpStatus.NOT_FOUND));
+        assertStaffTarget(user);
+        assertCanManage(user);
+        return user;
+    }
+
     private static String clean(String value) { return value == null || value.isBlank() ? null : value.trim(); }
     private void assertStationAssignmentAllowed(String stationId) {
         var caller = com.ikonex.ibs_api.security.SecurityUtils.getCurrentUser();
@@ -408,6 +440,7 @@ public class SystemUserService {
                 .phoneNumber(user.getPhoneNumber())
                 .isactive(user.getIsactive())
                 .canLogin(user.getCanLogin())
+                .accountLocked(Boolean.TRUE.equals(user.getAccountLocked()))
                 .createdAt(user.getCreatedAt())
                 .stationId(user.getStationId())
                 .companyId(user.getCompanyId())

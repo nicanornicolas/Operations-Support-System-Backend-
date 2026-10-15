@@ -24,6 +24,8 @@ public record LiveSessionRow(
         String amountPaid,
         String nasIp,
         boolean online,
-        LocalDateTime lastSeen
+        LocalDateTime lastSeen,
+        /** When the router last reported a stop for a purchase it is not reporting now; null otherwise. */
+        LocalDateTime offlineSince
 ) {
 }

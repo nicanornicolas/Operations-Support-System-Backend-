@@ -76,4 +76,14 @@ public class LiveSessionDTO {
 
     @Schema(description = "Last time the router reported this session (accounting start/interim). Null = never connected.")
     private Instant lastSeenAt;
+
+    @Schema(description = "When the router last reported a stop for a paid, unexpired purchase that is not "
+            + "connected now. Null unless connectionState is OFFLINE.")
+    private Instant offlineSince;
+
+    @Schema(description = "ONLINE (the router is reporting it) | LOST_CONTACT (open on the router, which stopped "
+            + "reporting) | OFFLINE (was connected, the router reported a stop, the package is still valid) | "
+            + "PAID_NOT_CONNECTED (paid and never seen by the router).",
+            allowableValues = {"ONLINE", "LOST_CONTACT", "OFFLINE", "PAID_NOT_CONNECTED"})
+    private String connectionState;
 }

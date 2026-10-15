@@ -25,6 +25,14 @@ public class OtpToken {
     @Column(nullable = false)
     private boolean used;
 
+    /** PASSWORD_RESET or SIGN_IN; a code is only ever accepted for its own purpose. */
+    @Column(nullable = false, length = 20)
+    @Builder.Default
+    private String purpose = OtpToken.PASSWORD_RESET;
+
+    public static final String PASSWORD_RESET = "PASSWORD_RESET";
+    public static final String SIGN_IN = "SIGN_IN";
+
     @Column(nullable = false, updatable = false)
     private LocalDateTime createdAt;
 

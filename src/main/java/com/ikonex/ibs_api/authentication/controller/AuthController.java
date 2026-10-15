@@ -9,6 +9,8 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+import com.ikonex.ibs_api.security.permission.PublicEndpoint;
+import com.ikonex.ibs_api.security.permission.RequiresPermission;
 import com.ikonex.ibs_api.authentication.dto.AuthResponse;
 import com.ikonex.ibs_api.authentication.dto.LoginRequest;
 import com.ikonex.ibs_api.authentication.dto.AccountTypeRequest;
@@ -55,6 +57,7 @@ public class AuthController {
 
     private final AuthService authService;
     private final OtpService otpService;
+    private final com.ikonex.ibs_api.authentication.service.AccountRecoveryService accountRecoveryService;
     private final AuditLogService auditLogService;
     private final SysAdminAuthService sysAdminAuthService;
     private final PasswordEncoder passwordEncoder;
@@ -69,6 +72,7 @@ public class AuthController {
 
     @Operation(summary = "User Login", security = {})
     @PostMapping("/userlogin")
+    @PublicEndpoint("POST /api/v1/auth/userlogin — sign-in")
     public ResponseEntity<ApiResponse<AuthResponse>> login(
             @RequestHeader(value = "X-Forwarded-For", required = false) String forwardedFor,
             @RequestHeader(value = "User-Agent", required = false) String userAgent,
@@ -80,7 +84,6 @@ public class AuthController {
                 () -> login(request, ipAddress, userAgent));
     }
 
-  
     private ResponseEntity<ApiResponse<AuthResponse>> login(LoginRequest request, String ipAddress, String userAgent)
     {
         String username = request.getUsername() == null ? "" : request.getUsername().trim();
@@ -103,7 +106,9 @@ public class AuthController {
                     AuditModules.AUTHENTICATION,
                     AuditModules.Sub.LOGIN,
                     AuditModules.Action.LOGIN,
-                    "The " + kind + " '" + username + "' logged in successfully from IP " + ipAddress + " using " + userAgent,
+                    "The " + kind + " '" + username + "' " + (Boolean.TRUE.equals(response.getCodeRequired())
+                            ? "entered the right password; sign-in code sent" : "logged in successfully")
+                            + " from IP " + ipAddress + " using " + userAgent,
                     "/api/v1/auth/userlogin",
                     true
             );
@@ -123,8 +128,31 @@ public class AuthController {
             return ResponseFactory.error(HttpStatus.UNAUTHORIZED, e.getMessage());
         }
     }
-    
-    /* ---mogada commented this -  it requires two differntn login calls: 
+
+    @Operation(summary = "Sign-in, second step: the emailed sign-in code (only when auth.signin-code asks for one)", security = {})
+    @PostMapping("/userlogin/verify")
+    @PublicEndpoint("POST /api/v1/auth/userlogin/verify — sign-in, second step")
+    public ResponseEntity<ApiResponse<AuthResponse>> verifySignInCode(
+            @RequestHeader(value = "X-Forwarded-For", required = false) String forwardedFor,
+            @RequestBody com.ikonex.ibs_api.authentication.dto.SignInCodeRequest request) {
+        String ipAddress = forwardedFor != null && !forwardedFor.isBlank() ? forwardedFor.split(",")[0].trim() : "unknown";
+        return accountCompany.runForAccount(accountCompany.byUsername(request.getUsername()), "auth:login-code", () -> {
+            try {
+                AuthResponse response = authService.verifySignInCode(request.getUsername(), request.getCode());
+                auditLogService.log(request.getUsername(), AuditModules.AUTHENTICATION, AuditModules.Sub.LOGIN, AuditModules.Action.LOGIN,
+                        "User '" + request.getUsername() + "' entered a valid sign-in code from IP " + ipAddress,
+                        "/api/v1/auth/userlogin/verify", true);
+                return ResponseFactory.success("Login successful", response);
+            } catch (RuntimeException e) {
+                auditLogService.log(request.getUsername(), AuditModules.AUTHENTICATION, AuditModules.Sub.LOGIN, AuditModules.Action.LOGIN,
+                        "Sign-in code refused for '" + request.getUsername() + "' from IP " + ipAddress + ": " + e.getMessage(),
+                        "/api/v1/auth/userlogin/verify", true);
+                return ResponseFactory.error(HttpStatus.UNAUTHORIZED, e.getMessage());
+            }
+        });
+    }
+
+    /* ---mogada commented this -  it requires two differntn login calls:
     private ResponseEntity<ApiResponse<AuthResponse>> login(LoginRequest request, String ipAddress, String userAgent) {
         try {
             AuthResponse response = authService.login(request);
@@ -134,7 +162,9 @@ public class AuthController {
                     AuditModules.AUTHENTICATION,
                     AuditModules.Sub.LOGIN,
                     AuditModules.Action.LOGIN,
-                    "User '" + request.getUsername() + "' logged in successfully from IP " + ipAddress + " using " + userAgent,
+                    "User '" + request.getUsername() + "' " + (Boolean.TRUE.equals(response.getCodeRequired())
+                            ? "entered the right password; sign-in code sent" : "logged in successfully")
+                            + " from IP " + ipAddress + " using " + userAgent,
                     "/api/v1/auth/userlogin",
                     true
             );
@@ -157,6 +187,7 @@ public class AuthController {
 */
     @Operation(summary = "Determine account type for automatic login routing", security = {})
     @PostMapping("/account-type")
+    @PublicEndpoint("POST /api/v1/auth/account-type — sign-in: which kind of account")
     public ResponseEntity<ApiResponse<AccountTypeResponse>> accountType(@RequestBody AccountTypeRequest request) {
         AccountTypeResponse response = accountCompany.runForAccount(
                 accountCompany.byUsername(request.getUsername()), "auth:account-type",
@@ -164,7 +195,12 @@ public class AuthController {
         return ResponseFactory.success("Account type resolved", response);
     }
 
+    /** The same answer whether or not an account uses the email. */
+    static final String PASSWORD_RESET_ANSWER =
+            "If an account uses this email address, a reset code has been sent to it. The code is valid for 10 minutes.";
+
     @PostMapping("/forgot-password")
+    @PublicEndpoint("POST /api/v1/auth/forgot-password — password reset request")
     public ResponseEntity<ApiResponse<Void>> forgotPassword(@RequestBody ForgotPasswordRequest request) {
         return accountCompany.runForAccount(accountCompany.byEmail(request.getEmail()), "auth:forgot-password",
                 () -> sendPasswordResetCode(request));
@@ -172,7 +208,9 @@ public class AuthController {
 
     private ResponseEntity<ApiResponse<Void>> sendPasswordResetCode(ForgotPasswordRequest request) {
         try {
-            otpService.sendOtp(request);
+            if (!otpService.sendOtp(request)) {
+                return ResponseFactory.success(PASSWORD_RESET_ANSWER, null);
+            }
 
             auditLogService.log(
                     request.getEmail(),
@@ -184,7 +222,7 @@ public class AuthController {
                     true
             );
 
-            return ResponseFactory.success("OTP sent to " + request.getEmail() + ". Valid for 10 minutes.", null);
+            return ResponseFactory.success(PASSWORD_RESET_ANSWER, null);
 
         } catch (RuntimeException e) {
             return ResponseFactory.error(HttpStatus.BAD_REQUEST, e.getMessage());
@@ -192,6 +230,7 @@ public class AuthController {
     }
 
     @PostMapping("/reset-password")
+    @PublicEndpoint("POST /api/v1/auth/reset-password — password reset")
     public ResponseEntity<ApiResponse<Void>> resetPassword(@RequestBody ResetPasswordWithOtpRequest request) {
         return accountCompany.runForAccount(accountCompany.byEmail(request.getEmail()), "auth:reset-password",
                 () -> resetPasswordWithCode(request));
@@ -219,6 +258,7 @@ public class AuthController {
     }
 
     @PostMapping("/refresh-token")
+    @PublicEndpoint("POST /api/v1/auth/refresh-token — token renewal for a signed-in account")
     @Operation(summary = "Refresh an active JWT token before expiration")
     public ResponseEntity<ApiResponse<Map<String, String>>> refreshToken(HttpServletRequest request) {
         String authHeader = request.getHeader("Authorization");
@@ -292,6 +332,7 @@ public class AuthController {
     }
 
     @PostMapping("/logout")
+    @PublicEndpoint("POST /api/v1/auth/logout — sign-out")
     @Operation(summary = "Revoke current JWT token and log out")
     public ResponseEntity<ApiResponse<String>> logout(HttpServletRequest request) {
         String authHeader = request.getHeader("Authorization");
@@ -305,9 +346,29 @@ public class AuthController {
         return ResponseFactory.success("Logged out successfully", "Token revoked");
     }
 
+    @Operation(summary = "Change my own password while signed in", security = @SecurityRequirement(name = "bearerAuth"))
+    @PostMapping("/change-password")
+    @PublicEndpoint("POST /api/v1/auth/change-password — any signed-in account changes its own password; the current password is checked")
+    public ResponseEntity<ApiResponse<Void>> changeOwnPassword(
+            @jakarta.validation.Valid @RequestBody com.ikonex.ibs_api.authentication.dto.ChangeOwnPasswordRequest request) {
+        accountRecoveryService.changeOwnPassword(request.getCurrentPassword(), request.getNewPassword());
+        return ResponseFactory.success("Password changed", null);
+    }
+
+    @Operation(summary = "Unlock a SYSADMIN account locked after repeated wrong passwords",
+               security = @SecurityRequirement(name = "bearerAuth"))
+    @PreAuthorize("hasRole('SYSADMIN')")
+    @PostMapping("/sysadmins/{username}/unlock")
+    @RequiresPermission(menu = "SYSTEM_USERS", action = com.ikonex.ibs_api.security.permission.Action.EDIT)
+    public ResponseEntity<ApiResponse<Void>> unlockSysAdmin(@org.springframework.web.bind.annotation.PathVariable String username) {
+        accountRecoveryService.unlockSysAdmin(username);
+        return ResponseFactory.success("System administrator unlocked", null);
+    }
+
     @Operation(summary = "Step-up re-authentication — verifies the password and issues a 10-minute step-up token",
                security = @SecurityRequirement(name = "bearerAuth"))
     @PostMapping("/step-up/verify")
+    @PublicEndpoint("POST /api/v1/auth/step-up/verify — re-entering the password before a sensitive action")
     public ResponseEntity<ApiResponse<StepUpVerifyResponse>> stepUpVerify(
             @RequestBody StepUpVerifyRequest request) {
         UserPrincipal principal = SecurityUtils.getCurrentUser();
@@ -321,6 +382,7 @@ public class AuthController {
 @Operation(summary = "SysAdmin login — validates password and returns JWT directly",
                 security = @SecurityRequirement(name = "bearerAuth"))
     @PostMapping("/sysadminlogin")
+    @PublicEndpoint("POST /api/v1/auth/sysadminlogin — SYSADMIN sign-in")
     public ResponseEntity<ApiResponse<AuthResponse>> sysAdminLogin(@RequestBody SysAdminLoginRequest request) {
         AuthResponse response = sysAdminAuthService.login(request);
         return ResponseFactory.success("SysAdmin login successful", response);
@@ -329,6 +391,7 @@ public class AuthController {
     @Operation(summary = "SysAdmin OTP verification — validates OTP and issues JWT",
                security = @SecurityRequirement(name = "bearerAuth"))
     @PostMapping("/sysadminlogin/verify")
+    @PublicEndpoint("POST /api/v1/auth/sysadminlogin/verify — SYSADMIN sign-in, second step")
     public ResponseEntity<ApiResponse<AuthResponse>> sysAdminVerify(@RequestBody SysAdminOtpVerifyRequest request) {
         AuthResponse response = sysAdminAuthService.verify(request);
         return ResponseFactory.success("SysAdmin login successful", response);
@@ -337,6 +400,7 @@ public class AuthController {
     @Operation(summary = "Bootstrap the first SYSADMIN account — only works when apiuser table is empty",
                security = @SecurityRequirement(name = "bearerAuth"))
     @PostMapping("/bootstrap-sysadmin")
+    @PublicEndpoint("POST /api/v1/auth/bootstrap-sysadmin — first SYSADMIN; guarded by its own token and only while no SYSADMIN exists")
     public ResponseEntity<ApiResponse<AuthResponse>> bootstrapSysAdmin(
             @RequestHeader(value = "X-Bootstrap-Token", required = false) String bootstrapToken,
             @RequestBody BootstrapSysAdminRequest request) {
@@ -348,6 +412,7 @@ public class AuthController {
                security = @SecurityRequirement(name = "bearerAuth"))
     @PreAuthorize("hasRole('SYSADMIN')")
     @PostMapping("/sysadmins")
+    @RequiresPermission(menu = "SYSTEM_USERS")
     public ResponseEntity<ApiResponse<AuthResponse>> createSysAdmin(@RequestBody CreateSysAdminRequest request) {
         String caller = SecurityUtils.getCurrentUsername();
         AuthResponse response = sysAdminAuthService.createSysAdmin(

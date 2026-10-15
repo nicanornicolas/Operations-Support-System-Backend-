@@ -192,10 +192,17 @@ public class ExpenseService {
         return com.ikonex.ibs_api.common.util.BusinessTime.nowEat();
     }
 
+    /** Unique inside the company (V2026101371); a number already used there is drawn again. */
     private String generateExpenseNumber() {
         String year = String.valueOf(nowEat().getYear());
-        int rnd = java.util.concurrent.ThreadLocalRandom.current().nextInt(900000) + 100000;
-        return "EXP-" + year + "-" + rnd;
+        for (int attempt = 0; attempt < 10; attempt++) {
+            int rnd = java.util.concurrent.ThreadLocalRandom.current().nextInt(900000) + 100000;
+            String candidate = "EXP-" + year + "-" + rnd;
+            if (!expenseRepository.existsByExpenseNumber(candidate)) {
+                return candidate;
+            }
+        }
+        throw new IllegalStateException("Could not allocate a unique expense number");
     }
 
     private BigDecimal scale(BigDecimal value) {

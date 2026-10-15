@@ -33,6 +33,8 @@ public class TenantRegistry {
 
     private final Map<UUID, String> idToCode = new ConcurrentHashMap<>();
     private final Map<String, UUID> codeToId = new ConcurrentHashMap<>();
+    private volatile boolean loaded;
+    private Thread loading;
 
     @PostConstruct
     void publishInstance() {
@@ -53,12 +55,37 @@ public class TenantRegistry {
     }
 
     public String getCode(UUID tenantId) {
+        ensureLoaded();
         return tenantId == null ? null : idToCode.get(tenantId);
     }
 
     public UUID getId(String code) {
+        ensureLoaded();
         String key = normalize(code);
         return key == null ? null : codeToId.get(key);
+    }
+
+    /**
+     * Scheduled jobs start before {@link ApplicationReadyEvent}. A job that asked for a
+     * company in that gap got "unknown" and skipped its records (2026-10-12: the first
+     * router telemetry cycle after every start skipped every router). The first lookup
+     * loads the companies if the start-up refresh has not run yet.
+     */
+    private void ensureLoaded() {
+        if (!loaded) {
+            synchronized (this) {
+                // the load itself may come back here (the connection it uses asks for a
+                // company): the loading thread goes on with what is loaded so far
+                if (!loaded && loading != Thread.currentThread()) {
+                    loading = Thread.currentThread();
+                    try {
+                        refresh();
+                    } finally {
+                        loading = null;
+                    }
+                }
+            }
+        }
     }
 
     public void register(UUID tenantId, String code) {
@@ -72,12 +99,21 @@ public class TenantRegistry {
     }
 
     @EventListener(ApplicationReadyEvent.class)
-    public void refresh() {
-        idToCode.clear();
-        codeToId.clear();
+    public synchronized void refresh() {
+        // Loaded first, removed after: a lookup during a refresh never sees an empty registry.
+        java.util.Set<UUID> ids = new java.util.HashSet<>();
+        java.util.Set<String> keys = new java.util.HashSet<>();
         for (Company company : companyRepository.findAll()) {
             register(company.getId(), company.getCode());
+            String key = normalize(company.getCode());
+            if (company.getId() != null && key != null) {
+                ids.add(company.getId());
+                keys.add(key);
+            }
         }
+        idToCode.keySet().retainAll(ids);
+        codeToId.keySet().retainAll(keys);
+        loaded = true;
         log.info("TenantRegistry refreshed with {} entries", idToCode.size());
     }
 

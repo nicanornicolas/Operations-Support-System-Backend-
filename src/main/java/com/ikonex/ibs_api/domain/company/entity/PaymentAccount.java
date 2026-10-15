@@ -82,6 +82,14 @@ public class PaymentAccount {
     @Column(name = "pull_nominated_number", length = 20)
     private String pullNominatedNumber;
 
+    /**
+     * The short code is deliberately shared with other companies (the database refuses a
+     * second company on a short code unless every active account with it says so).
+     */
+    @Builder.Default
+    @Column(name = "shared", nullable = false)
+    private Boolean shared = false;
+
     @PrePersist
     protected void onCreate() {
         LocalDateTime nowEat = LocalDateTime.now(ZoneId.of("Africa/Nairobi"));

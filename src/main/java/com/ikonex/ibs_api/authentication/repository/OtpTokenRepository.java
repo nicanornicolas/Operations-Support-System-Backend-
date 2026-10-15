@@ -11,9 +11,9 @@ import java.util.Optional;
 @Repository
 public interface OtpTokenRepository extends JpaRepository<OtpToken, Long> {
 
-    Optional<OtpToken> findTopByEmailAndUsedFalseOrderByCreatedAtDesc(String email);
+    Optional<OtpToken> findTopByEmailAndPurposeAndUsedFalseOrderByCreatedAtDesc(String email, String purpose);
 
     @Modifying
-    @Query("UPDATE OtpToken o SET o.used = true WHERE o.email = :email")
-    void invalidateAllByEmail(String email);
+    @Query("UPDATE OtpToken o SET o.used = true WHERE o.email = :email AND o.purpose = :purpose")
+    void invalidateAllByEmailAndPurpose(String email, String purpose);
 }

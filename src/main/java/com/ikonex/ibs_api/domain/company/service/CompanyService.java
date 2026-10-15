@@ -50,6 +50,7 @@ public class CompanyService {
     private final DarajaPullRegistrationService darajaPullRegistrationService;
     private final com.ikonex.ibs_api.paymentintegration.service.PaymentAccountReadinessService paymentAccountReadinessService;
     private final org.springframework.context.ApplicationEventPublisher eventPublisher;
+    private final PaymentShortCodeDirectory shortCodes;
 
     private static final Pattern HEX_COLOR_PATTERN = Pattern.compile("^#[0-9a-fA-F]{6}$");
     private static final Pattern PHONE_PATTERN = Pattern.compile("^[0-9+\\-]+$");
@@ -137,15 +138,28 @@ public class CompanyService {
                 && (request.getTillNumber() == null || request.getTillNumber().isBlank())) {
             throw new ApiException("tillNumber is required for TILL accounts", HttpStatus.BAD_REQUEST);
         }
+        boolean shared = Boolean.TRUE.equals(request.getShared());
+        List<PaymentShortCodeDirectory.Use> others = requireShortCodeFree(provider, shortCode, company, accountType, shared);
+        // A shared paybill's credentials are the paybill's: left blank, they are the ones already saved for it.
+        PaymentShortCodeDirectory.Use credentialSource = shared && isBlank(request.getClientKey())
+                && isBlank(request.getClientSecret()) && isBlank(request.getPasskey())
+                ? others.stream().filter(PaymentShortCodeDirectory.Use::credentialsComplete).findFirst().orElse(null)
+                : null;
         // An account that collects by STK push is useless without all three credentials:
         // refuse it now instead of failing at the first customer payment.
-        if (accountType != PaymentAccountType.BANK
+        if (accountType != PaymentAccountType.BANK && credentialSource == null
                 && (isBlank(request.getClientKey()) || isBlank(request.getClientSecret()) || isBlank(request.getPasskey()))) {
             throw new ApiException("clientKey, clientSecret and passkey are all required for a " + accountType
-                    + " account", HttpStatus.BAD_REQUEST);
+                    + " account" + (shared && !others.isEmpty()
+                    ? " (or leave all three blank to use the ones already saved for this paybill)" : ""),
+                    HttpStatus.BAD_REQUEST);
         }
-        requireShortCodeFree(provider, shortCode, company);
         String nominatedNumber = nominatedNumberOrRefuse(request.getNominatedNumber());
+        // the accounts already holding the short code become shared too: the database accepts
+        // a second company only when every active account with the short code says so
+        if (shared) {
+            others.stream().filter(other -> !other.shared()).forEach(shortCodes::markShared);
+        }
 
         // The first collection account of a company becomes its default; a later one only when asked.
         boolean hasDefault = paymentAccountRepository.findByCompany_IdAndIsActiveTrue(company.getId()).stream()
@@ -163,14 +177,18 @@ public class CompanyService {
                 .accountType(accountType)
                 .shortCode(shortCode)
                 .accountReference(accountType == PaymentAccountType.PAYBILL ? null : request.getTillNumber())
-                .encryptedConsumerKey(encryptOrNull(request.getClientKey()))
-                .encryptedConsumerSecret(encryptOrNull(request.getClientSecret()))
-                .encryptedPasskey(encryptOrNull(request.getPasskey()))
+                .encryptedConsumerKey(credentialSource != null ? credentialSource.encryptedConsumerKey()
+                        : encryptOrNull(request.getClientKey()))
+                .encryptedConsumerSecret(credentialSource != null ? credentialSource.encryptedConsumerSecret()
+                        : encryptOrNull(request.getClientSecret()))
+                .encryptedPasskey(credentialSource != null ? credentialSource.encryptedPasskey()
+                        : encryptOrNull(request.getPasskey()))
                 .pullNominatedNumber(nominatedNumber)
                 .isDefault(makeDefault)
                 .isActive(true)
+                .shared(shared)
                 .build();
-        account = paymentAccountRepository.save(account);
+        account = saveRefusingConflicts(account);
 
         auditLogService.log(
                 SecurityUtils.getCurrentUsername(),
@@ -178,7 +196,11 @@ public class CompanyService {
                 "Payment Account",
                 AuditModules.Action.POST,
                 "Payment account created for " + companyCode + " (" + provider + " " + accountType + " " + shortCode
-                        + (makeDefault ? ", default" : "") + ")",
+                        + (makeDefault ? ", default" : "")
+                        + (shared ? ", shared with " + (others.isEmpty() ? "no other company yet"
+                        : String.join(", ", others.stream().map(PaymentShortCodeDirectory.Use::companyCode).toList()))
+                        + (credentialSource != null ? "; credentials of " + credentialSource.companyCode() + "'s account" : "")
+                        : "") + ")",
                 "/api/v1/companies/" + companyCode + "/payment-accounts",
                 true
         );
@@ -231,8 +253,26 @@ public class CompanyService {
         boolean active = request.getIsActive() != null ? request.getIsActive() : Boolean.TRUE.equals(account.getIsActive());
         boolean isDefault = request.getIsDefault() != null ? request.getIsDefault() : Boolean.TRUE.equals(account.getIsDefault());
 
+        boolean shared = request.getShared() != null ? request.getShared() : Boolean.TRUE.equals(account.getShared());
+        if (shared != Boolean.TRUE.equals(account.getShared())) {
+            if (!SecurityUtils.isPlatformAdmin()) {
+                throw new ApiException("Only a system administrator may share or unshare a paybill or till.",
+                        HttpStatus.FORBIDDEN);
+            }
+            if (!shared && active) {
+                List<String> stillUsing = shortCodes.activeUses(account.getProvider(), account.getShortCode()).stream()
+                        .filter(use -> !use.companyId().equals(company.getId()))
+                        .map(use -> use.companyName() + " (" + use.companyCode() + ")").toList();
+                if (!stillUsing.isEmpty()) {
+                    throw new ApiException("Short code " + account.getShortCode() + " is still used by "
+                            + String.join(", ", stillUsing) + ". Switch their accounts off before unsharing it.",
+                            HttpStatus.CONFLICT);
+                }
+            }
+            changed.add(shared ? "shared" : "no longer shared");
+        }
         if (active && !Boolean.TRUE.equals(account.getIsActive())) {
-            requireShortCodeFree(account.getProvider(), account.getShortCode(), company);
+            requireShortCodeFree(account.getProvider(), account.getShortCode(), company, account.getAccountType(), shared);
         }
         if (wasDefaultAndActive && !(active && isDefault) && Boolean.TRUE.equals(company.getIsActive())
                 && account.getAccountType() != PaymentAccountType.BANK) {
@@ -248,7 +288,8 @@ public class CompanyService {
         }
         account.setIsActive(active);
         account.setIsDefault(isDefault && active);
-        account = paymentAccountRepository.save(account);
+        account.setShared(shared);
+        account = saveRefusingConflicts(account);
 
         // never the values: only which parts changed
         auditLogService.log(
@@ -275,13 +316,62 @@ public class CompanyService {
                 .toList();
     }
 
-    /** A paybill / till number in use by another company can never be added: callbacks are traced by it. */
-    private void requireShortCodeFree(String provider, String shortCode, Company company) {
-        for (PaymentAccount other : paymentAccountRepository.findByProviderAndShortCodeAndIsActiveTrue(provider, shortCode)) {
-            boolean sameCompany = other.getCompany() != null && company.getId().equals(other.getCompany().getId());
-            throw new ApiException(sameCompany
-                    ? "This company already has an active account with short code " + shortCode
-                    : "Short code " + shortCode + " is already in use by another company", HttpStatus.CONFLICT);
+    /**
+     * A paybill or till number already active under another company is refused unless it is
+     * deliberately shared (system administrators only) and is the same kind of account. Read
+     * across every company: from inside one company's work row security would hide the others,
+     * which is how a refusal used to surface as an internal error instead of this message.
+     *
+     * @return the other companies' active accounts with this short code
+     */
+    private List<PaymentShortCodeDirectory.Use> requireShortCodeFree(String provider, String shortCode, Company company,
+                                                                    PaymentAccountType accountType, boolean shared) {
+        List<PaymentShortCodeDirectory.Use> uses = shortCodes.activeUses(provider, shortCode);
+        if (uses.stream().anyMatch(use -> use.companyId().equals(company.getId()))) {
+            throw new ApiException("This company already has an active account with short code " + shortCode,
+                    HttpStatus.CONFLICT);
+        }
+        if (shared && !SecurityUtils.isPlatformAdmin()) {
+            throw new ApiException("Only a system administrator may share a paybill or till between companies.",
+                    HttpStatus.FORBIDDEN);
+        }
+        if (uses.isEmpty()) {
+            return uses;
+        }
+        if (!shared) {
+            // only a system administrator is told whose it is: company staff never learn another company's name
+            if (!SecurityUtils.isPlatformAdmin()) {
+                throw new ApiException("Short code " + shortCode + " is already in use by another company",
+                        HttpStatus.CONFLICT);
+            }
+            String holders = String.join(", ", uses.stream()
+                    .map(use -> use.companyName() + " (" + use.companyCode() + ")").distinct().toList());
+            throw new ApiException("Short code " + shortCode + " is already used by " + holders + ". If these companies "
+                    + "really collect through the same " + accountType.name().toLowerCase() + ", add it as a shared account.",
+                    HttpStatus.CONFLICT);
+        }
+        uses.stream().filter(use -> !use.accountType().equals(accountType.name())).findFirst().ifPresent(use -> {
+            throw new ApiException("Short code " + shortCode + " is a " + use.accountType() + " of " + use.companyName()
+                    + "; it can only be shared as a " + use.accountType() + ".", HttpStatus.CONFLICT);
+        });
+        return uses;
+    }
+
+    /**
+     * Saves now, not at commit, so a refusal by the database (two people adding the same
+     * short code at once) is answered here with a readable conflict. Left to the commit it
+     * became "Transaction silently rolled back" and an internal error.
+     */
+    private PaymentAccount saveRefusingConflicts(PaymentAccount account) {
+        try {
+            return paymentAccountRepository.saveAndFlush(account);
+        } catch (org.springframework.dao.DataIntegrityViolationException conflict) {
+            String cause = conflict.getMostSpecificCause().getMessage();
+            log.warn("Payment account {} refused by the database: {}", account.getShortCode(), cause);
+            throw new ApiException(cause != null && cause.contains("Short code") && SecurityUtils.isPlatformAdmin()
+                    ? cause.replaceFirst("^ERROR:\\s*", "").split("\\n")[0]
+                    : "Short code " + account.getShortCode() + " clashes with an account that already exists.",
+                    HttpStatus.CONFLICT);
         }
     }
 
@@ -375,7 +465,15 @@ public class CompanyService {
                             account.getPullRegistrationStatus(),
                             account.getPullRegisteredAt(),
                             account.getPullRegistrationError(),
-                            account.getPullNominatedNumber()
+                            account.getPullNominatedNumber(),
+                            account.getShared(),
+                            // the other companies' names are for system administrators only
+                            Boolean.TRUE.equals(account.getShared()) && Boolean.TRUE.equals(account.getIsActive())
+                                    && SecurityUtils.isPlatformAdmin()
+                                    ? shortCodes.activeUses(account.getProvider(), account.getShortCode()).stream()
+                                    .filter(use -> !use.companyId().equals(company.getId()))
+                                    .map(PaymentShortCodeDirectory.Use::companyName).distinct().toList()
+                                    : List.of()
                     );
                 })
                 .toList();
@@ -464,6 +562,7 @@ public class CompanyService {
                 .isActive(account.getIsActive())
                 .provider(account.getProvider())
                 .credentialsComplete(paymentAccountReadinessService.credentialsComplete(account))
+                .shared(account.getShared())
                 .build();
     }
 }

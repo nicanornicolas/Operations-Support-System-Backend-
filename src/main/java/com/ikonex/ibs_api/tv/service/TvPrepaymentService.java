@@ -142,7 +142,7 @@ public class TvPrepaymentService {
         List<String> warnings = new ArrayList<>();
         Optional<CustomerUser> existingUser = jwtCaller
                 ? tvProvisioningService.findTenantCustomerUser(phone, company) : Optional.empty();
-        boolean knownDevice = customerDeviceRepository.findByMacAddress(mac).isPresent();
+        boolean knownDevice = customerDeviceRepository.findInBoundCompany(mac).isPresent();
         // radacct only knows devices that already logged in, so a TV being bought for the
         // first time is looked up on the router itself. A router that cannot be asked gives no warning.
         if (picked == null && !knownDevice && !seenInRecentRadacct(mac)
@@ -650,7 +650,7 @@ public class TvPrepaymentService {
     }
 
     List<TvPackageOption> packageOptions(String companyCode, String mac) {
-        boolean knownTvDevice = mac != null && customerDeviceRepository.findByMacAddress(mac)
+        boolean knownTvDevice = mac != null && customerDeviceRepository.findInBoundCompany(mac)
                 .map(device -> "TV".equalsIgnoreCase(device.getServiceType()))
                 .orElse(false);
         return netPackageRepository.findPurchasableTvPackages(companyCode).stream()

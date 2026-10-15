@@ -82,8 +82,9 @@ public class InvestorRegistryService {
     @Transactional(readOnly = true)
     public List<InvestorSummary> listInvestors() {
         UUID tenant = visibleTenantOrNull();
-        String where = tenant == null ? "" :
-                " WHERE EXISTS (SELECT 1 FROM company_investors ci WHERE ci.investor_id = i.id AND ci.tenant_id = ?)";
+        // a company's own standing account (kind COMPANY) is not an investor and is not listed
+        String where = tenant == null ? " WHERE i.kind = 'INVESTOR'" :
+                " WHERE i.kind = 'INVESTOR' AND EXISTS (SELECT 1 FROM company_investors ci WHERE ci.investor_id = i.id AND ci.tenant_id = ?)";
         Object[] args = tenant == null ? new Object[0] : new Object[]{tenant};
         Map<UUID, List<CompanyLink>> links = companyLinks(tenant, null);
         boolean platform = SecurityUtils.isPlatformAdmin();
@@ -126,7 +127,7 @@ public class InvestorRegistryService {
     @Transactional(readOnly = true)
     public List<InvestorParty> listParties() {
         Map<UUID, List<String>> agreements = new LinkedHashMap<>();
-        jdbcTemplate.query("SELECT investor_id, name FROM investor_agreements WHERE status = 'ACTIVE' ORDER BY name",
+        jdbcTemplate.query("SELECT investor_id, name FROM investor_agreements WHERE status = 'ACTIVE' AND kind = 'INVESTOR' ORDER BY name",
                 rs -> {
                     agreements.computeIfAbsent(rs.getObject(1, UUID.class), k -> new ArrayList<>()).add(rs.getString(2));
                 });
@@ -379,6 +380,10 @@ public class InvestorRegistryService {
         InvestorAgreement agreement = agreementRepository.findById(agreementId)
                 .orElseThrow(() -> new ApiException("Agreement not found", HttpStatus.NOT_FOUND));
         companyAccess.requireTenantOrNotFound(agreement.getCompanyId(), "Agreement not found");
+        if ("COMPANY".equals(agreement.getKind())) {
+            throw new ApiException("This is the company's own standing agreement. The system keeps it: it follows the "
+                    + "company's fee terms and covers every router no investor holds.", HttpStatus.CONFLICT);
+        }
         return agreement;
     }
 
@@ -391,6 +396,10 @@ public class InvestorRegistryService {
                 .orElseThrow(() -> new ApiException("Investor not found", HttpStatus.NOT_FOUND));
         if (!Investor.ACTIVE.equals(investor.getStatus())) {
             throw new ApiException("Investor " + investor.getCode() + " is retired.", HttpStatus.CONFLICT);
+        }
+        if ("COMPANY".equals(investor.getKind())) {
+            throw new ApiException("This record stands for the company itself, not an investor. The system keeps it.",
+                    HttpStatus.CONFLICT);
         }
         return investor;
     }

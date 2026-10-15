@@ -33,6 +33,18 @@ public class LocationController {
         return ResponseFactory.success("Locations retrieved successfully", response);
     }
 
+    /** Every location of the company (a SYSADMIN on "all companies" sees every company's). */
+    @GetMapping
+    public ResponseEntity<ApiResponse<List<LocationResponse>>> getCompanyLocations() {
+        return ResponseFactory.success("Locations retrieved successfully", infrastructureService.getCompanyLocations());
+    }
+
+    @PutMapping("/{id}")
+    public ResponseEntity<ApiResponse<LocationResponse>> updateLocation(@PathVariable Long id,
+            @Valid @RequestBody com.ikonex.ibs_api.network.infrastructure.dto.LocationUpdateRequest request) {
+        return ResponseFactory.success("Location updated successfully", infrastructureService.updateLocation(id, request));
+    }
+
     @DeleteMapping("/{id}")
     public ResponseEntity<ApiResponse<Void>> deleteLocation(@PathVariable Long id) {
         infrastructureService.deleteLocation(id);

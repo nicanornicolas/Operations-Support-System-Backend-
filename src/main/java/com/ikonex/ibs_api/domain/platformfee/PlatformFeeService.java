@@ -53,6 +53,8 @@ public class PlatformFeeService {
     private final TenantRunner tenantRunner;
     private final com.ikonex.ibs_api.platform.tenancy.CompanyWork companyWork;
     private final AuditLogService auditLogService;
+    private final PlatformLedgerService platformLedger;
+    private final CompanyAgreementService companyAgreements;
 
     public record Terms(BigDecimal hotspotFeePercent, BigDecimal pppoeFeePerCustomer, int dueDay, int suspendDay) { }
 
@@ -62,7 +64,8 @@ public class PlatformFeeService {
                                    UUID tenantId, String companyCode, String companyName,
                                    UUID investorId, String investorCode, String investorName,
                                    BigDecimal charged, BigDecimal paid, BigDecimal balance,
-                                   LocalDate oldestDueDate, LocalDate suspendDate, String feeStatus) { }
+                                   LocalDate oldestDueDate, LocalDate suspendDate, String feeStatus,
+                                   String kind) { }
 
     public record Entry(UUID id, String entryType, BigDecimal amount, String period, LocalDate dueDate,
                         String reference, String method, String notes, String createdBy, LocalDateTime createdAt) { }
@@ -99,10 +102,11 @@ public class PlatformFeeService {
         if (updated == 0) {
             throw new ApiException("Company not found", HttpStatus.NOT_FOUND);
         }
+        companyAgreements.applyTerms(tenantId, terms.hotspotFeePercent(), terms.pppoeFeePerCustomer());
         audit("UPDATE", "System fee terms of company " + tenantId + " set to " + terms.hotspotFeePercent()
                 + "% hotspot, " + terms.pppoeFeePerCustomer() + " per paying PPPoE customer, due day "
                 + terms.dueDay() + ", suspension day " + terms.suspendDay()
-                + " (applies to agreements made from now on)");
+                + " (the company's own agreement follows at once; investor agreements keep their rules)");
         return termsOf(tenantId);
     }
 
@@ -125,6 +129,7 @@ public class PlatformFeeService {
                 snapshot.getSnapshotNumber());
         refreshAgreement(snapshot.getAgreementId(), LocalDate.now(EAT));
         refreshCompany(snapshot.getCompanyId());
+        platformLedger.syncAfterCommit();
     }
 
     @Transactional
@@ -137,50 +142,80 @@ public class PlatformFeeService {
             throw new ApiException("Give the payment reference (M-Pesa code, bank reference or receipt number).",
                     HttpStatus.BAD_REQUEST);
         }
-        UUID[] owner = jdbc.query("SELECT tenant_id, investor_id FROM investor_agreements WHERE id = ?",
-                rs -> rs.next() ? new UUID[]{rs.getObject(1, UUID.class), rs.getObject(2, UUID.class)} : null,
-                request.agreementId());
-        if (owner == null) {
-            throw new ApiException("Agreement not found", HttpStatus.NOT_FOUND);
-        }
         Integer same = jdbc.queryForObject("SELECT count(*) FROM platform_fee_entries WHERE agreement_id = ? "
                 + "AND entry_type = 'PAYMENT' AND reference = ?", Integer.class, request.agreementId(), request.reference().trim());
         if (same != null && same > 0) {
             throw new ApiException("A payment with reference " + request.reference().trim()
                     + " is already recorded for this agreement.", HttpStatus.CONFLICT);
         }
-        jdbc.update("INSERT INTO platform_fee_entries (tenant_id, investor_id, agreement_id, entry_type, amount, "
-                        + "reference, method, notes, created_by) VALUES (?, ?, ?, 'PAYMENT', ?, ?, ?, ?, ?)",
-                owner[0], owner[1], request.agreementId(), request.amount().negate(), request.reference().trim(),
-                blankToNull(request.method()), blankToNull(request.notes()), SecurityUtils.getCurrentUsername());
-        Standing standing = refreshAgreement(request.agreementId(), LocalDate.now(EAT));
-        if (standing.balance().signum() <= 0) {
-            jdbc.update("UPDATE investor_billing_snapshots SET status = 'PAID' WHERE agreement_id = ? AND status <> 'PAID'",
-                    request.agreementId());
-        }
-        refreshCompany(owner[0]);
+        Standing standing = writePayment(request, SecurityUtils.getCurrentUsername());
         audit("CREATE", "System fee payment of " + request.amount() + " (" + request.reference().trim()
                 + ") recorded for agreement " + request.agreementId() + "; balance now " + standing.balance());
         return balances(null, null).stream().filter(b -> b.agreementId().equals(request.agreementId())).findFirst()
                 .orElseThrow();
     }
 
+    /**
+     * A payment the paying side made itself and Safaricom confirmed ("Pay now"): no administrator
+     * is involved. Must be called under the agreement's company, inside a transaction. A reference
+     * already in the register is left alone, so a confirmation that arrives twice counts once.
+     *
+     * @return false when that reference was already recorded for the agreement
+     */
+    boolean recordConfirmedPayment(PaymentRequest request, String recordedBy) {
+        Integer same = jdbc.queryForObject("SELECT count(*) FROM platform_fee_entries WHERE agreement_id = ? "
+                + "AND entry_type = 'PAYMENT' AND reference = ?", Integer.class, request.agreementId(), request.reference().trim());
+        if (same != null && same > 0) {
+            return false;
+        }
+        Standing standing = writePayment(request, recordedBy);
+        auditLogService.log(recordedBy, "FINANCE", "System fees", "CREATE", "System fee payment of " + request.amount()
+                + " (" + request.reference().trim() + ") paid by M-Pesa prompt for agreement " + request.agreementId()
+                + "; balance now " + standing.balance(), "PLATFORM_FEE", true);
+        return true;
+    }
+
+    private Standing writePayment(PaymentRequest request, String recordedBy) {
+        UUID[] owner = jdbc.query("SELECT tenant_id, investor_id FROM investor_agreements WHERE id = ?",
+                rs -> rs.next() ? new UUID[]{rs.getObject(1, UUID.class), rs.getObject(2, UUID.class)} : null,
+                request.agreementId());
+        if (owner == null) {
+            throw new ApiException("Agreement not found", HttpStatus.NOT_FOUND);
+        }
+        jdbc.update("INSERT INTO platform_fee_entries (tenant_id, investor_id, agreement_id, entry_type, amount, "
+                        + "reference, method, notes, created_by) VALUES (?, ?, ?, 'PAYMENT', ?, ?, ?, ?, ?)",
+                owner[0], owner[1], request.agreementId(), request.amount().negate(), request.reference().trim(),
+                blankToNull(request.method()), blankToNull(request.notes()), recordedBy);
+        Standing standing = refreshAgreement(request.agreementId(), LocalDate.now(EAT));
+        if (standing.balance().signum() <= 0) {
+            jdbc.update("UPDATE investor_billing_snapshots SET status = 'PAID' WHERE agreement_id = ? AND status <> 'PAID'",
+                    request.agreementId());
+        }
+        refreshCompany(owner[0]);
+        platformLedger.syncAfterCommit();
+        return standing;
+    }
+
     // ------------------------------------------------------------------ reading
 
-    /** One row per agreement; {@code null} means "any" for either filter. */
+    /**
+     * One row per agreement; {@code null} means "any" for either filter. {@code kind} says who
+     * pays: INVESTOR, the investor; COMPANY, the company itself for the routers no investor holds.
+     */
     public List<AgreementBalance> balances(UUID tenantId, UUID investorId) {
         LocalDate today = LocalDate.now(EAT);
         return jdbc.query("""
                 SELECT a.id, a.agreement_code, a.name, a.tenant_id, c.code, c.name, i.id, i.code, i.legal_name,
                        COALESCE(SUM(e.amount) FILTER (WHERE e.amount > 0), 0) AS charged,
-                       COALESCE(-SUM(e.amount) FILTER (WHERE e.amount < 0), 0) AS paid
+                       COALESCE(-SUM(e.amount) FILTER (WHERE e.amount < 0), 0) AS paid,
+                       a.kind
                   FROM investor_agreements a
                   JOIN companies c ON c.id = a.tenant_id
                   JOIN investors i ON i.id = a.investor_id
                   LEFT JOIN platform_fee_entries e ON e.agreement_id = a.id
                  WHERE (CAST(? AS uuid) IS NULL OR a.tenant_id = CAST(? AS uuid))
                    AND (CAST(? AS uuid) IS NULL OR a.investor_id = CAST(? AS uuid))
-                 GROUP BY a.id, a.agreement_code, a.name, a.tenant_id, c.code, c.name, i.id, i.code, i.legal_name
+                 GROUP BY a.id, a.agreement_code, a.name, a.tenant_id, c.code, c.name, i.id, i.code, i.legal_name, a.kind
                  ORDER BY c.name, i.legal_name, a.agreement_code
                 """, (rs, n) -> {
             UUID agreementId = rs.getObject(1, UUID.class);
@@ -190,7 +225,7 @@ public class PlatformFeeService {
             return new AgreementBalance(agreementId, rs.getString(2), rs.getString(3), rs.getObject(4, UUID.class),
                     rs.getString(5), rs.getString(6), rs.getObject(7, UUID.class), rs.getString(8), rs.getString(9),
                     charged, paid, charged.subtract(paid), standing.oldestDueDate(), standing.suspendDate(),
-                    standing.status());
+                    standing.status(), rs.getString(12));
         }, str(tenantId), str(tenantId), str(investorId), str(investorId));
     }
 
@@ -307,10 +342,14 @@ public class PlatformFeeService {
     /** Once a day, shortly after midnight Nairobi time: a due or suspension day may have passed. */
     @Scheduled(cron = "0 20 0 * * *", zone = "Africa/Nairobi")
     public void refreshDaily() {
+        // a company added since yesterday gets its standing agreement before the standings are worked out
+        companyAgreements.ensureAllQuietly();
         tenantRunner.callAsPlatform("job:platform-fee-standing", () -> {
             refreshAll();
             return null;
         });
+        // anything a failed posting left behind is brought into the ledgers here
+        platformLedger.syncQuietly();
     }
 
     /**

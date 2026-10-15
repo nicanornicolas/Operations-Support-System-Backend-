@@ -88,6 +88,10 @@ public class DarajaReconciliationService {
     private final AccountingService accountingService;
     private final AccountPostingRepository postingRepository;
 
+    /** Optional so the unit tests that build this service by hand need not supply it. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ikonex.ibs_api.domain.company.service.PaymentShortCodeDirectory shortCodes;
+
     // Per-window customer-name caches — cleared at the start of each sweep so we
     // NEVER issue one Customer lookup per reconciliation row (N+1 avoidance).
     private final Map<String, String> customerNameByPhone = new HashMap<>();
@@ -256,15 +260,48 @@ public class DarajaReconciliationService {
                                 row -> row[1] == null ? null : (UUID) row[1],
                                 (a, b) -> a));
 
-        for (DarajaTransaction transaction : darajaTransactions) {
+        // A paybill shared by several companies has one Safaricom statement listing all their
+        // payments, pulled once per sharing company. Each receipt is reconciled by the company
+        // whose payment it is; one nobody holds, by the first company of the group (so it is
+        // reported once, not once per company). Receipts of system fee payments made into a
+        // company's paybill are the platform's, not the company's sales, and are left out.
+        Map<String, List<String>> sharedGroups = shortCodes == null ? Map.of() : shortCodes.sharedPaybillGroups();
+        Map<String, String> receiptOwners = shortCodes == null ? Map.of() : shortCodes.ownersOfReceipts(allReceipts);
+        Set<String> seenSharedReceipts = new HashSet<>();
+
+        for (DarajaTransaction pulled : darajaTransactions) {
+            DarajaTransaction transaction = pulled;
             String receiptNo = transaction.receiptNo();
             darajaReceipts.add(receiptNo);
+            String receiptOwner = receiptOwners.get(receiptNo);
+            if (com.ikonex.ibs_api.domain.company.service.PaymentShortCodeDirectory.PLATFORM_FEE.equals(receiptOwner)) {
+                continue;
+            }
+            List<String> sharedWith = transaction.companyCode() == null ? null
+                    : sharedGroups.get(transaction.companyCode().trim().toUpperCase(java.util.Locale.ROOT));
+            if (sharedWith != null) {
+                if (!seenSharedReceipts.add(receiptNo)) {
+                    continue;                       // the same statement line, pulled for another sharing company
+                }
+                String reconciledBy = receiptOwner != null ? receiptOwner : sharedWith.get(0);
+                if (!reconciledBy.equalsIgnoreCase(transaction.companyCode().trim())) {
+                    if (onlyCompany != null) {
+                        continue;                   // that company's own run reconciles it
+                    }
+                    transaction = transaction.withCompany(reconciledBy);
+                }
+            }
             // Tenant isolation: a transaction pulled for company X may only be matched
             // against company X's payments. Redundant with M-Pesa's globally unique
             // receipts, which is precisely why it is worth enforcing explicitly rather
             // than inheriting.
             String companyCode = transaction.companyCode();
             UUID companyUuid = companyUuidByCode.get(companyCode);
+            if (companyUuid == null && companyCode != null) {
+                companyUuid = companyUuidByCode.entrySet().stream()
+                        .filter(e -> e.getKey().equalsIgnoreCase(companyCode.trim()))
+                        .map(Map.Entry::getValue).findFirst().orElse(null);
+            }
             UUID pppoeTenant = pppoeTenantByReceipt.get(receiptNo);
             // Tenant isolation for PPPoE: the payment must belong to the same company the
             // transaction was pulled for. An unresolved tenant does NOT fall back to global
@@ -317,7 +354,9 @@ public class DarajaReconciliationService {
             } else {
                 outcome = "UNMATCHED_IN_IBS";
                 resolved = false;
-                notes = "Auto-heal skipped: no matching PaymentIntent or duplicate receipt. Manual review required.";
+                notes = "Auto-heal skipped: no matching PaymentIntent or duplicate receipt. Manual review required."
+                        + (sharedWith != null ? " The paybill is shared by " + String.join(", ", sharedWith)
+                        + " and none of their records holds this receipt." : "");
                 PaymentIntent intent = intentFor(transaction, intentsByCheckout, companyUuid);
                 phone = intent != null ? intent.getPhoneNumber() : null;
                 serviceType = intent != null ? serviceTypeOf(intent) : null;
@@ -846,6 +885,12 @@ public class DarajaReconciliationService {
     public record DarajaTransaction(String companyCode, String receiptNo, String checkoutRequestId,
                                     BigDecimal amount, LocalDateTime transactionDate, String phoneNumber,
                                     String msisdn, String rawPayload) {
+
+        /** The same statement line, reconciled for another company (a shared paybill). */
+        public DarajaTransaction withCompany(String company) {
+            return new DarajaTransaction(company, receiptNo, checkoutRequestId, amount, transactionDate, phoneNumber,
+                    msisdn, rawPayload);
+        }
     }
 
     public record ReconciliationSummary(LocalDate day, int totalDaraja, int totalIbs, int matched,

@@ -29,16 +29,7 @@ import java.util.Set;
 @AnalyzeClasses(packages = "com.ikonex.ibs_api", importOptions = ImportOption.DoNotIncludeTests.class)
 class UngatedControllerArchTest {
 
-    private static final Set<String> RB25_BACKLOG = Set.of(
-            "AdminDashboardController", "AnalyticsController", "ApiErrorController",
-            "AuthController", "CompanyController", "EquipmentController",
-            "LegacyPaymentController", "LiveSessionController",
-            "MpesaPullTriggerController", "NasRouterController", "NetworkRouterController",
-            "NotificationProviderController", "OmniSearchController", "OperationsCockpitController",
-            "PaymentController", "PaymentProgressController", "PublicBrandingController",
-            "SettingsController", "SubscriberHubController", "ThreeWayReconciliationController",
-            "TicketController", "TriggerPaymentController", "TvPrepaymentController",
-            "UnifiedAnalyticsController");
+    private static final Set<String> RB25_BACKLOG = Set.of();
 
     @ArchTest
     static final ArchRule controller_methods_are_gated = ArchRuleDefinition.classes()

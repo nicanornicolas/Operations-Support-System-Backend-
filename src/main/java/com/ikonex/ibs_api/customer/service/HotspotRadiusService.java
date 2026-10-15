@@ -1,5 +1,6 @@
 package com.ikonex.ibs_api.customer.service;
 
+import com.ikonex.ibs_api.radius.service.RadiusLoginEntries;
 import com.ikonex.ibs_api.common.util.MacUtils;
 import com.ikonex.ibs_api.radius.service.RadiusPasswordHashService;
 import lombok.RequiredArgsConstructor;
@@ -150,6 +151,7 @@ public class HotspotRadiusService {
         }
 
         if (!usernamesToDelete.isEmpty()) {
+            RadiusLoginEntries.claim(jdbcTemplate, usernamesToDelete);
             List<Object[]> deleteArgs = usernamesToDelete.stream()
                     .map(u -> new Object[]{ u })
                     .toList();

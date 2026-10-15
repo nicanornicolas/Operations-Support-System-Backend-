@@ -76,4 +76,5 @@ public class RadiusCompanyShadowCheck {
         log.info("RADIUS_SHADOW checked={} mismatches={} router_unknown={} entry_without_company={}",
                 rows.size(), mismatches, routerUnknown, entryWithout);
     }
+
 }

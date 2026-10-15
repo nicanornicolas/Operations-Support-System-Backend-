@@ -87,6 +87,10 @@ public class OutageResponseService {
     @Value("${outage.sms.restored-text:${OUTAGE_SMS_RESTORED_TEXT:}}")
     private String restoredSmsText;
 
+    /** One SMS to the company's admins (role 01) when an outage has lasted outage.sms.after-minutes. */
+    @Value("${outage.admin-alert.enabled:${OUTAGE_ADMIN_ALERT_ENABLED:true}}")
+    boolean adminAlertEnabled = true;
+
     @Value("${outage.sms.restored.enabled:${OUTAGE_SMS_RESTORED_ENABLED:true}}")
     private boolean restoredSmsEnabled;
 
@@ -100,11 +104,11 @@ public class OutageResponseService {
 
     @Scheduled(fixedDelayString = "${outage.response.interval-ms:60000}", initialDelayString = "${outage.response.initial-delay-ms:90000}")
     public void run() {
-        if (!creditEnabled && !smsEnabled) {
+        if (!creditEnabled && !smsEnabled && !adminAlertEnabled) {
             return;
         }
         tenantRunner.forEachTenant("job:outage-response", company -> {
-            if (smsEnabled) {
+            if (smsEnabled || adminAlertEnabled) {
                 sendOutageSms(company.getCode());
             }
             if (creditEnabled) {
@@ -125,6 +129,13 @@ public class OutageResponseService {
             // claimed first: a failure half way must not text the same people again next minute
             if (jdbcTemplate.update("UPDATE network_outages SET outage_sms_at = now() WHERE id = ? AND outage_sms_at IS NULL",
                     outageId) == 0) {
+                continue;
+            }
+            if (adminAlertEnabled) {
+                int admins = queueToAdmins(outageId, companyCode);
+                log.warn("[OUTAGE] outage {} ({}): router-down alert queued to {} admin(s)", outageId, companyCode, admins);
+            }
+            if (!smsEnabled) {
                 continue;
             }
             String text = outageSmsText == null || outageSmsText.isBlank() ? DEFAULT_OUTAGE_SMS : outageSmsText.trim();
@@ -246,6 +257,33 @@ public class OutageResponseService {
             }
             if (smsService.enqueue(new SmsService.SmsRequest(phone, text, template, companyCode, null,
                     keyPrefix + outageId + ":" + normalized)).isPresent()) {
+                queued++;
+            }
+        }
+        return queued;
+    }
+
+    /**
+     * Tells the company's admins (role 01, active, able to sign in) that a router is down,
+     * once per outage and phone number. Waits as long as the customer message, so a router
+     * that blinks does not wake anyone.
+     */
+    int queueToAdmins(UUID outageId, String companyCode) {
+        String router = jdbcTemplate.query("""
+                SELECT r.name FROM network_outages o JOIN network_routers r ON r.idxno = o.router_idxno WHERE o.id = ?
+                """, rs -> rs.next() ? rs.getString(1) : null, outageId);
+        List<String> phones = jdbcTemplate.queryForList("""
+                SELECT DISTINCT phone_number FROM users
+                WHERE lower(company_id) = lower(?) AND role = '01' AND deleted_at IS NULL
+                  AND COALESCE(isactive, true) AND COALESCE(can_login, true)
+                  AND phone_number IS NOT NULL AND btrim(phone_number) <> ''
+                """, String.class, companyCode);
+        String text = "IBS alert: router " + (router == null ? "" : router + " ") + "has been unreachable for "
+                + smsAfterMinutes + " minutes. See Network > Outages.";
+        int queued = 0;
+        for (String phone : phones) {
+            if (smsService.enqueue(new SmsService.SmsRequest(phone, text, "ROUTER_DOWN_ADMIN", companyCode, null,
+                    "router-down:" + outageId + ":" + phone.trim())).isPresent()) {
                 queued++;
             }
         }

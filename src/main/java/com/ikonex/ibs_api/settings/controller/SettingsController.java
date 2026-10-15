@@ -1,5 +1,6 @@
 package com.ikonex.ibs_api.settings.controller;
 
+import com.ikonex.ibs_api.security.permission.RequiresPermission;
 import com.ikonex.ibs_api.common.response.ApiResponse;
 import com.ikonex.ibs_api.common.response.ResponseFactory;
 import com.ikonex.ibs_api.security.stepup.RequireStepUp;
@@ -21,6 +22,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 /** Two-pane settings catalog + additive app_settings (Track 6 Phase 3). */
 @com.ikonex.ibs_api.platform.tenancy.PlatformWrite("Platform settings; a gateway test names its company in the path")
+@RequiresPermission(menu = "SYSTEM")
 @RestController
 @RequestMapping("/api/v1/settings")
 @RequiredArgsConstructor

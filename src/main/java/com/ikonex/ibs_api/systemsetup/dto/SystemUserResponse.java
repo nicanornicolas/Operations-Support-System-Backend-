@@ -22,6 +22,7 @@ public class SystemUserResponse {
     private String phoneNumber;
     private Boolean isactive;
     private Boolean canLogin;
+    private Boolean accountLocked;
     private LocalDateTime createdAt;
     private String stationId;
     private String companyId;

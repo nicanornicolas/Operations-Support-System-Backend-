@@ -28,4 +28,6 @@ public class PaymentAccountUpdateRequest {
     private Boolean isDefault;
 
     private Boolean isActive;
+    /** Shared with other companies; it cannot be unshared while another company still uses it. */
+    private Boolean shared;
 }

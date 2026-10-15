@@ -284,6 +284,17 @@ public class SubscriptionService {
         CustomerUser customer = customerUserRepository.findByUserid(String.valueOf(customerId))
                 .orElseThrow(() -> new ApiException("Customer not found", HttpStatus.NOT_FOUND));
         companyAccess.requireOrNotFound(customer.getCompanyId(), "Customer not found");
+        requireOwnerWhenCustomerRole(customer);
+    }
+
+    /** A customer-role caller (05 / CUSTOMER) reaches only their own record; staff are not affected. */
+    private void requireOwnerWhenCustomerRole(CustomerUser owner) {
+        var caller = com.ikonex.ibs_api.security.SecurityUtils.getCurrentUser();
+        if (caller != null && (com.ikonex.ibs_api.security.SecurityUtils.ROLE_CUSTOMER.equals(caller.getRole())
+                || "CUSTOMER".equalsIgnoreCase(caller.getRole()))
+                && (owner.getUsername() == null || !owner.getUsername().equalsIgnoreCase(caller.getUsername()))) {
+            throw new ApiException("Customer not found", HttpStatus.NOT_FOUND);
+        }
     }
 
     public List<PppoeSubscriptionResponse> getSubscriptionsByCustomerId(UUID customerId) {

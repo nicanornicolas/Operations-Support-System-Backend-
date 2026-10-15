@@ -47,6 +47,11 @@ public class ChartOfAccount {
     @Column(name = "is_active")
     private Boolean isActive;
 
+    /** An account of the platform's own books; never listed in a company's chart of accounts. */
+    @Column(name = "platform_only", nullable = false)
+    @Builder.Default
+    private boolean platformOnly = false;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private LocalDateTime createdAt;
 

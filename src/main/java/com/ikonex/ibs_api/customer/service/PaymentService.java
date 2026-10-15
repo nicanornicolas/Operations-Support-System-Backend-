@@ -36,6 +36,7 @@ import java.util.UUID;
 @Service
 @RequiredArgsConstructor
 public class PaymentService {
+    private final org.springframework.context.ApplicationEventPublisher eventPublisher;
     private final PppoePaymentRepository pppoePaymentRepository;
     private final MpesaService mpesaService;
     private final SubscriptionService subscriptionService;
@@ -58,6 +59,12 @@ public class PaymentService {
         }
         if (request.getAmount() == null || request.getAmount().signum() <= 0) {
             throw new ApiException("Payment amount must be greater than zero", HttpStatus.BAD_REQUEST);
+        }
+        // a number M-Pesa cannot use is refused here, not after a failed prompt
+        String payerPhone = com.ikonex.ibs_api.common.util.PhoneUtil.toKenyanMobile(request.getPhoneNumber());
+        if (payerPhone == null) {
+            throw new com.ikonex.ibs_api.common.exception.CodedApiException("INVALID_PHONE",
+                    "That is not a mobile number. Enter the M-Pesa number like 0712345678.", HttpStatus.BAD_REQUEST);
         }
         subscriptionService.validatePppoeCustomer(request.getCustomerId());
 
@@ -126,7 +133,7 @@ public class PaymentService {
                 .customerIdxno(customerIdxno)
                 .account(account)
                 .subscription(subscription)
-                .phoneNumber(request.getPhoneNumber())
+                .phoneNumber(payerPhone)
                 .amount(request.getAmount())
                 .status(PppoePaymentStatus.PENDING)
                 .isActive(true)
@@ -140,7 +147,7 @@ public class PaymentService {
             String accountRef = "IBS_PPPOE_" + (request.getAccountId() != null ? request.getAccountId() : "DEFAULT");
             String transactionDesc = "PPPoE Internet Package";
             var stkResponse = mpesaService.initiateStkPush(
-                    request.getPhoneNumber(),
+                    payerPhone,
                     request.getAmount().toBigInteger().toString(),
                     accountRef,
                     transactionDesc,
@@ -327,6 +334,8 @@ public class PaymentService {
         UUID accountId = payment.getAccount() != null ? payment.getAccount().getId() : null;
         UUID subscriptionId = payment.getSubscription() != null ? payment.getSubscription().getId() : null;
         subscriptionService.renewOrReactivateSubscriptionForPayment(payment.getCustomerId(), accountId, subscriptionId);
+        eventPublisher.publishEvent(new com.ikonex.ibs_api.paymentintegration.event.PaymentConfirmedEvent(
+                payment.getPhoneNumber(), companyId, payment.getAmount(), trimmedReceipt, "PPPOE", payment.getCustomerIdxno()));
     }
 
     /**

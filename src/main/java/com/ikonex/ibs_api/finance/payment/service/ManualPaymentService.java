@@ -43,10 +43,15 @@ import java.util.UUID;
 @Service
 @RequiredArgsConstructor
 public class ManualPaymentService {
+    private final org.springframework.context.ApplicationEventPublisher eventPublisher;
 
     private static final ZoneId EAT_ZONE = ZoneId.of("Africa/Nairobi");
     private static final Set<String> ALLOWED_CHANNELS = Set.of("CASH", "BANK_TRANSFER");
     private static final DateTimeFormatter RECEIPT_DATE_FORMAT = DateTimeFormatter.ofPattern("yyyyMMdd");
+
+    /** Optional so the unit tests that build this service by hand need not supply it. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ikonex.ibs_api.domain.platformfee.FeeSuspensionGuard feeSuspensionGuard;
 
     private final CustomerUserRepository customerUserRepository;
     private final PppoeAccountRepository pppoeAccountRepository;
@@ -70,6 +75,10 @@ public class ManualPaymentService {
         PppoeAccount account = resolveAccount(request, customer);
         String targetCompany = resolveTargetCompany(account, customer);
         enforceScope(targetCompany);
+        // a cash or bank payment renews service just as an M-Pesa one does: same cut-off
+        if (feeSuspensionGuard != null) {
+            feeSuspensionGuard.requireStaffSaleAllowed(account != null ? account.getNetworkDeviceId() : null, targetCompany);
+        }
 
         PppoeSubscription subscription = resolveSubscription(request, account, customer);
         LocalDate expiry = null;
@@ -109,6 +118,8 @@ public class ManualPaymentService {
             settleInvoice(request.getInvoiceId(), targetCompany, referenceNumber);
         }
 
+        eventPublisher.publishEvent(new com.ikonex.ibs_api.paymentintegration.event.PaymentConfirmedEvent(
+                customer.getPhoneNumber(), targetCompany, amount, referenceNumber, "MANUAL", customer.getIdxno()));
         log.info("[MANUAL-PAYMENT] Recorded {} payment {} for customer idxno {} amounting {}",
                 channel, referenceNumber, customer.getIdxno(), amount);
 

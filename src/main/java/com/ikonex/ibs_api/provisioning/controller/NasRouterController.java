@@ -1,5 +1,6 @@
 package com.ikonex.ibs_api.provisioning.controller;
 
+import com.ikonex.ibs_api.security.permission.RequiresPermission;
 import com.ikonex.ibs_api.common.response.ResponseFactory;
 import com.ikonex.ibs_api.provisioning.dto.NasRouterListResponse;
 import com.ikonex.ibs_api.provisioning.service.NasRouterService;
@@ -16,6 +17,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+@RequiresPermission(menu = "NETWORK_ROUTERS")
 @RestController
 @RequestMapping("/api/v1/provisioning")
 @RequiredArgsConstructor

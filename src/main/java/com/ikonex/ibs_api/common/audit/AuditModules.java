@@ -47,6 +47,10 @@ public final class AuditModules {
         public static final String TICKET_CREATE = "add ticket";
         public static final String BOOTSTRAP = "Bootstrap";
         public static final String SYSADMIN_CREATE = "Create SysAdmin";
+        public static final String ACCOUNT_UNLOCK = "Unlock Account";
+        public static final String PASSWORD_RESET_BY_ADMIN = "Reset Password";
+        public static final String PASSWORD_CHANGE = "Change Password";
+        public static final String SIGNIN_CODE_CHECK = "Sign-in Code Check";
     }
 
 

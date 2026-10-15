@@ -1,6 +1,7 @@
 package com.ikonex.ibs_api.customer.service;
 
 import com.ikonex.ibs_api.common.util.MacUtils;
+import com.ikonex.ibs_api.radius.service.RadiusLoginEntries;
 import com.ikonex.ibs_api.radius.service.RadiusPasswordHashService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -77,6 +78,7 @@ public class RadiusUserService {
                                Integer packageAcctInterimSeconds) {
         String normalizedMac = normalizeNullableMac(macAddress);
         int effectiveAcctInterim = resolveAcctInterim(packageAcctInterimSeconds);
+        RadiusLoginEntries.claim(jdbcTemplate, targets(username, normalizedMac));
         jdbcTemplate.update("DELETE FROM radreply WHERE username = ?", username);
         // The plan's own check rows are rewritten below (one row per attribute is allowed);
         // the password rows and any refusal are kept.
@@ -152,6 +154,7 @@ public class RadiusUserService {
     }
 
     public void disableUser(String username) {
+        RadiusLoginEntries.claim(jdbcTemplate, List.of(username));
         jdbcTemplate.update("DELETE FROM radcheck WHERE username = ? AND attribute = 'Auth-Type'", username);
         jdbcTemplate.update(
                 "INSERT INTO radcheck (username, attribute, op, value) VALUES (?, 'Auth-Type', ':=', 'Reject')",
@@ -167,6 +170,11 @@ public class RadiusUserService {
         if (requests == null || requests.isEmpty()) {
             return;
         }
+
+        // before the snapshot: a renewal reads the password rows it is about to rewrite
+        RadiusLoginEntries.claim(jdbcTemplate, requests.stream()
+                .flatMap(r -> targets(r.username(), normalizeNullableMac(r.macAddress())).stream())
+                .toList());
 
         Map<String, List<PasswordRow>> passwordSnapshot = new LinkedHashMap<>();
         for (RadiusUserBatchRequest request : requests) {

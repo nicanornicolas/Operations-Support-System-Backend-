@@ -27,9 +27,19 @@ import com.ikonex.ibs_api.security.stepup.StepUpTokenVerifier;
 
 import lombok.RequiredArgsConstructor;
 
+@lombok.extern.slf4j.Slf4j
 @Service
 @RequiredArgsConstructor
 public class NetworkRouterService {
+
+    /** Optional so that tests building this class by hand need not supply it. */
+    private com.ikonex.ibs_api.network.radiuspassword.RadiusPasswordTracker radiusSecretTracker;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setRadiusPasswordTracker(com.ikonex.ibs_api.network.radiuspassword.RadiusPasswordTracker tracker) {
+        this.radiusSecretTracker = tracker;
+    }
+
 
     private final NetworkRouterRepository networkRouterRepository;
     private final NetworkDeviceRepository networkDeviceRepository;
@@ -423,6 +433,17 @@ public class NetworkRouterService {
                     login.password()
             );
 
+            // The router accepted its stored API login. Readings are collected only from
+            // routers marked AUTHENTICATED, and until now only the zero-touch completion call
+            // set that: a router whose completion call never arrived stayed PENDING for good,
+            // with no readings, although every action on it worked.
+            if (!"AUTHENTICATED".equalsIgnoreCase(router.getAuthenticationStatus())) {
+                router.setAuthenticationStatus("AUTHENTICATED");
+                networkRouterRepository.save(router);
+                log.info("[Router] {} API login confirmed by a successful {}: readings will now be collected",
+                        router.getName(), action);
+            }
+
             String message;
             Map<String, Object> details = null;
 
@@ -470,6 +491,7 @@ public class NetworkRouterService {
                 case REPROVISION:
 
                     maintenanceActionService.reprovision();
+                    if (radiusSecretTracker != null) radiusSecretTracker.recordCurrent(router.getIdxno(), "REPROVISION");
 
                     message = "Router re-provisioned to IBS baseline";
 

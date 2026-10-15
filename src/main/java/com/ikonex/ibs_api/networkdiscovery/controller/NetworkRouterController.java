@@ -1,5 +1,6 @@
 package com.ikonex.ibs_api.networkdiscovery.controller;
 
+import com.ikonex.ibs_api.security.permission.RequiresPermission;
 import java.util.List;
 
 import org.springframework.http.ResponseEntity;
@@ -30,6 +31,7 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import lombok.RequiredArgsConstructor;
 
+@RequiresPermission(menu = "nav-network_routers_onboard")
 @RestController
 @RequestMapping("/api/v1/network-routers")
 @RequiredArgsConstructor

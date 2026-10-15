@@ -1,6 +1,7 @@
 package com.ikonex.ibs_api.paymentintegration.controller;
 
 import com.ikonex.ibs_api.security.permission.PublicEndpoint;
+import com.ikonex.ibs_api.security.permission.RequiresPermission;
 import com.ikonex.ibs_api.common.audit.AuditModules;
 import com.ikonex.ibs_api.common.response.ApiResponse;
 import com.ikonex.ibs_api.paymentintegration.dto.MpesaCallbackDto;
@@ -40,6 +41,7 @@ public class TriggerPaymentController {
   
     @Operation(summary = "Trigger M-Pesa STK Push payment for a package (no auth required)")
     @PostMapping("/trigger")
+    @PublicEndpoint("POST /api/v1/payments/trigger — hotspot purchase from the captive portal")
     public ResponseEntity<ApiResponse<TriggerPaymentResponse>> triggerPayment(
             @Valid @RequestBody TriggerPaymentRequest request) {
 
@@ -75,6 +77,7 @@ public class TriggerPaymentController {
     )
     @GetMapping
     @PreAuthorize("hasAnyRole('SYSADMIN','ADMIN','01','02')")
+    @RequiresPermission(menu = "FINANCE_TRANSACTIONS")
     public ResponseEntity<ApiResponse<List<TriggerPaymentResponse>>> getPayments(
             @RequestParam(required = false) String paymentmode,
             @RequestParam(required = false) Boolean issuccessfull) {

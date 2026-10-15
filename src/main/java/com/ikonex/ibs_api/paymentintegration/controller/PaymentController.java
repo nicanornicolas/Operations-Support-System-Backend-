@@ -1,5 +1,6 @@
 package com.ikonex.ibs_api.paymentintegration.controller;
 
+import com.ikonex.ibs_api.security.permission.RequiresPermission;
 import com.ikonex.ibs_api.paymentintegration.dto.ReconciliationEntryDto;
 import com.ikonex.ibs_api.paymentintegration.entity.MpesaReconciliationEntry;
 import com.ikonex.ibs_api.paymentintegration.entity.MpesaTransactionStatusAudit;
@@ -23,6 +24,7 @@ import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
 
+@RequiresPermission(menu = "MENU-FINANCE-RECONCILIATION")
 @RestController
 @RequestMapping("/api/v1/payments/mpesa")
 @RequiredArgsConstructor
@@ -41,6 +43,9 @@ public class PaymentController {
      * payer's phone number. A reference that matches no payment is for SYSADMIN alone.
      */
     @PostMapping("/status")
+    // Asking M-Pesa what happened to one payment changes nothing: it is a "view" of the
+    // reconciliation screen, so customer care keeps it without being able to trigger or force-post.
+    @RequiresPermission(menu = "MENU-FINANCE-RECONCILIATION", action = com.ikonex.ibs_api.security.permission.Action.VIEW)
     @PreAuthorize("hasAnyRole('SYSADMIN','ADMIN','01','02','03')")
     public Map<String, Object> queryStatus(@Valid @RequestBody MpesaStatusRequest request) {
         java.util.UUID company = jdbcTemplate.query("SELECT app.tenant_for_payment_reference(?, ?)",

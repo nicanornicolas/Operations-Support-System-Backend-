@@ -31,6 +31,7 @@ import java.time.LocalDateTime;
 public class SystemUsersCrudController {
     private final SystemUserService service;
     private final com.ikonex.ibs_api.platform.tenancy.AccountCompanyLookup accountCompany;
+    private final com.ikonex.ibs_api.systemsetup.service.AuditLogService auditLogService;
 
     @PostMapping
     @PreAuthorize("hasAnyRole('SYSADMIN','ADMIN','01')")
@@ -111,6 +112,36 @@ public class SystemUsersCrudController {
     public ResponseEntity<ApiResponse<SystemUserResponse>> linkInvestor(
             @PathVariable Long id, @Valid @RequestBody com.ikonex.ibs_api.systemsetup.dto.LinkInvestorRequest request) {
         return ResponseEntity.ok(response(200, "Investor linked", service.linkInvestor(id, request)));
+    }
+
+    @PostMapping("/{id}/unlock")
+    @PreAuthorize("hasAnyRole('SYSADMIN','ADMIN','01')")
+    @RequiresPermission(menu = "SYSTEM_USERS", action = com.ikonex.ibs_api.security.permission.Action.EDIT)
+    @Operation(summary = "Unlock an account locked after repeated wrong passwords")
+    public ResponseEntity<ApiResponse<SystemUserResponse>> unlock(@PathVariable Long id) {
+        SystemUserResponse user = service.unlockUser(id);
+        auditLogService.log(com.ikonex.ibs_api.security.SecurityUtils.getCurrentUsername(),
+                com.ikonex.ibs_api.common.audit.AuditModules.SYSTEM_USERS,
+                com.ikonex.ibs_api.common.audit.AuditModules.Sub.ACCOUNT_UNLOCK,
+                com.ikonex.ibs_api.common.audit.AuditModules.Action.POST,
+                "Account unlocked: " + user.getUsername(), "/api/system-users/" + id + "/unlock", true);
+        return ResponseEntity.ok(response(200, "Account unlocked", user));
+    }
+
+    @PostMapping("/{id}/reset-password")
+    @PreAuthorize("hasAnyRole('SYSADMIN','ADMIN','01')")
+    @RequiresPermission(menu = "SYSTEM_USERS", action = com.ikonex.ibs_api.security.permission.Action.EDIT)
+    @com.ikonex.ibs_api.security.stepup.RequireStepUp
+    @Operation(summary = "Set a new password for an account (re-authentication required); also clears a lock")
+    public ResponseEntity<ApiResponse<SystemUserResponse>> resetPassword(
+            @PathVariable Long id, @Valid @RequestBody com.ikonex.ibs_api.systemsetup.dto.AdminPasswordResetRequest request) {
+        SystemUserResponse user = service.resetPassword(id, request.getNewPassword());
+        auditLogService.log(com.ikonex.ibs_api.security.SecurityUtils.getCurrentUsername(),
+                com.ikonex.ibs_api.common.audit.AuditModules.SYSTEM_USERS,
+                com.ikonex.ibs_api.common.audit.AuditModules.Sub.PASSWORD_RESET_BY_ADMIN,
+                com.ikonex.ibs_api.common.audit.AuditModules.Action.POST,
+                "Password reset by an administrator for: " + user.getUsername(), "/api/system-users/" + id + "/reset-password", true);
+        return ResponseEntity.ok(response(200, "Password reset", user));
     }
 
     private static <T> ApiResponse<T> response(int status, String message, T data) {

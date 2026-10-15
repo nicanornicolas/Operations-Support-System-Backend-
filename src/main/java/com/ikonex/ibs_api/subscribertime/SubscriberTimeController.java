@@ -1,5 +1,6 @@
 package com.ikonex.ibs_api.subscribertime;
 
+import com.ikonex.ibs_api.security.permission.RequiresPermission;
 import com.ikonex.ibs_api.common.response.ApiResponse;
 import com.ikonex.ibs_api.common.response.ResponseFactory;
 import com.ikonex.ibs_api.common.audit.AuditModules;
@@ -31,6 +32,7 @@ import java.util.UUID;
  * System administrator, company administrator (01), management (02) and staff (03);
  * never investors or customers. Every change is written to the audit log with its reason.
  */
+@RequiresPermission(menu = "CUSTOMERS")
 @RestController
 @RequestMapping("/api/v1/subscriber-time")
 @RequiredArgsConstructor

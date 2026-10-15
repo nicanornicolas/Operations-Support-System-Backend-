@@ -61,6 +61,8 @@ public class TvOrphanCallbackMatcher {
     private final UnifiedPaymentCallbackService callbackService;
     private final com.ikonex.ibs_api.paymentintegration.service.PaymentCallbackGateway paymentCallbackGateway;
     private final MpesaService mpesaService;
+    private final com.ikonex.ibs_api.platform.tenancy.CompanyWork companyWork;
+    private final com.ikonex.ibs_api.platform.tenancy.TenantRegistry tenantRegistry;
 
     @Value("${tv.orphan-match.window-minutes:10}")
     long windowMinutes = 10;
@@ -167,8 +169,12 @@ public class TvOrphanCallbackMatcher {
         if (!confirmedBySafaricom(callback, payment)) {
             return false;
         }
-        int attached = triggerPaymentRepository.attachCheckoutRequestId(payment.getId(), callback.getCheckoutRequestId(),
-                null, "PENDING_USER_PIN", BusinessTime.nowEat());
+        java.util.UUID tenantId = companyOf(payment);
+        if (tenantId == null) {
+            return false;
+        }
+        int attached = companyWork.callUnder(tenantId, "tv-orphan:link", () -> triggerPaymentRepository.attachCheckoutRequestId(
+                payment.getId(), callback.getCheckoutRequestId(), null, "PENDING_USER_PIN", BusinessTime.nowEat()));
         if (attached != 1) {
             return false;
         }
@@ -206,7 +212,10 @@ public class TvOrphanCallbackMatcher {
     }
 
     private void park(TriggerPayment payment, List<OrphanedMpesaCallback> candidates) {
-        triggerPaymentRepository.flagForReview(payment.getId(), AMBIGUOUS);
+        java.util.UUID tenantId = companyOf(payment);
+        if (tenantId != null) {
+            companyWork.callUnder(tenantId, "tv-orphan:park", () -> triggerPaymentRepository.flagForReview(payment.getId(), AMBIGUOUS));
+        }
         for (OrphanedMpesaCallback c : candidates) {
             if (c.getMatchState() == null) {
                 c.setMatchState(MATCH_AMBIGUOUS);
@@ -215,6 +224,19 @@ public class TvOrphanCallbackMatcher {
         }
         log.error("[TV-ORPHAN] Ambiguous orphan match for payment {} ({} candidate callbacks); parked for support",
                 payment.getTransactionReference(), candidates.size());
+    }
+
+    /**
+     * The sweep reads every company's payments in platform scope, which writes nothing under
+     * row security: a payment is changed only under its own company.
+     */
+    private java.util.UUID companyOf(TriggerPayment payment) {
+        java.util.UUID tenantId = payment.getCompanyId() == null ? null : tenantRegistry.getId(payment.getCompanyId());
+        if (tenantId == null) {
+            log.error("[TV-ORPHAN] Payment {} has no known company ({}); left for support",
+                    payment.getTransactionReference(), payment.getCompanyId());
+        }
+        return tenantId;
     }
 
     static MpesaCallbackDto synthesize(OrphanedMpesaCallback c) {

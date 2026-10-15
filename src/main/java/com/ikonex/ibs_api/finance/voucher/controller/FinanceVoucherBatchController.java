@@ -51,6 +51,7 @@ public class FinanceVoucherBatchController {
     private final ScopedQueryService scopedQueryService;
     private final AuditLogService auditLogService;
     private final NetPackageService netPackageService;
+    private final com.ikonex.ibs_api.systemsetup.service.PackageRouterService packageRouterService;
 
     @GetMapping("/packages")
     @Operation(summary = "Packages a voucher batch can be minted for",
@@ -58,9 +59,11 @@ public class FinanceVoucherBatchController {
                     The caller's company's active and approved HOTSPOT packages (SYSADMIN: the selected company,
                     or every company), cheapest first. These are the packages POST accepts; an empty list means
                     no hotspot package of the company is both active and approved.""")
-    public ResponseEntity<ApiResponse<List<NetPackageResponse>>> mintablePackages() {
+    public ResponseEntity<ApiResponse<List<NetPackageResponse>>> mintablePackages(
+            @org.springframework.web.bind.annotation.RequestParam(required = false) Long deviceId) {
+        // with a router named, only the packages sold on that router (the ones POST will accept for it)
         return ResponseFactory.success("Mintable packages loaded successfully",
-                netPackageService.getSellable(NetPackageGuard.Product.HOTSPOT));
+                packageRouterService.offeredOn(netPackageService.getSellable(NetPackageGuard.Product.HOTSPOT), deviceId));
     }
 
     @PostMapping
