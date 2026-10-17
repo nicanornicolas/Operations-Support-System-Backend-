@@ -87,7 +87,9 @@ public class AuthController {
     private ResponseEntity<ApiResponse<AuthResponse>> login(LoginRequest request, String ipAddress, String userAgent)
     {
         String username = request.getUsername() == null ? "" : request.getUsername().trim();
-        boolean platformAdmin = !username.isEmpty() && apiUserRepository.findByUsername(username).isPresent();
+        ApiUser sysAdminAccount = username.isEmpty() ? null : apiUserRepository.findByUsername(username).orElse(null);
+        boolean platformAdmin = sysAdminAccount != null
+                && signsInAsPlatformAdmin(sysAdminAccount, username, request.getPassword());
         String kind = platformAdmin ? "platform administrator" : "user";
         try {
             AuthResponse response;
@@ -127,6 +129,28 @@ public class AuthController {
             );
             return ResponseFactory.error(HttpStatus.UNAUTHORIZED, e.getMessage());
         }
+    }
+
+    /**
+     * Which account a username names when old data has it both as a system administrator and as
+     * a company account (for example "mogada"). The password decides: the system administrator
+     * only when the password is that account's and not the company account's. In every other
+     * case the company account signs in, as before the single sign-in, so a company admin is
+     * never locked out by a system administrator with the same username.
+     */
+    private boolean signsInAsPlatformAdmin(ApiUser sysAdmin, String username, String password) {
+        CustomerUser companyAccount = customerUserRepository.findByUsername(username).orElse(null);
+        if (companyAccount == null) {
+            return true;
+        }
+        if (password == null || password.isEmpty()) {
+            return false;
+        }
+        boolean sysAdminPassword = sysAdmin.getLoginpassword() != null
+                && passwordEncoder.matches(password, sysAdmin.getLoginpassword());
+        boolean companyPassword = companyAccount.getPassword() != null
+                && passwordEncoder.matches(password, companyAccount.getPassword());
+        return sysAdminPassword && !companyPassword;
     }
 
     @Operation(summary = "Sign-in, second step: the emailed sign-in code (only when auth.signin-code asks for one)", security = {})
