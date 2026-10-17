@@ -8,6 +8,11 @@
 #   sudo MODE=verify bash radius_7_2_switch.sh   10 minutes later: logins before and after
 #   sudo MODE=back bash radius_7_2_switch.sh     put the previous queries back
 #
+# A refusal the owner has decided is correct (a customer of one company seen on another
+# company's router) is acknowledged as user@router, comma-separated, and then does not
+# stop the switch:
+#   sudo ACCEPT='36:4C:E4:61:7B:71@10.8.16.7' bash radius_7_2_switch.sh
+#
 # What changes: three lookups in FreeRADIUS's queries.conf (login entries, reply settings,
 # group membership) get one more condition: the entry's company is the company of the router
 # named in the request. An entry without a company, and a request from a router the system
@@ -33,6 +38,8 @@ COND="AND (tenant_id IS NULL OR tenant_id = coalesce(app.tenant_for_router_addre
 [ "$(id -u)" = "0" ] || { echo "STOP: run with sudo"; exit 1; }
 [ -f "$Q" ] || { echo "STOP: $Q not found"; exit 1; }
 MODE=${MODE:-switch}
+ACCEPT=${ACCEPT:-}
+[ -z "$ACCEPT" ] || printf '%s\n' "$ACCEPT" | grep -qE '^[0-9A-Za-z:._@,+-]*$' || { echo "STOP: ACCEPT may hold only user@router pairs separated by commas"; exit 1; }
 restart() { [ -n "${NO_SERVICE:-}" ] && return 0; systemctl restart $SVC; sleep 4; systemctl is-active --quiet $SVC; }
 
 if [ "$MODE" = "back" ]; then
@@ -70,7 +77,7 @@ done
 echo "would the switch refuse anyone who was online in the last 7 days?"
 would=$(echo "
 with recent as (
-    select distinct a.username, a.nasipaddress::text as nas,
+    select distinct a.username, split_part(a.nasipaddress::text, '/', 1) as nas,
            app.tenant_for_router_address(nullif(a.nasipaddress::text, '')) as router_company
       from radacct a
      where coalesce(a.acctupdatetime, a.acctstarttime) > now() - interval '7 days')
@@ -82,12 +89,27 @@ select r.username||' router='||r.nas||' router_company='||(select code from comp
    and not exists (select 1 from radcheck e where e.username = r.username
                       and (e.tenant_id is null or e.tenant_id = r.router_company));" | $PG) \
   || { echo "STOP: the comparison could not be run; nothing changed"; exit 1; }
-if [ -n "$would" ]; then
-  echo "STOP: these customers have a login entry only under another company than their router. Nothing changed:"
-  echo "$would" | head -20 | sed 's/^/  /'
+acknowledged=""; refused=""
+while IFS= read -r line; do
+  [ -n "$line" ] || continue
+  pair="${line%% router_company=*}"; pair="${pair/ router=/@}"
+  if [ -n "$ACCEPT" ] && printf ',%s,' "$ACCEPT" | grep -qF ",$pair,"; then
+    acknowledged="$acknowledged$line"$'\n'
+  else
+    refused="$refused$line"$'\n'
+  fi
+done <<< "$would"
+if [ -n "$acknowledged" ]; then
+  echo "  refused after the switch, acknowledged as correct (ACCEPT):"
+  printf '%s' "$acknowledged" | head -20 | sed 's/^/    /'
+fi
+if [ -n "$refused" ]; then
+  echo "STOP: these customers have a login entry only under another company than their router. Nothing changed."
+  echo "If a refusal is correct, acknowledge it with ACCEPT='user@router' (see the top of this script):"
+  printf '%s' "$refused" | head -20 | sed 's/^/  /'
   exit 1
 fi
-echo "  nobody. Entries without a company: $(echo "select count(distinct username) from radcheck where tenant_id is null;" | $PG)"
+echo "  nobody else. Entries without a company: $(echo "select count(distinct username) from radcheck where tenant_id is null;" | $PG)"
 
 # ---- change ----
 stamp=$(date +%Y%m%d-%H%M%S)
