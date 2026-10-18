@@ -13,7 +13,7 @@ import com.ikonex.ibs_api.analytics.report.AnalyticsReportRepository.Traffic;
 import com.ikonex.ibs_api.common.exception.ApiException;
 import com.ikonex.ibs_api.common.util.BusinessTime;
 import com.ikonex.ibs_api.common.web.RequestIdFilter;
-import com.ikonex.ibs_api.session.repository.LiveSessionRepository;
+import com.ikonex.ibs_api.session.service.LiveSessionKpiCache;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
@@ -66,7 +66,7 @@ public class AnalyticsReportService {
             new String[]{"NOT_RENEWED", "Not yet"});
 
     private final AnalyticsReportRepository repository;
-    private final LiveSessionRepository liveSessionRepository;
+    private final LiveSessionKpiCache liveSessionKpis;
 
     @Value("${outage.detection.enabled:${OUTAGE_DETECTION_ENABLED:true}}")
     private boolean outageDetectionEnabled;
@@ -119,7 +119,7 @@ public class AnalyticsReportService {
                 run.panel("kpis.dataUsage", () -> dataUsage(repository.sessionTotals(q))),
                 run.panel("kpis.onlineNow", () -> new OnlineNow(
                         q.routerId() == null
-                                ? liveSessionRepository.getLiveSessionKpis(q.companyCode(), null).currentlyConnected()
+                                ? liveSessionKpis.get(q.companyCode(), null).currentlyConnected()
                                 : repository.onlineNow(q),
                         Instant.now(), ONLINE_REFRESH_SECONDS)),
                 run.panel("kpis.payments", () -> new Payments(repository.payers(q).payments())),

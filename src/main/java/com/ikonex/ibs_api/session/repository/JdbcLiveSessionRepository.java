@@ -7,9 +7,12 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 
 import java.sql.Date;
+import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -42,55 +45,17 @@ public class JdbcLiveSessionRepository implements LiveSessionRepository {
      */
     static final int STALE_AFTER_MISSED_INTERIMS = 3;
 
-    @Override
-    public List<LiveSessionRow> findLiveSessions(Pageable pageable, String companyId, String stationId) {
-        // Online first, newest first; session_key is unique, so paging is stable.
-        return jdbcTemplate.query(liveSessionsSql()
-                        + " ORDER BY online DESC, connected_at DESC NULLS LAST, session_key ASC LIMIT ? OFFSET ?",
-                (rs, rowNum) -> new LiveSessionRow(
-                        rs.getString("subscriber_code"),
-                        rs.getString("subscriber_name"),
-                        rs.getString("protocol"),
-                        rs.getString("device_mac"),
-                        rs.getString("assigned_ip"),
-                        rs.getString("router_name"),
-                        rs.getString("router_management_ip"),
-                        rs.getString("download_bytes"),
-                        rs.getString("upload_bytes"),
-                        toLocalDateTime(rs.getTimestamp("connected_at")),
-                        toLocalDate(rs.getDate("expiry_date")),
-                        toLocalDateTime(rs.getTimestamp("expires_at")),
-                        rs.getObject("session_id") != null ? rs.getLong("session_id") : null,
-                        rs.getString("phone"),
-                        rs.getString("package_name"),
-                        rs.getString("voucher_code"),
-                        rs.getString("mpesa_receipt"),
-                        rs.getString("amount_paid"),
-                        rs.getString("nas_ip"),
-                        rs.getBoolean("online"),
-                        toLocalDateTime(rs.getTimestamp("last_seen")),
-                        toLocalDateTime(rs.getTimestamp("offline_since"))
-                ),
-                scopeArgs(companyId, stationId, pageable.getPageSize(), pageable.getOffset()));
-    }
-
-    @Override
-    public long countLiveSessions(String companyId, String stationId) {
-        Long count = jdbcTemplate.queryForObject("SELECT COUNT(*) FROM (" + liveSessionsSql() + ") live",
-                Long.class,
-                scopeArgs(companyId, stationId));
-        return count != null ? count : 0L;
-    }
+    /** Online first, newest first; session_key is unique, so paging is stable. */
+    private static final String PAGE_ORDER = "online DESC, connected_at DESC NULLS LAST, session_key ASC";
+    private static final String PAGE_ORDER_OUTER =
+            "page.online DESC, page.connected_at DESC NULLS LAST, page.session_key ASC";
 
     /**
      * currentlyConnected counts sessions the router is accounting for now
      * (pppoe + hotspot + tv); paidNotConnected counts hotspot entitlements with no
      * open accounting row. Byte totals cover every listed row that has reported.
      */
-    @Override
-    public LiveSessionKpiRow getLiveSessionKpis(String companyId, String stationId) {
-        String sql = """
-                SELECT
+    private static final String KPI_COLUMNS = """
                     COUNT(*) FILTER (WHERE online) AS currently_connected,
                     COUNT(*) FILTER (WHERE online AND protocol = 'PPPoE') AS pppoe_count,
                     COUNT(*) FILTER (WHERE online AND protocol = 'Hotspot') AS hotspot_count,
@@ -102,25 +67,99 @@ public class JdbcLiveSessionRepository implements LiveSessionRepository {
                     COALESCE(SUM(download_bytes), 0) AS download_bytes_total,
                     COALESCE(SUM(upload_bytes), 0) AS upload_bytes_total,
                     COALESCE(SUM(download_bytes), 0) + COALESCE(SUM(upload_bytes), 0) AS total_bytes_total
-                FROM (
-                %s
-                ) live
-                """.formatted(liveSessionsSql());
-        return jdbcTemplate.queryForObject(sql,
-                (rs, rowNum) -> new LiveSessionKpiRow(
-                        rs.getLong("currently_connected"),
-                        rs.getLong("pppoe_count"),
-                        rs.getLong("hotspot_count"),
-                        rs.getLong("tv_count"),
-                        rs.getLong("paid_not_connected"),
-                        rs.getLong("lost_contact"),
-                        rs.getLong("offline"),
-                        rs.getLong("without_counters"),
-                        rs.getString("download_bytes_total"),
-                        rs.getString("upload_bytes_total"),
-                        rs.getString("total_bytes_total")
-                ),
+            """;
+
+    @Override
+    public List<LiveSessionRow> findLiveSessions(Pageable pageable, String companyId, String stationId) {
+        return jdbcTemplate.query(liveSessionsSql() + " ORDER BY " + PAGE_ORDER + " LIMIT ? OFFSET ?",
+                (rs, rowNum) -> row(rs),
+                scopeArgs(companyId, stationId, pageable.getPageSize(), pageable.getOffset()));
+    }
+
+    @Override
+    public long countLiveSessions(String companyId, String stationId) {
+        Long count = jdbcTemplate.queryForObject("SELECT COUNT(*) FROM (" + liveSessionsSql() + ") live",
+                Long.class,
                 scopeArgs(companyId, stationId));
+        return count != null ? count : 0L;
+    }
+
+    @Override
+    public LiveSessionKpiRow getLiveSessionKpis(String companyId, String stationId) {
+        String sql = "SELECT " + KPI_COLUMNS + " FROM (" + liveSessionsSql() + ") live";
+        return jdbcTemplate.queryForObject(sql, (rs, rowNum) -> kpis(rs), scopeArgs(companyId, stationId));
+    }
+
+    /**
+     * The live set is computed once (MATERIALIZED), then summarised and paged from that one result.
+     * The summary row is always present; it carries no page columns when the page is empty.
+     */
+    @Override
+    public LivePage findLivePage(Pageable pageable, String companyId, String stationId) {
+        String sql = """
+                WITH live AS MATERIALIZED (
+                %s
+                ),
+                kpi AS (SELECT %s, COUNT(*) AS total_rows FROM live),
+                page AS (SELECT * FROM live ORDER BY %s LIMIT ? OFFSET ?)
+                SELECT kpi.*, page.*
+                FROM kpi LEFT JOIN page ON TRUE
+                ORDER BY %s
+                """.formatted(liveSessionsSql(), KPI_COLUMNS, PAGE_ORDER, PAGE_ORDER_OUTER);
+        List<LiveSessionRow> rows = new ArrayList<>();
+        LiveSessionKpiRow[] summary = new LiveSessionKpiRow[1];
+        long[] total = new long[1];
+        jdbcTemplate.query(sql, rs -> {
+            if (summary[0] == null) {
+                summary[0] = kpis(rs);
+                total[0] = rs.getLong("total_rows");
+            }
+            if (rs.getString("session_key") != null) {
+                rows.add(row(rs));
+            }
+        }, scopeArgs(companyId, stationId, pageable.getPageSize(), pageable.getOffset()));
+        return new LivePage(rows, total[0], summary[0]);
+    }
+
+    private static LiveSessionRow row(ResultSet rs) throws SQLException {
+        return new LiveSessionRow(
+                rs.getString("subscriber_code"),
+                rs.getString("subscriber_name"),
+                rs.getString("protocol"),
+                rs.getString("device_mac"),
+                rs.getString("assigned_ip"),
+                rs.getString("router_name"),
+                rs.getString("router_management_ip"),
+                rs.getString("download_bytes"),
+                rs.getString("upload_bytes"),
+                toLocalDateTime(rs.getTimestamp("connected_at")),
+                toLocalDate(rs.getDate("expiry_date")),
+                toLocalDateTime(rs.getTimestamp("expires_at")),
+                rs.getObject("session_id") != null ? rs.getLong("session_id") : null,
+                rs.getString("phone"),
+                rs.getString("package_name"),
+                rs.getString("voucher_code"),
+                rs.getString("mpesa_receipt"),
+                rs.getString("amount_paid"),
+                rs.getString("nas_ip"),
+                rs.getBoolean("online"),
+                toLocalDateTime(rs.getTimestamp("last_seen")),
+                toLocalDateTime(rs.getTimestamp("offline_since")));
+    }
+
+    private static LiveSessionKpiRow kpis(ResultSet rs) throws SQLException {
+        return new LiveSessionKpiRow(
+                rs.getLong("currently_connected"),
+                rs.getLong("pppoe_count"),
+                rs.getLong("hotspot_count"),
+                rs.getLong("tv_count"),
+                rs.getLong("paid_not_connected"),
+                rs.getLong("lost_contact"),
+                rs.getLong("offline"),
+                rs.getLong("without_counters"),
+                rs.getString("download_bytes_total"),
+                rs.getString("upload_bytes_total"),
+                rs.getString("total_bytes_total"));
     }
 
     /**
@@ -234,15 +273,19 @@ public class JdbcLiveSessionRepository implements LiveSessionRepository {
                               ORDER BY ps2.expiry_date DESC, ps2.created_at DESC
                               LIMIT 1
                           )
-                    LEFT JOIN LATERAL (
-                        SELECT nd0.*
-                        FROM network_device nd0
-                        WHERE nd0.id = pa.network_device_id
-                           OR split_part(CAST(ra.nasipaddress AS varchar), '/', 1) = nd0.vpn_ip
-                           OR split_part(CAST(ra.nasipaddress AS varchar), '/', 1) = nd0.ip_address
-                        ORDER BY CASE WHEN nd0.id = pa.network_device_id THEN 0 ELSE 1 END, nd0.id
-                        LIMIT 1
-                    ) nd ON true
+                    -- The router: the account's own device when it has one, else the device whose
+                    -- tunnel or LAN address is the NAS address (lowest id on a tie). Plain joins: the
+                    -- earlier per-row lateral with an OR over three columns could not use an index and
+                    -- scanned network_device once per open session (18.7 million scans by 17 Oct).
+                    LEFT JOIN network_device nd_acc ON nd_acc.id = pa.network_device_id
+                    LEFT JOIN (
+                        SELECT DISTINCT ON (ip) ip, id AS device_id
+                        FROM (SELECT vpn_ip AS ip, id FROM network_device WHERE vpn_ip IS NOT NULL
+                              UNION ALL
+                              SELECT ip_address, id FROM network_device WHERE ip_address IS NOT NULL) by_ip
+                        ORDER BY ip, id
+                    ) nas ON nas.ip = split_part(CAST(ra.nasipaddress AS varchar), '/', 1)
+                    LEFT JOIN network_device nd ON nd.id = COALESCE(nd_acc.id, nas.device_id)
                     LEFT JOIN LATERAL (
                         SELECT cd.idxno, cd.package_id
                         FROM customer_devices cd
@@ -263,14 +306,29 @@ public class JdbcLiveSessionRepository implements LiveSessionRepository {
                                > LOCALTIMESTAMP - MAKE_INTERVAL(secs => %5$s * COALESCE(NULLIF(
                                    CASE WHEN COALESCE(ra.acctinterval, 0) <= 0 THEN NULL ELSE ra.acctinterval END,
                                    0), 300)))
+                      -- One probe per key instead of one OR (NOT EXISTS (a OR b OR c) is the same as
+                      -- three NOT EXISTS): each can use an index, where the OR scanned hotspot_session
+                      -- once per open radacct row.
                       AND NOT EXISTS (
                           SELECT 1 FROM hotspot_session hx
-                          WHERE hx.session_status IN ('ACTIVE', 'DISCONNECTED')
+                          WHERE hx.voucher_code = ra.username
+                            AND hx.session_status IN ('ACTIVE', 'DISCONNECTED')
                             AND hx.redeemed_at IS NOT NULL
                             AND (hx.expires_at IS NULL OR hx.expires_at > LOCALTIMESTAMP)
-                            AND (hx.voucher_code = ra.username
-                                 OR UPPER(hx.mac_address) = UPPER(ra.username)
-                                 OR UPPER(hx.mac_address) = UPPER(ra.callingstationid))
+                      )
+                      AND NOT EXISTS (
+                          SELECT 1 FROM hotspot_session hx
+                          WHERE UPPER(hx.mac_address) = UPPER(ra.username)
+                            AND hx.session_status IN ('ACTIVE', 'DISCONNECTED')
+                            AND hx.redeemed_at IS NOT NULL
+                            AND (hx.expires_at IS NULL OR hx.expires_at > LOCALTIMESTAMP)
+                      )
+                      AND NOT EXISTS (
+                          SELECT 1 FROM hotspot_session hx
+                          WHERE UPPER(hx.mac_address) = UPPER(ra.callingstationid)
+                            AND hx.session_status IN ('ACTIVE', 'DISCONNECTED')
+                            AND hx.redeemed_at IS NOT NULL
+                            AND (hx.expires_at IS NULL OR hx.expires_at > LOCALTIMESTAMP)
                       )
                       AND (CAST(? AS varchar) IS NULL OR COALESCE(pa.company_id, nd.company_id) = CAST(? AS varchar))
                       AND (CAST(? AS varchar) IS NULL OR COALESCE(CAST(pa.station_id AS varchar), nd.station_id) = CAST(? AS varchar))

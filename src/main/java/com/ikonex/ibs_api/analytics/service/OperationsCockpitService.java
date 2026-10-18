@@ -21,7 +21,7 @@ import com.ikonex.ibs_api.paymentintegration.repository.TriggerPaymentRepository
 import com.ikonex.ibs_api.radius.RadacctByteMath;
 import com.ikonex.ibs_api.security.service.ScopedQueryService;
 import com.ikonex.ibs_api.session.repository.LiveSessionKpiRow;
-import com.ikonex.ibs_api.session.repository.LiveSessionRepository;
+import com.ikonex.ibs_api.session.service.LiveSessionKpiCache;
 import com.ikonex.ibs_api.subscriber.repository.SubscriberHubRepository;
 import com.ikonex.ibs_api.settings.entity.SystemSetting;
 import com.ikonex.ibs_api.settings.repository.SystemSettingRepository;
@@ -102,7 +102,7 @@ public class OperationsCockpitService {
     private final AuditLogService auditLogService;
     private final SmsCreditBalanceCache smsCreditBalanceCache;
     private final SubscriberHubRepository subscriberHubRepository;
-    private final LiveSessionRepository liveSessionRepository;
+    private final LiveSessionKpiCache liveSessionKpis;
 
     // Not readOnly: the view is audited (auditLogService.log INSERTs in this transaction),
     // and PostgreSQL rejects writes in a read-only transaction, which made every
@@ -124,7 +124,7 @@ public class OperationsCockpitService {
         // sessions page always agree. Falls back to a plain radacct count without a split.
         LiveSessionKpiRow liveSessions;
         try {
-            liveSessions = liveSessionRepository.getLiveSessionKpis(effectiveScope, null);
+            liveSessions = liveSessionKpis.get(effectiveScope, null);
         } catch (Exception ex) {
             log.error("OperationsCockpit: failed to read live session KPIs (scope={})", effectiveScope, ex);
             liveSessions = null;
