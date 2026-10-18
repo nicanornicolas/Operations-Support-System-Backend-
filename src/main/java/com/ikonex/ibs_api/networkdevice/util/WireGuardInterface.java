@@ -118,6 +118,72 @@ public class WireGuardInterface {
         log.info("[WireGuard] Removed peer {} from {}", publicKey, name);
     }
 
+    /**
+     * One peer as {@code wg show <interface> dump} reports it. {@code latestHandshake} is null when
+     * the peer never completed a handshake; {@code endpointIp} is null when it never connected.
+     */
+    public record PeerStatus(String publicKey, String endpointIp, Integer endpointPort,
+                             java.time.Instant latestHandshake, long rxBytes, long txBytes) {
+    }
+
+    /** Every peer by its tunnel address (the first allowed /32), from {@code wg show <interface> dump}. Empty in mock mode. */
+    public Map<String, PeerStatus> peerStatus() {
+        if (mockMode) {
+            return Map.of();
+        }
+        return parseDump(run("show", name, "dump"));
+    }
+
+    /**
+     * Parses {@code wg show <interface> dump}: the first line is the interface itself; each peer
+     * line is public-key, preshared-key, endpoint, allowed-ips, latest-handshake (epoch seconds,
+     * 0 = never), transfer-rx, transfer-tx, persistent-keepalive, separated by tabs.
+     */
+    static Map<String, PeerStatus> parseDump(String output) {
+        Map<String, PeerStatus> peers = new LinkedHashMap<>();
+        for (String line : (output == null ? "" : output).split("\\R")) {
+            String[] f = line.trim().split("\\s+");
+            if (f.length < 8 || !PUBLIC_KEY.matcher(f[0]).matches()) {
+                continue;
+            }
+            String tunnelIp = null;
+            for (String allowed : f[3].split(",")) {
+                String ip = allowed.contains("/") ? allowed.substring(0, allowed.indexOf('/')) : allowed;
+                if (TUNNEL_IP.matcher(ip).matches()) {
+                    tunnelIp = ip;
+                    break;
+                }
+            }
+            if (tunnelIp == null) {
+                continue;
+            }
+            String endpointIp = null;
+            Integer endpointPort = null;
+            int colon = f[2].lastIndexOf(':');
+            if (!"(none)".equals(f[2]) && colon > 0) {
+                endpointIp = f[2].substring(0, colon).replace("[", "").replace("]", "");
+                try {
+                    endpointPort = Integer.valueOf(f[2].substring(colon + 1));
+                } catch (NumberFormatException ignored) {
+                    // keep the address without a port
+                }
+            }
+            long handshake = parseLong(f[4]);
+            peers.put(tunnelIp, new PeerStatus(f[0], endpointIp, endpointPort,
+                    handshake > 0 ? java.time.Instant.ofEpochSecond(handshake) : null,
+                    parseLong(f[5]), parseLong(f[6])));
+        }
+        return peers;
+    }
+
+    private static long parseLong(String value) {
+        try {
+            return Long.parseLong(value);
+        } catch (NumberFormatException e) {
+            return 0L;
+        }
+    }
+
     /** Parses {@code wg show <interface> allowed-ips}: one peer per line, key then its addresses. */
     static Map<String, Set<String>> parsePeers(String output) {
         Map<String, Set<String>> peers = new LinkedHashMap<>();
