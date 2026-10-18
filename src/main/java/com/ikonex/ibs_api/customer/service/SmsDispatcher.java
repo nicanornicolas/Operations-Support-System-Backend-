@@ -52,13 +52,28 @@ public class SmsDispatcher {
     @Value("${sms.dispatch.max-queue-age-minutes:120}")
     private int maxQueueAgeMinutes;
 
+    /**
+     * Promotions (owner, 18 Oct): sent only between these hours (Nairobi time), and only while at
+     * least {@code reserve} of the day's limit is left, so payment confirmations, codes and outage
+     * messages are never crowded out. A campaign larger than that carries on the next day; unsent
+     * promotions expire after promotion-max-age-hours.
+     */
+    @Value("${sms.promo.window-start:08:00}")
+    private String promoWindowStart = "08:00";
+    @Value("${sms.promo.window-end:19:00}")
+    private String promoWindowEnd = "19:00";
+    @Value("${sms.promo.reserve:${SMS_PROMO_RESERVE:300}}")
+    private int promoReserve = 300;
+    @Value("${sms.promo.max-age-hours:72}")
+    private int promoMaxAgeHours = 72;
+
     @Scheduled(fixedDelayString = "${sms.dispatch.interval-ms:15000}", initialDelayString = "${sms.dispatch.initial-delay-ms:30000}")
     public void dispatch() {
         tenantRunner.forEachTenant("job:sms-dispatch", company -> dispatchFor(company.getId(), company.getCode()));
     }
 
     void dispatchFor(UUID tenantId, String companyCode) {
-        int expired = store.expireStale(tenantId, maxQueueAgeMinutes);
+        int expired = store.expireStale(tenantId, maxQueueAgeMinutes, promoMaxAgeHours);
         if (expired > 0) {
             log.warn("[SMS] {} message(s) for {} expired unsent (sending {}).", expired, companyCode,
                     enabled ? "was failing" : "is switched off");
@@ -67,8 +82,11 @@ public class SmsDispatcher {
             return;
         }
         int allowance = batchSize;
+        boolean promotionsAllowed = inPromotionHours(com.ikonex.ibs_api.common.util.BusinessTime.nowEat().toLocalTime());
         if (dailyLimit > 0) {
-            int left = dailyLimit - store.sentToday(tenantId);
+            int sent = store.sentToday(tenantId);
+            int left = dailyLimit - sent;
+            promotionsAllowed = promotionsAllowed && sent < dailyLimit - promoReserve;
             if (left <= 0) {
                 // Waiting messages stay queued; any still unsent after the queue age limit expire.
                 log.warn("[SMS] {} has reached its daily limit of {} SMS; nothing more is sent today.",
@@ -77,7 +95,7 @@ public class SmsDispatcher {
             }
             allowance = Math.min(batchSize, left);
         }
-        List<SmsQueueStore.Claimed> batch = store.claim(tenantId, allowance);
+        List<SmsQueueStore.Claimed> batch = store.claim(tenantId, allowance, promotionsAllowed);
         for (SmsQueueStore.Claimed message : batch) {
             SmsSendResult result;
             try {
@@ -100,5 +118,11 @@ public class SmsDispatcher {
         if (!batch.isEmpty()) {
             log.info("[SMS] {}: processed {} queued message(s)", companyCode, batch.size());
         }
+    }
+
+    boolean inPromotionHours(java.time.LocalTime now) {
+        java.time.LocalTime start = java.time.LocalTime.parse(promoWindowStart);
+        java.time.LocalTime end = java.time.LocalTime.parse(promoWindowEnd);
+        return !now.isBefore(start) && now.isBefore(end);
     }
 }
