@@ -35,9 +35,9 @@ public class LiveSessionService {
     private final LiveSessionRepository liveSessionRepository;
     private final ScopedQueryService scopedQueryService;
 
-    // REPEATABLE READ: rows, count and KPIs come from one snapshot, so
+    // Rows, count and KPIs come from one statement, so one snapshot and one run of the query:
     // sessions.totalElements = currentlyConnected + paidNotConnected + lostContact + offline.
-    @Transactional(readOnly = true, isolation = org.springframework.transaction.annotation.Isolation.REPEATABLE_READ)
+    @Transactional(readOnly = true)
     public LiveSessionListResponse listLiveSessions(Pageable pageable, String companyId, String stationId) {
         // Tenant boundary: a non-SYSADMIN caller is always pinned to their own
         // company (a different requested company is a 403); SYSADMIN may choose.
@@ -45,9 +45,11 @@ public class LiveSessionService {
         String effectiveStationId = blankToNull(stationId);
         Pageable page = clamp(pageable);
 
-        List<LiveSessionRow> rows = liveSessionRepository.findLiveSessions(page, effectiveCompanyId, effectiveStationId);
-        long total = liveSessionRepository.countLiveSessions(effectiveCompanyId, effectiveStationId);
-        LiveSessionKpiRow kpis = liveSessionRepository.getLiveSessionKpis(effectiveCompanyId, effectiveStationId);
+        LiveSessionRepository.LivePage livePage =
+                liveSessionRepository.findLivePage(page, effectiveCompanyId, effectiveStationId);
+        List<LiveSessionRow> rows = livePage.rows();
+        long total = livePage.total();
+        LiveSessionKpiRow kpis = livePage.kpis();
         Instant now = Instant.now();
         LocalDate today = BusinessTime.nowEat().toLocalDate();
 

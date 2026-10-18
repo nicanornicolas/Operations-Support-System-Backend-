@@ -33,16 +33,19 @@ public class CustomerController {
     }
 
   
-    @Operation(summary = "Get all customers (paginated)")
+    @Operation(summary = "Get all customers (paginated, newest first; optional active, type and search filters)")
     @RequiresPermission(menu = "CUSTOMERS_ALL")
     @GetMapping
     public ResponseEntity<ApiResponse<Page<CustomerResponse>>> getAll(
             @RequestParam(defaultValue = "0") int page,
-            @RequestParam(defaultValue = "10") int size) {
+            @RequestParam(defaultValue = "10") int size,
+            @RequestParam(required = false) Boolean isActive,
+            @RequestParam(required = false) String custtype,
+            @RequestParam(required = false) String search) {
 
         return ResponseFactory.success(
                 "Customers retrieved",
-                customerService.getAll(page, size)
+                customerService.getAll(page, size, isActive, custtype, search)
         );
     }
 

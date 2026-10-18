@@ -9,6 +9,15 @@ public interface LiveSessionRepository {
     long countLiveSessions(String companyId, String stationId);
     LiveSessionKpiRow getLiveSessionKpis(String companyId, String stationId);
 
+    /**
+     * One page of rows, the total and the KPIs from a single statement: the live-session query
+     * runs once instead of three times, and all three come from the same snapshot.
+     */
+    LivePage findLivePage(Pageable pageable, String companyId, String stationId);
+
+    record LivePage(List<LiveSessionRow> rows, long total, LiveSessionKpiRow kpis) {
+    }
+
     /** Sessions online now on one router, split by service (TV is in the total only). */
     record RouterOnline(long total, long pppoe, long hotspot) {
     }

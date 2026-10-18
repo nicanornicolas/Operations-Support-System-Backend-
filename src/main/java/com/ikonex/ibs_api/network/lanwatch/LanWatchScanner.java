@@ -1,5 +1,6 @@
 package com.ikonex.ibs_api.network.lanwatch;
 
+import com.ikonex.ibs_api.config.SchedulingConfig;
 import com.ikonex.ibs_api.networkdevice.client.MikrotikClientManager;
 import com.ikonex.ibs_api.networkdevice.client.MikrotikConnection;
 import com.ikonex.ibs_api.networkdevice.client.RouterOsReplies;
@@ -58,7 +59,7 @@ public class LanWatchScanner {
     @Value("${lan-watch.access-point-vendors:${LAN_WATCH_ACCESS_POINT_VENDORS:}}")
     private String extraVendors;
 
-    @Scheduled(fixedDelayString = "${lan-watch.interval-ms:120000}", initialDelayString = "${lan-watch.initial-delay-ms:75000}")
+    @Scheduled(scheduler = SchedulingConfig.ROUTER_IO_SCHEDULER, fixedDelayString = "${lan-watch.interval-ms:120000}", initialDelayString = "${lan-watch.initial-delay-ms:75000}")
     public void run() {
         if (!enabled) {
             return;

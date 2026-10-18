@@ -10,7 +10,7 @@ import com.ikonex.ibs_api.provisioning.dto.NasRouterRow;
 import com.ikonex.ibs_api.provisioning.service.NasRouterService;
 import com.ikonex.ibs_api.security.service.ScopedQueryService;
 import com.ikonex.ibs_api.session.repository.LiveSessionKpiRow;
-import com.ikonex.ibs_api.session.repository.LiveSessionRepository;
+import com.ikonex.ibs_api.session.service.LiveSessionKpiCache;
 import com.ikonex.ibs_api.subscriber.repository.SubscriberHubKpiRow;
 import com.ikonex.ibs_api.subscriber.repository.SubscriberHubRepository;
 import lombok.RequiredArgsConstructor;
@@ -55,7 +55,7 @@ public class AdminDashboardService {
     private final DashboardMetricsRepository metrics;
     private final SubscriberHubRepository subscriberHubRepository;
     private final NasRouterService nasRouterService;
-    private final LiveSessionRepository liveSessionRepository;
+    private final LiveSessionKpiCache liveSessionKpis;
 
     public AdminDashboardResponse getAdminDashboard(String companyId) {
         String scope = scopedQueryService.resolveRequestedCompanyScope(blank(companyId));
@@ -69,7 +69,7 @@ public class AdminDashboardService {
         SubscriberHubKpiRow subs = section("customers", unavailable, () -> subscriberHubRepository.kpis(scope, null, today));
         NasRouterListResponse routers = section("devices", unavailable, () -> nasRouterService.listNasRoutersForScope(scope));
         LiveSessionKpiRow sessions = section("operations.activeSessions", unavailable,
-                () -> liveSessionRepository.getLiveSessionKpis(scope, null));
+                () -> liveSessionKpis.get(scope, null));
         DashboardMetricsRepository.LedgerTotals month = section("revenue", unavailable,
                 () -> metrics.ledgerTotals(scope, monthStart.atStartOfDay(), tomorrow));
         BigDecimal daily = month == null ? null
