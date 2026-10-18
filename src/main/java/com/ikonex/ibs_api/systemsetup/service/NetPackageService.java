@@ -1,5 +1,6 @@
 package com.ikonex.ibs_api.systemsetup.service;
 
+import com.ikonex.ibs_api.common.exception.CodedApiException;
 import com.ikonex.ibs_api.common.exception.ApiException;
 import com.ikonex.ibs_api.security.jwt.UserPrincipal;
 import com.ikonex.ibs_api.systemsetup.dto.NetPackagePatchRequest;
@@ -45,8 +46,11 @@ public class NetPackageService {
             throw new ApiException("maxDevices must be at least 1", HttpStatus.BAD_REQUEST);
         }
 
+        String serviceType = requestedServiceType(request.getServiceType(), request.getPackageCategory());
+
         NetPackage pkg = NetPackage.builder()
                 .packageName(request.getPackageName())
+                .serviceType(serviceType)
                 .companyId(companyId)
                 .price(request.getPrice())
                 .packageCategory(request.getPackageCategory())
@@ -73,6 +77,18 @@ public class NetPackageService {
         return toResponse(netPackageRepository.save(pkg));
     }
   
+    /** HOTSPOT or TV; blank falls back to the old rule (category "TV" is a TV package). */
+    static String requestedServiceType(String serviceType, String packageCategory) {
+        if (serviceType == null || serviceType.isBlank()) {
+            return "TV".equalsIgnoreCase(packageCategory == null ? null : packageCategory.trim()) ? "TV" : "HOTSPOT";
+        }
+        String normalized = serviceType.trim().toUpperCase(java.util.Locale.ROOT);
+        if (!"HOTSPOT".equals(normalized) && !"TV".equals(normalized)) {
+            throw new ApiException("serviceType must be HOTSPOT or TV", HttpStatus.BAD_REQUEST);
+        }
+        return normalized;
+    }
+
     @Transactional(readOnly = true)
     public List<NetPackageResponse> getAll() {
         return netPackageRepository.findAll(scopeSpec())
@@ -180,10 +196,11 @@ public class NetPackageService {
      * Weekly, Monthly) and says nothing about the product, so it is not a filter here.
      */
     @Transactional(readOnly = true)
-    public List<NetPackageResponse> getSellable(NetPackageGuard.Product product) {
+    public List<NetPackageResponse> getSellable(NetPackageGuard.Product product, NetPackageGuard.Product... more) {
+        java.util.Set<NetPackageGuard.Product> products = java.util.EnumSet.of(product, more);
         return netPackageRepository.findAll(scopeSpec().and(activeSpec()).and(approvedSpec()))
                 .stream()
-                .filter(pkg -> NetPackageGuard.productOf(pkg) == product)
+                .filter(pkg -> products.contains(NetPackageGuard.productOf(pkg)))
                 .sorted(java.util.Comparator.comparing(NetPackage::getPrice,
                         java.util.Comparator.nullsLast(java.util.Comparator.naturalOrder())))
                 .map(this::toResponse)
@@ -266,6 +283,13 @@ public class NetPackageService {
                 throw new ApiException("Package name already exists", HttpStatus.CONFLICT);
             }
             pkg.setPackageName(request.getPackageName());
+        }
+        if (request.getServiceType() != null && !request.getServiceType().isBlank()
+                && !requestedServiceType(request.getServiceType(), null).equals(NetPackageGuard.productOf(pkg).name())) {
+            // Vouchers and payments already made for this package were sold as one product.
+            throw new CodedApiException("PACKAGE_SERVICE_FIXED",
+                    "A package cannot be switched between Hotspot and TV. Create a new package instead.",
+                    HttpStatus.CONFLICT);
         }
         if (request.getPrice() != null)          pkg.setPrice(request.getPrice());
         if (request.getPackageCategory() != null) pkg.setPackageCategory(request.getPackageCategory());
@@ -384,6 +408,7 @@ public class NetPackageService {
                 .packageName(pkg.getPackageName())
                 .companyId(pkg.getCompanyId())
                 .routerScope(pkg.getRouterScope() == null ? "ALL" : pkg.getRouterScope())
+                .serviceType(NetPackageGuard.productOf(pkg).name())
                 .price(pkg.getPrice())
                 .packageCategory(pkg.getPackageCategory())
                 .validityType(pkg.getValidityType())
