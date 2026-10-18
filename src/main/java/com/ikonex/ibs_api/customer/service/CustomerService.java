@@ -1,6 +1,8 @@
 package com.ikonex.ibs_api.customer.service;
 
 import java.time.LocalDateTime;
+import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 import org.springframework.data.domain.*;
@@ -15,6 +17,7 @@ import com.ikonex.ibs_api.customer.dto.CustomerRequest;
 import com.ikonex.ibs_api.customer.dto.CustomerResponse;
 import com.ikonex.ibs_api.customer.entity.CustomerUser;
 import com.ikonex.ibs_api.customer.entity.Subscriber;
+import com.ikonex.ibs_api.customer.repository.CustomerListSpecs;
 import com.ikonex.ibs_api.customer.repository.CustomerUserRepository;
 import com.ikonex.ibs_api.customer.repository.SubscriberRepository;
 import com.ikonex.ibs_api.security.SecurityUtils;
@@ -184,7 +187,7 @@ public class CustomerService {
      * subscriber row. Only customers whose id is a UUID can have such an account.
      */
     private void applyPppoeState(CustomerUser u, CustomerResponse.CustomerResponseBuilder builder) {
-        if (u.getIdxno() == null || u.getUserid() == null || u.getUserid().length() != 36) {
+        if (!mayHavePppoeAccount(u)) {
             return;
         }
         var accounts = pppoeAccountRepository.findByCustomerIdxno(u.getIdxno());
@@ -192,18 +195,77 @@ public class CustomerService {
             return;
         }
         var account = accounts.get(0);
+        var subscription = currentSubscription(account.getCustomerId()).orElse(null);
+        String packageName = subscription == null ? "" : pppoePackageRepository.findById(subscription.getPackageId())
+                .map(com.ikonex.ibs_api.customer.entity.PppoePackage::getName).orElse("");
+        applyPppoeState(builder, new PppoeState(account, subscription, packageName));
+    }
+
+    /** PPPoE account, its current subscription and that subscription's package name. */
+    private record PppoeState(com.ikonex.ibs_api.customer.entity.PppoeAccount account,
+                              com.ikonex.ibs_api.customer.entity.PppoeSubscription subscription,
+                              String packageName) {
+    }
+
+    private static boolean mayHavePppoeAccount(CustomerUser u) {
+        return u.getIdxno() != null && u.getUserid() != null && u.getUserid().length() == 36;
+    }
+
+    private static void applyPppoeState(CustomerResponse.CustomerResponseBuilder builder, PppoeState state) {
+        var account = state.account();
         builder.customerId(account.getCustomerId().toString())
                 .pppoeAccountStatus(account.getStatus() != null ? account.getStatus().name() : null)
                 .custtype("pppoe");
-        var subscription = currentSubscription(account.getCustomerId()).orElse(null);
+        var subscription = state.subscription();
         if (subscription == null) {
             builder.packageName("").expiryDate(null).isSubActive(false);
             return;
         }
-        builder.packageName(pppoePackageRepository.findById(subscription.getPackageId())
-                        .map(com.ikonex.ibs_api.customer.entity.PppoePackage::getName).orElse(""))
+        builder.packageName(state.packageName())
                 .expiryDate(subscription.getExpiryDate() != null ? subscription.getExpiryDate().atStartOfDay() : null)
                 .isSubActive(subscription.getStatus() == com.ikonex.ibs_api.customer.enums.PppoeSubscriptionStatus.ACTIVE);
+    }
+
+    /**
+     * PPPoE state for a whole page of customers in three queries (accounts, subscriptions, package
+     * names), with the same choices as the one-customer lookup: the first account listed, and its
+     * latest subscription that is not cancelled.
+     */
+    private Map<Long, PppoeState> pppoeStates(List<CustomerUser> users) {
+        List<Long> ids = users.stream().filter(CustomerService::mayHavePppoeAccount).map(CustomerUser::getIdxno).toList();
+        if (ids.isEmpty()) {
+            return Map.of();
+        }
+        Map<Long, com.ikonex.ibs_api.customer.entity.PppoeAccount> accountOf = new java.util.LinkedHashMap<>();
+        for (var account : pppoeAccountRepository.findByCustomerIdxnoIn(ids)) {
+            accountOf.putIfAbsent(account.getCustomerIdxno(), account);
+        }
+        if (accountOf.isEmpty()) {
+            return Map.of();
+        }
+        var latest = java.util.Comparator.comparing(
+                com.ikonex.ibs_api.customer.entity.PppoeSubscription::getCreatedAt,
+                java.util.Comparator.nullsFirst(java.util.Comparator.naturalOrder()));
+        Map<UUID, com.ikonex.ibs_api.customer.entity.PppoeSubscription> currentOf = new java.util.HashMap<>();
+        for (var sub : pppoeSubscriptionRepository.findByCustomerIdIn(
+                accountOf.values().stream().map(com.ikonex.ibs_api.customer.entity.PppoeAccount::getCustomerId).distinct().toList())) {
+            if (sub.getStatus() == com.ikonex.ibs_api.customer.enums.PppoeSubscriptionStatus.CANCELLED) {
+                continue;
+            }
+            currentOf.merge(sub.getCustomerId(), sub, (a, b) -> latest.compare(b, a) > 0 ? b : a);
+        }
+        Map<UUID, String> packageNames = new java.util.HashMap<>();
+        pppoePackageRepository.findAllById(currentOf.values().stream()
+                        .map(com.ikonex.ibs_api.customer.entity.PppoeSubscription::getPackageId)
+                        .filter(java.util.Objects::nonNull).distinct().toList())
+                .forEach(p -> packageNames.put(p.getId(), p.getName()));
+        Map<Long, PppoeState> out = new java.util.HashMap<>();
+        accountOf.forEach((idxno, account) -> {
+            var subscription = currentOf.get(account.getCustomerId());
+            String packageName = subscription == null ? "" : packageNames.getOrDefault(subscription.getPackageId(), "");
+            out.put(idxno, new PppoeState(account, subscription, packageName));
+        });
+        return out;
     }
 
     /** The MikroTik router a new PPPoE account is served by: active and of the customer's company. */
@@ -312,28 +374,32 @@ public class CustomerService {
         return toResponse(user, sub);
     }
 
-    public Page<CustomerResponse> getAll(int page, int size) {
-        Pageable pageable = PageRequest.of(page, size);
-        Page<CustomerUser> usersPage;
-        // Customers only (staff and investors share the users table), scoped by the single
-        // data-scope rule: platform admin -> all or the selected company; company admin -> company;
-        // station staff -> station; no company -> nothing.
-        String customer = AppConstants.CUSTOMER_ROLE_CODE;
+    /**
+     * One page of customers (staff and investors share the users table), scoped by the single
+     * data-scope rule: platform admin -> all or the selected company; company admin -> company;
+     * station staff -> station; no company -> nothing. Newest first. Subscriber rows and PPPoE
+     * state are read for the whole page at once, not per row.
+     */
+    public Page<CustomerResponse> getAll(int page, int size, Boolean isActive, String custtype, String search) {
+        Pageable pageable = PageRequest.of(page, size,
+                org.springframework.data.domain.Sort.by(org.springframework.data.domain.Sort.Direction.DESC, "idxno"));
         SecurityUtils.DataScope scope = SecurityUtils.currentDataScope();
-        usersPage = switch (scope.level()) {
-            case ALL -> customerUserRepository.findByRole(customer, pageable);
-            case COMPANY -> customerUserRepository.findByRoleAndCompanyId(customer, scope.companyId(), pageable);
-            case STATION -> customerUserRepository.findByRoleAndStationIdAndCompanyId(
-                    customer, scope.stationId(), scope.companyId(), pageable);
-            case NONE -> {
-                log.warn("[SECURITY] Customer list denied for user '{}' — no company scope.",
-                        SecurityUtils.getCurrentUsername());
-                yield Page.empty(pageable);
-            }
-        };
-        return usersPage.map(u ->
-                toResponse(u, subscriberRepository.findByUserIdxno(u.getIdxno()).orElse(null))
-        );
+        if (scope.level() == SecurityUtils.ScopeLevel.NONE) {
+            log.warn("[SECURITY] Customer list denied for user '{}' — no company scope.",
+                    SecurityUtils.getCurrentUsername());
+            return Page.empty(pageable);
+        }
+        Page<CustomerUser> usersPage = customerUserRepository.findAll(CustomerListSpecs.listing(
+                AppConstants.CUSTOMER_ROLE_CODE, scope, isActive, custtype, search), pageable);
+        List<CustomerUser> users = usersPage.getContent();
+        if (users.isEmpty()) {
+            return usersPage.map(u -> toResponse(u, null));
+        }
+        Map<Long, Subscriber> subscriberOf = new java.util.HashMap<>();
+        subscriberRepository.findByUserIdxnoIn(users.stream().map(CustomerUser::getIdxno).toList())
+                .forEach(s -> subscriberOf.putIfAbsent(s.getUserIdxno(), s));
+        Map<Long, PppoeState> pppoe = pppoeStates(users);
+        return usersPage.map(u -> toResponse(u, subscriberOf.get(u.getIdxno()), pppoe.get(u.getIdxno())));
     }
 
     public CustomerResponse getById(Long id) {
@@ -429,6 +495,15 @@ public class CustomerService {
     }
 
     private CustomerResponse toResponse(CustomerUser u, Subscriber s) {
+        return toResponse(u, s, null, true);
+    }
+
+    /** With PPPoE state already read for a whole page (null when the customer has none). */
+    private CustomerResponse toResponse(CustomerUser u, Subscriber s, PppoeState pppoe) {
+        return toResponse(u, s, pppoe, false);
+    }
+
+    private CustomerResponse toResponse(CustomerUser u, Subscriber s, PppoeState pppoe, boolean lookUpPppoe) {
 
         CustomerResponse.CustomerResponseBuilder builder = CustomerResponse.builder()
                 .userIdxno(u.getIdxno())
@@ -455,7 +530,11 @@ public class CustomerService {
                     .expiryDate(s.getExpiryDate());
         }
 
-        applyPppoeState(u, builder);
+        if (lookUpPppoe) {
+            applyPppoeState(u, builder);
+        } else if (pppoe != null) {
+            applyPppoeState(builder, pppoe);
+        }
 
         return builder.build();
     }
