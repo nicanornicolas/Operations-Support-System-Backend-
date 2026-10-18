@@ -15,6 +15,9 @@ public class NetPackagePatchRequest {
 
     private String packageCategory;
 
+    /** Fixed once the package exists; sending the current value is accepted, another one is 409. */
+    private String serviceType;
+
     private String validityType;
 
     private Integer validityValue;

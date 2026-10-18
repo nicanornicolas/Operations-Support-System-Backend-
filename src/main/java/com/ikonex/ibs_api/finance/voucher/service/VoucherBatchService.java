@@ -114,9 +114,12 @@ public class VoucherBatchService {
             }
         }
 
-        // #12/#17: HOTSPOT package of this tenant, active and approved.
+        // #12/#17: a HOTSPOT or TV package of this tenant, active and approved.
         NetPackage pkg = netPackageGuard.requireSellable(request.getPackageId(), companyScope,
-                NetPackageGuard.Product.HOTSPOT);
+                NetPackageGuard.Product.HOTSPOT, NetPackageGuard.Product.TV);
+        boolean tv = NetPackageGuard.productOf(pkg) == NetPackageGuard.Product.TV;
+        // TV time is TV revenue, as for a TV purchase over M-Pesa
+        String revenueAccount = tv ? "4130" : "4100";
         netPackageGuard.requireUnitPrice(pkg, request.getExpectedUnitPrice());
         BigDecimal serverUnitPrice = pkg.getPrice() != null && pkg.getPrice().signum() > 0 ? pkg.getPrice() : BigDecimal.ZERO;
 
@@ -182,7 +185,7 @@ public class VoucherBatchService {
                     .companyId(companyScope)
                     .stationId(stationId)
                     .routerId(routerId)
-                    .serviceType("HOTSPOT")
+                    .serviceType(tv ? "TV" : "HOTSPOT")
                     .packageId(pkg.getIdxno())
                     .transactionId(saved.getId())
                     .build();
@@ -192,9 +195,9 @@ public class VoucherBatchService {
                     totalValue,
                     dimensions,
                     channel.equals("BANK_TRANSFER") ? "1120" : "1130",
-                    "4100");
-            log.info("[VOUCHER-BATCH] Posted GL for batch {} — Dr {} / Cr 4100, value {}",
-                    saved.getBatchNumber(), channel.equals("BANK_TRANSFER") ? "1120" : "1130", totalValue);
+                    revenueAccount);
+            log.info("[VOUCHER-BATCH] Posted GL for batch {} — Dr {} / Cr {}, value {}",
+                    saved.getBatchNumber(), channel.equals("BANK_TRANSFER") ? "1120" : "1130", revenueAccount, totalValue);
         } else {
             log.info("[VOUCHER-BATCH] No GL posted for batch {} — package {} has no price (or no sessions minted)",
                     saved.getBatchNumber(), pkg.getPackageName());

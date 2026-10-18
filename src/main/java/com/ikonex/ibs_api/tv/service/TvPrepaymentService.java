@@ -95,6 +95,8 @@ public class TvPrepaymentService {
     private final ObjectMapper objectMapper;
     private final TvRateLimiter rateLimiter;
     private final com.ikonex.ibs_api.networkdevice.service.HotspotSessionService hotspotSessionService;
+    private final com.ikonex.ibs_api.domain.platformfee.FeeSuspensionGuard feeSuspensionGuard;
+    private final com.ikonex.ibs_api.systemsetup.service.PackageRouterService packageRouterService;
 
     /** A PENDING payment older than this reads as TIMED_OUT (reconciliation window 30 min + slack). */
     @Value("${tv.payment.pending-timeout-minutes:35}")
@@ -170,7 +172,7 @@ public class TvPrepaymentService {
                 .eligible(true)
                 .existingCustomer(existingUser.map(this::existingCustomer).orElse(null))
                 .nearestStationId(nearestStation)
-                .recommendedPackages(packageOptions(company, mac))
+                .recommendedPackages(packageOptions(company, mac, tenant.routerId()))
                 .softWarnings(warnings)
                 .portalToken(token.token())
                 .portalTokenExpiresAt(token.expiresAt())
@@ -207,7 +209,7 @@ public class TvPrepaymentService {
                 throw tokenMismatch("station");
             }
         }
-        return packageOptions(caller.companyCode(), mac != null ? mac : caller.boundMac());
+        return packageOptions(caller.companyCode(), mac != null ? mac : caller.boundMac(), caller.routerId());
     }
 
     // ─────────────────────────────── initiate ─────────────────────────────
@@ -251,12 +253,19 @@ public class TvPrepaymentService {
         // spends the key, so the client can fix the body (e.g. confirm serverAmount)
         // and retry with the same key.
         NetPackage pkg = findTvPackage(request.getPackageId(), company);
+        requireOfferedHere(pkg, caller.routerId());
         BigDecimal serverAmount = purchasablePrice(pkg);
         if (request.getSubmittedAmount() == null || request.getSubmittedAmount().compareTo(serverAmount) != 0) {
             throw amountMismatch(serverAmount, request.getSubmittedAmount(), pkg);
         }
         if (tvProvisioningService.phoneOwnedByOtherTenant(ownerPhone, company)) {
             throw phoneOtherTenant();
+        }
+        // no new purchase on a router (or company) suspended for unpaid system fees, as for hotspot
+        try {
+            feeSuspensionGuard.requireSalesAllowed(caller.routerId(), company);
+        } catch (com.ikonex.ibs_api.common.exception.ApiException paused) {
+            throw new TvApiException(HttpStatus.FORBIDDEN, TvErrorCodes.SALES_PAUSED, paused.getMessage());
         }
         // customerId is honoured only for staff JWTs (never portal, never CUSTOMER/05).
         Long staffCustomerId = caller.isPortal() || caller.isCustomer() ? null : request.getCustomerId();
@@ -649,11 +658,25 @@ public class TvPrepaymentService {
                 .build();
     }
 
-    List<TvPackageOption> packageOptions(String companyCode, String mac) {
+    /**
+     * Same per-router rule as the hotspot portal: a package switched off for this router is
+     * neither listed nor sold here. An unknown router (a staff caller) gets packages offered
+     * on every router only.
+     */
+    void requireOfferedHere(NetPackage pkg, Long routerId) {
+        if (!packageRouterService.offeredOn(pkg, routerId)) {
+            throw new TvApiException(HttpStatus.CONFLICT,
+                    com.ikonex.ibs_api.systemsetup.service.PackageRouterService.PACKAGE_NOT_OFFERED_HERE,
+                    "This TV package is not available at this location. Please choose another package.");
+        }
+    }
+
+    List<TvPackageOption> packageOptions(String companyCode, String mac, Long routerId) {
         boolean knownTvDevice = mac != null && customerDeviceRepository.findInBoundCompany(mac)
                 .map(device -> "TV".equalsIgnoreCase(device.getServiceType()))
                 .orElse(false);
         return netPackageRepository.findPurchasableTvPackages(companyCode).stream()
+                .filter(pkg -> packageRouterService.offeredOn(pkg, routerId))
                 .map(pkg -> toOption(pkg, knownTvDevice))
                 .toList();
     }
