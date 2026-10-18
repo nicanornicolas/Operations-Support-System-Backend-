@@ -19,6 +19,8 @@ import java.util.Map;
 @SecurityRequirement(name = "bearerAuth")
 @RequestMapping("/api/v1/bulk-alerts/inbox")
 @RequiredArgsConstructor
+/** Each signed-in user's own in-app notifications. */
+@org.springframework.security.access.prepost.PreAuthorize("isAuthenticated()")
 public class AlertInboxController {
 
     private final InboxService inbox;

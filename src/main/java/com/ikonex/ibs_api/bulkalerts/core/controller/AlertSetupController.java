@@ -21,6 +21,8 @@ import java.util.List;
 @SecurityRequirement(name = "bearerAuth")
 @RequestMapping("/api/v1/bulk-alerts/setups")
 @RequiredArgsConstructor
+/** SMS and email provider credentials: system administrators only, like the notification providers. */
+@org.springframework.security.access.prepost.PreAuthorize("hasRole('SYSADMIN')")
 public class AlertSetupController {
 
     private final SetupService setups;

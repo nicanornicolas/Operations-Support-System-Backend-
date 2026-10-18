@@ -65,8 +65,15 @@ public class HotspotPurchaseAlertListener {
         }
     }
 
+    @org.springframework.beans.factory.annotation.Value("${bulkalerts.ibs.watchers.enabled:true}")
+    private boolean watchersEnabled;
+
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT, fallbackExecution = true)
     public void onHotspotPaymentSettled(HotspotPaymentSettledEvent event) {
+        // off with the rest of the module: until the bulk_alert_* tables exist every purchase would log a failure
+        if (!watchersEnabled) {
+            return;
+        }
         UUID paymentId = event.paymentId();
         runner.run("hotspot purchase alert for payment " + paymentId, () -> handle(paymentId));
     }

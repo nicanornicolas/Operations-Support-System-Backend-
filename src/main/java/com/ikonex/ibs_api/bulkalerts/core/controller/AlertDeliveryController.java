@@ -30,6 +30,8 @@ import java.util.Locale;
 @SecurityRequirement(name = "bearerAuth")
 @RequestMapping("/api/v1/bulk-alerts")
 @RequiredArgsConstructor
+/** Sending, delivery history and opt-outs: system administrators, company admins and management. */
+@org.springframework.security.access.prepost.PreAuthorize("hasAnyRole('SYSADMIN','01','02')")
 public class AlertDeliveryController {
 
     private final AlertDispatcher dispatcher;

@@ -24,6 +24,8 @@ import java.util.List;
 @SecurityRequirement(name = "bearerAuth")
 @RequestMapping("/api/v1/bulk-alerts")
 @RequiredArgsConstructor
+/** Templates and campaigns message a company's customers: system administrators, company admins and management. */
+@org.springframework.security.access.prepost.PreAuthorize("hasAnyRole('SYSADMIN','01','02')")
 public class AlertDefinitionController {
 
     private final AlertDefinitionService alerts;
