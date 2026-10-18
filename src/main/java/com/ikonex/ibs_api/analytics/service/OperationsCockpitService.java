@@ -28,20 +28,12 @@ import com.ikonex.ibs_api.settings.repository.SystemSettingRepository;
 import com.ikonex.ibs_api.systemsetup.service.AuditLogService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.http.HttpMethod;
-import org.springframework.http.HttpStatus;
-import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.web.client.RestTemplate;
-import org.springframework.http.HttpHeaders;
-import org.springframework.http.MediaType;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
-import java.net.URLEncoder;
-import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -108,7 +100,7 @@ public class OperationsCockpitService {
     private final EncryptionUtil encryptionUtil;
     private final SystemSettingRepository systemSettingRepository;
     private final AuditLogService auditLogService;
-    private final RestTemplate restTemplate;
+    private final SmsCreditBalanceCache smsCreditBalanceCache;
     private final SubscriberHubRepository subscriberHubRepository;
     private final LiveSessionRepository liveSessionRepository;
 
@@ -685,24 +677,8 @@ public class OperationsCockpitService {
             String username = provider.getApiKey();
             String apiKey = encryptionUtil.decrypt(provider.getApiSecret());
 
-            HttpHeaders headers = new HttpHeaders();
-            headers.set("apiKey", apiKey);
-
-            String url = "https://api.africastalking.com/version1/application?username="
-                    + URLEncoder.encode(username, StandardCharsets.UTF_8);
-
-            ResponseEntity<String> response = restTemplate.exchange(
-                    url,
-                    HttpMethod.GET,
-                    new org.springframework.http.HttpEntity<>(headers),
-                    String.class
-            );
-
-            if (!response.getStatusCode().is2xxSuccessful() || response.getBody() == null) {
-                return new SmsResult(null, false);
-            }
-
-            Integer balance = parseBalance(response.getBody());
+            // Last reading, refreshed in the background: the page never waits on Africa's Talking.
+            Integer balance = smsCreditBalanceCache.balance(username, apiKey);
             if (balance == null) {
                 return new SmsResult(null, false);
             }
@@ -717,47 +693,6 @@ public class OperationsCockpitService {
         } catch (Exception ex) {
             return new SmsResult(null, false);
         }
-    }
-
-    private Integer parseBalance(String body) {
-        try {
-            com.fasterxml.jackson.databind.ObjectMapper mapper = new com.fasterxml.jackson.databind.ObjectMapper();
-            Map<?, ?> root = mapper.readValue(body, Map.class);
-            Object balance = extractBalanceFromMap(root);
-            if (balance instanceof Number n) {
-                return n.intValue();
-            }
-            if (balance instanceof String s) {
-                return Integer.parseInt(s.trim());
-            }
-        } catch (Exception ignored) {
-        }
-        try {
-            java.util.regex.Matcher m = java.util.regex.Pattern.compile("\"balance\"\\s*:\\s*\"?([0-9.]+)\"?")
-                    .matcher(body);
-            if (m.find()) {
-                String val = m.group(1).replaceAll("[^0-9]", "");
-                if (!val.isBlank()) {
-                    return Integer.parseInt(val);
-                }
-            }
-        } catch (Exception ignored) {
-        }
-        return null;
-    }
-
-    private Object extractBalanceFromMap(Map<?, ?> map) {
-        for (Object key : map.keySet()) {
-            if (key != null && "balance".equalsIgnoreCase(key.toString())) {
-                return map.get(key);
-            }
-            Object val = map.get(key);
-            if (val instanceof Map) {
-                Object nested = extractBalanceFromMap((Map<?, ?>) val);
-                if (nested != null) return nested;
-            }
-        }
-        return null;
     }
 
     private NetworkHealth countNetworkHealth(String effectiveScope) {

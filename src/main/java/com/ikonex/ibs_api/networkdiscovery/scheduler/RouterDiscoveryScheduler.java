@@ -1,5 +1,6 @@
 package com.ikonex.ibs_api.networkdiscovery.scheduler;
 
+import com.ikonex.ibs_api.config.SchedulingConfig;
 import com.ikonex.ibs_api.networkdiscovery.service.RouterDiscoveryService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -13,7 +14,7 @@ public class RouterDiscoveryScheduler {
 
     private final RouterDiscoveryService routerDiscoveryService;
 
-    @Scheduled(fixedDelay = 60000)
+    @Scheduled(scheduler = SchedulingConfig.ROUTER_IO_SCHEDULER, fixedDelay = 60000)
     public void scanNetwork() {
 
         routerDiscoveryService.discoverRouters();
