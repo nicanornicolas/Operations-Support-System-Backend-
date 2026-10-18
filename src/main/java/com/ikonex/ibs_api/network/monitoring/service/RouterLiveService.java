@@ -223,7 +223,7 @@ public class RouterLiveService {
      * the work's connection goes back to the pool as soon as it is done instead of staying
      * with the request until it answers.
      */
-    private static <T> T onOwnConnection(Supplier<T> work) {
+    public static <T> T onOwnConnection(Supplier<T> work) {
         TenantContext.Binding binding = TenantContext.current().orElse(null);
         Callable<T> bound = new DelegatingSecurityContextCallable<>(() -> {
             TenantContext.Binding previous = TenantContext.current().orElse(null);
