@@ -2,6 +2,7 @@ package com.ikonex.ibs_api.analytics.service;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
@@ -48,6 +49,7 @@ public class SmsCreditBalanceCache {
     private final Map<String, Reading> readings = new ConcurrentHashMap<>();
     private final Set<String> refreshing = ConcurrentHashMap.newKeySet();
 
+    @Autowired
     public SmsCreditBalanceCache(RestTemplate restTemplate) {
         this(restTemplate, Clock.systemUTC(), Executors.newSingleThreadExecutor(r -> {
             Thread t = new Thread(r, "sms-balance-refresh");
