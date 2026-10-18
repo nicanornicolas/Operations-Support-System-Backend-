@@ -18,6 +18,11 @@ import org.springframework.stereotype.Component;
  *   <li><b>Ended accounting rows are deleted</b> 90 days after they ended.</li>
  *   <li><b>Abandoned purchase attempts are deleted</b> after 30 days: a hotspot session that was
  *       never paid for, never redeemed and belongs to no voucher batch.</li>
+ *   <li><b>RADIUS sign-in results</b> (radpostauth, one row per login attempt; owner decision
+ *       2026-10-18): rejected attempts are deleted after 24 hours, accepted ones after 30 days,
+ *       anything else after 90 days. On 17 Oct the table held 420 158 rows, 89% of a day's
+ *       attempts were rejects (devices retrying with expired or wrong credentials), and nothing
+ *       deleted them.</li>
  * </ol>
  * Never deleted: a session linked to a payment, a voucher of a batch, or anything redeemed.
  * The Payments page, compensation, reconciliation, investor attribution and outage credits
@@ -51,6 +56,15 @@ public class SessionRecordRetention {
     @Value("${session.retention.abandoned-purchase-days:30}")
     private int abandonedPurchaseDays;
 
+    @Value("${session.retention.sign-in.reject-hours:24}")
+    private int signInRejectHours = 24;
+
+    @Value("${session.retention.sign-in.accept-days:30}")
+    private int signInAcceptDays = 30;
+
+    @Value("${session.retention.sign-in.other-days:90}")
+    private int signInOtherDays = 90;
+
     @Scheduled(cron = "${session.retention.cron:0 30 3 * * *}", zone = "Africa/Nairobi")
     public void run() {
         if (!enabled) {
@@ -63,14 +77,19 @@ public class SessionRecordRetention {
             // company's once radacct is under row security, wave 7 stage 7.3).
             int[] accounting = tenantRunner.callAsPlatform(ACTOR,
                     () -> new int[] {closeSilentAccounting(null), deleteOldAccounting(null)});
+            int[] signIns = tenantRunner.callAsPlatform(ACTOR, () -> deleteOldSignInResults(null));
             int[] abandoned = new int[1];
             tenantRunner.forEachTenant(ACTOR, company -> {
                 accounting[0] += closeSilentAccounting(company.getId());
                 accounting[1] += deleteOldAccounting(company.getId());
                 abandoned[0] += deleteAbandonedPurchases(company.getId());
+                int[] own = deleteOldSignInResults(company.getId());
+                for (int i = 0; i < own.length; i++) signIns[i] += own[i];
             });
             log.info("SESSION_RETENTION closed_silent_accounting={} deleted_old_accounting={} "
-                            + "deleted_abandoned_purchases={}", accounting[0], accounting[1], abandoned[0]);
+                            + "deleted_abandoned_purchases={} deleted_sign_in_rejects={} deleted_sign_in_accepts={} "
+                            + "deleted_sign_in_other={}", accounting[0], accounting[1], abandoned[0],
+                    signIns[0], signIns[1], signIns[2]);
         } catch (RuntimeException ex) {
             log.error("SESSION_RETENTION failed: {}", ex.getMessage(), ex);
         }
@@ -138,6 +157,45 @@ public class SessionRecordRetention {
                           AND NOT EXISTS (SELECT 1 FROM hotspot_billing_events e WHERE e.session_id = hs.id)
                         LIMIT ?)
                 """, tenantId, abandonedPurchaseDays, BATCH);
+    }
+
+    /**
+     * RADIUS sign-in results of one company (or, with null, those of no company): rejected after
+     * {@code reject-hours}, accepted after {@code accept-days}, any other reply after
+     * {@code other-days}. authdate carries its time zone, so it is compared with now().
+     *
+     * @return rows deleted: rejected, accepted, other
+     */
+    int[] deleteOldSignInResults(java.util.UUID tenantId) {
+        int rejects = inBatches("""
+                DELETE FROM radpostauth
+                 WHERE id IN (
+                       SELECT id FROM radpostauth
+                        WHERE tenant_id IS NOT DISTINCT FROM CAST(? AS uuid)
+                          AND reply = 'Access-Reject'
+                          AND authdate < now() - MAKE_INTERVAL(hours => ?)
+                        LIMIT ?)
+                """, tenantId, signInRejectHours, BATCH);
+        int accepts = inBatches("""
+                DELETE FROM radpostauth
+                 WHERE id IN (
+                       SELECT id FROM radpostauth
+                        WHERE tenant_id IS NOT DISTINCT FROM CAST(? AS uuid)
+                          AND reply = 'Access-Accept'
+                          AND authdate < now() - MAKE_INTERVAL(days => ?)
+                        LIMIT ?)
+                """, tenantId, signInAcceptDays, BATCH);
+        int other = inBatches("""
+                DELETE FROM radpostauth
+                 WHERE id IN (
+                       SELECT id FROM radpostauth
+                        WHERE tenant_id IS NOT DISTINCT FROM CAST(? AS uuid)
+                          AND reply IS DISTINCT FROM 'Access-Reject'
+                          AND reply IS DISTINCT FROM 'Access-Accept'
+                          AND authdate < now() - MAKE_INTERVAL(days => ?)
+                        LIMIT ?)
+                """, tenantId, signInOtherDays, BATCH);
+        return new int[] {rejects, accepts, other};
     }
 
     /** Repeats a "delete up to LIMIT rows" statement until it finds nothing more. */
