@@ -11,6 +11,13 @@ public final class TvErrorCodes {
     public static final String PORTAL_TOKEN_INVALID = "TV_PORTAL_TOKEN_INVALID";
     public static final String PORTAL_TOKEN_EXPIRED = "TV_PORTAL_TOKEN_EXPIRED";
     public static final String PORTAL_TOKEN_MISMATCH = "TV_PORTAL_TOKEN_MISMATCH";
+
+    // Vouchers
+    public static final String VOUCHER_NOT_FOUND = "TV_VOUCHER_NOT_FOUND";
+    public static final String VOUCHER_NOT_TV = "TV_VOUCHER_NOT_TV";
+    public static final String VOUCHER_VOID = "TV_VOUCHER_VOID";
+    public static final String VOUCHER_USED = "TV_VOUCHER_USED";
+    public static final String VOUCHER_WRONG_SITE = "TV_VOUCHER_WRONG_SITE";
     public static final String PORTAL_TOKEN_NOT_CONFIGURED = "TV_PORTAL_TOKEN_NOT_CONFIGURED";
     public static final String TENANT_FORBIDDEN = "TV_TENANT_FORBIDDEN";
     public static final String TENANT_UNRESOLVED = "TV_TENANT_UNRESOLVED";

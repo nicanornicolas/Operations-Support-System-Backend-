@@ -367,7 +367,8 @@ public class SecurityConfig {
                 // signed portal token; eligible/initiate/status accept that token OR a JWT and
                 // authenticate in TvCallerResolver, so they are permitted at URL level. Any
                 // other /api/v1/tv path stays role-gated.
-                .requestMatchers(HttpMethod.POST, "/api/v1/tv/devices/verify", "/api/v1/tv/payments/initiate").permitAll()
+                .requestMatchers(HttpMethod.POST, "/api/v1/tv/devices/verify", "/api/v1/tv/payments/initiate",
+                        "/api/v1/tv/vouchers/redeem").permitAll()
                 .requestMatchers(HttpMethod.GET, "/api/v1/tv/packages/eligible", "/api/v1/tv/payments/*/status",
                         "/api/v1/tv/devices/nearby").permitAll()
                 .requestMatchers("/api/v1/tv/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "03", "CUSTOMER", "05")

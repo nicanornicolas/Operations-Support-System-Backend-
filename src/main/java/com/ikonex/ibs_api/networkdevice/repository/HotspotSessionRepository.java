@@ -31,6 +31,11 @@ public interface HotspotSessionRepository extends JpaRepository<HotspotSession, 
 
     Optional<HotspotSession> findFirstByVoucherCodeOrderByCreatedAtDesc(String voucherCode);
 
+    /** The voucher rows for a code, newest first, locked: two redemptions of one code run one after the other. */
+    @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT s FROM HotspotSession s WHERE s.voucherCode = :code ORDER BY s.createdAt DESC")
+    List<HotspotSession> lockByVoucherCode(@Param("code") String code);
+
     Optional<HotspotSession> findFirstByVoucherCodeIgnoreCaseOrderByCreatedAtDesc(String voucherCode);
 
     // The casts give a null parameter a text type. Without them PostgreSQL receives an untyped

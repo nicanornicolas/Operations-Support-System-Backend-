@@ -226,8 +226,10 @@ public class HotspotSessionService {
         String earlyCompany = device != null && device.getCompanyId() != null && !device.getCompanyId().isBlank()
                 ? device.getCompanyId()
                 : blankToNull(request.getCompanyId());
-        netPackageGuard.requireSellable(pkg, earlyCompany,
-                NetPackageGuard.Product.HOTSPOT, NetPackageGuard.Product.TV);
+        // TV packages are sold on the TV portal (/api/v1/tv/payments/initiate), which binds the
+        // TV's MAC; here a missing MAC is filled with the paying phone's, so TV time would land
+        // on the phone.
+        netPackageGuard.requireSellable(pkg, earlyCompany, NetPackageGuard.Product.HOTSPOT);
 
         // ── CNA SAFEGUARD: resolve the physical hardware MAC from the router ──
         // The router's `/ip/hotspot/host` table is the authoritative DHCP binding
@@ -639,6 +641,7 @@ public class HotspotSessionService {
 
     /** payer/client phone stamped on minted (not purchased) vouchers; the MINTED discriminator. */
     public static final String MANUAL_PHONE = "MANUAL";
+    public static final String TV_VOUCHER_ON_HOTSPOT = "TV_VOUCHER_USE_TV_SETUP";
 
     public static final String COMPANY_CONTEXT_REQUIRED = "COMPANY_CONTEXT_REQUIRED";
     public static final String NO_ROUTER_IN_SCOPE = "NO_ROUTER_IN_SCOPE";
@@ -743,9 +746,10 @@ public class HotspotSessionService {
      */
     private List<HotspotSession> mintVouchers(ManualVoucherRequest request, List<String> codes,
                                               MintScope scope, String voucherType) {
-        // #12/#17: HOTSPOT product only, owned by the caller's tenant, active + approved.
+        // #12/#17: a HOTSPOT or TV package owned by the caller's tenant, active + approved.
+        // A TV voucher is redeemed through TvVoucherService, never by activateVoucher.
         NetPackage pkg = netPackageGuard.requireSellable(request.getPackageId(), scope.companyId(),
-                NetPackageGuard.Product.HOTSPOT);
+                NetPackageGuard.Product.HOTSPOT, NetPackageGuard.Product.TV);
         netPackageGuard.requireUnitPrice(pkg, request.getExpectedUnitPrice());
 
         long durationSeconds = resolveDurationSeconds(pkg);
@@ -834,6 +838,14 @@ public class HotspotSessionService {
 
         if (session.getExpiresAt() != null && session.getExpiresAt().isBefore(BusinessTime.nowEat())) {
             throw new ApiException("This voucher has already expired.", HttpStatus.GONE);
+        }
+
+        // A TV voucher would bind the redeeming phone, not the TV: it is redeemed for a TV's MAC instead.
+        if (session.getPackageId() != null && netPackageRepository.findById(session.getPackageId())
+                .map(NetPackageGuard::productOf).orElse(null) == NetPackageGuard.Product.TV) {
+            throw new CodedApiException(TV_VOUCHER_ON_HOTSPOT,
+                    "This is a TV voucher. Choose \"TV & Streaming device\", enter your TV's details, "
+                            + "then enter the voucher there.", HttpStatus.CONFLICT);
         }
 
         // The router the customer is standing on — not the one picked at minting —

@@ -79,6 +79,7 @@ public class TvPrepaymentController {
     private final TvPrepaymentService tvPrepaymentService;
     private final TvCallerResolver callerResolver;
     private final TvClientIpResolver clientIpResolver;
+    private final com.ikonex.ibs_api.tv.service.TvVoucherService tvVoucherService;
 
     @PostMapping("/devices/verify")
     @Operation(summary = "Verify a TV device and get a portal token (public)", description = """
@@ -175,6 +176,27 @@ public class TvPrepaymentController {
                 clientIpResolver.clientIp(httpRequest));
         return ResponseFactory.created(Boolean.TRUE.equals(response.getReplayed())
                 ? "TV payment already initiated (idempotent replay)" : "TV payment initiated", response);
+    }
+
+    @PostMapping("/vouchers/redeem")
+    @Operation(summary = "Redeem a TV voucher for a TV (TV portal or staff)", description = """
+            Public with X-TV-Portal-Token (the TV, phone and router come from the token), or a staff JWT \
+            (SYSADMIN with a selected company, ADMIN, 01, 02, 03) sending macAddress and customerPhone. \
+            The voucher must be a TV voucher of the caller's company; a voucher sold for one router is \
+            refused on another (403 TV_VOUCHER_WRONG_SITE). Grants the same TV access as a purchase; a TV \
+            with time left gets the voucher's time added. Redeeming again for the same TV changes nothing \
+            (alreadyRedeemed=true); for another TV it is 409 TV_VOUCHER_USED. Other errors: 404 \
+            TV_VOUCHER_NOT_FOUND, 409 TV_VOUCHER_NOT_TV, 410 TV_VOUCHER_VOID, 429 TV_RATE_LIMITED.""")
+    public ResponseEntity<com.ikonex.ibs_api.common.response.ApiResponse<com.ikonex.ibs_api.tv.dto.TvVoucherRedeemResponse>> redeemVoucher(
+            @Parameter(in = ParameterIn.HEADER, name = TvPortalTokenService.HEADER)
+            @RequestHeader(value = TvPortalTokenService.HEADER, required = false) String portalToken,
+            @Valid @RequestBody com.ikonex.ibs_api.tv.dto.TvVoucherRedeemRequest request,
+            HttpServletRequest httpRequest) {
+        TvCaller caller = callerResolver.resolve(portalToken, null, true);
+        com.ikonex.ibs_api.tv.dto.TvVoucherRedeemResponse response =
+                tvVoucherService.redeem(request, caller, clientIpResolver.clientIp(httpRequest));
+        return ResponseFactory.success(response.isAlreadyRedeemed()
+                ? "This voucher was already redeemed for this TV" : "TV voucher redeemed", response);
     }
 
     @GetMapping("/payments/{transactionRef}/status")
