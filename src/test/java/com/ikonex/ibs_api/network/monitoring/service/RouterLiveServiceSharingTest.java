@@ -70,6 +70,7 @@ class RouterLiveServiceSharingTest {
     @Test
     void afterTheShareTimeTheRouterIsAskedAgain() throws Exception {
         ReflectionTestUtils.setField(service, "shareMillis", 0L);
+        ReflectionTestUtils.setField(service, "serveMillis", 0L);   // no stored reading (MT-20) either
         service.interfaces(7L);
         Thread.sleep(5);
         service.interfaces(7L);

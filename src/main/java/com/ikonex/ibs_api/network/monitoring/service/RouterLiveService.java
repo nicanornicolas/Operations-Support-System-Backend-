@@ -64,6 +64,89 @@ public class RouterLiveService {
 
     private final Map<String, Shared> shared = new ConcurrentHashMap<>();
 
+    /**
+     * MT-20: routers someone has open are read again in the background every
+     * {@code monitoring.live.refresh-ms}, for {@code monitoring.live.watch-ms} after the last
+     * request, so a drawer's next poll gets a reading at once instead of waiting on the router. A
+     * stored reading is served only while it is younger than {@code monitoring.live.serve-ms};
+     * after that the request reads the router itself, as before, so a router that went silent is
+     * never shown with old figures.
+     */
+    @Value("${monitoring.live.refresh-ms:10000}")
+    private long refreshMillis = 10_000;
+    @Value("${monitoring.live.watch-ms:120000}")
+    private long watchMillis = 120_000;
+    @Value("${monitoring.live.serve-ms:30000}")
+    private long serveMillis = 30_000;
+    @Value("${ibs.scheduling.enabled:true}")
+    private boolean backgroundEnabled = true;
+
+    private record Watched(Target target, long lastAskedAt) {
+    }
+
+    private record Stored(Object value, long readAt) {
+    }
+
+    private final Map<Long, Watched> watched = new ConcurrentHashMap<>();
+    private final Map<String, Stored> stored = new ConcurrentHashMap<>();
+    private java.util.concurrent.ScheduledExecutorService refresher;
+
+    @org.springframework.context.event.EventListener(org.springframework.boot.context.event.ApplicationReadyEvent.class)
+    public void startBackgroundRefresh() {
+        if (!backgroundEnabled || refreshMillis <= 0) {
+            return;
+        }
+        refresher = Executors.newScheduledThreadPool(2, r -> {
+            Thread t = new Thread(r, "router-live-refresh");
+            t.setDaemon(true);
+            return t;
+        });
+        refresher.scheduleWithFixedDelay(this::refreshWatched, refreshMillis, refreshMillis,
+                java.util.concurrent.TimeUnit.MILLISECONDS);
+    }
+
+    @jakarta.annotation.PreDestroy
+    public void stopBackgroundRefresh() {
+        if (refresher != null) refresher.shutdownNow();
+    }
+
+    /** Reads every router asked about within the watch window; forgets the others. */
+    void refreshWatched() {
+        long now = System.currentTimeMillis();
+        watched.entrySet().removeIf(e -> e.getValue().lastAskedAt() < now - watchMillis);
+        stored.entrySet().removeIf(e -> e.getValue().readAt() < now - watchMillis);
+        for (Watched w : watched.values()) {
+            Target router = w.target();
+            try {
+                keep("interfaces:" + router.id(), sharedRead("interfaces:" + router.id(), () -> readInterfaces(router)));
+            } catch (RuntimeException e) {
+                log.debug("Background read of {} interfaces failed: {}", router.name(), e.getMessage());
+            }
+            try {
+                keep("sessions:" + router.id(), sharedRead("sessions:" + router.id(), () -> readSessions(router)));
+            } catch (RuntimeException e) {
+                log.debug("Background read of {} sessions failed: {}", router.name(), e.getMessage());
+            }
+        }
+    }
+
+    private void keep(String key, Object value) {
+        stored.put(key, new Stored(value, System.currentTimeMillis()));
+    }
+
+    /** The stored reading when it is young enough, else a read of the router (shared, see MT-19). */
+    @SuppressWarnings("unchecked")
+    private <T> T reading(Target router, String key, Supplier<T> read) {
+        watched.put(router.id(), new Watched(router, System.currentTimeMillis()));
+        Stored s = stored.get(key);
+        if (s != null && s.readAt() > System.currentTimeMillis() - serveMillis) {
+            return (T) s.value();
+        }
+        T value = sharedRead(key, read);
+        keep(key, value);
+        return value;
+    }
+
     /** What a live read needs from the database, copied out so no entity outlives its thread. */
     private record Target(Long id, String name, String companyId, RouterApiLoginResolver.ApiLogin login) {
     }
@@ -79,7 +162,7 @@ public class RouterLiveService {
 
     public List<Map<String, Object>> interfaces(Long routerIdxno) {
         Target router = target(routerIdxno);
-        InterfaceRead read = sharedRead("interfaces:" + router.id(), () -> readInterfaces(router));
+        InterfaceRead read = reading(router, "interfaces:" + router.id(), () -> readInterfaces(router));
         List<Map<String, Object>> result = new ArrayList<>();
         for (Map<String, String> row : read.rows()) {
             Map<String, String> rate = read.rates().getOrDefault(row.get("name"), Map.of());
@@ -133,7 +216,7 @@ public class RouterLiveService {
 
     public Map<String, Object> sessions(Long routerIdxno) {
         Target router = target(routerIdxno);
-        SessionRead read = sharedRead("sessions:" + router.id(), () -> readSessions(router));
+        SessionRead read = reading(router, "sessions:" + router.id(), () -> readSessions(router));
         List<Map<String, String>> pppoe = read.pppoe();
         List<Map<String, String>> hotspot = read.hotspot();
 
