@@ -160,20 +160,49 @@ public class AuthController {
             @RequestHeader(value = "X-Forwarded-For", required = false) String forwardedFor,
             @RequestBody com.ikonex.ibs_api.authentication.dto.SignInCodeRequest request) {
         String ipAddress = forwardedFor != null && !forwardedFor.isBlank() ? forwardedFor.split(",")[0].trim() : "unknown";
-        return accountCompany.runForAccount(accountCompany.byUsername(request.getUsername()), "auth:login-code", () -> {
+        String typed = request.getUsername();
+        boolean platformAdmin = codeIsForPlatformAdmin(request, typed);
+        // an email or phone typed at sign-in resolves to the stored username; a name nobody
+        // matches (or that two accounts share) stays as typed, as in the first step
+        String username = loginIdentity.toUsername(typed);
+        return accountCompany.runForAccount(accountCompany.byUsername(username), "auth:login-code", () -> {
+            String kind = platformAdmin ? "platform administrator" : "user";
             try {
-                AuthResponse response = authService.verifySignInCode(request.getUsername(), request.getCode());
-                auditLogService.log(request.getUsername(), AuditModules.AUTHENTICATION, AuditModules.Sub.LOGIN, AuditModules.Action.LOGIN,
-                        "User '" + request.getUsername() + "' entered a valid sign-in code from IP " + ipAddress,
+                AuthResponse response;
+                if (platformAdmin) {
+                    com.ikonex.ibs_api.authentication.dto.SysAdminOtpVerifyRequest sysAdmin =
+                            new com.ikonex.ibs_api.authentication.dto.SysAdminOtpVerifyRequest();
+                    sysAdmin.setUsername(username);
+                    sysAdmin.setOtp(request.getCode());
+                    response = sysAdminAuthService.verify(sysAdmin);
+                } else {
+                    response = authService.verifySignInCode(username, request.getCode());
+                }
+                auditLogService.log(username, AuditModules.AUTHENTICATION, AuditModules.Sub.LOGIN, AuditModules.Action.LOGIN,
+                        "The " + kind + " '" + username + "' entered a valid sign-in code from IP " + ipAddress,
                         "/api/v1/auth/userlogin/verify", true);
                 return ResponseFactory.success("Login successful", response);
             } catch (RuntimeException e) {
-                auditLogService.log(request.getUsername(), AuditModules.AUTHENTICATION, AuditModules.Sub.LOGIN, AuditModules.Action.LOGIN,
-                        "Sign-in code refused for '" + request.getUsername() + "' from IP " + ipAddress + ": " + e.getMessage(),
+                auditLogService.log(username, AuditModules.AUTHENTICATION, AuditModules.Sub.LOGIN, AuditModules.Action.LOGIN,
+                        "Sign-in code refused for " + kind + " '" + username + "' from IP " + ipAddress + ": " + e.getMessage(),
                         "/api/v1/auth/userlogin/verify", true);
                 return ResponseFactory.error(HttpStatus.UNAUTHORIZED, e.getMessage());
             }
         });
+    }
+
+    /**
+     * Whose code this is. The role the first step answered with decides when it is sent; without
+     * it, the one account the identifier names. Anything unclear stays on the company-account
+     * path, exactly as before this endpoint also served platform administrators.
+     */
+    private boolean codeIsForPlatformAdmin(com.ikonex.ibs_api.authentication.dto.SignInCodeRequest request, String typed) {
+        if (request.getRole() != null && !request.getRole().isBlank()) {
+            return SecurityUtils.ROLE_SYSADMIN.equalsIgnoreCase(request.getRole().trim());
+        }
+        return loginIdentity.find(typed)
+                .map(account -> account.kind() == com.ikonex.ibs_api.platform.identity.LoginIdentity.Kind.SYSADMIN)
+                .orElse(false);
     }
 
     /* ---mogada commented this -  it requires two differntn login calls:
