@@ -413,7 +413,7 @@ public class HotspotSessionService {
         payment = triggerPaymentRepository.save(payment);
 
         saveMacHistory(phone, mac,
-                "TV".equals(pkg.getPackageCategory()) ? "TV Device" : null,
+                NetPackageGuard.productOf(pkg) == NetPackageGuard.Product.TV ? "TV Device" : null,
                 pkg.getPackageCategory());
 
         log.info("[Hotspot] PENDING session — MAC: {}, phone: {}, package: {}, device: {}, hours: {}",

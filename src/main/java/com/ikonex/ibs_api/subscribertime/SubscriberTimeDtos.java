@@ -38,6 +38,28 @@ public final class SubscriberTimeDtos {
             int pausesAllowed) {
     }
 
+    @Schema(description = "A TV customer: one TV's paid access, with its time and connection.")
+    public record TvCustomerTime(
+            UUID entitlementId,
+            String phone,
+            String macAddress,
+            String packageName,
+            Long routerId,
+            String routerName,
+            @Schema(description = "ACTIVE or PAUSED") String status,
+            @Schema(description = "When the access ends, UTC; null while paused.") Instant expiresAt,
+            @Schema(description = "Time left that will be given back on resume; null unless paused.") Long pausedRemainingSeconds,
+            Instant pausedAt,
+            int pausesUsed,
+            int pausesAllowed,
+            @Schema(description = "The TV has an open RADIUS session now.") boolean online,
+            String ipAddress,
+            @Schema(description = "Start of the current or last RADIUS session, UTC.") Instant connectedSince,
+            @Schema(description = "Last time the router reported the TV, UTC.") Instant lastSeenAt,
+            @Schema(description = "Bytes the TV downloaded in its current or last session.") Long bytesDown,
+            @Schema(description = "Bytes the TV uploaded in its current or last session.") Long bytesUp) {
+    }
+
     @Schema(description = "A PPPoE subscription after add time, pause or resume.")
     public record PppoeSubscriptionTime(
             UUID subscriptionId,
