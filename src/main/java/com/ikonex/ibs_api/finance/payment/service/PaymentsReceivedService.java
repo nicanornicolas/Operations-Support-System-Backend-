@@ -56,7 +56,8 @@ public class PaymentsReceivedService {
                     ap.currency,
                     ap.company_id,
                     CASE WHEN ap.source_type = 'MPESA_PPPOE' OR pp.id IS NOT NULL THEN 'PPPOE'
-                         WHEN ap.source_type = 'MPESA_TV' OR UPPER(COALESCE(tp.package_category, np.package_category, '')) = 'TV' THEN 'TV'
+                         WHEN ap.source_type = 'MPESA_TV' OR UPPER(COALESCE(tp.package_category, np.package_category, '')) = 'TV'
+                              OR UPPER(COALESCE(np.service_type, '')) = 'TV' THEN 'TV'
                          WHEN tp.id IS NOT NULL THEN 'HOTSPOT'
                          ELSE COALESCE(NULLIF(ap.service_type, 'GENERIC'), 'OTHER') END AS service,
                     COALESCE(tp.customer_number, pp.phone_number) AS phone,

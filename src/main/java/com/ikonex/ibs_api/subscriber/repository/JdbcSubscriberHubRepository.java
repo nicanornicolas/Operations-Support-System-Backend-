@@ -155,7 +155,8 @@ public class JdbcSubscriberHubRepository implements SubscriberHubRepository {
                         primary_device.service_type AS device_type,
                         primary_device.mac_address AS mac_address,
                         primary_device.service_type AS customer_device_service_type,
-                        tv_pkg.package_category AS tv_package_category,
+                        CASE WHEN UPPER(COALESCE(tv_pkg.service_type, '')) = 'TV' THEN 'TV'
+                             ELSE tv_pkg.package_category END AS tv_package_category,
                         latest_hotspot.id AS hotspot_id,
                         latest_hotspot.session_status AS hotspot_session_status,
                         COALESCE(unpaid.balance, 0) AS unpaid_balance,

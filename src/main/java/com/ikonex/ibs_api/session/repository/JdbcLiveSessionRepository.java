@@ -291,7 +291,9 @@ public class JdbcLiveSessionRepository implements LiveSessionRepository {
                         FROM customer_devices cd
                         JOIN net_packages tvp
                           ON tvp.idxno = cd.package_id
-                         AND UPPER(COALESCE(tvp.package_category, '')) = 'TV'
+                         -- a TV package by its service type, or (older rows) by the category
+                         AND (UPPER(COALESCE(tvp.service_type, '')) = 'TV'
+                              OR UPPER(COALESCE(tvp.package_category, '')) = 'TV')
                         WHERE LOWER(cd.mac_address) = LOWER(ra.callingstationid)
                           AND UPPER(COALESCE(cd.service_type, '')) = 'TV'
                         ORDER BY cd.idxno DESC

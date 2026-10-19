@@ -49,7 +49,8 @@ public class EodSummaries {
                   FROM (
                         SELECT CAST(tp.datecreated AS date) AS day,
                                COALESCE(tp.router_id, 0) AS router_id,
-                               CASE WHEN UPPER(COALESCE(tp.package_category, '')) = 'TV' THEN 'TV' ELSE 'HOTSPOT' END AS source,
+                               CASE WHEN UPPER(COALESCE(tp.package_category, '')) = 'TV' OR UPPER(COALESCE(np.service_type, '')) = 'TV'
+                                    THEN 'TV' ELSE 'HOTSPOT' END AS source,
                                (tp.status = 'COMPLETED' OR tp.status LIKE 'PAID%') AS paid,
                                COALESCE(tp.amount, np.price, 0) AS amount
                           FROM trigger_payments tp
