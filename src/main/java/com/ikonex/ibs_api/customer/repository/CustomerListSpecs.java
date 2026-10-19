@@ -38,6 +38,16 @@ public final class CustomerListSpecs {
                 case NONE -> where.add(cb.disjunction());
                 default -> { }
             }
+            if (custtype == null || custtype.isBlank()) {
+                // A TV-only customer is the guest login the TV portal creates (tv_<phone>, no
+                // sign-in) and is listed under TV customers, not among registered accounts.
+                Subquery<Long> pppoeAccount = query.subquery(Long.class);
+                var acc = pppoeAccount.from(PppoeAccount.class);
+                pppoeAccount.select(acc.get("customerIdxno")).where(cb.equal(acc.get("customerIdxno"), root.get("idxno")));
+                where.add(cb.or(
+                        cb.notLike(root.get("username"), "tv\\_%", '\\'),
+                        cb.exists(pppoeAccount)));
+            }
             if (isActive != null) {
                 where.add(cb.equal(root.get("isActive"), isActive));
             }

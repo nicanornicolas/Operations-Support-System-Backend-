@@ -186,6 +186,15 @@ public class TvProvisioningService {
                 "No customer login (users row) found for TV customer " + customerIdxno, HttpStatus.CONFLICT));
     }
 
+    /**
+     * Writes a TV's MAC login again (after a pause), with the package's speed. The device row
+     * keeps its owner; it is set back to ACTIVE.
+     */
+    @Transactional
+    public void restoreMacLogin(Long deviceOwnerUserIdxno, String macAddress, Long packageId, String deviceName) {
+        provisionMab(deviceOwnerUserIdxno, normalizeMac(macAddress), deviceName, findPackage(packageId));
+    }
+
     private void provisionMab(Long customerIdxno, String normalizedMac, String deviceName, NetPackage pkg) {
         CustomerDeviceRequest request = new CustomerDeviceRequest();
         request.setCustomerIdxno(customerIdxno);

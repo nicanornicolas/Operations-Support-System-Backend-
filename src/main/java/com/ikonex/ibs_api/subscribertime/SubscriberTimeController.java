@@ -46,6 +46,7 @@ public class SubscriberTimeController {
     private final HotspotSessionTimeService hotspotService;
     private final PppoeSubscriptionTimeService pppoeService;
     private final AuditLogService auditLogService;
+    private final TvCustomerTimeService tvService;
 
     @GetMapping("/hotspot-sessions/paused")
     @Operation(summary = "Paused hotspot sessions in the caller's company")
@@ -89,6 +90,51 @@ public class SubscriberTimeController {
         audit("Hotspot Session Resumed", "Resumed hotspot session " + sessionId,
                 "/hotspot-sessions/" + sessionId + "/resume");
         return ResponseFactory.success("Session resumed", result);
+    }
+
+    @GetMapping("/tv-customers")
+    @Operation(summary = "TV customers of the caller's company: each TV with running or paused access",
+            description = "One row per TV entitlement (ACTIVE or paused), with time left, router and its "
+                    + "current or last RADIUS session (online, address, traffic).")
+    public ResponseEntity<ApiResponse<List<SubscriberTimeDtos.TvCustomerTime>>> tvCustomers() {
+        return ResponseFactory.success("TV customers retrieved", tvService.list());
+    }
+
+    @GetMapping("/tv-customers/{entitlementId}")
+    @Operation(summary = "Time state of one TV, with how many pauses it has left")
+    public ResponseEntity<ApiResponse<SubscriberTimeDtos.TvCustomerTime>> tvCustomer(@PathVariable UUID entitlementId) {
+        return ResponseFactory.success("TV customer retrieved", tvService.get(entitlementId));
+    }
+
+    @PostMapping("/tv-customers/{entitlementId}/add-time")
+    @Operation(summary = "Add minutes to a TV's running or paused access",
+            description = "More than the staff limit (default 24 hours) needs a company or system administrator: 403.")
+    public ResponseEntity<ApiResponse<SubscriberTimeDtos.TvCustomerTime>> addTvTime(@PathVariable UUID entitlementId,
+                                                                                   @RequestBody AddMinutesRequest request) {
+        SubscriberTimeDtos.TvCustomerTime result = tvService.addTime(entitlementId, request.minutes(), request.reason());
+        audit("TV Time Added", "Added " + request.minutes() + " minutes to TV " + result.macAddress()
+                + " — " + request.reason(), "/tv-customers/" + entitlementId + "/add-time");
+        return ResponseFactory.success("Time added", result);
+    }
+
+    @PostMapping("/tv-customers/{entitlementId}/pause")
+    @Operation(summary = "Pause a TV's access (packages longer than one day)",
+            description = "Disconnects the TV and stops the clock. 409 when the package is too short or has used "
+                    + "all its pauses (3 for weekly, 5 for monthly).")
+    public ResponseEntity<ApiResponse<SubscriberTimeDtos.TvCustomerTime>> pauseTv(@PathVariable UUID entitlementId,
+                                                                                 @RequestBody ReasonRequest request) {
+        SubscriberTimeDtos.TvCustomerTime result = tvService.pause(entitlementId, request.reason());
+        audit("TV Access Paused", "Paused TV " + result.macAddress() + " — " + request.reason(),
+                "/tv-customers/" + entitlementId + "/pause");
+        return ResponseFactory.success("TV paused", result);
+    }
+
+    @PostMapping("/tv-customers/{entitlementId}/resume")
+    @Operation(summary = "Resume a paused TV with the time it had left")
+    public ResponseEntity<ApiResponse<SubscriberTimeDtos.TvCustomerTime>> resumeTv(@PathVariable UUID entitlementId) {
+        SubscriberTimeDtos.TvCustomerTime result = tvService.resume(entitlementId);
+        audit("TV Access Resumed", "Resumed TV " + result.macAddress(), "/tv-customers/" + entitlementId + "/resume");
+        return ResponseFactory.success("TV resumed", result);
     }
 
     @GetMapping("/pppoe-subscriptions/{subscriptionId}")
