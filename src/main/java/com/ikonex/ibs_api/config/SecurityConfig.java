@@ -339,7 +339,6 @@ public class SecurityConfig {
                             getClientIp(context.getRequest())
                     )))
                 .requestMatchers("/api/v1/pppoe/packages", "/api/v1/pppoe/packages/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
-                .requestMatchers(HttpMethod.POST, "/api/v1/pppoe/accounts").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
                 .requestMatchers(HttpMethod.GET, "/api/v1/pppoe/accounts/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
                 .requestMatchers(HttpMethod.PATCH, "/api/v1/pppoe/accounts/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
                 // assigning a package and renewing give service without a payment: staff only

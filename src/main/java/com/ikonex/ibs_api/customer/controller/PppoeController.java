@@ -16,7 +16,6 @@ import org.springframework.web.bind.annotation.RestController;
 import com.ikonex.ibs_api.common.response.ApiResponse;
 import com.ikonex.ibs_api.common.response.ResponseFactory;
 import com.ikonex.ibs_api.customer.dto.AssignPackageRequest;
-import com.ikonex.ibs_api.customer.dto.PppoeAccountRequest;
 import com.ikonex.ibs_api.customer.dto.PppoeAccountResponse;
 import com.ikonex.ibs_api.customer.dto.PppoePackagePatchRequest;
 import com.ikonex.ibs_api.customer.dto.PppoePackageRequest;
@@ -95,15 +94,6 @@ public class PppoeController {
     }
 
     // Accounts
-    @Tag(name = "PPPoE Accounts")
-    @Operation(summary = "Create PPPoE account", security = @SecurityRequirement(name = "bearerAuth"))
-    @RequiresPermission(menu = "PORTAL_PPPOE")
-    @PostMapping("/accounts")
-    public ResponseEntity<ApiResponse<PppoeAccountResponse>> createAccount(@RequestBody PppoeAccountRequest request) {
-        PppoeAccountResponse response = pppoeAccountService.createAccount(request);
-        return ResponseFactory.success("PPPoE account created successfully", response);
-    }
-
     @Tag(name = "PPPoE Accounts")
     @Operation(summary = "Get PPPoE account by ID", security = @SecurityRequirement(name = "bearerAuth"))
     @RequiresPermission(menu = "PORTAL_PPPOE")
