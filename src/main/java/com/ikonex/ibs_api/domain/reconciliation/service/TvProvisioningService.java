@@ -110,7 +110,7 @@ public class TvProvisioningService {
                         .routerId(routerId)
                         .build()));
 
-        provisionMab(ownerIdxno, normalizedMac, null, pkg);
+        provisionMab(deviceOwner(ownerIdxno, phone, companyCode), normalizedMac, null, pkg);
         return entitlementService.createOrExtendTvEntitlement(
                 ownerIdxno, companyUuid, stationId, routerId, packageId, normalizedMac, null, anchor.getId());
     }
@@ -164,9 +164,35 @@ public class TvProvisioningService {
         String normalizedMac = normalizeMac(macAddress);
         NetPackage pkg = findPackage(packageId);
 
-        provisionMab(customerIdxno, normalizedMac, deviceName, pkg);
+        provisionMab(deviceOwner(customerIdxno, null, null), normalizedMac, deviceName, pkg);
         return entitlementService.createOrExtendTvEntitlement(
                 customerIdxno, companyId, stationId, routerId, packageId, normalizedMac, ipAddress, serviceOrderId);
+    }
+
+    /**
+     * The owner a device row points at. Since V2026100905 customer_devices.customer_idxno
+     * references users.idxno (the customer's login row), not customers.idxno, which is what
+     * the TV path carries; the two numbers differ. Found through the customer's username,
+     * which both rows share, else by phone within the company.
+     */
+    private Long deviceOwner(Long customerIdxno, String phone, String companyCode) {
+        Optional<CustomerUser> user = customerIdxno == null ? Optional.empty()
+                : customerRepository.findById(customerIdxno)
+                        .flatMap(customer -> customerUserRepository.findByUsername(customer.getUsername()));
+        if (user.isEmpty() && phone != null) {
+            user = findTenantCustomerUser(phone, companyCode);
+        }
+        return user.map(CustomerUser::getIdxno).orElseThrow(() -> new ApiException(
+                "No customer login (users row) found for TV customer " + customerIdxno, HttpStatus.CONFLICT));
+    }
+
+    /**
+     * Writes a TV's MAC login again (after a pause), with the package's speed. The device row
+     * keeps its owner; it is set back to ACTIVE.
+     */
+    @Transactional
+    public void restoreMacLogin(Long deviceOwnerUserIdxno, String macAddress, Long packageId, String deviceName) {
+        provisionMab(deviceOwnerUserIdxno, normalizeMac(macAddress), deviceName, findPackage(packageId));
     }
 
     private void provisionMab(Long customerIdxno, String normalizedMac, String deviceName, NetPackage pkg) {

@@ -68,6 +68,7 @@ public class AuthController {
     private final CompanyRepository companyRepository;
     private final StepUpAuthService stepUpAuthService;
     private final com.ikonex.ibs_api.platform.tenancy.AccountCompanyLookup accountCompany;
+    private final com.ikonex.ibs_api.platform.identity.LoginIdentity loginIdentity;
 
     @Operation(summary = "User Login", security = {})
     @PostMapping("/userlogin")
@@ -76,13 +77,80 @@ public class AuthController {
             @RequestHeader(value = "X-Forwarded-For", required = false) String forwardedFor,
             @RequestHeader(value = "User-Agent", required = false) String userAgent,
             @RequestBody LoginRequest request) {
-        String ipAddress = forwardedFor != null && !forwardedFor.isBlank()
-                ? forwardedFor.split(",")[0].trim()
-                : "unknown";
-        // nobody is signed in yet: the sign-in (and its audit line) runs under the company
-        // of the account being signed in to
+        request.setUsername(loginIdentity.toUsername(request.getUsername()));
+        String ipAddress = forwardedFor != null && !forwardedFor.isBlank() ? forwardedFor.split(",")[0].trim(): "unknown";
+        
         return accountCompany.runForAccount(accountCompany.byUsername(request.getUsername()), "auth:login",
                 () -> login(request, ipAddress, userAgent));
+    }
+
+    private ResponseEntity<ApiResponse<AuthResponse>> login(LoginRequest request, String ipAddress, String userAgent)
+    {
+        String username = request.getUsername() == null ? "" : request.getUsername().trim();
+        ApiUser sysAdminAccount = username.isEmpty() ? null : apiUserRepository.findByUsername(username).orElse(null);
+        boolean platformAdmin = sysAdminAccount != null
+                && signsInAsPlatformAdmin(sysAdminAccount, username, request.getPassword());
+        String kind = platformAdmin ? "platform administrator" : "user";
+        try {
+            AuthResponse response;
+            if (platformAdmin) {
+                SysAdminLoginRequest sysAdmin = new SysAdminLoginRequest();
+                sysAdmin.setUsername(username);
+                sysAdmin.setPassword(request.getPassword());
+                response = sysAdminAuthService.login(sysAdmin);
+            } else {
+                request.setUsername(username);
+                response = authService.login(request);
+            }
+
+            auditLogService.log(
+                    username,
+                    AuditModules.AUTHENTICATION,
+                    AuditModules.Sub.LOGIN,
+                    AuditModules.Action.LOGIN,
+                    "The " + kind + " '" + username + "' " + (Boolean.TRUE.equals(response.getCodeRequired())
+                            ? "entered the right password; sign-in code sent" : "logged in successfully")
+                            + " from IP " + ipAddress + " using " + userAgent,
+                    "/api/v1/auth/userlogin",
+                    true
+            );
+
+            return ResponseFactory.success("Login successful", response);
+
+        } catch (RuntimeException e) {
+            auditLogService.log(
+                    username,
+                    AuditModules.AUTHENTICATION,
+                    AuditModules.Sub.LOGIN,
+                    AuditModules.Action.LOGIN,
+                    "Failed login attempt for " + kind + " '" + username + "' from IP " + ipAddress + " using " + userAgent + ": " + e.getMessage(),
+                    "/api/v1/auth/userlogin",
+                    true
+            );
+            return ResponseFactory.error(HttpStatus.UNAUTHORIZED, e.getMessage());
+        }
+    }
+
+    /**
+     * Which account a username names when old data has it both as a system administrator and as
+     * a company account (for example "mogada"). The password decides: the system administrator
+     * only when the password is that account's and not the company account's. In every other
+     * case the company account signs in, as before the single sign-in, so a company admin is
+     * never locked out by a system administrator with the same username.
+     */
+    private boolean signsInAsPlatformAdmin(ApiUser sysAdmin, String username, String password) {
+        CustomerUser companyAccount = customerUserRepository.findByUsername(username).orElse(null);
+        if (companyAccount == null) {
+            return true;
+        }
+        if (password == null || password.isEmpty()) {
+            return false;
+        }
+        boolean sysAdminPassword = sysAdmin.getLoginpassword() != null
+                && passwordEncoder.matches(password, sysAdmin.getLoginpassword());
+        boolean companyPassword = companyAccount.getPassword() != null
+                && passwordEncoder.matches(password, companyAccount.getPassword());
+        return sysAdminPassword && !companyPassword;
     }
 
     @Operation(summary = "Sign-in, second step: the emailed sign-in code (only when auth.signin-code asks for one)", security = {})
@@ -92,22 +160,52 @@ public class AuthController {
             @RequestHeader(value = "X-Forwarded-For", required = false) String forwardedFor,
             @RequestBody com.ikonex.ibs_api.authentication.dto.SignInCodeRequest request) {
         String ipAddress = forwardedFor != null && !forwardedFor.isBlank() ? forwardedFor.split(",")[0].trim() : "unknown";
-        return accountCompany.runForAccount(accountCompany.byUsername(request.getUsername()), "auth:login-code", () -> {
+        String typed = request.getUsername();
+        boolean platformAdmin = codeIsForPlatformAdmin(request, typed);
+        // an email or phone typed at sign-in resolves to the stored username; a name nobody
+        // matches (or that two accounts share) stays as typed, as in the first step
+        String username = loginIdentity.toUsername(typed);
+        return accountCompany.runForAccount(accountCompany.byUsername(username), "auth:login-code", () -> {
+            String kind = platformAdmin ? "platform administrator" : "user";
             try {
-                AuthResponse response = authService.verifySignInCode(request.getUsername(), request.getCode());
-                auditLogService.log(request.getUsername(), AuditModules.AUTHENTICATION, AuditModules.Sub.LOGIN, AuditModules.Action.LOGIN,
-                        "User '" + request.getUsername() + "' entered a valid sign-in code from IP " + ipAddress,
+                AuthResponse response;
+                if (platformAdmin) {
+                    com.ikonex.ibs_api.authentication.dto.SysAdminOtpVerifyRequest sysAdmin =
+                            new com.ikonex.ibs_api.authentication.dto.SysAdminOtpVerifyRequest();
+                    sysAdmin.setUsername(username);
+                    sysAdmin.setOtp(request.getCode());
+                    response = sysAdminAuthService.verify(sysAdmin);
+                } else {
+                    response = authService.verifySignInCode(username, request.getCode());
+                }
+                auditLogService.log(username, AuditModules.AUTHENTICATION, AuditModules.Sub.LOGIN, AuditModules.Action.LOGIN,
+                        "The " + kind + " '" + username + "' entered a valid sign-in code from IP " + ipAddress,
                         "/api/v1/auth/userlogin/verify", true);
                 return ResponseFactory.success("Login successful", response);
             } catch (RuntimeException e) {
-                auditLogService.log(request.getUsername(), AuditModules.AUTHENTICATION, AuditModules.Sub.LOGIN, AuditModules.Action.LOGIN,
-                        "Sign-in code refused for '" + request.getUsername() + "' from IP " + ipAddress + ": " + e.getMessage(),
+                auditLogService.log(username, AuditModules.AUTHENTICATION, AuditModules.Sub.LOGIN, AuditModules.Action.LOGIN,
+                        "Sign-in code refused for " + kind + " '" + username + "' from IP " + ipAddress + ": " + e.getMessage(),
                         "/api/v1/auth/userlogin/verify", true);
                 return ResponseFactory.error(HttpStatus.UNAUTHORIZED, e.getMessage());
             }
         });
     }
 
+    /**
+     * Whose code this is. The role the first step answered with decides when it is sent; without
+     * it, the one account the identifier names. Anything unclear stays on the company-account
+     * path, exactly as before this endpoint also served platform administrators.
+     */
+    private boolean codeIsForPlatformAdmin(com.ikonex.ibs_api.authentication.dto.SignInCodeRequest request, String typed) {
+        if (request.getRole() != null && !request.getRole().isBlank()) {
+            return SecurityUtils.ROLE_SYSADMIN.equalsIgnoreCase(request.getRole().trim());
+        }
+        return loginIdentity.find(typed)
+                .map(account -> account.kind() == com.ikonex.ibs_api.platform.identity.LoginIdentity.Kind.SYSADMIN)
+                .orElse(false);
+    }
+
+    /* ---mogada commented this -  it requires two differntn login calls:
     private ResponseEntity<ApiResponse<AuthResponse>> login(LoginRequest request, String ipAddress, String userAgent) {
         try {
             AuthResponse response = authService.login(request);
@@ -139,7 +237,7 @@ public class AuthController {
             return ResponseFactory.error(HttpStatus.UNAUTHORIZED, e.getMessage());
         }
     }
-
+*/
     @Operation(summary = "Determine account type for automatic login routing", security = {})
     @PostMapping("/account-type")
     @PublicEndpoint("POST /api/v1/auth/account-type — sign-in: which kind of account")

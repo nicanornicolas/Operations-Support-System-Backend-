@@ -4,6 +4,7 @@ import java.io.EOFException;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -33,7 +34,9 @@ public class MikrotikClient {
         int effectivePort = (port == null || port <= 0) ? 8728 : port;
         disconnect();
         try {
-            Socket socket = new Socket(host, effectivePort);
+            // new Socket(host, port) had no connect timeout: a router with no tunnel kept the
+            // caller (and a web request's database connection) for about two minutes
+            Socket socket = openSocket(host, effectivePort);
             socket.setSoTimeout(TIMEOUT_MS);
             ConnectionState state = new ConnectionState(
                     socket,
@@ -50,6 +53,21 @@ public class MikrotikClient {
             disconnect();
             throw new RuntimeException("Failed to connect to MikroTik at " + host + ":" + effectivePort + " - " + e.getMessage(), e);
         }
+    }
+
+    private static Socket openSocket(String host, int port) throws IOException {
+        RouterConnectGuard guard = RouterConnectGuard.shared();
+        guard.check(host, port);
+        Socket socket = new Socket();
+        try {
+            socket.connect(new InetSocketAddress(host, port), RouterConnectGuard.CONNECT_TIMEOUT_MS);
+        } catch (IOException e) {
+            guard.record(host, port, e);
+            socket.close();
+            throw e;
+        }
+        guard.record(host, port, null);
+        return socket;
     }
 
     private void reconnect() {

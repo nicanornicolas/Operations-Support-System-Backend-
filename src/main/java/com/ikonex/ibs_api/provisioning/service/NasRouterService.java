@@ -63,10 +63,15 @@ public class NasRouterService {
                 .build();
     }
 
+    /** Without live counts: sessions fall back to the open RADIUS rows on the router's NAS address. */
     NasRouterRow toRow(NasRouterRawRow raw, Instant now) {
-        return toRow(raw, now, Map.of());
+        return toRow(raw, now, null);
     }
 
+    /**
+     * @param online live sessions per router as the live sessions page counts them, or null when
+     *               not available. A router missing from a non-null map has none online.
+     */
     NasRouterRow toRow(NasRouterRawRow raw, Instant now, Map<Long, LiveSessionRepository.RouterOnline> online) {
         boolean hasTelemetry = raw.snapshotAt() != null;
         Instant snapshotAt = ApiTime.fromEat(raw.snapshotAt());
@@ -81,7 +86,7 @@ public class NasRouterService {
                 .managementIp(raw.managementIp())
                 .winboxTunnelAddress(raw.winboxTunnelAddress())
                 .winboxTunnelPort(raw.winboxTunnelPort())
-                .activeSessions(activeSessions(raw, now, raw.deviceId() == null ? null : online.get(raw.deviceId())))
+                .activeSessions(activeSessions(raw, now, liveCount(online, raw.deviceId())))
                 .cpuUsage(hasTelemetry ? raw.cpuUsage() : null)
                 .latencyMs(hasTelemetry ? raw.latencyMs() : null)
                 .freeMemory(hasTelemetry ? raw.freeMemory() : null)
@@ -191,6 +196,23 @@ public class NasRouterService {
         int reported = live ? safeInt(raw.snapshotPppoeSessions()) + safeInt(raw.snapshotHotspotSessions()) : 0;
         int counted = online == null ? safeInt(raw.fallbackActiveSessions()) : (int) online.total();
         return Math.max(reported, counted);
+    }
+
+    private static final LiveSessionRepository.RouterOnline NONE_ONLINE = new LiveSessionRepository.RouterOnline(0, 0, 0);
+
+    /**
+     * The router's live count, zero when the map was read and the router is not in it. Treating
+     * "not in the map" as "no count" made a router that went silent show every open RADIUS row it
+     * left behind: on 18 Oct the two Tukutane routers, silent since 21:09 the night before, showed
+     * 96 and 129 "sessions" next to an Offline badge.
+     */
+    static LiveSessionRepository.RouterOnline liveCount(Map<Long, LiveSessionRepository.RouterOnline> online,
+                                                        Long deviceId) {
+        if (online == null) {
+            return null;
+        }
+        // no device row: it cannot be in the map (keyed by device), so keep the NAS-address count
+        return deviceId == null ? null : online.getOrDefault(deviceId, NONE_ONLINE);
     }
 
     static int activeSessions(NasRouterRawRow raw, Instant now) {

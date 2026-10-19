@@ -115,7 +115,8 @@ public class AnalyticsReportRepository {
                   AND (%2$s OR pa.company_id = CAST(:scope AS varchar))
                   AND (%3$s OR pa.network_device_id = CAST(:router AS bigint))
                 UNION ALL
-                SELECT CASE WHEN UPPER(COALESCE(np.package_category, tp.package_category, '')) = 'TV' THEN 'TV'
+                SELECT CASE WHEN UPPER(COALESCE(np.package_category, tp.package_category, '')) = 'TV'
+                                 OR UPPER(COALESCE(np.service_type, '')) = 'TV' THEN 'TV'
                             ELSE 'HOTSPOT' END,
                        COALESCE(tp.amount, np.price, 0),
                        tp.datecreated,

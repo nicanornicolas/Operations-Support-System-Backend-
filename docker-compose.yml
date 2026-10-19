@@ -125,6 +125,8 @@ services:
       # Passed through only when set in .env (a name without a value); otherwise the
       # application's own default applies. TV_PORTAL_TOKEN_SECRET is required in prod.
       TV_PORTAL_TOKEN_SECRET:
+      SWAGGER_USERNAME:
+      SWAGGER_PASSWORD:
       TV_PORTAL_TOKEN_TTL_MINUTES:
       TV_RADIUS_VLAN_ID:
       TV_RADIUS_USER_PROFILE:

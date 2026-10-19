@@ -154,7 +154,8 @@ public class RefundService {
             return false;
         }
         return netPackageRepository.findById(payment.getPackageId().longValue())
-                .map(pkg -> "TV".equalsIgnoreCase(pkg.getPackageCategory()))
+                .map(pkg -> com.ikonex.ibs_api.systemsetup.service.NetPackageGuard.productOf(pkg)
+                        == com.ikonex.ibs_api.systemsetup.service.NetPackageGuard.Product.TV)
                 .orElse(false);
     }
 

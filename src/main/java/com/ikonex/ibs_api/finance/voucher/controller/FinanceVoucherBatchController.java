@@ -56,14 +56,16 @@ public class FinanceVoucherBatchController {
     @GetMapping("/packages")
     @Operation(summary = "Packages a voucher batch can be minted for",
             description = """
-                    The caller's company's active and approved HOTSPOT packages (SYSADMIN: the selected company,
-                    or every company), cheapest first. These are the packages POST accepts; an empty list means
-                    no hotspot package of the company is both active and approved.""")
+                    The caller's company's active and approved HOTSPOT and TV packages (SYSADMIN: the selected
+                    company, or every company), cheapest first; serviceType tells them apart. These are the packages
+                    POST accepts; an empty list means no package of the company is both active and approved.
+                    A TV voucher is redeemed on the TV portal, or by staff at POST /api/v1/tv/vouchers/redeem.""")
     public ResponseEntity<ApiResponse<List<NetPackageResponse>>> mintablePackages(
             @org.springframework.web.bind.annotation.RequestParam(required = false) Long deviceId) {
         // with a router named, only the packages sold on that router (the ones POST will accept for it)
         return ResponseFactory.success("Mintable packages loaded successfully",
-                packageRouterService.offeredOn(netPackageService.getSellable(NetPackageGuard.Product.HOTSPOT), deviceId));
+                packageRouterService.offeredOn(netPackageService.getSellable(
+                        NetPackageGuard.Product.HOTSPOT, NetPackageGuard.Product.TV), deviceId));
     }
 
     @PostMapping

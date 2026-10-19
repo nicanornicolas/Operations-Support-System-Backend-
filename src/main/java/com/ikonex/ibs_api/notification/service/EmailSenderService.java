@@ -1,125 +1,56 @@
 package com.ikonex.ibs_api.notification.service;
 
-import com.ikonex.ibs_api.notification.entity.NotificationProvider;
-import com.ikonex.ibs_api.notification.repository.NotificationProviderRepository;
-import com.ikonex.ibs_api.notification.util.EncryptionUtil;
-import jakarta.mail.internet.MimeMessage;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.mail.javamail.JavaMailSenderImpl;
-import org.springframework.mail.javamail.MimeMessageHelper;
 import org.springframework.stereotype.Service;
 
-import java.util.Optional;
-import java.util.Properties;
-
+/**
+ * Email, sent through NotifyHub (the email account is set up in NotifyHub, per business).
+ *
+ * <ul>
+ *   <li>{@link #send}: never throws. When NotifyHub has no key or refuses, the email is printed
+ *       to the log instead, so login, OTP and alert flows never break because mail is down.</li>
+ *   <li>{@link #sendStrict}: throws when the email is not accepted and prints nothing. Used for
+ *       sign-in codes, where a silent fallback would lock people out and put the code in the log.</li>
+ * </ul>
+ */
 @Slf4j
 @Service
 @RequiredArgsConstructor
 public class EmailSenderService {
 
-    private final NotificationProviderRepository providerRepository;
-    private final EncryptionUtil encryptionUtil;
+    private final NotifyHubClient notifyHub;
 
-    /**
-     * Send a plain-text or HTML email using the active EMAIL provider.
-     * If no provider is configured, decryption fails, or SMTP dispatch fails,
-     * the email content is printed to the console and the method returns
-     * normally instead of throwing — preventing login/auth flows from
-     * breaking when outbound mail is unavailable.
-     */
     public void send(String toEmail, String subject, String body, boolean isHtml) {
-        try {
-            Optional<NotificationProvider> providerOpt = providerRepository.findByChannelAndIsActiveTrue("EMAIL");
-
-            if (providerOpt.isEmpty()) {
-                log.warn("[EMAIL-BYPASS] No active EMAIL provider configured. Printing to console:");
-                printEmailToConsole(toEmail, subject, body);
-                return;
-            }
-
-            NotificationProvider provider = providerOpt.get();
-            String smtpPassword;
-
-            try {
-                smtpPassword = encryptionUtil.decrypt(provider.getApiSecret());
-            } catch (Exception e) {
-                log.warn("[EMAIL-BYPASS] Could not decrypt SMTP password. Falling back to console output.");
-                printEmailToConsole(toEmail, subject, body);
-                return;
-            }
-
-            JavaMailSenderImpl mailSender = buildMailSender(provider, smtpPassword);
-
-            MimeMessage message = mailSender.createMimeMessage();
-            MimeMessageHelper helper = new MimeMessageHelper(message, true, "UTF-8");
-
-            helper.setFrom(provider.getFromEmail(), provider.getFromName());
-            helper.setTo(toEmail);
-            helper.setSubject(subject);
-            helper.setText(body, isHtml);
-
-            mailSender.send(message);
-            log.info("[EMAIL] Successfully dispatched email to {}", toEmail);
-
-        } catch (Exception e) {
-            log.warn("[EMAIL-BYPASS] Outbound SMTP dispatch failed ({}). Fallback to console output.", e.getMessage());
-            printEmailToConsole(toEmail, subject, body);
+        NotifyHubClient.Result r = notifyHub.send(message(toEmail, subject, body, isHtml));
+        if (r.accepted()) {
+            log.info("[EMAIL] handed to NotifyHub id={} to={}", r.id(), toEmail);
+            return;
         }
+        log.warn("[EMAIL-BYPASS] NotifyHub did not take the email ({}: {}). Printing to console:", r.status(), r.error());
+        printEmailToConsole(toEmail, subject, body);
     }
 
     /**
-     * Sends through the active EMAIL provider or throws. Nothing is printed: used for
-     * sign-in codes, where a silent fallback would lock people out and put the code in the log.
+     * Sends through NotifyHub or throws. Nothing is printed: used for sign-in codes, where a
+     * silent fallback would lock people out and put the code in the log.
      */
     public void sendStrict(String toEmail, String subject, String body, boolean isHtml) {
-        NotificationProvider provider = providerRepository.findByChannelAndIsActiveTrue("EMAIL")
-                .orElseThrow(() -> new IllegalStateException("No active email provider"));
-        String smtpPassword;
-        try {
-            smtpPassword = encryptionUtil.decrypt(provider.getApiSecret());
-        } catch (Exception e) {
-            throw new IllegalStateException("The email provider's password could not be read", e);
+        if (!notifyHub.isConfigured()) {
+            throw new IllegalStateException("No active email provider");
         }
-        try {
-            JavaMailSenderImpl mailSender = buildMailSender(provider, smtpPassword);
-            MimeMessage message = mailSender.createMimeMessage();
-            MimeMessageHelper helper = new MimeMessageHelper(message, true, "UTF-8");
-            helper.setFrom(provider.getFromEmail(), provider.getFromName());
-            helper.setTo(toEmail);
-            helper.setSubject(subject);
-            helper.setText(body, isHtml);
-            mailSender.send(message);
-        } catch (Exception e) {
-            throw new IllegalStateException("The email could not be sent: " + e.getMessage(), e);
+        NotifyHubClient.Result r = notifyHub.send(message(toEmail, subject, body, isHtml));
+        if (!r.accepted()) {
+            throw new IllegalStateException("The email could not be sent: " + r.status()
+                    + (r.error() == null ? "" : " " + r.error()));
         }
-        log.info("[EMAIL] Dispatched to {}", toEmail);
+        log.info("[EMAIL] Dispatched to {} via NotifyHub id={}", toEmail, r.id());
     }
 
-    private JavaMailSenderImpl buildMailSender(NotificationProvider provider, String password) {
-        JavaMailSenderImpl sender = new JavaMailSenderImpl();
-
-        String apiUrl = provider.getApiUrl();
-        if (apiUrl != null && apiUrl.contains(":")) {
-            String[] parts = apiUrl.split(":");
-            sender.setHost(parts[0]);
-            sender.setPort(Integer.parseInt(parts[1].trim()));
-        } else {
-            sender.setHost(apiUrl);
-            sender.setPort(587);
-        }
-
-        sender.setUsername(provider.getApiKey());
-        sender.setPassword(password);
-
-        Properties props = sender.getJavaMailProperties();
-        props.put("mail.transport.protocol", "smtp");
-        props.put("mail.smtp.auth", "true");
-        props.put("mail.smtp.starttls.enable", "true");
-        props.put("mail.smtp.connectiontimeout", "3000");
-        props.put("mail.smtp.timeout", "3000");
-
-        return sender;
+    private static NotifyHubClient.Message message(String toEmail, String subject, String body, boolean isHtml) {
+        return isHtml
+                ? NotifyHubClient.Message.email(toEmail, subject, null, body)
+                : NotifyHubClient.Message.email(toEmail, subject, body, null);
     }
 
     private void printEmailToConsole(String to, String subject, String body) {

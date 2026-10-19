@@ -14,6 +14,9 @@ public class NetPackageResponse {
     private String companyId;
     private BigDecimal price;
     private String packageCategory;
+
+    /** HOTSPOT or TV. */
+    private String serviceType;
     private String validityType;
     private Integer validityValue;
     private String bandwidthType;

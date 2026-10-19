@@ -33,16 +33,19 @@ public class CustomerController {
     }
 
   
-    @Operation(summary = "Get all customers (paginated)")
+    @Operation(summary = "Get all customers (paginated, newest first; optional active, type and search filters)")
     @RequiresPermission(menu = "CUSTOMERS_ALL")
     @GetMapping
     public ResponseEntity<ApiResponse<Page<CustomerResponse>>> getAll(
             @RequestParam(defaultValue = "0") int page,
-            @RequestParam(defaultValue = "10") int size) {
+            @RequestParam(defaultValue = "10") int size,
+            @RequestParam(required = false) Boolean isActive,
+            @RequestParam(required = false) String custtype,
+            @RequestParam(required = false) String search) {
 
         return ResponseFactory.success(
                 "Customers retrieved",
-                customerService.getAll(page, size)
+                customerService.getAll(page, size, isActive, custtype, search)
         );
     }
 
@@ -87,6 +90,15 @@ public class CustomerController {
     public ResponseEntity<ApiResponse<String>> changePassword(@PathVariable Long idxno,@RequestParam String newPassword) {
         customerService.changePassword(idxno, newPassword);
         return ResponseFactory.success("Password updated successfully (RADIUS synced)","OK");
+    }
+
+    @Operation(summary = "Change PPPoE username", description = "Renames the customer, their PPPoE account and RADIUS login together; the customer's router must dial the new name.")
+    @RequiresPermission(menu = "CUSTOMERS", action = com.ikonex.ibs_api.security.permission.Action.EDIT)
+    @PatchMapping("/{idxno}/pppoe-username")
+    public ResponseEntity<ApiResponse<CustomerResponse>> changePppoeUsername(@PathVariable Long idxno,
+                                                                             @RequestBody java.util.Map<String, String> body) {
+        CustomerResponse response = customerService.changePppoeUsername(idxno, body == null ? null : body.get("username"));
+        return ResponseFactory.success("PPPoE username changed", response);
     }
 
   

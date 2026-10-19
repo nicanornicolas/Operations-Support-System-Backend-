@@ -19,6 +19,7 @@ public interface PppoeAccountRepository extends JpaRepository<PppoeAccount, UUID
     List<String> findUsernamesLowerIn(@org.springframework.data.repository.query.Param("usernames") java.util.Collection<String> usernames);
     List<PppoeAccount> findByCustomerId(UUID customerId);
     List<PppoeAccount> findByCustomerIdxno(Long customerIdxno);
+    List<PppoeAccount> findByCustomerIdxnoIn(java.util.Collection<Long> customerIdxnos);
     boolean existsByCustomerId(UUID customerId);
     long countByNetworkDeviceId(Long networkDeviceId);
 

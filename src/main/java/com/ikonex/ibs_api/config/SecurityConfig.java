@@ -287,10 +287,7 @@ public class SecurityConfig {
                     .hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "03")
                 .requestMatchers("/api/v1/system/users/**")
                     .hasAnyRole("SYSADMIN", "ADMIN", "01")
-                .requestMatchers(
-                    "/swagger-ui/**", "/v3/api-docs/**", "/swagger-ui.html",
-                    "/actuator/**",                             // Allow health checks
-
+                .requestMatchers("/actuator/**",                         
                     // Authentication Endpoints (explicitly listed - no wildcards)
                     "/api/v1/auth/userlogin",
                     "/api/v1/auth/userlogin/verify",
@@ -300,7 +297,7 @@ public class SecurityConfig {
                     "/api/v1/auth/sysadminlogin/verify",
                     "/api/v1/auth/step-up/verify",
                     "/api/v1/auth/account-type",
-
+                    "/api/v1/auth/identify",
                     // ==========================================================
                     // PUBLIC ALLOW-LIST (captive portal + Safaricom only)
                     // Hotspot admin ops are role-gated below. /api/payments/**
@@ -342,7 +339,6 @@ public class SecurityConfig {
                             getClientIp(context.getRequest())
                     )))
                 .requestMatchers("/api/v1/pppoe/packages", "/api/v1/pppoe/packages/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
-                .requestMatchers(HttpMethod.POST, "/api/v1/pppoe/accounts").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
                 .requestMatchers(HttpMethod.GET, "/api/v1/pppoe/accounts/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
                 .requestMatchers(HttpMethod.PATCH, "/api/v1/pppoe/accounts/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
                 // assigning a package and renewing give service without a payment: staff only
@@ -370,7 +366,8 @@ public class SecurityConfig {
                 // signed portal token; eligible/initiate/status accept that token OR a JWT and
                 // authenticate in TvCallerResolver, so they are permitted at URL level. Any
                 // other /api/v1/tv path stays role-gated.
-                .requestMatchers(HttpMethod.POST, "/api/v1/tv/devices/verify", "/api/v1/tv/payments/initiate").permitAll()
+                .requestMatchers(HttpMethod.POST, "/api/v1/tv/devices/verify", "/api/v1/tv/payments/initiate",
+                        "/api/v1/tv/vouchers/redeem").permitAll()
                 .requestMatchers(HttpMethod.GET, "/api/v1/tv/packages/eligible", "/api/v1/tv/payments/*/status",
                         "/api/v1/tv/devices/nearby").permitAll()
                 .requestMatchers("/api/v1/tv/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "03", "CUSTOMER", "05")
@@ -441,6 +438,7 @@ public class SecurityConfig {
                 // The customer register is a staff screen: no investor (04) or customer (05) login.
                 // Finance (03) reads and edits but does not create or delete a customer.
                 .requestMatchers(HttpMethod.POST, "/api/v1/customers").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
+                .requestMatchers(HttpMethod.PATCH, "/api/v1/customers/*/pppoe-username").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
                 .requestMatchers(HttpMethod.DELETE, "/api/v1/customers/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
                 .requestMatchers("/api/v1/customers", "/api/v1/customers/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "03")
                 // Package catalogue: staff read it, the company admin and management change it.
@@ -467,7 +465,7 @@ public class SecurityConfig {
         CorsConfiguration configuration = new CorsConfiguration();
 
         // Allows pattern wildcards WITH allowCredentials(true)
-        configuration.setAllowedOriginPatterns(HOTSPOT_ALLOWED_ORIGIN_PATTERNS);
+        configuration.setAllowedOriginPatterns(allowedOriginPatterns());
 
         configuration.setAllowedMethods(List.of("GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"));
         configuration.setAllowedHeaders(List.of("*"));
@@ -480,6 +478,30 @@ public class SecurityConfig {
         UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
         source.registerCorsConfiguration("/**", configuration);
         return source;
+    }
+
+    /**
+     * Sites whose browser pages may call this API: the hotspot/portal list above, the Ikonex
+     * domains, and any extra ones in CORS_ALLOWED_ORIGINS (comma separated, e.g.
+     * https://a.com,https://*.b.com). A bare "*" is ignored: with credentials allowed it
+     * would let every website call the API as the signed-in user.
+     */
+    private List<String> allowedOriginPatterns() {
+        List<String> origins = new java.util.ArrayList<>(HOTSPOT_ALLOWED_ORIGIN_PATTERNS);
+        origins.add("https://ikonexsystem.com");
+        origins.add("https://*.ikonexsystem.com");
+        origins.add("https://ikonexsystems.com");
+        origins.add("https://*.ikonexsystems.com");
+        String extra = environment.getProperty("cors.allowed-origins",
+                environment.getProperty("CORS_ALLOWED_ORIGINS", ""));
+        for (String origin : extra.split(",")) {
+            String o = origin.trim();
+            if (!o.isEmpty() && !"*".equals(o) && !origins.contains(o)) {
+                origins.add(o);
+            }
+        }
+        log.info("CORS allowed origins: {}", origins);
+        return origins;
     }
 
     @Bean

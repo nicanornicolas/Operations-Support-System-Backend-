@@ -323,10 +323,11 @@ public class DashboardMetricsRepository {
     public AlertCounts alertCounts(String scope, LocalDateTime from, LocalDateTime to, LocalDateTime now) {
         String sql = """
                 SELECT
+                    -- Rejected sign-ins are kept 24 hours (owner decision 2026-10-18), so this
+                    -- counts the last 24 hours whatever the period asked for.
                     (SELECT COUNT(*) FROM radpostauth rp
                      WHERE rp.reply = 'Access-Reject'
-                       AND rp.authdate >= CAST(:from AS timestamp) AT TIME ZONE 'Africa/Nairobi'
-                       AND rp.authdate < CAST(:to AS timestamp) AT TIME ZONE 'Africa/Nairobi'
+                       AND rp.authdate >= now() - interval '24 hours'
                        AND (%s OR EXISTS (SELECT 1 FROM pppoe_accounts pa
                                           WHERE pa.username = rp.username
                                             AND pa.company_id = CAST(:scope AS varchar)))) AS failed_pppoe,

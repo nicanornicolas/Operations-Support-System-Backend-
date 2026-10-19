@@ -85,6 +85,10 @@ public class CompanyService {
     @Transactional
     public CompanyResponse createCompany(CompanyRequest request) {
         String code = request.getCode().trim().toUpperCase();
+        if (!code.matches("^CMP-([A-Z]{3}-[0-9]{3}|[0-9]{4,})$")) {
+            throw new ApiException("Company code must look like CMP-ABC-001 or CMP-1001 (got: " + code + ")",
+                    HttpStatus.BAD_REQUEST);
+        }
         if (companyRepository.existsByCode(code)) {
             throw new ApiException("Company code already exists: " + code, HttpStatus.CONFLICT);
         }
@@ -95,7 +99,6 @@ public class CompanyService {
                 .isActive(true)
                 .build();
         company = companyRepository.saveAndFlush(company);
-        // known to the tenant registry at once: the company can be selected and bound without a restart
         eventPublisher.publishEvent(new com.ikonex.ibs_api.platform.tenancy.TenantProvisionedEvent(company.getId(), company.getCode()));
 
         auditLogService.log(

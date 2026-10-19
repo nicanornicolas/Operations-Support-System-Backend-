@@ -78,6 +78,18 @@ public class ServiceEntitlement {
     @Column(name = "company_id", nullable = false)
     private UUID companyId;
 
+    /** Set while customer care has paused this access (status SUSPENDED). */
+    @Column(name = "paused_at")
+    private java.time.OffsetDateTime pausedAt;
+
+    /** Time given back on resume; null unless paused. */
+    @Column(name = "paused_remaining_seconds")
+    private Long pausedRemainingSeconds;
+
+    @Builder.Default
+    @Column(name = "pause_count", nullable = false)
+    private Integer pauseCount = 0;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private LocalDateTime createdAt;
 

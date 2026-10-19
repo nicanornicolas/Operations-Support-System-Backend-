@@ -18,6 +18,9 @@ public class NetPackageRequest {
 
     private String packageCategory;
 
+    /** HOTSPOT (default) or TV. TV packages are sold only on the TV portal, hotspot ones only on the hotspot portal. */
+    private String serviceType;
+
     private String validityType;
 
     @Min(value = 1, message = "Validity value must be at least 1")

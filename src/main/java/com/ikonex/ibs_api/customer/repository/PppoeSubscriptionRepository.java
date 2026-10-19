@@ -27,6 +27,7 @@ public interface PppoeSubscriptionRepository extends JpaRepository<PppoeSubscrip
     List<PppoeSubscription> findByExpiryDateAndStatusInAndTenantId(
             LocalDate date, Collection<PppoeSubscriptionStatus> statuses, UUID tenantId);
     List<PppoeSubscription> findByCustomerId(UUID customerId);
+    List<PppoeSubscription> findByCustomerIdIn(java.util.Collection<UUID> customerIds);
     List<PppoeSubscription> findByCustomerIdxno(Long customerIdxno);
     List<PppoeSubscription> findByAccount_Id(UUID accountId);
     List<PppoeSubscription> findByAccountIdInAndStatusAndExpiryDateGreaterThan(
