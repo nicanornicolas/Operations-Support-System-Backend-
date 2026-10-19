@@ -101,7 +101,7 @@ public class InboxService {
             try {
                 emitter.send(SseEmitter.event().name("alert").id(String.valueOf(log.getIdxno())).data(item));
             } catch (IOException | IllegalStateException e) {
-                removeStream(log.getRecipientUserRef(), emitter);
+                endStream(log.getRecipientUserRef(), emitter, e);
             }
         }
     }
@@ -113,9 +113,19 @@ public class InboxService {
             try {
                 emitter.send(SseEmitter.event().comment("keep-alive"));
             } catch (IOException | IllegalStateException e) {
-                removeStream(user, emitter);
+                endStream(user, emitter, e);
             }
         }));
+    }
+
+    /** Drops the stream and ends its request, which otherwise stayed open on the server until it timed out. */
+    private void endStream(String userRef, SseEmitter emitter, Exception cause) {
+        removeStream(userRef, emitter);
+        try {
+            emitter.completeWithError(cause);
+        } catch (RuntimeException ignored) {
+            // already completed
+        }
     }
 
     private void removeStream(String userRef, SseEmitter emitter) {

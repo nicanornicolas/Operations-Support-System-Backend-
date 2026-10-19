@@ -22,12 +22,16 @@ import java.util.concurrent.CopyOnWriteArrayList;
 @Slf4j
 public class RouterTelemetryBroker {
 
-    private static final long NEVER_TIMEOUT = 0L;
+    /**
+     * A stream that never timed out stayed open on the server after the browser had gone
+     * whenever its end went unnoticed. The monitor page reconnects by itself.
+     */
+    static final long STREAM_TIMEOUT_MS = 30 * 60 * 1000L;
 
     private final Map<Long, List<SseEmitter>> subscribers = new ConcurrentHashMap<>();
 
     public SseEmitter subscribe(Long routerId) {
-        SseEmitter emitter = new SseEmitter(NEVER_TIMEOUT);
+        SseEmitter emitter = new SseEmitter(STREAM_TIMEOUT_MS);
         emitter.onCompletion(() -> unsubscribe(routerId, emitter));
         emitter.onTimeout(() -> unsubscribe(routerId, emitter));
         emitter.onError(error -> unsubscribe(routerId, emitter));
@@ -48,7 +52,7 @@ public class RouterTelemetryBroker {
                         .data(snapshot));
             } catch (IOException e) {
                 log.debug("Emitter for router {} disconnected while publishing", routerId);
-                unsubscribe(routerId, emitter);
+                end(routerId, emitter, e);
             }
         });
     }
@@ -59,9 +63,22 @@ public class RouterTelemetryBroker {
             try {
                 emitter.send(SseEmitter.event().comment("ping"));
             } catch (IOException e) {
-                unsubscribe(routerId, emitter);
+                end(routerId, emitter, e);
             }
         }));
+    }
+
+    /**
+     * Drops the stream and also ends its request: only dropping it from the list left the
+     * request open on the server, with whatever it held, until the app restarted.
+     */
+    void end(Long routerId, SseEmitter emitter, IOException cause) {
+        unsubscribe(routerId, emitter);
+        try {
+            emitter.completeWithError(cause);
+        } catch (RuntimeException ignored) {
+            // already completed
+        }
     }
 
     private void unsubscribe(Long routerId, SseEmitter emitter) {
