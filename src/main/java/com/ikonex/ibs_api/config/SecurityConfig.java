@@ -339,7 +339,6 @@ public class SecurityConfig {
                             getClientIp(context.getRequest())
                     )))
                 .requestMatchers("/api/v1/pppoe/packages", "/api/v1/pppoe/packages/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
-                .requestMatchers(HttpMethod.POST, "/api/v1/pppoe/accounts").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
                 .requestMatchers(HttpMethod.GET, "/api/v1/pppoe/accounts/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
                 .requestMatchers(HttpMethod.PATCH, "/api/v1/pppoe/accounts/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
                 // assigning a package and renewing give service without a payment: staff only
@@ -439,6 +438,7 @@ public class SecurityConfig {
                 // The customer register is a staff screen: no investor (04) or customer (05) login.
                 // Finance (03) reads and edits but does not create or delete a customer.
                 .requestMatchers(HttpMethod.POST, "/api/v1/customers").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
+                .requestMatchers(HttpMethod.PATCH, "/api/v1/customers/*/pppoe-username").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
                 .requestMatchers(HttpMethod.DELETE, "/api/v1/customers/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
                 .requestMatchers("/api/v1/customers", "/api/v1/customers/**").hasAnyRole("SYSADMIN", "ADMIN", "01", "02", "03")
                 // Package catalogue: staff read it, the company admin and management change it.

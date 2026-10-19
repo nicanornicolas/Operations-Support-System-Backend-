@@ -1,5 +1,6 @@
 package com.ikonex.ibs_api.customer.service;
 
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
@@ -43,6 +44,7 @@ public class CustomerService {
     private final com.ikonex.ibs_api.customer.repository.PppoePackageRepository pppoePackageRepository;
     private final com.ikonex.ibs_api.networkdevice.repository.NetworkDeviceRepository networkDeviceRepository;
     private final SubscriptionService subscriptionService;
+    private final MikrotikService mikrotikService;
 
  
     /**
@@ -87,8 +89,10 @@ public class CustomerService {
 
         com.ikonex.ibs_api.networkdevice.entity.NetworkDevice router =
                 resolveServingRouter(request.getNetworkDeviceId(), companyId);
-        if (router != null && pppoeAccountRepository.findByUsername(username).isPresent())
-            throw new ApiException("Username already exists", HttpStatus.CONFLICT);
+        if (router != null) {
+            username = requirePppoeUsername(username);
+            requirePppoeUsernameFree(username, null, null);
+        }
 
         CustomerUser user = CustomerUser.builder()
                 .username(username)
@@ -132,7 +136,9 @@ public class CustomerService {
         radiusUserService.createUser(
                 user.getUsername(),
                 request.getPassword(),
-                packageName,
+                // a PPPoE customer's speed limit comes from the package assigned later, never
+                // from a package name (MikroTik cannot read "Bronze Package" as a limit)
+                router != null ? null : packageName,
                 expiryDate
         );
         if (!hasServicePeriod) {
@@ -416,7 +422,31 @@ public class CustomerService {
             throw new ApiException("Only customer accounts can be deleted here. Staff and investor accounts are "
                     + "managed under System Users.", HttpStatus.CONFLICT);
         }
+        // A PPPoE login outlives nothing it belongs to: a customer still holding paid time is not
+        // deleted (deactivate, or change the username if that is the reason); otherwise the
+        // account and its RADIUS login go with the customer, so the router stops letting them in.
+        var accounts = pppoeAccountRepository.findByCustomerIdxno(id);
+        if (!accounts.isEmpty()) {
+            LocalDate today = LocalDate.now(EAT_ZONE);
+            var running = pppoeSubscriptionRepository.findByAccountIdInAndStatusAndExpiryDateGreaterThan(
+                    accounts.stream().map(com.ikonex.ibs_api.customer.entity.PppoeAccount::getId).toList(),
+                    com.ikonex.ibs_api.customer.enums.PppoeSubscriptionStatus.ACTIVE, today);
+            if (!running.isEmpty()) {
+                LocalDate until = running.stream().map(com.ikonex.ibs_api.customer.entity.PppoeSubscription::getExpiryDate)
+                        .max(LocalDate::compareTo).orElse(today);
+                throw new ApiException("This customer has a running PPPoE subscription until " + until
+                        + ". Deactivate the customer instead, or change their PPPoE username if that is why "
+                        + "you are deleting them.", HttpStatus.CONFLICT);
+            }
+        }
         try {
+            for (var account : accounts) {
+                radiusUserService.deleteLogin(account.getUsername());
+                pppoeAccountRepository.delete(account);
+            }
+            if (!accounts.isEmpty()) {
+                radiusUserService.deleteLogin(user.getUsername());
+            }
             subscriberRepository.findByUserIdxno(id).ifPresent(subscriberRepository::delete);
             customerUserRepository.delete(user);
             customerUserRepository.flush();
@@ -424,6 +454,17 @@ public class CustomerService {
             log.warn("Customer {} not deleted, still referenced: {}", id, e.getMostSpecificCause().getMessage());
             throw new ApiException("This customer has linked records (tickets, expenses, equipment or history) "
                     + "and cannot be deleted. Deactivate the customer instead.", HttpStatus.CONFLICT);
+        }
+        // the login is gone; drop a session still open on the router (best effort)
+        accounts.forEach(this::disconnectBestEffort);
+    }
+
+    private void disconnectBestEffort(com.ikonex.ibs_api.customer.entity.PppoeAccount account) {
+        try {
+            mikrotikService.disconnectUser(account);
+        } catch (RuntimeException ex) {
+            log.warn("PPPoE session of {} not dropped on router {}; its login is removed, so it ends at the next sign-in: {}",
+                    account.getUsername(), account.getRouterIp(), ex.getMessage());
         }
     }
 
@@ -545,8 +586,20 @@ public class CustomerService {
  public CustomerResponse update(Long userIdxno, CustomerRequest request) {
 
      CustomerUser user = findUserOrThrow(userIdxno);
+     // A PPPoE customer's username and password are their router's login: they change together
+     // with the account and every RADIUS entry, and the package's settings stay in place.
+     var pppoeAccounts = pppoeAccountRepository.findByCustomerIdxno(userIdxno);
+     boolean pppoe = !pppoeAccounts.isEmpty();
+     if (pppoe && request.getDuration() != null && request.getUnit() != null) {
+         throw new ApiException("A PPPoE customer's time comes from their package: assign a package or renew instead.",
+                 HttpStatus.BAD_REQUEST);
+     }
 
-     user.setUsername(request.getUsername());
+     if (!pppoe) {
+         user.setUsername(request.getUsername());
+     } else if (hasText(request.getUsername()) && !request.getUsername().trim().equals(user.getUsername())) {
+         renamePppoeLogin(user, pppoeAccounts, request.getUsername());
+     }
      user.setFirstname(request.getFirstname());
      user.setOtherName(request.getLname());
      // unique columns: an empty value is stored as "none", never as ""
@@ -555,14 +608,17 @@ public class CustomerService {
      user.setIsActive(Boolean.TRUE.equals(request.getIsActive()));
 
      if (request.getPassword() != null && !request.getPassword().isBlank()) {
-         user.setPassword(passwordEncoder.encode(request.getPassword()));
-
-         radiusUserService.createUser(
-                 request.getUsername(),
-                 request.getPassword(),
-                 null,
-                 null
-         );
+         if (pppoe) {
+             changePppoePassword(user, pppoeAccounts, request.getPassword());
+         } else {
+             user.setPassword(passwordEncoder.encode(request.getPassword()));
+             radiusUserService.createUser(
+                     request.getUsername(),
+                     request.getPassword(),
+                     null,
+                     null
+             );
+         }
          refuseUntilFirstRenewal(user);
      }
 
@@ -629,10 +685,19 @@ public class CustomerService {
 	  }
 	
 	  CustomerUser user = findUserOrThrow(userIdxno);
-	
+	  var pppoeAccounts = pppoeAccountRepository.findByCustomerIdxno(userIdxno);
+
+	  if (!pppoeAccounts.isEmpty()) {
+	      // only the password entries change: the package's speed limit and expiry stay
+	      changePppoePassword(user, pppoeAccounts, newPassword);
+	      customerUserRepository.save(user);
+	      refuseUntilFirstRenewal(user);
+	      return;
+	  }
+
 	  user.setPassword(passwordEncoder.encode(newPassword));
 	  customerUserRepository.save(user);
-	
+
 	  radiusUserService.createUser(
 	          user.getUsername(),
 	          newPassword,
@@ -641,4 +706,89 @@ public class CustomerService {
 	  );
 	  refuseUntilFirstRenewal(user);
 	 }
+
+    /**
+     * Changes a PPPoE customer's username to the one their router dials. The customer, the
+     * account and every RADIUS entry (password, package settings, refusal) move together.
+     * The customer's router must dial the new name from now on.
+     */
+    @Transactional
+    public CustomerResponse changePppoeUsername(Long userIdxno, String requested) {
+        CustomerUser user = findUserOrThrow(userIdxno);
+        var accounts = pppoeAccountRepository.findByCustomerIdxno(userIdxno);
+        if (accounts.isEmpty()) {
+            throw new ApiException("This customer has no PPPoE account.", HttpStatus.CONFLICT);
+        }
+        renamePppoeLogin(user, accounts, requested);
+        customerUserRepository.save(user);
+        return toResponse(user, subscriberRepository.findByUserIdxno(userIdxno).orElse(null));
+    }
+
+    /**
+     * A PPPoE username is taken as the customer's router dials it: letters, digits, spaces and
+     * {@code @ . _ - : /} (what FreeRADIUS matches without escaping), at most 64 characters.
+     * Only the ends are trimmed.
+     */
+    private static final java.util.regex.Pattern PPPOE_USERNAME = java.util.regex.Pattern.compile("[A-Za-z0-9 @._:/-]{1,64}");
+
+    private String requirePppoeUsername(String requested) {
+        String username = requested == null ? "" : requested.trim();
+        if (!PPPOE_USERNAME.matcher(username).matches()) {
+            throw new ApiException("A PPPoE username may hold letters, numbers, spaces and @ . _ - : / (up to 64 characters).",
+                    HttpStatus.BAD_REQUEST);
+        }
+        return username;
+    }
+
+    /**
+     * Refuses a username another customer, PPPoE account or RADIUS login already uses; names
+     * that differ only in capitals count as the same. {@code ownLogin} is the caller's current
+     * name, so a change of capitals alone is allowed. Other companies' rows are hidden by row
+     * security; an exact duplicate there is still refused by the unique keys.
+     */
+    private void requirePppoeUsernameFree(String username, Long ownUserIdxno, String ownLogin) {
+        String lower = username.toLowerCase(java.util.Locale.ROOT);
+        boolean ownName = ownLogin != null && ownLogin.toLowerCase(java.util.Locale.ROOT).equals(lower);
+        boolean takenByCustomer = customerUserRepository.findAnyByUsernameLowerIn(List.of(lower)).stream()
+                .anyMatch(u -> !u.getIdxno().equals(ownUserIdxno));
+        if (takenByCustomer || (!ownName && !pppoeAccountRepository.findUsernamesLowerIn(List.of(lower)).isEmpty())) {
+            throw new ApiException("Username already exists", HttpStatus.CONFLICT);
+        }
+        if (!ownName && radiusUserService.loginExists(username)) {
+            throw new ApiException("That name is already a sign-in in RADIUS (a voucher, a device or another login).",
+                    HttpStatus.CONFLICT);
+        }
+    }
+
+    private void renamePppoeLogin(CustomerUser user,
+                                  List<com.ikonex.ibs_api.customer.entity.PppoeAccount> accounts,
+                                  String requested) {
+        if (accounts.size() != 1) {
+            throw new ApiException("This customer has more than one PPPoE account; their username cannot be changed here.",
+                    HttpStatus.CONFLICT);
+        }
+        String username = requirePppoeUsername(requested);
+        var account = accounts.get(0);
+        String from = account.getUsername();
+        if (username.equals(from) && username.equals(user.getUsername())) {
+            return;
+        }
+        requirePppoeUsernameFree(username, user.getIdxno(), from);
+        user.setUsername(username);
+        account.setUsername(username);
+        pppoeAccountRepository.save(account);
+        radiusUserService.renameLogin(from, username);
+        log.info("PPPoE username of customer {} changed from '{}' to '{}'", user.getIdxno(), from, username);
+    }
+
+    private void changePppoePassword(CustomerUser user,
+                                     List<com.ikonex.ibs_api.customer.entity.PppoeAccount> accounts,
+                                     String password) {
+        user.setPassword(passwordEncoder.encode(password));
+        for (var account : accounts) {
+            account.setPasswordHash(user.getPassword());
+            radiusUserService.replacePassword(account.getUsername(), password);
+        }
+        pppoeAccountRepository.saveAll(accounts);
+    }
 }

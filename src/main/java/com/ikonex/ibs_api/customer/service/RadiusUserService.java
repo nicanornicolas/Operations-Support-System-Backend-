@@ -166,6 +166,43 @@ public class RadiusUserService {
         jdbcTemplate.update("DELETE FROM radcheck WHERE username = ? AND attribute = 'Auth-Type'", username);
     }
 
+    /**
+     * Replaces only the password entries of a login. Its package settings (speed limit, expiry,
+     * caps) and any refusal stay as they are, unlike {@link #createUser}, which rewrites them all.
+     */
+    public void replacePassword(String username, String password) {
+        RadiusLoginEntries.claim(jdbcTemplate, List.of(username));
+        var hashes = passwordHashService.generateTripleHashes(password);
+        jdbcTemplate.update("DELETE FROM radcheck WHERE username = ? AND attribute IN ('Cleartext-Password', 'NT-Password', 'MD5-Password')",
+                username);
+        jdbcTemplate.batchUpdate("INSERT INTO radcheck (username, attribute, op, value) VALUES (?, ?, ':=', ?)", List.of(
+                new Object[]{ username, "Cleartext-Password", password },
+                new Object[]{ username, "NT-Password", hashes.ntPassword() },
+                new Object[]{ username, "MD5-Password", hashes.md5Password() }));
+    }
+
+    /** Moves every RADIUS entry of a login (password, settings, groups) to a new username. */
+    public void renameLogin(String fromUsername, String toUsername) {
+        RadiusLoginEntries.claim(jdbcTemplate, List.of(fromUsername));
+        jdbcTemplate.update("UPDATE radcheck SET username = ? WHERE username = ?", toUsername, fromUsername);
+        jdbcTemplate.update("UPDATE radreply SET username = ? WHERE username = ?", toUsername, fromUsername);
+        jdbcTemplate.update("UPDATE radusergroup SET username = ? WHERE username = ?", toUsername, fromUsername);
+    }
+
+    /** True when a RADIUS login with this name exists, ignoring capitals (visible rows only). */
+    public boolean loginExists(String username) {
+        Boolean found = jdbcTemplate.queryForObject(
+                "SELECT EXISTS (SELECT 1 FROM radcheck WHERE LOWER(username) = LOWER(?))", Boolean.class, username);
+        return Boolean.TRUE.equals(found);
+    }
+
+    /** Removes a login from RADIUS: the router refuses it from the next sign-in. */
+    public void deleteLogin(String username) {
+        jdbcTemplate.update("DELETE FROM radcheck WHERE username = ?", username);
+        jdbcTemplate.update("DELETE FROM radreply WHERE username = ?", username);
+        jdbcTemplate.update("DELETE FROM radusergroup WHERE username = ?", username);
+    }
+
     public void createUsersBatch(List<RadiusUserBatchRequest> requests) {
         if (requests == null || requests.isEmpty()) {
             return;

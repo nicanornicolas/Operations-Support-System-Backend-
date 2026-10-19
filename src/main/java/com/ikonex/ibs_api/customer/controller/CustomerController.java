@@ -92,6 +92,15 @@ public class CustomerController {
         return ResponseFactory.success("Password updated successfully (RADIUS synced)","OK");
     }
 
+    @Operation(summary = "Change PPPoE username", description = "Renames the customer, their PPPoE account and RADIUS login together; the customer's router must dial the new name.")
+    @RequiresPermission(menu = "CUSTOMERS", action = com.ikonex.ibs_api.security.permission.Action.EDIT)
+    @PatchMapping("/{idxno}/pppoe-username")
+    public ResponseEntity<ApiResponse<CustomerResponse>> changePppoeUsername(@PathVariable Long idxno,
+                                                                             @RequestBody java.util.Map<String, String> body) {
+        CustomerResponse response = customerService.changePppoeUsername(idxno, body == null ? null : body.get("username"));
+        return ResponseFactory.success("PPPoE username changed", response);
+    }
+
   
     @Operation(summary = "Delete customer")
     @RequiresPermission(menu = "CUSTOMERS")
