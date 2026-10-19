@@ -193,6 +193,7 @@ public class TicketService {
         Ticket ticket = findTicket(ticketId);
 
         validateStatusTransition(ticket.getStatus(), newStatus);
+        boolean changed = ticket.getStatus() != newStatus;
 
         ticket.setStatus(newStatus);
         ticket.setUpdatedAt(LocalDateTime.now());
@@ -203,7 +204,11 @@ public class TicketService {
             ticket.setClosedAt(LocalDateTime.now());
         }
 
-        return mapToResponse(ticketRepository.save(ticket));
+        Ticket saved = ticketRepository.save(ticket);
+        if (changed) {
+            notifyStatusChange(saved);
+        }
+        return mapToResponse(saved);
     }
 
     private void validateStatusTransition(TicketStatus currentStatus, TicketStatus newStatus) {
@@ -505,6 +510,32 @@ public class TicketService {
         ticket.setPppoeUsername(account.getUsername());
         ticket.setPppoeRouterIp(account.getRouterIp());
         ticket.setPppoeAccountStatus(account.getStatus() != null ? account.getStatus().name() : null);
+    }
+
+    /** Tells the customer what happened to their ticket. Assignment to an agent is internal and not sent. */
+    private void notifyStatusChange(Ticket ticket) {
+        if (ticket.getCustomer() == null || ticket.getCustomer().getEmail() == null
+                || ticket.getCustomer().getEmail().isBlank()) {
+            return;
+        }
+        String update = switch (ticket.getStatus()) {
+            case IN_PROGRESS -> "We are working on it now.";
+            case RESOLVED -> "We have resolved it. If the problem is still there, reply or call us and we will reopen it.";
+            case CLOSED -> "It is now closed.";
+            case OPEN -> "It has been reopened and is waiting for an agent.";
+            default -> null;
+        };
+        if (update == null) {
+            return;
+        }
+        String subject = "Ticket " + ticket.getTicketNumber() + ": " + ticket.getStatus().name().replace('_', ' ').toLowerCase();
+        String body = String.format("Dear %s,\n\nAn update on your ticket %s (%s).\n\n%s",
+                ticket.getCustomer().getFullName(), ticket.getTicketNumber(), ticket.getTitle(), update);
+        try {
+            emailService.send(ticket.getCustomer().getEmail(), subject, body, false);
+        } catch (RuntimeException e) {
+            log.warn("Ticket {} status email not sent: {}", ticket.getTicketNumber(), e.getMessage());
+        }
     }
 
     private void notifyTicketCreation(Ticket ticket) {
