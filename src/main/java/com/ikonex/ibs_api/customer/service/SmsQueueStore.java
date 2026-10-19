@@ -29,6 +29,16 @@ public class SmsQueueStore {
      */
     @Transactional
     public List<Claimed> claim(UUID tenantId, int limit) {
+        return claim(tenantId, limit, true);
+    }
+
+    /**
+     * Operational messages (priority 0) always go before promotions (priority 1); promotions are
+     * taken only when {@code promotionsAllowed} (inside their sending hours and below their share
+     * of the daily limit, see SmsDispatcher).
+     */
+    @Transactional
+    public List<Claimed> claim(UUID tenantId, int limit, boolean promotionsAllowed) {
         return jdbcTemplate.query("""
                 UPDATE sms_messages m
                 SET status = 'SENDING', attempts = m.attempts + 1, processed_at = now()
@@ -36,14 +46,15 @@ public class SmsQueueStore {
                     SELECT q.id FROM sms_messages q
                     WHERE q.tenant_id = ? AND q.status = 'QUEUED' AND q.direction = 'OUTBOUND'
                       AND (q.next_attempt_at IS NULL OR q.next_attempt_at <= now())
-                    ORDER BY q.id
+                      AND (q.priority = 0 OR ?)
+                    ORDER BY q.priority, q.id
                     LIMIT ?
                     FOR UPDATE SKIP LOCKED
                 )
                 RETURNING m.id, m.phone_number, m.content, m.attempts
                 """, (rs, i) -> new Claimed(rs.getLong("id"), rs.getString("phone_number"),
                         rs.getString("content"), rs.getInt("attempts")),
-                tenantId, limit);
+                tenantId, promotionsAllowed, limit);
     }
 
     /** Messages handed to the provider for this company since midnight, Nairobi time. */
@@ -101,6 +112,15 @@ public class SmsQueueStore {
      */
     @Transactional
     public int expireStale(UUID tenantId, int maxAgeMinutes) {
+        return expireStale(tenantId, maxAgeMinutes, 72);
+    }
+
+    /**
+     * As above; promotions (priority 1) are kept {@code promotionMaxAgeHours} instead, because a
+     * campaign larger than the day's allowance is sent over several days.
+     */
+    @Transactional
+    public int expireStale(UUID tenantId, int maxAgeMinutes, int promotionMaxAgeHours) {
         jdbcTemplate.update("""
                 UPDATE sms_messages
                 SET status = 'FAILED', last_error = 'Outcome unknown: the server stopped while sending. Not resent.'
@@ -110,8 +130,14 @@ public class SmsQueueStore {
                 UPDATE sms_messages
                 SET status = 'EXPIRED', processed_at = now(),
                     last_error = COALESCE(last_error || ' | ', '') || 'Not sent within ' || ? || ' minutes'
-                WHERE tenant_id = ? AND status = 'QUEUED' AND sent_at < now() - make_interval(mins => ?)
-                """, maxAgeMinutes, tenantId, maxAgeMinutes);
+                WHERE tenant_id = ? AND status = 'QUEUED' AND priority = 0 AND sent_at < now() - make_interval(mins => ?)
+                """, maxAgeMinutes, tenantId, maxAgeMinutes)
+                + jdbcTemplate.update("""
+                UPDATE sms_messages
+                SET status = 'EXPIRED', processed_at = now(),
+                    last_error = COALESCE(last_error || ' | ', '') || 'Promotion not sent within ' || ? || ' hours'
+                WHERE tenant_id = ? AND status = 'QUEUED' AND priority > 0 AND sent_at < now() - make_interval(hours => ?)
+                """, promotionMaxAgeHours, tenantId, promotionMaxAgeHours);
     }
 
     private static String truncate(String value, int max) {
