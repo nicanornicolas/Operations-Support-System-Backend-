@@ -2,6 +2,7 @@ package com.ikonex.ibs_api.networkdevice.service;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ikonex.ibs_api.networkdevice.client.MikrotikClient;
+import com.ikonex.ibs_api.networkdevice.client.RouterConnectGuard;
 import com.ikonex.ibs_api.networkdevice.dto.DeviceCacheData;
 import com.ikonex.ibs_api.networkdevice.entity.NetworkDevice;
 import com.ikonex.ibs_api.networkdevice.repository.NetworkDeviceRepository;
@@ -12,6 +13,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
+import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.time.LocalDateTime;
@@ -97,10 +99,15 @@ public class DeviceHealthService {
         return null;
     }
 
+    /** Always probes, never held off: this 30 s check is how a router that came back is noticed. */
     public boolean isDeviceOnline(String ipAddress, int port) {
         try (Socket socket = new Socket()) {
             socket.connect(new InetSocketAddress(ipAddress, port), connectTimeoutMs);
+            RouterConnectGuard.shared().record(ipAddress, port, null);
             return true;
+        } catch (IOException e) {
+            RouterConnectGuard.shared().record(ipAddress, port, e);
+            return false;
         } catch (Exception ignored) {
             return false;
         }
