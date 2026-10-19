@@ -118,11 +118,21 @@ public class RouterUplinkCollector {
         }
     }
 
+    /**
+     * A router that carries a site's internet: not retired, reachable by some address, and not a
+     * customer's own device. Discovery files customer equipment (CPE) under the routers too, with
+     * router_role CPE; on 19 Oct one showed on the panel as "Not checked".
+     */
+    static boolean isSiteRouter(NetworkRouter r) {
+        return !"RETIRED".equalsIgnoreCase(r.getNodeStatus())
+                && !"CPE".equalsIgnoreCase(r.getRouterRole())
+                && RouterApiLoginResolver.connectHost(r) != null;
+    }
+
     /** One pass over every router; returns the checks made (for tests and logging). */
     List<UplinkStore.Check> cycle() {
         List<NetworkRouter> routers = tenantRunner.callAsPlatform(ACTOR, () -> routerRepository.findAll().stream()
-                .filter(r -> !"RETIRED".equalsIgnoreCase(r.getNodeStatus()))
-                .filter(r -> RouterApiLoginResolver.connectHost(r) != null)
+                .filter(RouterUplinkCollector::isSiteRouter)
                 .toList());
         Map<String, WireGuardInterface.PeerStatus> peers = readPeers();
         Map<String, UplinkStore.RadiusActivity> radius = tenantRunner.callAsPlatform(ACTOR, store::radiusByNas);

@@ -98,6 +98,20 @@ class RouterUplinkCollectorTest {
     }
 
     @Test
+    void customerEquipmentAndRetiredRoutersAreNotSiteRouters() {
+        NetworkRouter site = tukutaneK();
+        NetworkRouter cpe = tukutaneK();
+        cpe.setRouterRole("CPE");
+        cpe.setVpnIp("10.10.10.10");
+        NetworkRouter retired = tukutaneK();
+        retired.setNodeStatus("RETIRED");
+
+        assertThat(RouterUplinkCollector.isSiteRouter(site)).isTrue();
+        assertThat(RouterUplinkCollector.isSiteRouter(cpe)).isFalse();
+        assertThat(RouterUplinkCollector.isSiteRouter(retired)).isFalse();
+    }
+
+    @Test
     void aRouterOfAnUnknownCompanyIsNotStored() {
         NetworkRouter router = tukutaneK();
         router.setCompanyId("CMP-GONE");

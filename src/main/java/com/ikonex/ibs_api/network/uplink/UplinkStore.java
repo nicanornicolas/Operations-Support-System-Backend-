@@ -103,6 +103,9 @@ public class UplinkStore {
                 ) c ON TRUE
                 WHERE (CAST(? AS varchar) IS NULL OR lower(r.company_id) = lower(CAST(? AS varchar)))
                   AND (CAST(? AS bigint) IS NULL OR r.idxno = CAST(? AS bigint))
+                  -- customer equipment (CPE) is not a site router; checks stored before 19 Oct are hidden
+                  AND COALESCE(upper(r.router_role), '') <> 'CPE'
+                  AND COALESCE(upper(r.node_status), '') <> 'RETIRED'
                 ORDER BY CASE c.status WHEN 'DOWN' THEN 0 WHEN 'TUNNEL_FAULT' THEN 1 WHEN 'DEGRADED' THEN 2
                                        WHEN 'UNKNOWN' THEN 3 ELSE 4 END, r.name
                 """, (rs, i) -> check(rs, true), companyCode, companyCode, routerId, routerId);
