@@ -30,8 +30,19 @@ public class MikrotikConnection implements AutoCloseable {
     }
 
     private void connect() throws IOException {
+        RouterConnectGuard guard = RouterConnectGuard.shared();
+        guard.check(ipAddress, port);
         this.socket = new Socket();
-        this.socket.connect(new InetSocketAddress(ipAddress, port), timeout);
+        try {
+            // a slow reply still gets the full read timeout; only "no answer at all" is cut short
+            this.socket.connect(new InetSocketAddress(ipAddress, port),
+                    Math.min(timeout, RouterConnectGuard.CONNECT_TIMEOUT_MS));
+        } catch (IOException e) {
+            guard.record(ipAddress, port, e);
+            this.socket.close();
+            throw e;
+        }
+        guard.record(ipAddress, port, null);
         this.socket.setSoTimeout(timeout);
         this.in = socket.getInputStream();
         this.out = socket.getOutputStream();
