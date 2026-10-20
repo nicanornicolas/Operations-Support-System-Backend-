@@ -296,12 +296,25 @@ public class NetworkDeviceService {
         String tunnelAddress = device.getVpnIp() != null && !device.getVpnIp().isBlank() ? device.getVpnIp() : address;
         boolean retire = hotspotSessionRepository.countByDeviceId(id) > 0;
 
-        provisioningSessionRepository.deleteByDeviceId(id);
-
         String publicKey = device.getWireguardPublicKey();
         if (publicKey != null && !publicKey.isBlank()) {
             wireGuardService.removePeer(publicKey);
         }
+        // Tunnels of this router's earlier commands go too, while their keys are still on record:
+        // a record that lost its key (written over before 2026-10-20) would otherwise leave its
+        // tunnel on the server for good, since a key with no record is never removed.
+        for (var session : provisioningSessionRepository.findByDeviceIdAndStatusIn(id, java.util.List.of(
+                com.ikonex.ibs_api.networkdevice.entity.ProvisioningSessionStatus.values()))) {
+            String sessionKey = session.getWireguardPublicKey();
+            if (sessionKey != null && !sessionKey.isBlank() && !sessionKey.equals(publicKey)) {
+                try {
+                    wireGuardService.removePeer(sessionKey);
+                } catch (RuntimeException ex) {
+                    log.warn("[WireGuard] Tunnel of an earlier command of {} not removed: {}", device.getName(), ex.getMessage());
+                }
+            }
+        }
+        provisioningSessionRepository.deleteByDeviceId(id);
 
         // the router record kept beside a zero-touch device carries the same tunnel address
         java.util.List<com.ikonex.ibs_api.networkdiscovery.entity.NetworkRouter> companions =
