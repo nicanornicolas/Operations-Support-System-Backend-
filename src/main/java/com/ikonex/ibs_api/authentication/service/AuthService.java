@@ -167,9 +167,7 @@ public class AuthService {
             throw new ApiException("Invalid username or password", HttpStatus.UNAUTHORIZED);
         }
 
-        if (!Boolean.TRUE.equals(user.getIsactive())) {
-            throw new ApiException("Account is inactive", HttpStatus.FORBIDDEN);
-        }
+        requireMaySignIn(user);
 
         user.setFailedLoginAttempts(0);
         userRepository.save(user);
@@ -190,6 +188,20 @@ public class AuthService {
         return session(user);
     }
 
+    static final String DEACTIVATED_MESSAGE =
+            "This account has been deactivated. Contact your service provider or administrator to have it turned back on.";
+
+    /**
+     * The same rule the sign-in look-up uses (LoginIdentity): an account signs in unless it is
+     * switched off or not allowed to sign in. A value left empty counts as allowed. Said only
+     * after the password was right, so it does not reveal whether an account exists.
+     */
+    private static void requireMaySignIn(CustomerUser user) {
+        if (Boolean.FALSE.equals(user.getIsactive()) || Boolean.FALSE.equals(user.getCanLogin())) {
+            throw new ApiException(DEACTIVATED_MESSAGE, HttpStatus.FORBIDDEN);
+        }
+    }
+
     /** Second step for staff when sign-in codes are on. Wrong codes are counted, so they are not rolled back. */
     @org.springframework.transaction.annotation.Transactional(noRollbackFor = ApiException.class)
     public AuthResponse verifySignInCode(String username, String code) {
@@ -198,9 +210,7 @@ public class AuthService {
         if (Boolean.TRUE.equals(user.getAccountLocked())) {
             throw new ApiException("Account locked. Contact administrator.", HttpStatus.FORBIDDEN);
         }
-        if (!Boolean.TRUE.equals(user.getIsactive())) {
-            throw new ApiException("Account is inactive", HttpStatus.FORBIDDEN);
-        }
+        requireMaySignIn(user);
         signInCode.verify(user.getEmail(), code);
         return session(user);
     }
