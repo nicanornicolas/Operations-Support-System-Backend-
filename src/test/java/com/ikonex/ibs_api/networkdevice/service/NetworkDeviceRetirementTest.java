@@ -103,6 +103,24 @@ class NetworkDeviceRetirementTest {
     }
 
     @Test
+    void aRecordThatLostItsKeyStillHasItsCommandsTunnelRemoved() {
+        // production, 20 Oct: Beesmart-Westlands had no key on its record; the server still
+        // held 10.8.16.2 under the key of its one command
+        device.setWireguardPublicKey(null);
+        com.ikonex.ibs_api.networkdevice.entity.ProvisioningSession command =
+                new com.ikonex.ibs_api.networkdevice.entity.ProvisioningSession();
+        command.setWireguardPublicKey("COMMAND-KEY=");
+        when(provisioningSessionRepository.findByDeviceIdAndStatusIn(org.mockito.ArgumentMatchers.eq(61L), any()))
+                .thenReturn(List.of(command));
+        when(hotspotSessionRepository.countByDeviceId(61L)).thenReturn(0L);
+
+        service.deleteDevice(61L);
+
+        verify(wireGuardService).removePeer("COMMAND-KEY=");
+        verify(provisioningSessionRepository).deleteByDeviceId(61L);
+    }
+
+    @Test
     void routerWithPppoeAccountsIsRefusedAndNothingChanges() {
         when(pppoeAccountRepository.countByNetworkDeviceId(61L)).thenReturn(3L);
 
