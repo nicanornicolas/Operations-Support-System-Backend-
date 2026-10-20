@@ -40,6 +40,7 @@ public class UplinkController {
 
     private final UplinkStore store;
     private final RouterUplinkCollector collector;
+    private final RouterContactService contactService;
     private final RouterScopeGuard routerScopeGuard;
     private final AuditLogService auditLogService;
 
@@ -58,6 +59,17 @@ public class UplinkController {
                                                                         @RequestParam(defaultValue = "24") int hours) {
         routerScopeGuard.require(routerId);
         return ResponseFactory.success("Router uplink history retrieved", store.history(routerId, hours));
+    }
+
+    @GetMapping("/router/{routerId}/contact")
+    @Operation(summary = "When the system last heard from one router, by each channel, and what to do about a silence",
+            description = "Management tunnel, customer sign-ins, login to the router, public address and its changes, "
+                    + "the server's tunnel and the router record's key, and the latest setup command. findings are "
+                    + "plain-language, worst first (RED, AMBER, INFO). Read from stored checks and the server; "
+                    + "nothing is read from the router.")
+    public ResponseEntity<ApiResponse<RouterContact>> contact(@PathVariable Long routerId) {
+        return ResponseFactory.success("Router contact retrieved",
+                contactService.contact(routerScopeGuard.require(routerId)));
     }
 
     @PostMapping("/router/{routerId}/check")

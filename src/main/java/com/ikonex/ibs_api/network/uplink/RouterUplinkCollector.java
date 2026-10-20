@@ -48,6 +48,8 @@ public class RouterUplinkCollector {
 
     static final int PROBE_THREADS = 4;
     static final int PROBE_TIMEOUT_MS = 8_000;
+    /** probe_error of a check whose login to the router failed; the contact panel looks for it. */
+    static final String LOGIN_FAILED = "the router's API could not be reached or logged in to";
     private static final String ACTOR = "job:router-uplink";
 
     private final NetworkRouterRepository routerRepository;
@@ -231,7 +233,7 @@ public class RouterUplinkCollector {
                 view = reading.view();
                 probeError = reading.notes().isEmpty() ? null : String.join("; ", reading.notes());
             } else {
-                probeError = "the router's API could not be reached or logged in to";
+                probeError = LOGIN_FAILED;
             }
         }
         UplinkVerdict.Result verdict = UplinkVerdict.decide(peer != null, handshakeAge, radiusAge, online, view);
