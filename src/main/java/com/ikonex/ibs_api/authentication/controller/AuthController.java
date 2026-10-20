@@ -137,10 +137,15 @@ public class AuthController {
      * only when the password is that account's and not the company account's. In every other
      * case the company account signs in, as before the single sign-in, so a company admin is
      * never locked out by a system administrator with the same username.
+     * <p>
+     * A company account that cannot sign in (switched off, not allowed to sign in, or deleted)
+     * never takes the sign-in from the system administrator: when the tenancy clean-up retired
+     * the company-less copies of administrators, those copies kept the administrator's password
+     * and would otherwise answer "account deactivated" to the real administrator.
      */
     private boolean signsInAsPlatformAdmin(ApiUser sysAdmin, String username, String password) {
         CustomerUser companyAccount = customerUserRepository.findByUsername(username).orElse(null);
-        if (companyAccount == null) {
+        if (companyAccount == null || !canSignIn(companyAccount)) {
             return true;
         }
         if (password == null || password.isEmpty()) {
@@ -151,6 +156,12 @@ public class AuthController {
         boolean companyPassword = companyAccount.getPassword() != null
                 && passwordEncoder.matches(password, companyAccount.getPassword());
         return sysAdminPassword && !companyPassword;
+    }
+
+    private static boolean canSignIn(CustomerUser account) {
+        return account.getDeletedAt() == null
+                && !Boolean.FALSE.equals(account.getIsactive())
+                && !Boolean.FALSE.equals(account.getCanLogin());
     }
 
     @Operation(summary = "Sign-in, second step: the emailed sign-in code (only when auth.signin-code asks for one)", security = {})
