@@ -235,6 +235,21 @@ public class RouterProvisioningService {
                 // a router provisioned before gets a new key pair: its old peer gives up the address first
                 String previousKey = device.getWireguardPublicKey();
                 if (notBlank(previousKey)) wireGuardService.removePeer(previousKey);
+                // The record may have lost its key (written over before 2026-10-20, see
+                // NetworkDeviceRepository.writeHealth) while the server still holds the address
+                // under the key of an earlier command for this router: that peer gives it up too.
+                for (ProvisioningSession earlier : sessionRepository.findByDeviceIdAndStatusIn(device.getId(),
+                        List.of(ProvisioningSessionStatus.DELIVERED, ProvisioningSessionStatus.COMPLETED,
+                                ProvisioningSessionStatus.REVOKED, ProvisioningSessionStatus.EXPIRED))) {
+                    String earlierKey = earlier.getWireguardPublicKey();
+                    if (notBlank(earlierKey) && !earlierKey.equals(previousKey) && !java.util.Objects.equals(earlier.getSessionTokenId(), session.getSessionTokenId())) {
+                        try {
+                            wireGuardService.removePeer(earlierKey);
+                        } catch (RuntimeException ex) {
+                            log.warn("[ZTP] Earlier tunnel peer of {} not removed: {}", device.getName(), ex.getMessage());
+                        }
+                    }
+                }
                 WireGuardKeyUtil.KeyPair keyPair = WireGuardKeyUtil.generateKeyPair();
                 try {
                     wireGuardService.registerZtpPeer(keyPair.publicKey(), session.getVpnIp());

@@ -186,6 +186,31 @@ class RouterProvisioningServiceTest {
     }
 
     @Test
+    void relinkingARouterWhoseRecordLostItsKeyFreesTheAddressFromTheEarlierPeer() {
+        // first linking, completed
+        when(devices.findByNameAndCompanyId("tukutane-k", COMPANY)).thenAnswer(call -> Optional.ofNullable(storedDevice));
+        String first = tokenOf(service.createBootstrapToken(request("tukutane-k"), COMPANY, null));
+        service.deliverProvisioningScript(first);
+        String firstKey = storedDevice.getWireguardPublicKey();
+        assertTrue(service.completeProvisioning(first));
+        // what happened on production: the record was written over and lost its key and status
+        storedDevice.setWireguardPublicKey(null);
+        storedDevice.setWireguardStatus("ZTP_PENDING");
+        when(sessions.findByDeviceIdAndStatusIn(org.mockito.ArgumentMatchers.eq(77L), any()))
+                .thenAnswer(call -> savedSessions.stream()
+                        .filter(session -> ((List<?>) call.getArgument(1)).contains(session.getStatus()))
+                        .toList());
+
+        String again = tokenOf(service.createBootstrapToken(request("tukutane-k"), COMPANY, null));
+        String script = service.deliverProvisioningScript(again);
+
+        assertTrue(script.contains("private-key"), "the router is linked again");
+        verify(wireGuard).removePeer(firstKey);
+        verify(wireGuard).registerZtpPeer(storedDevice.getWireguardPublicKey(), "10.8.16.1");
+        assertEquals("10.8.16.1", storedDevice.getVpnIp(), "the router keeps its tunnel address");
+    }
+
+    @Test
     void aPeerThatCannotBeRegisteredServesNoScript() {
         String token = tokenOf(service.createBootstrapToken(request("westlands-02"), COMPANY, null));
         org.mockito.Mockito.doThrow(new IllegalStateException("address already held"))
