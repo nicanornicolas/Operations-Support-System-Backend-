@@ -100,6 +100,16 @@ public class HotspotSessionService {
     private final VoucherIdempotencyService voucherIdempotencyService;
     private final ScopedQueryService scopedQueryService;
     private final ExecutorService mikrotikCleanupExecutor = Executors.newSingleThreadExecutor();
+    /**
+     * Logs a paid customer in on the router after the payment is settled. Its own threads: the
+     * M-Pesa callback used to wait for the router (7.5 s on 20 Oct over the site tunnel) before
+     * Safaricom got its answer, although the voucher already worked.
+     */
+    private final ExecutorService hotspotLoginExecutor = Executors.newFixedThreadPool(2, runnable -> {
+        Thread thread = new Thread(runnable, "hotspot-auto-login");
+        thread.setDaemon(true);
+        return thread;
+    });
     private static final AtomicBoolean timezoneLogged = new AtomicBoolean(false);
 
     @Value("${hotspot.radius.only:true}")
@@ -628,12 +638,18 @@ public class HotspotSessionService {
             TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
                 @Override
                 public void afterCommit() {
-                    loginHotspotUserByVoucher(session);
+                    queueVoucherLogin(session);
                 }
             });
         } else {
-            loginHotspotUserByVoucher(session);
+            queueVoucherLogin(session);
         }
+    }
+
+    /** The router login runs after the caller has answered, for the session's company. */
+    void queueVoucherLogin(HotspotSession session) {
+        hotspotLoginExecutor.submit(TenantTaskDecorator.forCompany(
+                session.getCompanyId(), "job:hotspot-auto-login", () -> loginHotspotUserByVoucher(session)));
     }
 
     /** Largest batch one request may mint (same ceiling as the finance batch path). */
