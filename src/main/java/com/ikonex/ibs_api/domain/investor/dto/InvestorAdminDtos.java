@@ -45,7 +45,9 @@ public final class InvestorAdminDtos {
             @NotBlank @Size(max = 120) String name,
             @NotNull LocalDate effectiveStartDate,
             LocalDate effectiveEndDate,
-            @Valid List<RuleRequest> rules) {
+            @Valid List<RuleRequest> rules,
+            /** Routers of the company the investor owns under this agreement from its start date; may be empty. */
+            List<Long> routerIds) {
     }
 
     public record AgreementUpdateRequest(

@@ -45,6 +45,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 
 /**
@@ -259,6 +260,13 @@ public class InvestorRegistryService {
         }
         audit("Agreement", "CREATE", "Agreement " + agreement.getAgreementCode() + " \"" + agreement.getName()
                 + "\" for investor " + investor.getCode() + " with " + companyCode);
+        // the routers chosen with the agreement are owned from its first day; one refused router
+        // refuses the whole agreement, so nothing is left half made
+        if (request.routerIds() != null) {
+            LocalDateTime ownedFrom = agreement.getEffectiveStartDate().atStartOfDay();
+            request.routerIds().stream().filter(Objects::nonNull).distinct()
+                    .forEach(routerId -> assignUnder(agreement, routerId, ownedFrom, null));
+        }
         return agreementView(agreement);
     }
 
@@ -319,35 +327,48 @@ public class InvestorRegistryService {
             throw new ApiException("Agreement " + agreement.getAgreementCode() + " has ended.", HttpStatus.CONFLICT);
         }
         requireActiveInvestor(agreement.getInvestorId());
+        LocalDateTime start = request.startDate() != null ? request.startDate() : BusinessTime.nowEat();
+        UUID savedId = assignUnder(agreement, request.routerId(), start, request.notes());
+        return assignments(null, null, null, false).stream()
+                .filter(a -> a.id().equals(savedId)).findFirst().orElseThrow();
+    }
+
+    /** Records the agreement's investor as the router's owner from {@code start}; the new record's id. */
+    private UUID assignUnder(InvestorAgreement agreement, Long routerId, LocalDateTime start, String notes) {
         UUID routerTenant = jdbcTemplate.query("SELECT tenant_id FROM network_device WHERE id = ?",
-                rs -> rs.next() ? rs.getObject(1, UUID.class) : null, request.routerId());
+                rs -> rs.next() ? rs.getObject(1, UUID.class) : null, routerId);
         // a router of another company is "not found", like every other record of another company
         if (routerTenant == null || !routerTenant.equals(agreement.getCompanyId())) {
             throw new ApiException("Router not found in the agreement's company.", HttpStatus.NOT_FOUND);
         }
-        LocalDateTime start = request.startDate() != null ? request.startDate() : BusinessTime.nowEat();
         if (start.toLocalDate().isBefore(agreement.getEffectiveStartDate())) {
             throw new ApiException("The agreement starts on " + agreement.getEffectiveStartDate()
                     + "; ownership cannot start before it.", HttpStatus.BAD_REQUEST);
         }
-        ownershipRepository.findByRouterIdAndEndDateIsNull(request.routerId()).ifPresent(current -> {
-            throw new ApiException("This router already has an owner since " + current.getStartDate().toLocalDate()
-                    + ". End that assignment first.", HttpStatus.CONFLICT);
+        ownershipRepository.findByRouterIdAndEndDateIsNull(routerId).ifPresent(current -> {
+            throw new ApiException(routerLabel(routerId) + " already has an owner since "
+                    + current.getStartDate().toLocalDate() + ". End that assignment first.", HttpStatus.CONFLICT);
         });
         RouterOwnershipHistory saved;
         try {
             saved = ownershipRepository.saveAndFlush(RouterOwnershipHistory.builder()
-                    .routerId(request.routerId()).investorId(agreement.getInvestorId())
-                    .agreementId(agreement.getId()).startDate(start).notes(clean(request.notes()))
+                    .routerId(routerId).investorId(agreement.getInvestorId())
+                    .agreementId(agreement.getId()).startDate(start).notes(clean(notes))
                     .createdBy(SecurityUtils.getCurrentUsername()).build());
         } catch (DataIntegrityViolationException e) {
             // the database rule: one owner per router at a time
-            throw new ApiException("This router already has an owner in that period.", HttpStatus.CONFLICT);
+            throw new ApiException(routerLabel(routerId) + " already has an owner in that period.", HttpStatus.CONFLICT);
         }
-        audit("Router ownership", "CREATE", "Router " + request.routerId() + " assigned under agreement "
+        audit("Router ownership", "CREATE", "Router " + routerId + " assigned under agreement "
                 + agreement.getAgreementCode() + " from " + start);
-        return assignments(null, null, null, false).stream()
-                .filter(a -> a.id().equals(saved.getId())).findFirst().orElseThrow();
+        return saved.getId();
+    }
+
+    /** "Router <name>" for a refusal that may be about one of several routers, "This router" without a name. */
+    private String routerLabel(Long routerId) {
+        String name = jdbcTemplate.query("SELECT name FROM network_device WHERE id = ?",
+                rs -> rs.next() ? rs.getString(1) : null, routerId);
+        return name != null && !name.isBlank() ? "Router " + name.trim() : "This router";
     }
 
     @Transactional
