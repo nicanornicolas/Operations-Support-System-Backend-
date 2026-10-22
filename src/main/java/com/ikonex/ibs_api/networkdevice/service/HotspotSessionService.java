@@ -2208,6 +2208,33 @@ public class HotspotSessionService {
         }
     }
 
+    /**
+     * Drops a device's active hotspot login on its router, by MAC. For a device whose access has
+     * ended when the router did not accept the RADIUS disconnect. True when the router answered.
+     */
+    public boolean removeActiveByMac(Long routerId, String normalizedMac) {
+        NetworkDevice device = routerId == null ? null : deviceRepository.findById(routerId).orElse(null);
+        if (device == null || normalizedMac == null) {
+            return false;
+        }
+        try {
+            connectToDevice(device);
+            mikrotikClient.executeCommand("/ip/hotspot/active/print", "?mac-address=" + normalizedMac)
+                    .stream()
+                    .map(u -> u.get(".id"))
+                    .filter(id -> id != null)
+                    .forEach(id -> mikrotikClient.executeCommand("/ip/hotspot/active/remove", "=.id=" + id));
+            log.info("[MikroTik] Removed active login for MAC {} on {}", normalizedMac, device.getName());
+            return true;
+        } catch (Exception e) {
+            log.warn("[MikroTik] Could not remove active login for MAC {} on {}: {}", normalizedMac, device.getName(),
+                    e.getMessage());
+            return false;
+        } finally {
+            try { mikrotikClient.disconnect(); } catch (Exception ignored) {}
+        }
+    }
+
     private void queueMikrotikUserRemoval(HotspotSession session) {
         // runs for the session's company, whoever expired it (scheduler, portal, staff)
         mikrotikCleanupExecutor.submit(TenantTaskDecorator.forCompany(
