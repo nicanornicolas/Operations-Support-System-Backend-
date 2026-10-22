@@ -10,7 +10,6 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
@@ -127,18 +126,61 @@ public class PaymentsReceivedService {
             )
             """;
 
-    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    /**
+     * Rows, count and totals from one pass over the payments. The list used to be built three times
+     * per page load (rows, count, totals): about 4.8 s each, 14.7 s per page on 22 Oct. The totals
+     * ignore the search and connection filters, as before; the count follows them.
+     */
+    static final String PAGE_SQL = PAYMENTS_CTE.replaceFirst("payments AS \\(", "payments AS MATERIALIZED (") + """
+            , kpi AS (
+                SELECT
+                    COALESCE(SUM(amount) FILTER (WHERE occurred_at >= DATE_TRUNC('day', LOCALTIMESTAMP)), 0) AS kpi_today,
+                    COALESCE(SUM(amount) FILTER (WHERE occurred_at >= DATE_TRUNC('week', LOCALTIMESTAMP)), 0) AS kpi_week,
+                    COALESCE(SUM(amount) FILTER (WHERE occurred_at >= DATE_TRUNC('month', LOCALTIMESTAMP)), 0) AS kpi_month,
+                    COALESCE(SUM(amount), 0) AS kpi_total,
+                    COUNT(*) AS kpi_count,
+                    COUNT(*) FILTER (WHERE connection = 'NOT_CONNECTED') AS kpi_not_connected,
+                    COUNT(*) FILTER (WHERE connection = 'COMPENSATED') AS kpi_compensated
+                FROM payments
+            ),
+            matched AS (SELECT COUNT(*) AS total_rows FROM filtered),
+            page AS (
+                SELECT * FROM filtered
+                ORDER BY occurred_at DESC, posting_id
+                LIMIT ? OFFSET ?
+            )
+            SELECT kpi.*, matched.total_rows, page.*
+            FROM kpi CROSS JOIN matched LEFT JOIN page ON TRUE
+            ORDER BY page.occurred_at DESC, page.posting_id
+            """;
+
+    @Transactional(readOnly = true)
     public PaymentsReceivedResponse list(Pageable pageable, String companyId, String search, String connection) {
         String company = scopedQueryService.resolveRequestedCompanyScope(blankToNull(companyId));
         String conn = normalizeConnection(connection);
         String term = blankToNull(search);
         Pageable page = clamp(pageable);
 
-        List<PaymentReceivedDTO> rows = jdbcTemplate.query(PAYMENTS_CTE + """
-                SELECT * FROM filtered
-                ORDER BY occurred_at DESC, posting_id
-                LIMIT ? OFFSET ?
-                """, (rs, i) -> PaymentReceivedDTO.builder()
+        List<PaymentReceivedDTO> rows = new java.util.ArrayList<>();
+        PaymentsReceivedResponse.Kpis[] kpis = new PaymentsReceivedResponse.Kpis[1];
+        long[] total = new long[1];
+        jdbcTemplate.query(PAGE_SQL, rs -> {
+            if (kpis[0] == null) {
+                kpis[0] = PaymentsReceivedResponse.Kpis.builder()
+                        .today(rs.getBigDecimal("kpi_today"))
+                        .thisWeek(rs.getBigDecimal("kpi_week"))
+                        .thisMonth(rs.getBigDecimal("kpi_month"))
+                        .total(rs.getBigDecimal("kpi_total"))
+                        .paymentCount(rs.getLong("kpi_count"))
+                        .notConnectedCount(rs.getLong("kpi_not_connected"))
+                        .compensatedCount(rs.getLong("kpi_compensated"))
+                        .currency("KES")
+                        .build();
+                total[0] = rs.getLong("total_rows");
+            }
+            // the summary row is always there; an empty page carries no payment columns
+            if (rs.getObject("posting_id") != null) {
+                rows.add(PaymentReceivedDTO.builder()
                         .postingId(rs.getObject("posting_id", UUID.class))
                         .paymentId(rs.getObject("payment_id", UUID.class))
                         .occurredAt(ApiTime.fromEat(rs.getTimestamp("occurred_at")))
@@ -155,37 +197,13 @@ public class PaymentsReceivedService {
                         .connection(rs.getString("connection"))
                         .compensationVoucher(rs.getString("compensation_voucher"))
                         .companyId(rs.getString("company_id"))
-                        .build(),
-                company, term, conn, page.getPageSize(), page.getOffset());
-
-        Long total = jdbcTemplate.queryForObject(PAYMENTS_CTE + "SELECT COUNT(*) FROM filtered",
-                Long.class, company, term, conn);
-
-        PaymentsReceivedResponse.Kpis kpis = jdbcTemplate.queryForObject(PAYMENTS_CTE + """
-                SELECT
-                    COALESCE(SUM(amount) FILTER (WHERE occurred_at >= DATE_TRUNC('day', LOCALTIMESTAMP)), 0) AS today,
-                    COALESCE(SUM(amount) FILTER (WHERE occurred_at >= DATE_TRUNC('week', LOCALTIMESTAMP)), 0) AS this_week,
-                    COALESCE(SUM(amount) FILTER (WHERE occurred_at >= DATE_TRUNC('month', LOCALTIMESTAMP)), 0) AS this_month,
-                    COALESCE(SUM(amount), 0) AS total,
-                    COUNT(*) AS payment_count,
-                    COUNT(*) FILTER (WHERE connection = 'NOT_CONNECTED') AS not_connected,
-                    COUNT(*) FILTER (WHERE connection = 'COMPENSATED') AS compensated
-                FROM payments
-                """, (rs, i) -> PaymentsReceivedResponse.Kpis.builder()
-                        .today(rs.getBigDecimal("today"))
-                        .thisWeek(rs.getBigDecimal("this_week"))
-                        .thisMonth(rs.getBigDecimal("this_month"))
-                        .total(rs.getBigDecimal("total"))
-                        .paymentCount(rs.getLong("payment_count"))
-                        .notConnectedCount(rs.getLong("not_connected"))
-                        .compensatedCount(rs.getLong("compensated"))
-                        .currency("KES")
-                        .build(),
-                company, null, null);
+                        .build());
+            }
+        }, company, term, conn, page.getPageSize(), page.getOffset());
 
         return PaymentsReceivedResponse.builder()
-                .kpis(kpis)
-                .payments(new PageImpl<>(rows, page, total != null ? total : rows.size()))
+                .kpis(kpis[0])
+                .payments(new PageImpl<>(rows, page, total[0]))
                 .companyId(company)
                 .generatedAt(Instant.now())
                 .build();
