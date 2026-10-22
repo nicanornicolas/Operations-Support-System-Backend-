@@ -645,12 +645,19 @@ public class AnalyticsReportRepository {
                     WHERE %4$s AND hs.expires_at IS NOT NULL
                       AND (%1$s OR hs.company_id = CAST(:scope AS varchar))
                       AND (%2$s OR hs.device_id = CAST(:router AS bigint))
+                ), next_buy AS (
+                    -- One sorted pass per customer: the earliest later purchase, one at the same moment
+                    -- excluded (EXCLUDE GROUP). The per-plan subquery this replaces scanned every plan
+                    -- for each one that ran out: 20.6 s on 21 Oct for "All companies".
+                    SELECT ident, ran_out_at,
+                           MIN(bought_at) OVER (PARTITION BY ident ORDER BY bought_at
+                                                RANGE BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING
+                                                EXCLUDE GROUP) AS next_at
+                    FROM plans
                 ), ran_out AS (
-                    SELECT p.ident, p.ran_out_at,
-                           (SELECT MIN(n.bought_at) FROM plans n
-                             WHERE n.ident = p.ident AND n.bought_at > p.bought_at) AS next_at
-                    FROM plans p
-                    WHERE p.ran_out_at >= :from AND p.ran_out_at < :to AND p.ran_out_at <= :now
+                    SELECT ident, ran_out_at, next_at
+                    FROM next_buy
+                    WHERE ran_out_at >= :from AND ran_out_at < :to AND ran_out_at <= :now
                 )
                 SELECT CASE WHEN next_at IS NULL THEN 'NOT_RENEWED'
                             WHEN next_at <= ran_out_at THEN 'BEFORE_EXPIRY'
