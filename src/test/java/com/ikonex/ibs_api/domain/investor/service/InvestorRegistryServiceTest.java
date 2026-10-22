@@ -119,7 +119,7 @@ class InvestorRegistryServiceTest {
     void aCompanyAdminCannotWriteAnAgreement() {
         signIn("01", "CMP-BDK-001");
         ApiException e = assertThrows(ApiException.class, () -> service.createAgreement(investorId,
-                new AgreementRequest(null, "Westlands", LocalDate.of(2026, 10, 1), null, List.of())));
+                new AgreementRequest(null, "Westlands", LocalDate.of(2026, 10, 1), null, List.of(), null)));
         assertEquals(HttpStatus.FORBIDDEN, e.getStatus());
     }
 
@@ -142,13 +142,66 @@ class InvestorRegistryServiceTest {
 
         ApiException all = assertThrows(ApiException.class, () -> service.createAgreement(investorId,
                 new AgreementRequest(null, "x", LocalDate.of(2026, 10, 1), null, List.of(new RuleRequest(
-                        RevenueShareServiceType.ALL, CalculationBasis.FIXED_MONTHLY, BigDecimal.ONE)))));
+                        RevenueShareServiceType.ALL, CalculationBasis.FIXED_MONTHLY, BigDecimal.ONE)), null)));
         assertEquals(HttpStatus.BAD_REQUEST, all.getStatus());
 
         ApiException pct = assertThrows(ApiException.class, () -> service.createAgreement(investorId,
                 new AgreementRequest(null, "x", LocalDate.of(2026, 10, 1), null, List.of(new RuleRequest(
-                        RevenueShareServiceType.HOTSPOT, CalculationBasis.PERCENTAGE_OF_GROSS, new BigDecimal("101"))))));
+                        RevenueShareServiceType.HOTSPOT, CalculationBasis.PERCENTAGE_OF_GROSS, new BigDecimal("101"))), null)));
         assertEquals(HttpStatus.BAD_REQUEST, pct.getStatus());
+    }
+
+    private static final List<RuleRequest> HOTSPOT_RULE = List.of(new RuleRequest(
+            RevenueShareServiceType.HOTSPOT, CalculationBasis.PERCENTAGE_OF_GROSS, new BigDecimal("3")));
+
+    private void creatingAnAgreementWithBedak() {
+        signIn("SYSADMIN", null);
+        when(companyAssignment.resolveForNewRecord(null)).thenReturn("CMP-BDK-001");
+        when(tenantRegistry.getId("CMP-BDK-001")).thenReturn(BEDAK);
+        when(jdbc.queryForObject(anyString(), eq(Long.class))).thenReturn(1L);
+        when(agreements.saveAndFlush(any())).thenReturn(bedakAgreement);
+    }
+
+    @Test
+    void theRoutersChosenWithAnAgreementAreOwnedFromItsFirstDay() {
+        creatingAnAgreementWithBedak();
+        routerBelongsTo(38L, BEDAK);
+        routerBelongsTo(41L, BEDAK);
+        when(ownership.saveAndFlush(any())).thenAnswer(invocation -> {
+            RouterOwnershipHistory saved = invocation.getArgument(0);
+            saved.setId(UUID.randomUUID());
+            return saved;
+        });
+
+        service.createAgreement(investorId, new AgreementRequest(null, "Westlands routers", LocalDate.of(2026, 10, 1),
+                null, HOTSPOT_RULE, List.of(38L, 41L, 38L)));
+
+        org.mockito.ArgumentCaptor<RouterOwnershipHistory> owned = org.mockito.ArgumentCaptor.forClass(RouterOwnershipHistory.class);
+        verify(ownership, org.mockito.Mockito.times(2)).saveAndFlush(owned.capture());
+        assertEquals(List.of(38L, 41L), owned.getAllValues().stream().map(RouterOwnershipHistory::getRouterId).toList());
+        owned.getAllValues().forEach(o -> {
+            assertEquals(LocalDateTime.of(2026, 10, 1, 0, 0), o.getStartDate());
+            assertEquals(bedakAgreement.getId(), o.getAgreementId());
+            assertEquals(investorId, o.getInvestorId());
+        });
+    }
+
+    @Test
+    void anAgreementIsRefusedWhenOneOfItsRoutersAlreadyHasAnOwner() {
+        creatingAnAgreementWithBedak();
+        routerBelongsTo(38L, BEDAK);
+        when(ownership.findByRouterIdAndEndDateIsNull(38L)).thenReturn(Optional.of(RouterOwnershipHistory.builder()
+                .routerId(38L).investorId(UUID.randomUUID()).startDate(LocalDateTime.of(2026, 9, 2, 0, 0)).build()));
+        when(jdbc.query(eq("SELECT name FROM network_device WHERE id = ?"), any(ResultSetExtractor.class), eq(38L)))
+                .thenReturn("ADRINOLD-WESTLANDS");
+
+        ApiException e = assertThrows(ApiException.class, () -> service.createAgreement(investorId,
+                new AgreementRequest(null, "Westlands routers", LocalDate.of(2026, 10, 1), null, HOTSPOT_RULE, List.of(38L))));
+
+        assertEquals(HttpStatus.CONFLICT, e.getStatus());
+        assertEquals("Router ADRINOLD-WESTLANDS already has an owner since 2026-09-02. End that assignment first.",
+                e.getMessage());
+        verify(ownership, never()).saveAndFlush(any());
     }
 
     @Test
