@@ -99,16 +99,27 @@ public class PaymentsReceivedService {
                     WHERE cv.payment_id = tp.id AND cv.voucher_type = 'COMPENSATION'
                     LIMIT 1
                 ) comp ON TRUE
+                -- One probe per key, each through its own index; the start time is checked on the
+                -- few rows found. Written as one OR, Postgres also intersected the start-time index:
+                -- 12,000 radacct rows read per payment, 4.9 s for all companies on 22 Oct. The
+                -- "+ INTERVAL '0'" keeps the start-time index out of these probes.
                 LEFT JOIN LATERAL (
-                    SELECT EXISTS (
-                        SELECT 1 FROM radacct r
-                        WHERE (r.username = hs.voucher_code
-                               OR r.username = UPPER(hs.mac_address)
-                               OR UPPER(r.callingstationid) = UPPER(hs.mac_address))
-                          AND r.acctstarttime >= tp.datecreated
-                          AND r.acctstarttime <= COALESCE(hs.expires_at, hs.ended_at,
-                              tp.datecreated + MAKE_INTERVAL(secs => COALESCE(hs.session_timeout, 86400)))
-                    ) AS connected
+                    SELECT COALESCE(hs.expires_at, hs.ended_at,
+                               tp.datecreated + MAKE_INTERVAL(secs => COALESCE(hs.session_timeout, 86400))) AS valid_to
+                ) win ON TRUE
+                LEFT JOIN LATERAL (
+                    SELECT EXISTS (SELECT 1 FROM radacct r
+                                   WHERE r.username = hs.voucher_code
+                                     AND r.acctstarttime + INTERVAL '0' >= tp.datecreated
+                                     AND r.acctstarttime + INTERVAL '0' <= win.valid_to)
+                        OR EXISTS (SELECT 1 FROM radacct r
+                                   WHERE r.username = UPPER(hs.mac_address)
+                                     AND r.acctstarttime + INTERVAL '0' >= tp.datecreated
+                                     AND r.acctstarttime + INTERVAL '0' <= win.valid_to)
+                        OR EXISTS (SELECT 1 FROM radacct r
+                                   WHERE UPPER(r.callingstationid) = UPPER(hs.mac_address)
+                                     AND r.acctstarttime + INTERVAL '0' >= tp.datecreated
+                                     AND r.acctstarttime + INTERVAL '0' <= win.valid_to) AS connected
                 ) seen ON TRUE
                 WHERE ap.account_code = '1110'
                   AND ap.amount > 0
