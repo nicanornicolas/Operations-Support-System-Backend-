@@ -67,7 +67,7 @@ public class RouterContactService {
                 : store.addressSince(id, publicIp, previous == null ? null : previous.at());
 
         String status = latest == null ? null : latest.status();
-        boolean inContact = "UP".equals(status) || "DEGRADED".equals(status);
+        boolean inContact = RouterContact.inContact(status);
         Instant contactLostAt = latest == null || inContact || (signals.lastGoodAt() == null)
                 ? null : store.firstCheckAfter(id, signals.lastGoodAt());
 
