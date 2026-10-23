@@ -122,6 +122,7 @@ public class ScriptTemplateEngine {
         values.put("vpnAddress", q(p.vpnIp()) + tunnelCidr.substring(tunnelCidr.indexOf('/')));
         values.put("tunnelCidr", tunnelCidr);
         values.put("controller", controllerTunnelIp);
+        values.put("timeServers", RouterTimeServers.ROUTEROS_SCRIPT.stripTrailing());
         values.put("serverKey", serverPublicKey);
         values.put("endpointHost", endpointHost());
         values.put("endpointPort", endpointPort());
@@ -199,10 +200,7 @@ public class ScriptTemplateEngine {
 # 1. Identity, clock and management services
 /system identity set name="{{identity}}"
 /system clock set time-zone-autodetect=no time-zone-name="Africa/Nairobi"
-:do { /system ntp client set enabled=yes mode=unicast } on-error={}
-:do { /system ntp client servers remove [find] } on-error={}
-:do { /system ntp client servers add address=0.ke.pool.ntp.org } on-error={}
-:do { /system ntp client servers add address=1.ke.pool.ntp.org } on-error={}
+{{timeServers}}
 :do { /user remove [find name="{{apiUser}}"] } on-error={}
 :do { /user group remove [find name="ibs-api-policy"] } on-error={}
 /user group add name="ibs-api-policy" policy=api,read,write,test,!local,!telnet,!ssh,!ftp,!reboot,!winbox

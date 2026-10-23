@@ -20,8 +20,7 @@ import java.util.UUID;
 @Service
 public class MikrotikMaintenanceActionService {
 
-    private static final String NTP_SERVER = "0.ke.pool.ntp.org";
-    private static final String TIME_ZONE = "Africa/Nairobi";
+    private static final String TIME_ZONE = RouterTimeServers.TIME_ZONE;
 
     private final MikrotikClient mikrotikClient;
 
@@ -65,15 +64,13 @@ public class MikrotikMaintenanceActionService {
     }
 
     /**
-     * SYNC_ROUTER_TIME — clock to Africa/Nairobi + unicast NTP to the KE pool.
+     * SYNC_ROUTER_TIME — clock to Africa/Nairobi + unicast NTP to {@link RouterTimeServers#SERVERS}.
      */
     public void syncRouterTime() {
         String script = """
-                /system ntp client set enabled=yes mode=unicast
-                :do {/system ntp client servers remove [find]} on-error={}
-                /system ntp client servers add address="%s"
+                %s
                 /system clock set time-zone-name="%s"
-                """.formatted(NTP_SERVER, TIME_ZONE);
+                """.formatted(RouterTimeServers.ROUTEROS_SCRIPT.stripTrailing(), TIME_ZONE);
         runScript(script);
     }
 
@@ -148,9 +145,7 @@ public class MikrotikMaintenanceActionService {
                 :if ([:len [/ip firewall filter find where chain=input action=accept protocol=udp dst-port=3799 src-address="%s"]] = 0) do={/ip firewall filter add chain=input action=accept protocol=udp dst-port=3799 src-address="%s"}
                 :if ([:len [/ip firewall filter find where chain=input action=accept protocol=udp dst-port=161 src-address="%s"]] = 0) do={/ip firewall filter add chain=input action=accept protocol=udp dst-port=161 src-address="%s"}
                 :if ([:len [/ip firewall filter find where chain=input action=accept protocol=tcp dst-port=8728 src-address="%s"]] = 0) do={/ip firewall filter add chain=input action=accept protocol=tcp dst-port=8728 src-address="%s"}
-                /system ntp client set enabled=yes mode=unicast
-                :do {/system ntp client servers remove [find]} on-error={}
-                /system ntp client servers add address="%s"
+                %s
                 /system clock set time-zone-name="%s"
                 :do {/interface bridge port set [find where bridge="bridge-subscribers"] horizon=1} on-error={}
                 :do {/radius disable [find where address="%s"]; :delay 2s; /radius enable [find where address="%s"]} on-error={}
@@ -163,7 +158,7 @@ public class MikrotikMaintenanceActionService {
                 controllerTunnelIp, controllerTunnelIp,
                 controllerTunnelIp, controllerTunnelIp,
                 controllerTunnelIp, controllerTunnelIp,
-                NTP_SERVER, TIME_ZONE,
+                RouterTimeServers.ROUTEROS_SCRIPT.stripTrailing(), TIME_ZONE,
                 controllerTunnelIp, controllerTunnelIp, controllerTunnelIp, controllerTunnelIp);
         runScript(script);
     }

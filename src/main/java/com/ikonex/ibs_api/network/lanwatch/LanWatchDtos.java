@@ -41,7 +41,19 @@ public final class LanWatchDtos {
                     + "(the server refuses every sign-in from it: run Reprovision Router) or UNKNOWN (set up before this "
                     + "was recorded, and not reprovisioned since).") String radiusPasswordStatus,
             @Schema(description = "When the router was last given a RADIUS password; null when unknown.") Instant radiusPasswordSetAt,
-            @Schema(description = "How: ZTP, REPROVISION, DIRECT_LINK or MANUAL_PUSH; null when unknown.") String radiusPasswordSetBy) {
+            @Schema(description = "How: ZTP, REPROVISION, DIRECT_LINK or MANUAL_PUSH; null when unknown.") String radiusPasswordSetBy,
+            @Schema(description = "Is the router's clock right? Session times come from it: a wrong clock shows paying "
+                    + "customers as \"Paid, not connected\" and online customers as offline. OK: right and kept right by a "
+                    + "time server. WRONG: further off than the tolerance at the last check and could not be set. "
+                    + "NO_TIME_SERVER: right now, but the router cannot reach a time server, so it will be wrong after "
+                    + "its next restart (the check sets it again within minutes). UNKNOWN: not read.") String clockStatus,
+            @Schema(description = "Router time minus server time at the last check, in seconds, before any correction; "
+                    + "negative when the router is slow. Null when not read.") Integer clockOffsetSeconds,
+            @Schema(description = "The router's NTP client status (synchronized, waiting, ...), DISABLED when off, null "
+                    + "when not read.") String ntpStatus,
+            @Schema(description = "The last time, within 7 days, the check found the clock wrong and set it; null when "
+                    + "it never had to.") Instant clockCorrectedAt,
+            @Schema(description = "How far it was off then, in seconds (negative: slow).") Integer clockCorrectedBySeconds) {
     }
 
     @Schema(description = "One access point (or other network equipment) seen behind a router.")

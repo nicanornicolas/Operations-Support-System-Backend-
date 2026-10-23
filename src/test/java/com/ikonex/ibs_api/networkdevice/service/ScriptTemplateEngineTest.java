@@ -77,6 +77,10 @@ class ScriptTemplateEngineTest {
         assertTrue(script.contains("/system scheduler add name=\"ibs-radius-rearm\" start-time=startup"));
         assertTrue(script.contains("/radius enable [find where address=\\\"10.8.0.1\\\"]"));
         assertTrue(script.contains("new-mss=1360"));
+        // time servers by address, each on its own line before the API user is made
+        assertTrue(script.contains(":do { /system ntp client servers add address=162.159.200.1 } on-error={}\n"));
+        assertTrue(script.contains("add address=0.ke.pool.ntp.org } on-error={}\n:do { /user remove"));
+        assertFalse(script.contains("{{timeServers}}"));
         // NAT and the firewall follow the uplink list, built from what the router detected
         assertTrue(script.contains(":foreach n in=$wanKeep do={ :do { /interface list member add list=\"ibs-wan\" interface=$n } on-error={} }"));
         assertTrue(script.contains("action=masquerade out-interface-list=\"ibs-wan\""));

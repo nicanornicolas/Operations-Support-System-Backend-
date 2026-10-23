@@ -36,6 +36,10 @@ public class LanWatchQueryService {
     @Value("${lan-watch.sign-in-window-minutes:10}")
     private int signInWindowMinutes;
 
+    /** A router clock further off than this is wrong (same setting as the scanner's correction). */
+    @Value("${lan-watch.clock-tolerance-seconds:${LAN_WATCH_CLOCK_TOLERANCE_SECONDS:120}}")
+    private int clockToleranceSeconds;
+
     /** A check older than this is not trusted: the status becomes UNKNOWN. */
     @Value("${lan-watch.stale-after-minutes:15}")
     private int staleAfterMinutes;
@@ -51,6 +55,8 @@ public class LanWatchQueryService {
                        good.hotspot_hosts, good.foreign_hosts, good.rogue_dhcp_servers,
                        good.radius_requests, good.radius_accepts, good.radius_rejects, good.radius_timeouts,
                        good.radius_bad_replies, good.radius_note,
+                       good.clock_offset_seconds, good.ntp_status, good.clock_corrected,
+                       fix.checked_at AS clock_corrected_at, fix.clock_offset_seconds AS clock_corrected_by,
                        ref.radius_requests AS ref_requests, ref.radius_accepts AS ref_accepts,
                        ref.radius_rejects AS ref_rejects, ref.radius_timeouts AS ref_timeouts,
                        ref.radius_bad_replies AS ref_bad_replies,
@@ -63,10 +69,15 @@ public class LanWatchQueryService {
                 LEFT JOIN LATERAL (
                     SELECT s.checked_at, s.hotspot_hosts, s.foreign_hosts, s.rogue_dhcp_servers,
                            s.radius_requests, s.radius_accepts, s.radius_rejects, s.radius_timeouts,
-                           s.radius_bad_replies, s.radius_note
+                           s.radius_bad_replies, s.radius_note, s.clock_offset_seconds, s.ntp_status, s.clock_corrected
                     FROM router_lan_scans s
                     WHERE s.router_idxno = r.idxno AND s.ok ORDER BY s.checked_at DESC LIMIT 1
                 ) good ON TRUE
+                LEFT JOIN LATERAL (
+                    SELECT s.checked_at, s.clock_offset_seconds FROM router_lan_scans s
+                    WHERE s.router_idxno = r.idxno AND s.clock_corrected AND s.checked_at >= now() - interval '7 days'
+                    ORDER BY s.checked_at DESC LIMIT 1
+                ) fix ON TRUE
                 -- the reading to compare with: the newest one at least the window older than the
                 -- latest, and no older than an hour (a longer gap says nothing about now)
                 LEFT JOIN LATERAL (
@@ -95,9 +106,12 @@ public class LanWatchQueryService {
             com.ikonex.ibs_api.network.radiuspassword.RadiusPasswordTracker.Status password =
                     radiusSecretTracker.statusOf(rs.getString("radius_secret_fp"));
             boolean passwordOld = password == com.ikonex.ibs_api.network.radiuspassword.RadiusPasswordTracker.Status.OUT_OF_DATE;
+            Integer clockOffset = (Integer) rs.getObject("clock_offset_seconds");
+            String ntpStatus = rs.getString("ntp_status");
+            String clock = clockStatus(clockOffset, rs.getBoolean("clock_corrected"), ntpStatus);
             // access points are counted below, by unit; ATTENTION for them is added there
             String status = stale ? "UNKNOWN"
-                    : signInBroken || passwordOld || (rogue != null && rogue > 0) || (foreign != null && foreign > 0)
+                    : signInBroken || passwordOld || "WRONG".equals(clock) || (rogue != null && rogue > 0) || (foreign != null && foreign > 0)
                     ? "ATTENTION"
                     : "OK";
             String note = rs.getString("radius_note");
@@ -107,7 +121,9 @@ public class LanWatchQueryService {
                     0, 0, notSeenAfterMinutes,
                     signIn.status().name(), signIn.answered(), signIn.unanswered(),
                     RadiusHealth.NO_RADIUS_ENTRY.equals(note) ? null : note, signInWindowMinutes,
-                    password.name(), instant(rs, "radius_secret_set_at"), rs.getString("radius_secret_set_by"));
+                    password.name(), instant(rs, "radius_secret_set_at"), rs.getString("radius_secret_set_by"),
+                    clock, clockOffset, ntpStatus, instant(rs, "clock_corrected_at"),
+                    (Integer) rs.getObject("clock_corrected_by"));
         }, staleAfterMinutes, signInWindowMinutes, companyCode, companyCode, routerId, routerId);
 
         java.util.Map<Long, List<AccessPoint>> units = new java.util.HashMap<>();
@@ -123,8 +139,24 @@ public class LanWatchQueryService {
                     h.devicesOnHotspot(), h.devicesOnWrongAddress(), h.unauthorisedDhcpServers(), seen, notSeen,
                     h.notSeenAfterMinutes(), h.signInStatus(), h.signInAnswered(), h.signInUnanswered(),
                     h.signInNote(), h.signInWindowMinutes(), h.radiusPasswordStatus(), h.radiusPasswordSetAt(),
-                    h.radiusPasswordSetBy());
+                    h.radiusPasswordSetBy(), h.clockStatus(), h.clockOffsetSeconds(), h.ntpStatus(),
+                    h.clockCorrectedAt(), h.clockCorrectedBySeconds());
         }).toList();
+    }
+
+    /**
+     * OK, WRONG, NO_TIME_SERVER or UNKNOWN (see {@link RouterLanHealth#clockStatus()}). A clock the
+     * check has just set is no longer wrong; whether it stays right depends on the time server.
+     */
+    String clockStatus(Integer offsetSeconds, boolean corrected, String ntpStatus) {
+        if (offsetSeconds == null) {
+            return "UNKNOWN";
+        }
+        if (Math.abs((long) offsetSeconds) > clockToleranceSeconds && !corrected) {
+            return "WRONG";
+        }
+        // an NTP client that could not be read says nothing against a clock that is right
+        return ntpStatus == null || RouterClock.synchronised(ntpStatus) ? "OK" : "NO_TIME_SERVER";
     }
 
     /** One row per address, as stored; customers' own routers left out. */
