@@ -2349,18 +2349,33 @@ public class HotspotSessionService {
      */
     public List<RouterLease> leasesForPortalCaller(String clientIp) {
         boolean noIp = clientIp == null || clientIp.isBlank();
-        NetworkDevice device = (noIp ? signedPortalRouter() : resolveDeviceStrictly(clientIp))
-                .orElseThrow(() -> new ApiException(
-                        "Could not resolve your hotspot device. Discovery is restricted to the local wireless network.",
-                        HttpStatus.FORBIDDEN));
+        // The signed router id is proof of the router; the caller is then proven to be on it by
+        // holding one of its leases (below). That does not depend on hotspot_subnet, which routers
+        // linked by ZTP before 19 Oct do not have: the subnet check refused every one of them.
+        Optional<NetworkDevice> signed = signedPortalRouter();
+        NetworkDevice device = (signed.isPresent() ? signed : noIp ? Optional.<NetworkDevice>empty()
+                : resolveDeviceStrictly(clientIp))
+                .orElseThrow(() -> {
+                    log.warn("[Hotspot] Lease discovery refused: no signed router and no router for client {}", clientIp);
+                    return new ApiException(
+                            "Could not resolve your hotspot device. Discovery is restricted to the local wireless network.",
+                            HttpStatus.FORBIDDEN);
+                });
+        List<RouterLease> leases;
         try {
-            return readBoundLeases(device).stream()
-                    .filter(lease -> noIp || !clientIp.trim().equals(lease.address()))
-                    .toList();
+            leases = readBoundLeases(device);
         } catch (Exception e) {
             log.warn("[Hotspot] Lease discovery failed on {}: {}", device.getName(), e.getMessage());
             throw new ApiException("Device discovery unavailable", HttpStatus.SERVICE_UNAVAILABLE);
         }
+        if (signed.isPresent() && !noIp && leases.stream().noneMatch(l -> clientIp.trim().equals(l.address()))) {
+            log.warn("[Hotspot] Lease discovery refused on {}: client {} holds no lease there", device.getName(), clientIp);
+            throw new ApiException("Could not resolve your hotspot device. Discovery is restricted to the local wireless network.",
+                    HttpStatus.FORBIDDEN);
+        }
+        return leases.stream()
+                .filter(lease -> noIp || !clientIp.trim().equals(lease.address()))
+                .toList();
     }
 
     /** Whether the router currently holds a lease for this MAC; empty when the router could not be asked. */

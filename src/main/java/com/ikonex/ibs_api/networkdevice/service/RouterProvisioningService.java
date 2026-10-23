@@ -78,6 +78,10 @@ public class RouterProvisioningService {
     private final String portalBaseUrl;
     private final int tokenTtlMinutes;
     private final boolean checkCertificate;
+    /** Same range the ZTP script gives the hotspot (ScriptTemplateEngine). */
+    @org.springframework.beans.factory.annotation.Value("${ztp.hotspot.network-prefix:10.50.50}")
+    private String hotspotPrefix = "10.50.50";
+
 
     public RouterProvisioningService(NetworkDeviceRepository deviceRepository, NetworkRouterRepository routerRepository,
                                      ProvisioningSessionRepository sessionRepository, StationRepository stationRepository,
@@ -157,6 +161,8 @@ public class RouterProvisioningService {
         if (request.getRegion() != null) device.setRegion(request.getRegion());
         if (request.getSite() != null) device.setSite(request.getSite());
         if (request.getDescription() != null) device.setDescription(request.getDescription());
+        // the ZTP script serves the hotspot on this range; portal checks ask whether a client is in it
+        if (!notBlank(device.getHotspotSubnet())) device.setHotspotSubnet(hotspotPrefix + ".0/24");
         device = deviceRepository.save(device);
 
         NetworkRouter router = routerFor(device).orElseGet(NetworkRouter::new);
