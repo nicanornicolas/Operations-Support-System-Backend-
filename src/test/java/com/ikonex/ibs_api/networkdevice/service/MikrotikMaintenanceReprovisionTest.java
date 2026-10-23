@@ -40,6 +40,10 @@ class MikrotikMaintenanceReprovisionTest {
         // a stuck RADIUS entry is switched off and on now, and again a minute after every restart
         assertTrue(source.contains("/radius disable [find where address=\"10.8.0.1\"]; :delay 2s; /radius enable"));
         assertTrue(source.contains("name=\"ibs-radius-rearm\" start-time=startup"));
+        // time servers by address: a name looked up during a restart can come back wrong
+        assertTrue(source.contains(":do { /system ntp client servers add address=162.159.200.1 } on-error={}\n"
+                + ":do { /system ntp client servers add address=162.159.200.123 } on-error={}"));
+        assertTrue(source.contains("on-error={}\n/system clock set time-zone-name=\"Africa/Nairobi\""));
         assertTrue(source.contains("on-event=\":delay 60s; /radius disable [find where address=\\\"10.8.0.1\\\"]"));
     }
 }

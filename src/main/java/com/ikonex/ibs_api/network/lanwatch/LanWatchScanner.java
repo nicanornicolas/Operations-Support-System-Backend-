@@ -4,6 +4,7 @@ import com.ikonex.ibs_api.config.SchedulingConfig;
 import com.ikonex.ibs_api.networkdevice.client.MikrotikClientManager;
 import com.ikonex.ibs_api.networkdevice.client.MikrotikConnection;
 import com.ikonex.ibs_api.networkdevice.client.RouterOsReplies;
+import com.ikonex.ibs_api.networkdevice.service.RouterTimeServers;
 import com.ikonex.ibs_api.networkdiscovery.entity.NetworkRouter;
 import com.ikonex.ibs_api.networkdiscovery.repository.NetworkRouterRepository;
 import com.ikonex.ibs_api.platform.tenancy.TenantRunner;
@@ -14,6 +15,7 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -29,6 +31,12 @@ import java.util.Set;
  * makes the router listen for other DHCP servers and write a log line when it hears one.
  * <p>
  * A router without a hotspot is skipped and gets no record.
+ * <p>
+ * The same visit reads the router's clock ({@link RouterClock}). A clock further off than
+ * lan-watch.clock-tolerance-seconds is set to ours, and when its NTP client is not
+ * synchronised, the client is pointed at {@link RouterTimeServers#SERVERS} (lan-watch.fix-router-clock,
+ * on by default). This applies to routers without a hotspot too: PPPoE sessions take their
+ * times from the router's clock as well.
  */
 @Service
 @RequiredArgsConstructor
@@ -59,6 +67,12 @@ public class LanWatchScanner {
     @Value("${lan-watch.access-point-vendors:${LAN_WATCH_ACCESS_POINT_VENDORS:}}")
     private String extraVendors;
 
+    @Value("${lan-watch.fix-router-clock:${LAN_WATCH_FIX_ROUTER_CLOCK:true}}")
+    private boolean fixRouterClock;
+
+    @Value("${lan-watch.clock-tolerance-seconds:${LAN_WATCH_CLOCK_TOLERANCE_SECONDS:120}}")
+    private int clockToleranceSeconds;
+
     @Scheduled(scheduler = SchedulingConfig.ROUTER_IO_SCHEDULER, fixedDelayString = "${lan-watch.interval-ms:120000}", initialDelayString = "${lan-watch.initial-delay-ms:75000}")
     public void run() {
         if (!enabled) {
@@ -77,8 +91,10 @@ public class LanWatchScanner {
         int port = router.getApiPort() != null ? router.getApiPort() : 8728;
         LanScanAnalyser.Result result;
         RadiusReading radius;
+        ClockCheck clock;
         try (MikrotikConnection conn = clientManager.openConnectionWithTimeout(
                 ip, port, router.getRouterUsername(), router.getRouterPassword(), ROUTER_TIMEOUT_MS)) {
+            clock = checkClock(conn, router);
             List<Map<String, String>> hotspots = records(conn.executeCommand("/ip/hotspot/print"));
             if (hotspots.isEmpty()) {
                 return;
@@ -110,7 +126,7 @@ public class LanWatchScanner {
 
         try {
             Integer before = store.previousRogueCount(router.getIdxno());
-            store.recordScan(router.getIdxno(), router.getCompanyId(), result, radius.counters(), radius.note());
+            store.recordScan(router.getIdxno(), router.getCompanyId(), result, radius.counters(), radius.note(), clock);
             store.prune(router.getIdxno(), KEEP_DAYS);
             int rogue = result.rogueDhcpServers().size();
             if (rogue > 0 && (before == null || before == 0)) {
@@ -147,6 +163,76 @@ public class LanWatchScanner {
     }
 
     record RadiusReading(RadiusHealth.Counters counters, String note) {
+    }
+
+    /**
+     * @param offsetSeconds router minus our time as found, before any correction; null when unreadable
+     * @param ntpStatus     see {@link RouterClock#ntpStatus}
+     * @param corrected     true when this check set the router's clock
+     */
+    record ClockCheck(Integer offsetSeconds, String ntpStatus, boolean corrected) {
+        static final ClockCheck UNKNOWN = new ClockCheck(null, null, false);
+    }
+
+    /** Reads the clock and NTP client, and puts a wrong clock right. Never fails the check. */
+    ClockCheck checkClock(MikrotikConnection conn, NetworkRouter router) {
+        Map<String, String> clockReply = first(optional(conn, "/system/clock/print"));
+        Map<String, String> ntpReply = first(optional(conn, "/system/ntp/client/print"));
+        RouterClock.Reading reading = RouterClock.read(clockReply, Instant.now());
+        String ntp = RouterClock.ntpStatus(ntpReply);
+        if (reading == null) {
+            return new ClockCheck(null, ntp, false);
+        }
+        if (!fixRouterClock || !RouterClock.wrong(reading, clockToleranceSeconds)) {
+            return new ClockCheck(reading.offsetSeconds(), ntp, false);
+        }
+        boolean corrected = false;
+        try {
+            conn.executeCommand("/system/clock/set", RouterClock.setCommandParams(reading, Instant.now()));
+            corrected = true;
+            log.warn("[LAN-WATCH] {} ({}): clock was {} (NTP {}); set to the server's time",
+                    router.getName(), router.getCompanyId(), RouterClock.describe(reading.offsetSeconds()), ntp);
+        } catch (IOException | RuntimeException ex) {
+            log.warn("[LAN-WATCH] {}: clock is {} and could not be set: {}",
+                    router.getName(), RouterClock.describe(reading.offsetSeconds()), ex.getMessage());
+        }
+        if (!RouterClock.synchronised(ntp)) {
+            pointNtpAtTimeServers(conn, router);
+        }
+        return new ClockCheck(reading.offsetSeconds(), ntp, corrected);
+    }
+
+    /** NTP client on, with our time servers: RouterOS 7 has a server list, RouterOS 6 two fields. */
+    private static void pointNtpAtTimeServers(MikrotikConnection conn, NetworkRouter router) {
+        try {
+            List<Map<String, String>> servers;
+            try {
+                servers = records(conn.executeCommand("/system/ntp/client/servers/print"));
+            } catch (IOException | RuntimeException noList) {
+                conn.executeCommand("/system/ntp/client/set", "=enabled=yes",
+                        "=primary-ntp=" + RouterTimeServers.SERVERS.get(0),
+                        "=secondary-ntp=" + RouterTimeServers.SERVERS.get(1));
+                log.warn("[LAN-WATCH] {}: NTP client pointed at {}", router.getName(), RouterTimeServers.SERVERS.subList(0, 2));
+                return;
+            }
+            for (Map<String, String> server : servers) {
+                String id = server.get(".id");
+                if (id != null) {
+                    conn.executeCommand("/system/ntp/client/servers/remove", "=.id=" + id);
+                }
+            }
+            for (String address : RouterTimeServers.SERVERS) {
+                conn.executeCommand("/system/ntp/client/servers/add", "=address=" + address);
+            }
+            conn.executeCommand("/system/ntp/client/set", "=enabled=yes", "=mode=unicast");
+            log.warn("[LAN-WATCH] {}: NTP client pointed at {}", router.getName(), RouterTimeServers.SERVERS);
+        } catch (IOException | RuntimeException ex) {
+            log.warn("[LAN-WATCH] {}: NTP client could not be set: {}", router.getName(), ex.getMessage());
+        }
+    }
+
+    private static Map<String, String> first(List<Map<String, String>> records) {
+        return records.isEmpty() ? null : records.get(0);
     }
 
     /**
