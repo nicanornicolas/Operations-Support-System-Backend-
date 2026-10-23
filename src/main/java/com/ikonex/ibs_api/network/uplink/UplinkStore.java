@@ -1,5 +1,6 @@
 package com.ikonex.ibs_api.network.uplink;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
@@ -9,6 +10,7 @@ import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -19,6 +21,11 @@ import java.util.Map;
 public class UplinkStore {
 
     static final int KEEP_DAYS = 14;
+    /** A router's quiet-time latency is this percentile of its pings over {@link #BASELINE_DAYS}. */
+    static final double BASELINE_PERCENTILE = 0.1;
+    static final int BASELINE_DAYS = 7;
+    /** Fewer checks with pings than this (about an hour) and the router has no baseline yet. */
+    static final int BASELINE_MIN_CHECKS = 60;
 
     private final JdbcTemplate jdbc;
 
@@ -26,13 +33,52 @@ public class UplinkStore {
     public record RadiusActivity(Duration age, int online) {
     }
 
-    /** One stored check, as the API returns it. */
+    /**
+     * One stored check, as the API returns it.
+     *
+     * @param uplinkInterface the interface the router's active default route left by
+     * @param wanList         the router's "ibs-wan" list, comma-separated; "" when it has none, null when not read
+     * @param windowLossPct   pings lost over the verdict's window, this check included
+     * @param baselineMs      the router's latency when its site is quiet
+     * @param reconnects      changes of the router's public address or port in the window
+     */
     public record Check(long routerId, String routerName, String companyId, Instant checkedAt, String checkKind,
                         String checkedBy, String status, String reason, String tunnelIp, String publicIp,
                         String provider, Integer handshakeAgeS, Integer radiusAgeS, Integer radiusOnline,
                         Boolean defaultRouteOk, Boolean wanRunning, Integer pingLossPct, Integer pingAvgMs,
                         Long wanRxBps, Long wanTxBps, String probeError,
+                        Integer pingSent, Integer pingJitterMs, Integer endpointPort, String uplinkInterface,
+                        String wanList, Integer windowLossPct, Integer windowAvgMs, Integer baselineMs,
+                        Integer reconnects,
                         Integer failedPurchases24h, Integer unconfirmedPurchases24h) {
+
+        /**
+         * The router's configuration disagreeing with its real uplink; null when it agrees or is not
+         * known. ZTP's NAT, MSS clamp and "drop WAN inbound" rules follow the "ibs-wan" list, so a
+         * list without the interface the internet leaves by leaves that interface unfiltered
+         * (BEDAK-UJAMAA 2, 23 Oct: VLAN on the SFP port, list still holding ether1).
+         */
+        @JsonProperty("drift")
+        public String drift() {
+            if (uplinkInterface == null || wanList == null) return null;
+            if (wanList.isBlank()) {
+                return "No \"ibs-wan\" list on this router (not set up by zero-touch provisioning): "
+                        + "the system's NAT and firewall rules are not on it";
+            }
+            if (wanListMissesUplink()) {
+                return "The internet leaves by " + uplinkInterface + ", but the \"ibs-wan\" list holds "
+                        + wanList.replace(",", ", ") + ": NAT and the firewall's WAN rules do not cover "
+                        + uplinkInterface + ". On the router: /interface list member add list=ibs-wan interface=\""
+                        + uplinkInterface + "\"";
+            }
+            return null;
+        }
+
+        /** The router has an "ibs-wan" list and it does not hold the interface the internet leaves by. */
+        boolean wanListMissesUplink() {
+            return uplinkInterface != null && wanList != null && !wanList.isBlank()
+                    && !Arrays.asList(wanList.split(",")).contains(uplinkInterface);
+        }
     }
 
     /**
@@ -58,17 +104,47 @@ public class UplinkStore {
         return out;
     }
 
+    /** One router's pings and endpoints since {@code since}, oldest first, for the verdict's window. */
+    public List<UplinkWindow.Sample> recent(long routerId, Instant since) {
+        return jdbc.query("""
+                SELECT checked_at, ping_sent, ping_loss_pct, ping_avg_ms, public_ip, endpoint_port
+                FROM router_uplink_checks
+                WHERE router_idxno = ? AND checked_at > ?
+                ORDER BY checked_at
+                """, (rs, i) -> new UplinkWindow.Sample(rs.getTimestamp("checked_at").toInstant(),
+                integer(rs, "ping_sent"), integer(rs, "ping_loss_pct"), integer(rs, "ping_avg_ms"),
+                rs.getString("public_ip"), integer(rs, "endpoint_port")), routerId, Timestamp.from(since));
+    }
+
+    /**
+     * The router's latency when its site is quiet: a low percentile of its pings over the last
+     * week, which falls in the night hours. Null until it has about an hour of checks with pings.
+     */
+    public Integer baselineMs(long routerId) {
+        return jdbc.queryForObject("""
+                SELECT CASE WHEN count(*) >= ? THEN
+                           round(percentile_cont(?) WITHIN GROUP (ORDER BY ping_avg_ms))::integer END AS base
+                FROM router_uplink_checks
+                WHERE router_idxno = ? AND ping_avg_ms IS NOT NULL
+                  AND checked_at > now() - make_interval(days => ?)
+                """, (rs, i) -> integer(rs, "base"), BASELINE_MIN_CHECKS, BASELINE_PERCENTILE, routerId, BASELINE_DAYS);
+    }
+
     /** Must run under the router's company (row security and the tenant stamp). */
     public void record(Check c) {
         jdbc.update("""
                 INSERT INTO router_uplink_checks (company_id, router_idxno, checked_at, check_kind, checked_by, status,
                     reason, tunnel_ip, public_ip, provider, handshake_age_s, radius_age_s, radius_online,
-                    default_route_ok, wan_running, ping_loss_pct, ping_avg_ms, wan_rx_bps, wan_tx_bps, probe_error)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    default_route_ok, wan_running, ping_loss_pct, ping_avg_ms, wan_rx_bps, wan_tx_bps, probe_error,
+                    ping_sent, ping_jitter_ms, endpoint_port, uplink_interface, wan_list, window_loss_pct,
+                    window_avg_ms, baseline_ms, reconnects)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """, c.companyId(), c.routerId(), Timestamp.from(c.checkedAt()), c.checkKind(), c.checkedBy(),
                 c.status(), cut(c.reason(), 300), c.tunnelIp(), c.publicIp(), cut(c.provider(), 120),
                 c.handshakeAgeS(), c.radiusAgeS(), c.radiusOnline(), c.defaultRouteOk(), c.wanRunning(),
-                c.pingLossPct(), c.pingAvgMs(), c.wanRxBps(), c.wanTxBps(), cut(c.probeError(), 300));
+                c.pingLossPct(), c.pingAvgMs(), c.wanRxBps(), c.wanTxBps(), cut(c.probeError(), 300),
+                c.pingSent(), c.pingJitterMs(), c.endpointPort(), cut(c.uplinkInterface(), 64), cut(c.wanList(), 200),
+                c.windowLossPct(), c.windowAvgMs(), c.baselineMs(), c.reconnects());
     }
 
     /** Must run under the router's company. */
@@ -107,7 +183,7 @@ public class UplinkStore {
                   AND COALESCE(upper(r.router_role), '') <> 'CPE'
                   AND COALESCE(upper(r.node_status), '') <> 'RETIRED'
                 ORDER BY CASE c.status WHEN 'DOWN' THEN 0 WHEN 'TUNNEL_FAULT' THEN 1 WHEN 'DEGRADED' THEN 2
-                                       WHEN 'UNKNOWN' THEN 3 ELSE 4 END, r.name
+                                       WHEN 'SLOW' THEN 3 WHEN 'UNKNOWN' THEN 4 ELSE 5 END, r.name
                 """, (rs, i) -> check(rs, true), companyCode, companyCode, routerId, routerId);
     }
 
@@ -130,6 +206,9 @@ public class UplinkStore {
                 integer(rs, "radius_online"), bool(rs, "default_route_ok"), bool(rs, "wan_running"),
                 integer(rs, "ping_loss_pct"), integer(rs, "ping_avg_ms"), longValue(rs, "wan_rx_bps"),
                 longValue(rs, "wan_tx_bps"), rs.getString("probe_error"),
+                integer(rs, "ping_sent"), integer(rs, "ping_jitter_ms"), integer(rs, "endpoint_port"),
+                rs.getString("uplink_interface"), rs.getString("wan_list"), integer(rs, "window_loss_pct"),
+                integer(rs, "window_avg_ms"), integer(rs, "baseline_ms"), integer(rs, "reconnects"),
                 withPurchases ? rs.getInt("failed_24h") : null, withPurchases ? rs.getInt("unconfirmed_24h") : null);
     }
 

@@ -24,9 +24,15 @@ class RouterContactTest {
     private static final Instant NOW = Instant.parse("2026-10-20T09:00:00Z");
 
     private static UplinkStore.Check check(String status, Integer handshakeAgeS, String probeError) {
+        return check(status, handshakeAgeS, probeError, null, null);
+    }
+
+    private static UplinkStore.Check check(String status, Integer handshakeAgeS, String probeError,
+                                           String uplinkInterface, String wanList) {
         return new UplinkStore.Check(67, "Beesmart K - Tukutane", "CMP-BST-002", NOW.minusSeconds(30), "AUTO", null,
                 status, "reason", "10.8.16.7", "102.204.179.18", "Telcoptics", handshakeAgeS, 60, 12,
-                null, null, null, null, null, null, probeError, null, null);
+                null, null, null, null, null, null, probeError,
+                null, null, null, uplinkInterface, wanList, null, null, null, null, null, null);
     }
 
     private static RouterContact contact(UplinkStore.Check latest, Instant contactLostAt, Boolean serverHasTunnel,
@@ -79,6 +85,28 @@ class RouterContactTest {
         assertThat(texts(c)).singleElement().asString()
                 .startsWith("AMBER The tunnel is up, but the system cannot log in to the router (last worked 20 Oct 11:59)")
                 .contains("do not reset the router");
+    }
+
+    @Test
+    void aWanListThatMissesTheRealUplinkIsAFirewallGap() {
+        // BEDAK-UJAMAA 2, 23 Oct: internet on a VLAN of the SFP port, list still holding ether1
+        RouterContact c = contact(check("SLOW", 40, null, "INTERNET_VLAN_2755", "ether1"), null, true, true, true, true, 1, null);
+        assertThat(texts(c)).singleElement().asString()
+                .startsWith("AMBER The internet leaves by INTERNET_VLAN_2755, but the \"ibs-wan\" list holds ether1")
+                .contains("Do not run the setup command again");
+    }
+
+    @Test
+    void aRouterWithoutTheListIsNotAFinding() {
+        // hand-built routers (ADRINOLD-WESTLANDS) have no ibs-wan list: the uplink panel says so, not the contact panel
+        RouterContact c = contact(check("UP", 40, null, "ether1", ""), null, true, true, true, true, 1, null);
+        assertThat(c.findings(NOW)).isEmpty();
+    }
+
+    @Test
+    void aSlowRouterIsInContact() {
+        RouterContact c = contact(check("SLOW", 40, RouterUplinkCollector.LOGIN_FAILED), null, true, true, true, true, 1, null);
+        assertThat(texts(c)).singleElement().asString().startsWith("AMBER The tunnel is up, but the system cannot log in");
     }
 
     @Test

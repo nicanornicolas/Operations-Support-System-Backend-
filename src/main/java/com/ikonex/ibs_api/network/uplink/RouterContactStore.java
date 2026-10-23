@@ -46,7 +46,7 @@ public class RouterContactStore {
                        max(checked_at - make_interval(secs => handshake_age_s)) AS last_tunnel,
                        max(checked_at - make_interval(secs => radius_age_s)) AS last_radius,
                        max(checked_at) FILTER (WHERE %s) AS last_login,
-                       max(checked_at) FILTER (WHERE status IN ('UP', 'DEGRADED')) AS last_good
+                       max(checked_at) FILTER (WHERE status IN ('UP', 'SLOW', 'DEGRADED')) AS last_good
                 FROM router_uplink_checks WHERE router_idxno = ?
                 """.formatted(LOGGED_IN), (rs, i) -> new Signals(instant(rs, "history_from"), instant(rs, "last_tunnel"),
                 instant(rs, "last_radius"), instant(rs, "last_login"), instant(rs, "last_good")), routerId);

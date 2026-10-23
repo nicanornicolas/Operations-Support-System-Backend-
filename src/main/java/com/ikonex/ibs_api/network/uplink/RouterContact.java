@@ -102,6 +102,11 @@ public record RouterContact(long routerId, String routerName, String tunnelIp, U
                     + ". Its API account or service settings were changed on the router. "
                     + "Find out who changed it and why; do not reset the router."));
         }
+        if (latest != null && latest.wanListMissesUplink()) {
+            out.add(new Finding(Level.AMBER, latest.drift() + ". Until then the router's internet port is not "
+                    + "protected by the system's firewall. Do not run the setup command again to fix it: on a "
+                    + "router whose internet is on an SFP port or a VLAN it turns that port into a customer port."));
+        }
 
         if (previousPublicIp != null && publicIpSince != null
                 && publicIpSince.isAfter(now.minus(RECENT_ADDRESS_CHANGE))) {
@@ -135,9 +140,14 @@ public record RouterContact(long routerId, String routerName, String tunnelIp, U
     /** The latest check reached the router over a live tunnel but could not log in. */
     private boolean loginFailing() {
         return latest != null
-                && ("UP".equals(latest.status()) || "DEGRADED".equals(latest.status()))
+                && inContact(latest.status())
                 && latest.handshakeAgeS() != null
                 && RouterUplinkCollector.LOGIN_FAILED.equals(latest.probeError());
+    }
+
+    /** A status of a check that reached the router over its tunnel: its internet may be slow or poor, but it answers. */
+    static boolean inContact(String status) {
+        return "UP".equals(status) || "SLOW".equals(status) || "DEGRADED".equals(status);
     }
 
     private String since(Instant when) {

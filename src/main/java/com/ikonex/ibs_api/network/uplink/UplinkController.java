@@ -46,8 +46,11 @@ public class UplinkController {
 
     @GetMapping
     @Operation(summary = "Latest uplink check of every router in scope, worst first",
-            description = "Checked every minute. status: UP, DEGRADED, TUNNEL_FAULT, DOWN or UNKNOWN; reason says why. "
-                    + "Includes failed and unconfirmed hotspot purchases of the last 24 hours per router.")
+            description = "Checked every minute. status: UP, SLOW, DEGRADED, TUNNEL_FAULT, DOWN or UNKNOWN; reason says "
+                    + "why. SLOW and DEGRADED are judged from the router's pings over the last 15 minutes against its "
+                    + "own latency when quiet (baselineMs). drift names configuration that disagrees with the real "
+                    + "uplink (uplinkInterface). Includes failed and unconfirmed hotspot purchases of the last 24 hours "
+                    + "per router.")
     public ResponseEntity<ApiResponse<List<UplinkStore.Check>>> overview() {
         return ResponseFactory.success("Router uplink status retrieved",
                 store.latest(routerScopeGuard.scopeCompany(), null));
