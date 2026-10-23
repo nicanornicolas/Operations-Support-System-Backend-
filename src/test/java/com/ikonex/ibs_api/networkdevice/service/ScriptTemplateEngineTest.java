@@ -22,10 +22,15 @@ class ScriptTemplateEngineTest {
     }
 
     private ScriptTemplateEngine.ScriptParameters parameters(boolean hotspot, boolean pppoe, String loginPageUrl) {
+        return parameters(hotspot, pppoe, loginPageUrl, null, List.of());
+    }
+
+    private ScriptTemplateEngine.ScriptParameters parameters(boolean hotspot, boolean pppoe, String loginPageUrl,
+                                                             String expectedUplink, List<String> downlinks) {
         return new ScriptTemplateEngine.ScriptParameters("edge-\"one", "ibs$api", "pass$word", "community",
-                "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB=", "10.8.16.7", "ether1", hotspot, pppoe,
+                "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB=", "10.8.16.7", expectedUplink, hotspot, pppoe,
                 List.of("portal.example.test", "api.example.test"), loginPageUrl,
-                "https://api.example.test/api/v1/provision/bootstrap/complete?token=abc", false);
+                "https://api.example.test/api/v1/provision/bootstrap/complete?token=abc", false, downlinks);
     }
 
     @Test
@@ -72,8 +77,8 @@ class ScriptTemplateEngineTest {
         assertTrue(script.contains("/system scheduler add name=\"ibs-radius-rearm\" start-time=startup"));
         assertTrue(script.contains("/radius enable [find where address=\\\"10.8.0.1\\\"]"));
         assertTrue(script.contains("new-mss=1360"));
-        // NAT and the firewall follow the uplink list, so a PPPoE dial-up on the WAN port is covered
-        assertTrue(script.contains("/interface list member add list=\"ibs-wan\" interface=\"ether1\""));
+        // NAT and the firewall follow the uplink list, built from what the router detected
+        assertTrue(script.contains(":foreach n in=$wanKeep do={ :do { /interface list member add list=\"ibs-wan\" interface=$n } on-error={} }"));
         assertTrue(script.contains("action=masquerade out-interface-list=\"ibs-wan\""));
         assertTrue(script.contains("action=drop in-interface-list=\"ibs-wan\""));
         assertTrue(script.contains("dst-path=($hsDir . \"/login.html\")"));
@@ -109,5 +114,72 @@ class ScriptTemplateEngineTest {
                 io.jsonwebtoken.security.Keys.hmacShaKeyFor("TestOnlyJwtSigningSecretMustHaveAtLeastThirtyTwoCharacters".getBytes()),
                 io.jsonwebtoken.SignatureAlgorithm.HS256).compact();
         assertThrows(IllegalArgumentException.class, () -> engine.parseBootstrapJwt(ordinary));
+    }
+
+    @Test
+    void theUplinkIsDetectedBeforeAnythingIsChangedAndNeverCreated() {
+        String script = configured().compile(parameters(true, true, null));
+
+        int detect = script.indexOf("# 0. The uplink");
+        assertTrue(detect >= 0 && detect < script.indexOf("/system identity set"), "detection runs before the first change");
+        assertTrue(script.contains("/ip route find where dst-address=\"0.0.0.0/0\" && active && routing-table=\"main\""));
+        assertFalse(script.contains("dhcp-client add"), "the uplink is never created or changed");
+        assertFalse(script.contains("{{"));
+        assertTrue(script.contains(":local wanExpected \"\""), "no port given: nothing to check against");
+        // neither uplink nor downstream ports are bridged
+        assertTrue(script.contains("[:find $wanKeep $portName]] = \"nil\" && [:typeof [:find $downKeep $portName]] = \"nil\""));
+    }
+
+    @Test
+    void aGivenInternetPortIsACheckAndIsEscaped() {
+        String script = configured().compile(parameters(true, true, null, "sfp-sfpplus1", List.of()));
+        assertTrue(script.contains(":local wanExpected \"sfp-sfpplus1\""));
+        assertTrue(script.contains("The office registered the internet port as"));
+
+        String hostile = configured().compile(parameters(true, true, null, "x\"$y", List.of()));
+        assertTrue(hostile.contains(":local wanExpected \"x\\\"\\$y\""));
+    }
+
+    @Test
+    void downstreamPortsGetARoutedLinkOutsideTheBridge() {
+        String script = configured().compile(parameters(true, true, null, null, List.of("ether7", "ether8")));
+
+        assertTrue(script.contains(":local downKeep [:toarray \"ether7,ether8\"]"));
+        // 10.8.16.7: index 16*256+7 = 4103; ether7 is slot 0, ether8 slot 1, a /30 each in 172.16.0.0/12
+        assertTrue(script.contains("/ip address add address=172.17.0.113/30 interface=\"ether7\""));
+        assertTrue(script.contains("/ip pool add name=\"ibs-down-ether7\" ranges=172.17.0.114-172.17.0.114"));
+        assertTrue(script.contains("/ip dhcp-server network add address=172.17.0.112/30 gateway=172.17.0.113"));
+        assertTrue(script.contains("/ip address add address=172.17.0.117/30 interface=\"ether8\""));
+        assertTrue(script.contains("/interface list member add list=\"ibs-downlink\" interface=\"ether7\""));
+        assertTrue(script.contains("downstream port ether8 does not exist on this router; skipped"));
+        // the downstream router gets DHCP and DNS, and cannot reach customer ports
+        assertTrue(script.contains("dst-port=67 in-interface-list=\"ibs-downlink\""));
+        assertTrue(script.contains("in-interface-list=\"ibs-downlink\" out-interface=\"bridge-subscribers\" connection-state=new"));
+        assertTrue(script.contains("was chosen to feed another router, but this router's own internet uses it"));
+        // a downstream port's link is set up after the bridge that frees it
+        assertTrue(script.indexOf("# 5b.") > script.indexOf("bridge port remove [find]"));
+    }
+
+    @Test
+    void downstreamLinksNeverOverlapBetweenRouters() {
+        java.util.Set<Long> seen = new java.util.HashSet<>();
+        for (String vpn : List.of("10.8.16.7", "10.8.16.8", "10.8.17.7", "10.8.239.254", "10.8.255.255")) {
+            for (int slot = 0; slot < 4; slot++) {
+                long net = ScriptTemplateEngine.downlinkNetwork(vpn, slot);
+                assertTrue(seen.add(net), "duplicate link network for " + vpn + " slot " + slot);
+                assertTrue(net >= (172L << 24 | 16L << 16) && net + 3 <= (172L << 24 | 31L << 16 | 255L << 8 | 255L));
+            }
+        }
+        assertThrows(IllegalArgumentException.class, () -> ScriptTemplateEngine.downlinkNetwork("10.8.16.7", 4));
+    }
+
+    @Test
+    void thePreflightChangesNothing() {
+        String preflight = ScriptTemplateEngine.preflightCommand(List.of("ether7"));
+        assertTrue(preflight.contains(":put (\"Internet: \""));
+        assertTrue(preflight.contains("[:toarray \"ether7\"]"));
+        for (String verb : List.of(" add ", " remove ", " set ", "/import", "/tool fetch")) {
+            assertFalse(preflight.contains(verb), "preflight must not change anything: " + verb);
+        }
     }
 }

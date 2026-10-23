@@ -29,6 +29,12 @@ public class ProvisioningSession {
     private String encryptedWireguardPrivateKey;
     @Column(name = "vpn_ip", nullable = false, length = 50)
     private String vpnIp;
+    /** The internet port the office expects, or null: the router finds its uplink itself. */
+    @Column(name = "expected_uplink", length = 32)
+    private String expectedUplink;
+    /** Comma-separated ports that hand the internet on to another router, or null. */
+    @Column(name = "downlink_interfaces", length = 160)
+    private String downlinkInterfaces;
     @Column(name = "expires_at", nullable = false)
     private LocalDateTime expiresAt;
     @Column(name = "delivered_at")
@@ -48,6 +54,8 @@ public class ProvisioningSession {
     public String getWireguardPublicKey() { return wireguardPublicKey; } public void setWireguardPublicKey(String v) { wireguardPublicKey = v; }
     public String getEncryptedWireguardPrivateKey() { return encryptedWireguardPrivateKey; } public void setEncryptedWireguardPrivateKey(String v) { encryptedWireguardPrivateKey = v; }
     public String getVpnIp() { return vpnIp; } public void setVpnIp(String v) { vpnIp = v; }
+    public String getExpectedUplink() { return expectedUplink; } public void setExpectedUplink(String v) { expectedUplink = v; }
+    public String getDownlinkInterfaces() { return downlinkInterfaces; } public void setDownlinkInterfaces(String v) { downlinkInterfaces = v; }
     public LocalDateTime getExpiresAt() { return expiresAt; } public void setExpiresAt(LocalDateTime v) { expiresAt = v; }
     public LocalDateTime getCreatedAt() { return createdAt; }
     public LocalDateTime getDeliveredAt() { return deliveredAt; } public void setDeliveredAt(LocalDateTime v) { deliveredAt = v; }
