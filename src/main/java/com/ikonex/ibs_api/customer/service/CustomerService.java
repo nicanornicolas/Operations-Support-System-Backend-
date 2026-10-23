@@ -44,6 +44,7 @@ public class CustomerService {
     private final com.ikonex.ibs_api.customer.repository.PppoePackageRepository pppoePackageRepository;
     private final com.ikonex.ibs_api.networkdevice.repository.NetworkDeviceRepository networkDeviceRepository;
     private final SubscriptionService subscriptionService;
+    private final org.springframework.jdbc.core.JdbcTemplate jdbcTemplate;
     private final MikrotikService mikrotikService;
 
  
@@ -204,13 +205,42 @@ public class CustomerService {
         var subscription = currentSubscription(account.getCustomerId()).orElse(null);
         String packageName = subscription == null ? "" : pppoePackageRepository.findById(subscription.getPackageId())
                 .map(com.ikonex.ibs_api.customer.entity.PppoePackage::getName).orElse("");
-        applyPppoeState(builder, new PppoeState(account, subscription, packageName));
+        applyPppoeState(builder, new PppoeState(account, subscription, packageName,
+                lastSeenOnline(List.of(account.getUsername())).get(account.getUsername())));
     }
 
-    /** PPPoE account, its current subscription and that subscription's package name. */
+    /** PPPoE account, its current subscription, that subscription's package name and when the account was last online. */
     private record PppoeState(com.ikonex.ibs_api.customer.entity.PppoeAccount account,
                               com.ikonex.ibs_api.customer.entity.PppoeSubscription subscription,
-                              String packageName) {
+                              String packageName,
+                              LocalDateTime lastActive) {
+    }
+
+    /**
+     * Last time the router reported each login online: the latest start, interim update or stop
+     * of its RADIUS sessions. Logins never seen are absent.
+     */
+    private Map<String, LocalDateTime> lastSeenOnline(List<String> usernames) {
+        if (usernames.isEmpty()) {
+            return Map.of();
+        }
+        Map<String, LocalDateTime> out = new java.util.HashMap<>();
+        jdbcTemplate.query(connection -> {
+            var statement = connection.prepareStatement("""
+                    SELECT username, MAX(GREATEST(acctstarttime, acctupdatetime, acctstoptime)) AS last_seen
+                      FROM radacct
+                     WHERE username = ANY (?)
+                     GROUP BY username
+                    """);
+            statement.setArray(1, connection.createArrayOf("text", usernames.toArray()));
+            return statement;
+        }, rs -> {
+            java.sql.Timestamp seen = rs.getTimestamp("last_seen");
+            if (seen != null) {
+                out.put(rs.getString("username"), seen.toLocalDateTime());
+            }
+        });
+        return out;
     }
 
     private static boolean mayHavePppoeAccount(CustomerUser u) {
@@ -221,13 +251,15 @@ public class CustomerService {
         var account = state.account();
         builder.customerId(account.getCustomerId().toString())
                 .pppoeAccountStatus(account.getStatus() != null ? account.getStatus().name() : null)
-                .custtype("pppoe");
+                .custtype("pppoe")
+                .lastActiveDate(state.lastActive());
         var subscription = state.subscription();
         if (subscription == null) {
-            builder.packageName("").expiryDate(null).isSubActive(false);
+            builder.packageName("").startDate(null).expiryDate(null).isSubActive(false);
             return;
         }
         builder.packageName(state.packageName())
+                .startDate(subscription.getStartDate() != null ? subscription.getStartDate().atStartOfDay() : null)
                 .expiryDate(subscription.getExpiryDate() != null ? subscription.getExpiryDate().atStartOfDay() : null)
                 .isSubActive(subscription.getStatus() == com.ikonex.ibs_api.customer.enums.PppoeSubscriptionStatus.ACTIVE);
     }
@@ -265,11 +297,13 @@ public class CustomerService {
                         .map(com.ikonex.ibs_api.customer.entity.PppoeSubscription::getPackageId)
                         .filter(java.util.Objects::nonNull).distinct().toList())
                 .forEach(p -> packageNames.put(p.getId(), p.getName()));
+        Map<String, LocalDateTime> lastSeen = lastSeenOnline(accountOf.values().stream()
+                .map(com.ikonex.ibs_api.customer.entity.PppoeAccount::getUsername).distinct().toList());
         Map<Long, PppoeState> out = new java.util.HashMap<>();
         accountOf.forEach((idxno, account) -> {
             var subscription = currentOf.get(account.getCustomerId());
             String packageName = subscription == null ? "" : packageNames.getOrDefault(subscription.getPackageId(), "");
-            out.put(idxno, new PppoeState(account, subscription, packageName));
+            out.put(idxno, new PppoeState(account, subscription, packageName, lastSeen.get(account.getUsername())));
         });
         return out;
     }

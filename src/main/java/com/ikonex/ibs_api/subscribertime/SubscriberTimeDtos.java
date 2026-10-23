@@ -24,6 +24,13 @@ public final class SubscriberTimeDtos {
     public record ReasonRequest(String reason) {
     }
 
+    @Schema(description = "Corrected dates for a PPPoE subscription; administrators only.")
+    public record CorrectDatesRequest(
+            @Schema(description = "First day of the subscription; not after today.") LocalDate startDate,
+            @Schema(description = "Day it ends (service stops at the start of this day); today or earlier ends it now.") LocalDate expiryDate,
+            @Schema(description = "Why; required, kept in the audit log.") String reason) {
+    }
+
     @Schema(description = "A hotspot session after add time, pause or resume.")
     public record HotspotSessionTime(
             Long sessionId,
@@ -66,6 +73,7 @@ public final class SubscriberTimeDtos {
             String username,
             @Schema(description = "ACTIVE, or SUSPENDED while paused") String status,
             boolean paused,
+            LocalDate startDate,
             LocalDate expiryDate,
             Integer pausedRemainingDays,
             int pausesUsed,

@@ -32,6 +32,8 @@ public class CustomerResponse {
     private String custtype;
     private Boolean isSubActive;
 
+    /** Start of the current PPPoE subscription; empty for other customers. */
+    private LocalDateTime startDate;
     private LocalDateTime expiryDate;
     private LocalDateTime lastActiveDate;
 

@@ -43,6 +43,8 @@ public class PppoeSubscriptionTimeService {
     private final PppoePackageRepository packageRepository;
     private final PppoeAccountService accountService;
     private final RadiusUserService radiusUserService;
+    private final com.ikonex.ibs_api.customer.repository.PppoeAccountRepository accountRepository;
+    private final com.ikonex.ibs_api.customer.service.MikrotikService mikrotikService;
     private final RouterScopeGuard scopeGuard;
     private final TimeAdjustmentRules rules;
 
@@ -118,6 +120,76 @@ public class PppoeSubscriptionTimeService {
         return toDto(subscription);
     }
 
+    /** Furthest ahead a corrected expiry may be: a guard against a mistyped year. */
+    private static final int MAX_CORRECTED_DAYS_AHEAD = 366;
+
+    /**
+     * Sets both dates of an active subscription to what they should have been, for mistakes such
+     * as a wrong start date or too much time given. Company and system administrators only, with
+     * a reason. It can shorten as well as lengthen, and records no payment. An expiry of today or
+     * earlier ends the subscription now: the account is suspended and dropped from the router.
+     */
+    @Transactional
+    public PppoeSubscriptionTime correctDates(UUID subscriptionId, LocalDate startDate, LocalDate expiryDate, String reason) {
+        if (!TimeAdjustmentRules.isAdministrator()) {
+            throw new ApiException("Only a company or system administrator can correct subscription dates.", HttpStatus.FORBIDDEN);
+        }
+        rules.requireReason(reason);
+        if (startDate == null || expiryDate == null) {
+            throw new ApiException("Give both the start date and the expiry date.", HttpStatus.BAD_REQUEST);
+        }
+        LocalDate today = BusinessTime.nowEat().toLocalDate();
+        if (startDate.isAfter(today)) {
+            throw new ApiException("The start date cannot be in the future.", HttpStatus.BAD_REQUEST);
+        }
+        if (!expiryDate.isAfter(startDate)) {
+            throw new ApiException("The expiry date must be after the start date.", HttpStatus.BAD_REQUEST);
+        }
+        if (expiryDate.isAfter(today.plusDays(MAX_CORRECTED_DAYS_AHEAD))) {
+            throw new ApiException("The expiry date can be at most " + MAX_CORRECTED_DAYS_AHEAD + " days from today.",
+                    HttpStatus.BAD_REQUEST);
+        }
+        PppoeSubscription subscription = require(subscriptionId);
+        if (subscription.getPausedAt() != null) {
+            throw new ApiException("This subscription is paused: resume it first, then correct its dates.", HttpStatus.CONFLICT);
+        }
+        if (subscription.getStatus() != PppoeSubscriptionStatus.ACTIVE) {
+            throw new ApiException("Only an active subscription can be corrected. An expired one is renewed instead.",
+                    HttpStatus.CONFLICT);
+        }
+        LocalDate fromStart = subscription.getStartDate();
+        LocalDate fromExpiry = subscription.getExpiryDate();
+        subscription.setStartDate(startDate);
+        subscription.setExpiryDate(expiryDate);
+        if (expiryDate.isAfter(today)) {
+            subscriptionRepository.save(subscription);
+            pushExpiryToRadius(subscription);
+        } else {
+            // ends now, as the expiry job would end it
+            subscription.setStatus(PppoeSubscriptionStatus.EXPIRED);
+            subscription.setIsActive(false);
+            subscriptionRepository.save(subscription);
+            PppoeAccount account = subscription.getAccount();
+            if (account != null) {
+                account.setStatus(com.ikonex.ibs_api.customer.enums.PppoeAccountStatus.SUSPENDED);
+                account.setIsActive(false);
+                accountRepository.save(account);
+                radiusUserService.disableUser(account.getUsername());
+                // a router that cannot be reached must not undo the correction: the login is
+                // already refused, so the session ends at its next sign-in at the latest
+                try {
+                    mikrotikService.disconnectUser(account);
+                } catch (RuntimeException ex) {
+                    log.warn("[SUBSCRIBER-TIME] session of {} not dropped on router {}: {}",
+                            account.getUsername(), account.getRouterIp(), ex.getMessage());
+                }
+            }
+        }
+        log.info("[SUBSCRIBER-TIME] corrected PPPoE subscription {}: {}..{} -> {}..{}",
+                subscriptionId, fromStart, fromExpiry, startDate, expiryDate);
+        return toDto(subscription);
+    }
+
     @Transactional(readOnly = true)
     public PppoeSubscriptionTime get(UUID subscriptionId) {
         return toDto(require(subscriptionId));
@@ -174,6 +246,7 @@ public class PppoeSubscriptionTimeService {
                 s.getAccount() != null ? s.getAccount().getUsername() : null,
                 s.getStatus() != null ? s.getStatus().name() : null,
                 s.getPausedAt() != null,
+                s.getStartDate(),
                 s.getPausedAt() != null ? null : s.getExpiryDate(),
                 s.getPausedRemainingDays(),
                 s.getPauseCount() == null ? 0 : s.getPauseCount(),
