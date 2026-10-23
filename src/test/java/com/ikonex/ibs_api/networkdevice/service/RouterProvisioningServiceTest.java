@@ -278,4 +278,38 @@ class RouterProvisioningServiceTest {
         verify(allocator, never()).allocate(anyString());
         verify(devices, never()).save(any());
     }
+
+    @Test
+    void theInternetPortCheckComesFromThisRegistrationOnly() {
+        BootstrapTokenRequest request = request("ujamaa-2");
+        request.setDownlinkInterfaces(java.util.List.of(" ether7", "ether8", "ether7"));
+        BootstrapTokenResponse response = service.createBootstrapToken(request, COMPANY, null);
+        ProvisioningSession first = savedSessions.get(savedSessions.size() - 1);
+        assertNull(first.getExpectedUplink(), "no port given: the router detects its own");
+        assertEquals("ether7,ether8", first.getDownlinkInterfaces());
+        assertTrue(response.preflightCommand().contains("[:toarray \"ether7,ether8\"]"));
+
+        String script = service.deliverProvisioningScript(tokenOf(response));
+        assertTrue(script.contains(":local wanExpected \"\""));
+        assertTrue(script.contains("interface=\"ether8\" comment=\"IBS downstream link\""));
+        assertNull(storedRouter.getInterfaceUplink(), "no ether1 default is stored any more");
+
+        // a router record still saying ether1 (every router linked before) never becomes the check
+        storedRouter.setInterfaceUplink("ether1");
+        when(devices.findByNameAndCompanyId("ujamaa-2", COMPANY)).thenAnswer(call -> Optional.of(storedDevice));
+        String again = service.deliverProvisioningScript(tokenOf(service.createBootstrapToken(request("ujamaa-2"), COMPANY, null)));
+        assertTrue(again.contains(":local wanExpected \"\""));
+    }
+
+    @Test
+    void theInternetPortCannotAlsoFeedAnotherRouter() {
+        BootstrapTokenRequest request = request("ujamaa-2");
+        request.setWanInterface("sfp-sfpplus1");
+        request.setDownlinkInterfaces(java.util.List.of("sfp-sfpplus1"));
+        assertThrows(ApiException.class, () -> service.createBootstrapToken(request, COMPANY, null));
+
+        request.setDownlinkInterfaces(java.util.List.of("ether7"));
+        service.createBootstrapToken(request, COMPANY, null);
+        assertEquals("sfp-sfpplus1", savedSessions.get(savedSessions.size() - 1).getExpectedUplink());
+    }
 }
