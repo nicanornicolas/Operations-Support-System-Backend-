@@ -38,6 +38,8 @@ public class RouterOutageQueryService {
                        o.status, o.cause, o.router_restarted, o.detected_by, o.reason,
                        o.credit_status, o.credited_sessions, o.credited_minutes, o.closed_by,
                        CASE WHEN o.outage_sms_at IS NULL THEN NULL ELSE o.outage_sms_count END AS outage_sms_count,
+                       sms.outage_sent, sms.outage_failed, sms.outage_expired, sms.outage_waiting,
+                       sms.restored_sent, sms.restored_failed, sms.restored_expired, sms.restored_waiting,
                        (o.started_at AT TIME ZONE 'Africa/Nairobi') AS started_at,
                        (o.resolved_at AT TIME ZONE 'Africa/Nairobi') AS resolved_at,
                        GREATEST(0, EXTRACT(EPOCH FROM (
@@ -45,6 +47,23 @@ public class RouterOutageQueryService {
                            - (o.started_at AT TIME ZONE 'Africa/Nairobi'))))::bigint AS duration_seconds
                 FROM network_outages o
                 LEFT JOIN network_routers r ON r.idxno = o.router_idxno
+                -- what actually happened to the outage SMS: queued is not delivered
+                LEFT JOIN LATERAL (
+                    SELECT count(*) FILTER (WHERE m.dedupe_key LIKE 'outage:%' AND m.status = 'SENT')    AS outage_sent,
+                           count(*) FILTER (WHERE m.dedupe_key LIKE 'outage:%' AND m.status = 'FAILED')  AS outage_failed,
+                           count(*) FILTER (WHERE m.dedupe_key LIKE 'outage:%' AND m.status = 'EXPIRED') AS outage_expired,
+                           count(*) FILTER (WHERE m.dedupe_key LIKE 'outage:%'
+                                            AND m.status NOT IN ('SENT', 'FAILED', 'EXPIRED'))             AS outage_waiting,
+                           count(*) FILTER (WHERE m.dedupe_key LIKE 'outage-restored:%' AND m.status = 'SENT')    AS restored_sent,
+                           count(*) FILTER (WHERE m.dedupe_key LIKE 'outage-restored:%' AND m.status = 'FAILED')  AS restored_failed,
+                           count(*) FILTER (WHERE m.dedupe_key LIKE 'outage-restored:%' AND m.status = 'EXPIRED') AS restored_expired,
+                           count(*) FILTER (WHERE m.dedupe_key LIKE 'outage-restored:%'
+                                            AND m.status NOT IN ('SENT', 'FAILED', 'EXPIRED'))                     AS restored_waiting
+                    FROM sms_messages m
+                    WHERE m.tenant_id = o.tenant_id
+                      AND (m.dedupe_key LIKE 'outage:' || o.id::text || ':%'
+                           OR m.dedupe_key LIKE 'outage-restored:' || o.id::text || ':%')
+                ) sms ON TRUE
                 LEFT JOIN LATERAL (
                     SELECT min(nd.id) AS device_id FROM network_device nd
                     WHERE nd.router_id = o.router_idxno AND nd.active
@@ -80,6 +99,14 @@ public class RouterOutageQueryService {
                     .creditedSessions(rs.getInt("credited_sessions"))
                     .creditedMinutes(rs.getLong("credited_minutes"))
                     .outageSmsCount((Integer) rs.getObject("outage_sms_count"))
+                    .outageSmsSent(rs.getInt("outage_sent"))
+                    .outageSmsFailed(rs.getInt("outage_failed"))
+                    .outageSmsExpired(rs.getInt("outage_expired"))
+                    .outageSmsWaiting(rs.getInt("outage_waiting"))
+                    .restoredSmsSent(rs.getInt("restored_sent"))
+                    .restoredSmsFailed(rs.getInt("restored_failed"))
+                    .restoredSmsExpired(rs.getInt("restored_expired"))
+                    .restoredSmsWaiting(rs.getInt("restored_waiting"))
                     .closedBy(rs.getString("closed_by"))
                     .build();
         }, companyCode, companyCode, routerId, routerId, openOnly, span, MAX_ROWS);
