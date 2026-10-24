@@ -58,6 +58,15 @@ public class NotifyHubClient {
         public Message withCategory(Category value) {
             return new Message(channel, to, subject, body, html, value, from, metadata);
         }
+
+        /** Ask NotifyHub to send as this sender (SMS sender ID or email "from"); null keeps its default. */
+        public Message withFrom(String value) {
+            return new Message(channel, to, subject, body, html, category, value, metadata);
+        }
+
+        public Message withMetadata(Map<String, Object> value) {
+            return new Message(channel, to, subject, body, html, category, from, value);
+        }
     }
 
     /** accepted = NotifyHub took it; retryable = try again later; otherwise permanently refused. */
