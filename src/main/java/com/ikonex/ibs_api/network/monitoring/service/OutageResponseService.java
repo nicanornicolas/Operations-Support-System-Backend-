@@ -94,6 +94,10 @@ public class OutageResponseService {
     @Value("${outage.sms.restored.enabled:${OUTAGE_SMS_RESTORED_ENABLED:true}}")
     private boolean restoredSmsEnabled;
 
+    /** PPPoE customers homed on the router also get the outage SMS (owner decision 2026-10-25). */
+    @Value("${outage.sms.pppoe.enabled:${OUTAGE_SMS_PPPOE_ENABLED:true}}")
+    boolean pppoeSmsEnabled = true;
+
     private record PendingOutage(UUID id, long routerId, String cause, boolean stale) {
     }
 
@@ -241,13 +245,27 @@ public class OutageResponseService {
 
     /** One SMS per phone number per outage; the dedupe key makes a repeat impossible. */
     private int queueToAffected(UUID outageId, String companyCode, String text, String template, String keyPrefix) {
-        List<String> phones = jdbcTemplate.queryForList("""
+        List<String> phones = new java.util.ArrayList<>(jdbcTemplate.queryForList("""
                 SELECT DISTINCT COALESCE(NULLIF(btrim(s.payer_phone), ''), s.client_phone)
                 FROM network_outages o
                 JOIN network_device d ON d.router_id = o.router_idxno
                 JOIN hotspot_session s ON s.device_id = d.id
                 WHERE o.id = ? AND s.session_status = 'ACTIVE' AND s.expires_at > o.started_at
-                """, String.class, outageId);
+                """, String.class, outageId));
+        if (pppoeSmsEnabled) {
+            // PPPoE customers homed on this router whose subscription was running when it went down
+            phones.addAll(jdbcTemplate.queryForList("""
+                    SELECT DISTINCT COALESCE(NULLIF(btrim(u.phone_number), ''), NULLIF(btrim(c.phone_number), ''))
+                    FROM network_outages o
+                    JOIN network_device d ON d.router_id = o.router_idxno
+                    JOIN pppoe_accounts a ON a.network_device_id = d.id AND COALESCE(a.is_active, true)
+                    JOIN pppoe_subscriptions p ON p.account_id = a.id AND p.status = 'ACTIVE'
+                                              AND (p.expiry_date IS NULL OR p.expiry_date >= o.started_at)
+                    LEFT JOIN users u ON u.idxno = a.customer_idxno AND u.deleted_at IS NULL
+                    LEFT JOIN customers c ON c.customer_id = a.customer_id
+                    WHERE o.id = ?
+                    """, String.class, outageId));
+        }
         Set<String> seen = new LinkedHashSet<>();
         int queued = 0;
         for (String phone : phones) {
