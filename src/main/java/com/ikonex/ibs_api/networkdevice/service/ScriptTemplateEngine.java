@@ -56,10 +56,19 @@ public class ScriptTemplateEngine {
     }
 
     /** Everything that differs from one router to the next. */
+    /**
+     * Everything that differs from one router to the next. {@code expectedUplink} is a check, not an
+     * instruction: null means "use what the router fetched the script over". {@code downlinkInterfaces}
+     * are ports that hand the internet on to another router; empty for none.
+     */
     public record ScriptParameters(String identity, String apiUsername, String apiPassword, String snmpCommunity,
-                                   String wireguardPrivateKey, String vpnIp, String wanInterface,
+                                   String wireguardPrivateKey, String vpnIp, String expectedUplink,
                                    boolean hotspot, boolean pppoe, List<String> portalHosts,
-                                   String loginPageUrl, String completionUrl, boolean checkCertificate) {
+                                   String loginPageUrl, String completionUrl, boolean checkCertificate,
+                                   List<String> downlinkInterfaces) {
+        public ScriptParameters {
+            downlinkInterfaces = downlinkInterfaces == null ? List.of() : List.copyOf(downlinkInterfaces);
+        }
     }
 
     /**
@@ -71,9 +80,9 @@ public class ScriptTemplateEngine {
      */
     public String compile(ScriptParameters p) {
         validateProvisioningConfiguration();
-        String wan = q(p.wanInterface());
         String certificate = p.checkCertificate() ? "yes" : "no";
         StringBuilder script = new StringBuilder(BASE);
+        script.append(downlinkSection(p.vpnIp(), p.downlinkInterfaces()));
         if (p.hotspot()) {
             script.append(HOTSPOT);
             for (String host : p.portalHosts()) {
@@ -113,11 +122,13 @@ public class ScriptTemplateEngine {
         values.put("vpnAddress", q(p.vpnIp()) + tunnelCidr.substring(tunnelCidr.indexOf('/')));
         values.put("tunnelCidr", tunnelCidr);
         values.put("controller", controllerTunnelIp);
+        values.put("timeServers", RouterTimeServers.ROUTEROS_SCRIPT.stripTrailing());
         values.put("serverKey", serverPublicKey);
         values.put("endpointHost", endpointHost());
         values.put("endpointPort", endpointPort());
         values.put("radiusSecret", q(radiusSecret));
-        values.put("wan", wan);
+        values.put("wanExpected", q(p.expectedUplink() == null ? "" : p.expectedUplink().trim()));
+        values.put("downlinks", q(String.join(",", p.downlinkInterfaces())));
         values.put("hs", hotspotPrefix);
         values.put("ppp", pppoePrefix);
         values.put("certificate", certificate);
@@ -136,13 +147,60 @@ public class ScriptTemplateEngine {
 # IBS zero-touch provisioning. Replaces the matching RouterOS configuration.
 :log info "IBS ZTP: starting"
 
+# 0. The uplink: whatever this router fetched the script over. Nothing is changed in this section;
+#    if the uplink cannot be worked out the script stops here and the router is left as it was,
+#    and the same command can be run again once it is fixed.
+:local wanExpected "{{wanExpected}}"
+:local downKeep [:toarray "{{downlinks}}"]
+:local wanKeep [:toarray ""]
+:local stop do={ :log error ("IBS ZTP: stopped, nothing was changed. " . $1); :error "IBS ZTP stopped" }
+
+:local defaults [/ip route find where dst-address="0.0.0.0/0" && active && routing-table="main"]
+:if ([:len $defaults] = 0) do={ $stop "No working internet route. Make the internet work first, then run the same command again." }
+
+:foreach r in=$defaults do={
+    :local gw [:tostr [/ip route get $r immediate-gw]]
+    :local cut [:find $gw "%"]
+    :local cur $gw
+    :if ([:typeof $cut] = "num") do={ :set cur [:pick $gw ($cut + 1) [:len $gw]] }
+    :local more true
+    :local depth 0
+    :while ($more && $depth < 5) do={
+        :set depth ($depth + 1)
+        :if ([:len [/interface find where name=$cur]] = 0) do={ $stop ("The internet route leaves by " . $cur . ", which is not an interface.") }
+        :if ([:typeof [:find $wanKeep $cur]] = "nil") do={ :set wanKeep ($wanKeep, $cur) }
+        :local kind [/interface get [find where name=$cur] type]
+        :set more false
+        :if ($kind = "vlan") do={ :set cur [/interface vlan get [find where name=$cur] interface]; :set more true }
+        :if ($kind = "pppoe-out") do={ :set cur [/interface pppoe-client get [find where name=$cur] interface]; :set more true }
+        :if ($kind = "bridge") do={ $stop ("The internet arrives through the bridge " . $cur . ". Take the internet port out of the bridge, then run the same command again.") }
+    }
+}
+
+# Other uplinks the router dials or asks an address on (a failover line): kept as uplinks too.
+:foreach c in=[/ip dhcp-client find where disabled=no] do={
+    :local n [/ip dhcp-client get $c interface]
+    :if ([:typeof [:find $wanKeep $n]] = "nil") do={ :set wanKeep ($wanKeep, $n) }
+}
+:foreach c in=[/interface pppoe-client find where disabled=no] do={
+    :local n [/interface pppoe-client get $c name]
+    :local parent [/interface pppoe-client get $c interface]
+    :if ([:typeof [:find $wanKeep $n]] = "nil") do={ :set wanKeep ($wanKeep, $n) }
+    :if ([:typeof [:find $wanKeep $parent]] = "nil") do={ :set wanKeep ($wanKeep, $parent) }
+}
+
+:if ([:len $wanExpected] > 0 && [:typeof [:find $wanKeep $wanExpected]] = "nil") do={
+    $stop ("The office registered the internet port as " . $wanExpected . ", but this router's internet uses " . [:tostr $wanKeep] . ". Move the cable, or ask the office to register the right port.")
+}
+:foreach d in=$downKeep do={
+    :if ([:typeof [:find $wanKeep $d]] != "nil") do={ $stop ("Port " . $d . " was chosen to feed another router, but this router's own internet uses it. Choose other downstream ports, or move the internet cable.") }
+}
+:log info ("IBS ZTP: internet uplink " . [:tostr $wanKeep] . "; downstream ports " . [:tostr $downKeep])
+
 # 1. Identity, clock and management services
 /system identity set name="{{identity}}"
 /system clock set time-zone-autodetect=no time-zone-name="Africa/Nairobi"
-:do { /system ntp client set enabled=yes mode=unicast } on-error={}
-:do { /system ntp client servers remove [find] } on-error={}
-:do { /system ntp client servers add address=0.ke.pool.ntp.org } on-error={}
-:do { /system ntp client servers add address=1.ke.pool.ntp.org } on-error={}
+{{timeServers}}
 :do { /user remove [find name="{{apiUser}}"] } on-error={}
 :do { /user group remove [find name="ibs-api-policy"] } on-error={}
 /user group add name="ibs-api-policy" policy=api,read,write,test,!local,!telnet,!ssh,!ftp,!reboot,!winbox
@@ -159,18 +217,12 @@ public class ScriptTemplateEngine {
 # way in for a technician at the router. The firewall below keeps WinBox by IP to the tunnel.
 /ip service set winbox address="" disabled=no
 
-# 2. WAN and DNS. An existing WAN client (DHCP, PPPoE or static) is left alone.
-:if ([:len [/ip dhcp-client find interface="{{wan}}"]] = 0 && [:len [/ip address find interface="{{wan}}"]] = 0 && [:len [/interface pppoe-client find interface="{{wan}}"]] = 0) do={
-    /ip dhcp-client add interface="{{wan}}" disabled=no use-peer-dns=no use-peer-ntp=no add-default-route=yes comment="IBS WAN"
-}
+# 2. WAN and DNS. The uplink is never created or changed: it already worked for the fetch.
 /ip dns set allow-remote-requests=yes cache-size=4096 servers=1.1.1.1,8.8.8.8
-# The uplink is the WAN port plus any PPPoE dial-up running over it; NAT and the firewall follow this list.
+# Every interface of the uplink (VLAN, PPPoE dial-up, physical port) is in ibs-wan; NAT and the firewall follow it.
 :if ([:len [/interface list find name="ibs-wan"]] = 0) do={ /interface list add name="ibs-wan" comment="IBS uplink" }
 :do { /interface list member remove [find list="ibs-wan"] } on-error={}
-/interface list member add list="ibs-wan" interface="{{wan}}"
-:foreach dial in=[/interface pppoe-client find interface="{{wan}}"] do={
-    :do { /interface list member add list="ibs-wan" interface=[/interface pppoe-client get $dial name] } on-error={}
-}
+:foreach n in=$wanKeep do={ :do { /interface list member add list="ibs-wan" interface=$n } on-error={} }
 
 # 3. WireGuard management overlay (the router dials the controller)
 :do { /interface wireguard peers remove [find interface="wg-ibs"] } on-error={}
@@ -186,7 +238,7 @@ public class ScriptTemplateEngine {
 /snmp community add name="{{community}}" addresses="{{controller}}/32" read-access=yes write-access=no security=none
 /snmp set enabled=yes trap-community="{{community}}" trap-version=2
 
-# 5. One subscriber bridge over every port except the WAN port, untagged.
+# 5. One subscriber bridge over every port except the uplink and downstream ports, untagged.
 # Split horizon: a port forwards to the router only, never to another customer port. A customer's
 # own router on one port can then not disturb customers on the others (ADRINOLD-WESTLANDS,
 # 9-13 Oct 2026: hotspot sign-ins on ether2 collapsed while a PPPoE customer's router sat on ether3,
@@ -205,7 +257,7 @@ public class ScriptTemplateEngine {
 :do { /interface bridge port remove [find] } on-error={}
 :foreach port in=[/interface ethernet find] do={
     :local portName [/interface ethernet get $port name]
-    :if ($portName != "{{wan}}") do={
+    :if ([:typeof [:find $wanKeep $portName]] = "nil" && [:typeof [:find $downKeep $portName]] = "nil") do={
         :do { /interface bridge port add bridge="bridge-subscribers" interface=$portName horizon=1 comment="IBS subscriber port" } on-error={}
     }
 }
@@ -272,11 +324,16 @@ public class ScriptTemplateEngine {
 /ip firewall filter add chain=input action=accept protocol=udp dst-port=53 in-interface="bridge-subscribers" comment="IBS subscriber DNS"
 /ip firewall filter add chain=input action=accept protocol=tcp dst-port=53 in-interface="bridge-subscribers" comment="IBS subscriber DNS"
 /ip firewall filter add chain=input action=accept protocol=tcp dst-port=80 in-interface="bridge-subscribers" comment="IBS hotspot redirect"
+/ip firewall filter add chain=input action=accept protocol=udp dst-port=67 in-interface-list="ibs-downlink" comment="IBS downstream router DHCP"
+/ip firewall filter add chain=input action=accept protocol=udp dst-port=53 in-interface-list="ibs-downlink" comment="IBS downstream router DNS"
+/ip firewall filter add chain=input action=accept protocol=tcp dst-port=53 in-interface-list="ibs-downlink" comment="IBS downstream router DNS"
 /ip firewall filter add chain=input action=drop in-interface-list="ibs-wan" comment="IBS drop WAN inbound"
 /ip firewall filter add chain=forward action=accept connection-state=established,related comment="IBS established"
 /ip firewall filter add chain=forward action=drop connection-state=invalid comment="IBS invalid"
 /ip firewall filter add chain=forward action=reject reject-with=tcp-reset protocol=tcp dst-port=853 comment="IBS no private DNS"
 /ip firewall filter add chain=forward action=drop in-interface-list="ibs-wan" connection-state=new connection-nat-state=!dstnat comment="IBS drop WAN inbound"
+/ip firewall filter add chain=forward action=drop in-interface-list="ibs-downlink" out-interface="bridge-subscribers" connection-state=new comment="IBS downstream routers stay off customer ports"
+/ip firewall filter add chain=forward action=drop in-interface="bridge-subscribers" out-interface-list="ibs-downlink" connection-state=new comment="IBS customers stay off downstream routers"
 """;
 
     private static final String LOGIN_PAGE = """
@@ -294,11 +351,86 @@ public class ScriptTemplateEngine {
 :do { /file remove [find name="ibs-init.rsc"] } on-error={}
 """;
 
+    /**
+     * Section 5b: each downstream port becomes a routed point-to-point link (a /30) with one address
+     * handed out by DHCP to the router plugged in there. The /30 is worked out from this router's
+     * tunnel address, so it is the same every time the script runs and never repeats on another
+     * router: two linked routers cannot end up on the same link network, however they are chained.
+     */
+    static String downlinkSection(String vpnIp, List<String> ports) {
+        StringBuilder out = new StringBuilder("""
+
+# 5b. Downstream links: ports that hand the internet on to another router, outside the customer bridge.
+:if ([:len [/interface list find name="ibs-downlink"]] = 0) do={ /interface list add name="ibs-downlink" comment="IBS downstream routers" }
+:do { /interface list member remove [find list="ibs-downlink"] } on-error={}
+""");
+        for (int slot = 0; slot < ports.size(); slot++) {
+            String port = q(ports.get(slot));
+            long net = downlinkNetwork(vpnIp, slot);
+            String network = ipv4(net), gateway = ipv4(net + 1), client = ipv4(net + 2);
+            out.append(":if ([:len [/interface find where name=\"").append(port).append("\"]] = 0) do={ :log warning \"IBS ZTP: downstream port ")
+                    .append(port).append(" does not exist on this router; skipped\" } else={\n")
+                    .append("    :do { /ip dhcp-server remove [find name=\"ibs-down-").append(port).append("\"] } on-error={}\n")
+                    .append("    :do { /ip dhcp-server network remove [find comment=\"IBS downstream ").append(port).append("\"] } on-error={}\n")
+                    .append("    :do { /ip pool remove [find name=\"ibs-down-").append(port).append("\"] } on-error={}\n")
+                    .append("    :do { /ip address remove [find interface=\"").append(port).append("\"] } on-error={}\n")
+                    .append("    /ip address add address=").append(gateway).append("/30 interface=\"").append(port).append("\" comment=\"IBS downstream link\"\n")
+                    .append("    /ip pool add name=\"ibs-down-").append(port).append("\" ranges=").append(client).append("-").append(client).append("\n")
+                    .append("    /ip dhcp-server network add address=").append(network).append("/30 gateway=").append(gateway)
+                    .append(" dns-server=").append(gateway).append(" comment=\"IBS downstream ").append(port).append("\"\n")
+                    .append("    /ip dhcp-server add name=\"ibs-down-").append(port).append("\" interface=\"").append(port)
+                    .append("\" address-pool=\"ibs-down-").append(port).append("\" lease-time=1d disabled=no\n")
+                    .append("    /interface list member add list=\"ibs-downlink\" interface=\"").append(port).append("\"\n")
+                    .append("    :do { /interface list member add list=\"LAN\" interface=\"").append(port).append("\" } on-error={}\n")
+                    .append("}\n");
+        }
+        return out.toString();
+    }
+
+    /**
+     * The /30 for one downstream port, inside 172.16.0.0/12. The tunnel address is unique per router
+     * and its last two octets give 65,536 routers × 4 ports × 4 addresses = the whole /12.
+     */
+    static long downlinkNetwork(String vpnIp, int slot) {
+        if (slot < 0 || slot > 3) throw new IllegalArgumentException("at most 4 downstream ports");
+        String[] octets = vpnIp == null ? new String[0] : vpnIp.trim().split("\\.");
+        if (octets.length != 4) throw new IllegalArgumentException("Invalid tunnel address " + vpnIp);
+        long index = Long.parseLong(octets[2]) * 256 + Long.parseLong(octets[3]);
+        return (172L << 24 | 16L << 16) + (index * 4 + slot) * 4;
+    }
+
+    private static String ipv4(long address) {
+        return ((address >> 24) & 0xFF) + "." + ((address >> 16) & 0xFF) + "." + ((address >> 8) & 0xFF) + "." + (address & 0xFF);
+    }
+
+    /**
+     * Read-only command for the technician to paste before the provisioning command. It prints what
+     * the script will keep as the internet, which ports go downstream and which become customer
+     * ports, using the same rules as section 0. It changes nothing.
+     */
+    public static String preflightCommand(List<String> downlinks) {
+        String down = q(String.join(",", downlinks == null ? List.of() : downlinks));
+        return ":local keep [:toarray \"\"]; :local down [:toarray \"" + down + "\"]; "
+                + ":foreach r in=[/ip route find where dst-address=\"0.0.0.0/0\" && active && routing-table=\"main\"] do={ "
+                + ":local gw [:tostr [/ip route get $r immediate-gw]]; :local c [:find $gw \"%\"]; "
+                + ":if ([:typeof $c]=\"num\") do={ :set gw [:pick $gw ($c+1) [:len $gw]] }; :local more true; :local d 0; "
+                + ":while ($more && $d < 5) do={ :set d ($d+1); :set keep ($keep, $gw); :local k [/interface get [find where name=$gw] type]; :set more false; "
+                + ":if ($k=\"vlan\") do={ :set gw [/interface vlan get [find where name=$gw] interface]; :set more true }; "
+                + ":if ($k=\"pppoe-out\") do={ :set gw [/interface pppoe-client get [find where name=$gw] interface]; :set more true }; "
+                + ":if ($k=\"bridge\") do={ :put (\"STOP: internet arrives through bridge \" . $gw) } } }; "
+                + ":foreach c in=[/ip dhcp-client find where disabled=no] do={ :set keep ($keep, [/ip dhcp-client get $c interface]) }; "
+                + ":foreach c in=[/interface pppoe-client find where disabled=no] do={ :set keep ($keep, [/interface pppoe-client get $c name], [/interface pppoe-client get $c interface]) }; "
+                + ":put (\"Internet: \" . [:tostr $keep]); "
+                + ":foreach p in=$down do={ :if ([:typeof [:find $keep $p]]!=\"nil\") do={ :put (\"STOP: \" . $p . \" is chosen as downstream but carries this router's internet\") } else={ :put (\"Downstream port: \" . $p) } }; "
+                + ":foreach p in=[/interface ethernet find] do={ :local n [/interface ethernet get $p name]; "
+                + ":if ([:typeof [:find $keep $n]]=\"nil\" && [:typeof [:find $down $n]]=\"nil\") do={ :put (\"Customer port: \" . $n) } }";
+    }
+
     public void validateProvisioningConfiguration() { validateInfrastructure(); }
 
     private Key signingKey() { if (jwtSecret == null || jwtSecret.isBlank()) throw new IllegalStateException("ZTP JWT configuration is missing"); return Keys.hmacShaKeyFor(jwtSecret.getBytes(StandardCharsets.UTF_8)); }
     private void validateInfrastructure() { signingKey(); if (radiusSecret == null || radiusSecret.isBlank() || serverPublicKey == null || !serverPublicKey.matches("^[A-Za-z0-9+/=]{44}$") || serverEndpoint == null || serverEndpoint.isBlank() || !tunnelCidr.matches("^\\d{1,3}\\.\\d{1,3}\\.0\\.0/16$") || !hotspotPrefix.matches("^\\d{1,3}(\\.\\d{1,3}){2}$") || !pppoePrefix.matches("^\\d{1,3}(\\.\\d{1,3}){2}$")) throw new IllegalStateException("Required ZTP infrastructure configuration is missing or invalid"); }
     private String endpointHost() { String[] p = serverEndpoint.split(":"); if (p.length != 2 || p[0].isBlank() || !p[1].matches("\\d{1,5}")) throw new IllegalStateException("Invalid WireGuard endpoint"); return p[0]; }
     private String endpointPort() { return serverEndpoint.substring(serverEndpoint.lastIndexOf(':') + 1); }
-    private String q(String value) { return value == null ? "" : value.replace("\\", "\\\\").replace("\"", "\\\"").replace("$", "\\$").replace("\r", "").replace("\n", ""); }
+    private static String q(String value) { return value == null ? "" : value.replace("\\", "\\\\").replace("\"", "\\\"").replace("$", "\\$").replace("\r", "").replace("\n", ""); }
 }

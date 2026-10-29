@@ -6,6 +6,7 @@ import com.ikonex.ibs_api.domain.entitlement.entity.ServiceEntitlement;
 import com.ikonex.ibs_api.domain.entitlement.repository.ServiceEntitlementRepository;
 import com.ikonex.ibs_api.networkdevice.entity.NetworkDevice;
 import com.ikonex.ibs_api.networkdevice.repository.NetworkDeviceRepository;
+import com.ikonex.ibs_api.radius.coa.CoaResult;
 import com.ikonex.ibs_api.radius.coa.RadiusCoaService;
 import com.ikonex.ibs_api.platform.tenancy.TenantRunner;
 import lombok.RequiredArgsConstructor;
@@ -43,6 +44,7 @@ public class EntitlementExpiryScheduler {
     private final ServiceEntitlementRepository entitlementRepository;
     private final NetworkDeviceRepository networkDeviceRepository;
     private final RadiusCoaService radiusCoaService;
+    private final com.ikonex.ibs_api.networkdevice.service.HotspotSessionService hotspotSessionService;
     private final JdbcTemplate jdbcTemplate;
     private final TenantRunner tenantRunner;
     private final TransactionTemplate transactionTemplate;
@@ -80,45 +82,62 @@ public class EntitlementExpiryScheduler {
     private void revokeEntitlement(ServiceEntitlement entitlement) {
         String mac = entitlement.getMacAddress();
 
-        // Guard against TOCTOU: RADIUS creds are keyed by MAC and shared by TV
-        // and hotspot MAB. If another (renewed) entitlement for this MAC already
-        // holds ACTIVE status, do NOT CoA or delete its rows - the device must
-        // keep authenticating.
-        if (mac != null && !mac.isBlank()
-                && entitlementRepository.countByMacAddressAndStatus(mac, EntitlementStatus.ACTIVE) > 0) {
-            log.info("[ENT-EXPIRY] Skipping revocation for {}: newer ACTIVE entitlement for MAC {} exists",
+        // RADIUS logins are keyed by MAC and shared by TV and hotspot MAC login. While another
+        // entitlement of this MAC still grants access, its login must stay. The expiring row
+        // itself is excluded: counting it (it is still ACTIVE here) made every expiry skip,
+        // so no TV was ever disconnected when its time ran out (seen 22 Oct 2026).
+        LocalDateTime now = BusinessTime.nowEat();
+        if (mac != null && !mac.isBlank() && entitlementRepository.countByMacAddressAndStatusAndIdNotAndExpiresAtAfter(
+                mac, EntitlementStatus.ACTIVE, entitlement.getId(), now) > 0) {
+            entitlement.setStatus(EntitlementStatus.EXPIRED);
+            entitlementRepository.save(entitlement);
+            log.info("[ENT-EXPIRY] Expired entitlement {}; MAC {} keeps its login for a newer entitlement",
                     entitlement.getEntitlementCode(), mac);
             return;
         }
 
         entitlement.setStatus(EntitlementStatus.EXPIRED);
         entitlementRepository.save(entitlement);
-        log.info("[ENT-EXPIRY] Expired entitlement {} for MAC {}",
-                entitlement.getEntitlementCode(), mac);
+        log.info("[ENT-EXPIRY] Expired entitlement {} for MAC {}", entitlement.getEntitlementCode(), mac);
 
         if (mac == null || mac.isBlank()) {
             return;
         }
+        // A running hotspot package on the same device logs in with the same MAC rows.
+        Integer hotspot = jdbcTemplate.queryForObject("""
+                SELECT count(*) FROM hotspot_session
+                WHERE upper(mac_address) = upper(?) AND session_status = 'ACTIVE' AND expires_at > ?
+                """, Integer.class, mac, now);
+        if (hotspot != null && hotspot > 0) {
+            log.info("[ENT-EXPIRY] MAC {} keeps its login for a running hotspot package", mac);
+            return;
+        }
 
-        // CoA first: only when the NAS acknowledges (or none is present) do we
-        // delete the rows. On failure the entitlement stays ACTIVE so the next
-        // sweep retries - a live session is never silently left "revoked".
+        // The login goes first, then the disconnect: the other way round, the router signs the
+        // device straight back in by MAC before the rows are gone.
+        jdbcTemplate.update("DELETE FROM radcheck WHERE username = ?", mac);
+        jdbcTemplate.update("DELETE FROM radreply WHERE username = ?", mac);
+
         if (entitlement.getRouterId() != null) {
             Optional<NetworkDevice> deviceOpt = networkDeviceRepository.findById(entitlement.getRouterId());
             if (deviceOpt.isPresent()) {
+                CoaResult result;
                 try {
-                    radiusCoaService.disconnectSessionByNetworkDevice(mac, deviceOpt.get());
+                    result = radiusCoaService.disconnectSessionByNetworkDevice(mac, deviceOpt.get());
                 } catch (Exception e) {
+                    result = CoaResult.ERROR;
+                }
+                // A TV login has no time limit of its own: a session the router did not drop
+                // would run on, so it is removed on the router instead.
+                if (result != CoaResult.ACK && !hotspotSessionService.removeActiveByMac(entitlement.getRouterId(), mac)) {
+                    // Kept ACTIVE so the next sweep tries again; with its login gone the device
+                    // cannot sign back in meanwhile.
                     entitlement.setStatus(EntitlementStatus.ACTIVE);
                     entitlementRepository.save(entitlement);
-                    log.error("[ENT-EXPIRY] CoA disconnect failed for {}; entitlement {} kept ACTIVE for retry: {}",
-                            mac, entitlement.getEntitlementCode(), e.getMessage());
-                    return;
+                    log.error("[ENT-EXPIRY] Could not disconnect {} ({}); entitlement {} kept ACTIVE for retry",
+                            mac, result, entitlement.getEntitlementCode());
                 }
             }
         }
-
-        jdbcTemplate.update("DELETE FROM radcheck WHERE username = ?", mac);
-        jdbcTemplate.update("DELETE FROM radreply WHERE username = ?", mac);
     }
 }

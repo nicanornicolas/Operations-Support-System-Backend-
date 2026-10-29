@@ -44,6 +44,18 @@ public class RouterOutageDTO {
     private long creditedMinutes;
     @Schema(description = "Phone numbers the outage SMS was queued for; null when no SMS was sent.")
     private Integer outageSmsCount;
+
+    /** What happened to the outage SMS: handed to the provider, refused, expired unsent, still waiting. */
+    private int outageSmsSent;
+    private int outageSmsFailed;
+    private int outageSmsExpired;
+    private int outageSmsWaiting;
+
+    /** The same for the "service restored" SMS. */
+    private int restoredSmsSent;
+    private int restoredSmsFailed;
+    private int restoredSmsExpired;
+    private int restoredSmsWaiting;
     @Schema(description = "Who closed the outage by hand; null when the health job closed it.")
     private String closedBy;
 }

@@ -62,7 +62,6 @@ public class RouterProvisioningService {
     static final String STATUS_CONNECTED = "CONNECTED";
     private static final Set<String> ZTP_STATUSES = Set.of(STATUS_PENDING, STATUS_PROVISIONED, STATUS_CONNECTED);
     private static final String DEFAULT_API_USERNAME = "ibs-api";
-    private static final String DEFAULT_WAN_INTERFACE = "ether1";
     private static final SecureRandom RANDOM = new SecureRandom();
 
     private final NetworkDeviceRepository deviceRepository;
@@ -79,6 +78,10 @@ public class RouterProvisioningService {
     private final String portalBaseUrl;
     private final int tokenTtlMinutes;
     private final boolean checkCertificate;
+    /** Same range the ZTP script gives the hotspot (ScriptTemplateEngine). */
+    @org.springframework.beans.factory.annotation.Value("${ztp.hotspot.network-prefix:10.50.50}")
+    private String hotspotPrefix = "10.50.50";
+
 
     public RouterProvisioningService(NetworkDeviceRepository deviceRepository, NetworkRouterRepository routerRepository,
                                      ProvisioningSessionRepository sessionRepository, StationRepository stationRepository,
@@ -158,6 +161,8 @@ public class RouterProvisioningService {
         if (request.getRegion() != null) device.setRegion(request.getRegion());
         if (request.getSite() != null) device.setSite(request.getSite());
         if (request.getDescription() != null) device.setDescription(request.getDescription());
+        // the ZTP script serves the hotspot on this range; portal checks ask whether a client is in it
+        if (!notBlank(device.getHotspotSubnet())) device.setHotspotSubnet(hotspotPrefix + ".0/24");
         device = deviceRepository.save(device);
 
         NetworkRouter router = routerFor(device).orElseGet(NetworkRouter::new);
@@ -165,7 +170,7 @@ public class RouterProvisioningService {
             router.setIpAddress(device.getVpnIp()); router.setVpnIp(device.getVpnIp()); router.setCompanyId(company);
             router.setStatus(true); router.setApiPort(8728); router.setWireguardEnabled(true);
             router.setAuthenticationStatus("PENDING"); router.setDiscoveryStatus("PROVISIONED"); router.setNodeStatus("PROVISIONING");
-            router.setHotspotEnabled(true); router.setPppoeEnabled(true); router.setInterfaceUplink(DEFAULT_WAN_INTERFACE);
+            router.setHotspotEnabled(true); router.setPppoeEnabled(true);
         }
         router.setName(device.getName());
         router.setRouterUsername(device.getUsername()); router.setRouterPassword(device.getPassword());
@@ -177,12 +182,18 @@ public class RouterProvisioningService {
         if (notBlank(request.getWanInterface())) router.setInterfaceUplink(request.getWanInterface().trim());
         router = routerRepository.save(router);
 
+        String expectedUplink = notBlank(request.getWanInterface()) ? request.getWanInterface().trim() : null;
+        List<String> downlinks = downlinks(request.getDownlinkInterfaces(), expectedUplink);
+
         LocalDateTime expiresAt = BusinessTime.nowEat().plusMinutes(tokenTtlMinutes);
         String jti = UUID.randomUUID().toString();
         String origin = publicBaseUrl.isEmpty() ? externalOrigin(httpRequest) : publicBaseUrl;
         ProvisioningSession session = new ProvisioningSession();
         session.setSessionTokenId(jti); session.setDeviceId(device.getId()); session.setCompanyId(company);
         session.setBootstrapOrigin(origin); session.setVpnIp(device.getVpnIp()); session.setExpiresAt(expiresAt);
+        // this run's choices only: the stored router field says ether1 for every router linked before
+        session.setExpectedUplink(expectedUplink);
+        session.setDownlinkInterfaces(downlinks.isEmpty() ? null : String.join(",", downlinks));
         sessionRepository.save(session);
         String token = templateEngine.generateBootstrapJwt(device.getId(), company, jti, expiresAt);
         String command = "/tool fetch url=\"" + origin + "/api/v1/provision/bootstrap?token=" + token
@@ -192,7 +203,7 @@ public class RouterProvisioningService {
                 + "; :delay 2s; :execute script=\"/import ibs-init.rsc\" file=ibs-ztp-result"
                 + "; :put \"IBS ZTP is running in the background. Wait 2 minutes, then: /log print where message~\\\"IBS ZTP\\\"\";";
         return new BootstrapTokenResponse(device.getId(), device.getName(), device.getVpnIp(), command, expiresAt,
-                session.getStatus().name(), router.getIdxno());
+                session.getStatus().name(), router.getIdxno(), ScriptTemplateEngine.preflightCommand(downlinks));
     }
 
     /** Why a router was refused: a code for its log, advice for the technician, the detail for the server log. */
@@ -235,6 +246,21 @@ public class RouterProvisioningService {
                 // a router provisioned before gets a new key pair: its old peer gives up the address first
                 String previousKey = device.getWireguardPublicKey();
                 if (notBlank(previousKey)) wireGuardService.removePeer(previousKey);
+                // The record may have lost its key (written over before 2026-10-20, see
+                // NetworkDeviceRepository.writeHealth) while the server still holds the address
+                // under the key of an earlier command for this router: that peer gives it up too.
+                for (ProvisioningSession earlier : sessionRepository.findByDeviceIdAndStatusIn(device.getId(),
+                        List.of(ProvisioningSessionStatus.DELIVERED, ProvisioningSessionStatus.COMPLETED,
+                                ProvisioningSessionStatus.REVOKED, ProvisioningSessionStatus.EXPIRED))) {
+                    String earlierKey = earlier.getWireguardPublicKey();
+                    if (notBlank(earlierKey) && !earlierKey.equals(previousKey) && !java.util.Objects.equals(earlier.getSessionTokenId(), session.getSessionTokenId())) {
+                        try {
+                            wireGuardService.removePeer(earlierKey);
+                        } catch (RuntimeException ex) {
+                            log.warn("[ZTP] Earlier tunnel peer of {} not removed: {}", device.getName(), ex.getMessage());
+                        }
+                    }
+                }
                 WireGuardKeyUtil.KeyPair keyPair = WireGuardKeyUtil.generateKeyPair();
                 try {
                     wireGuardService.registerZtpPeer(keyPair.publicKey(), session.getVpnIp());
@@ -260,14 +286,15 @@ public class RouterProvisioningService {
             return templateEngine.compile(new ScriptTemplateEngine.ScriptParameters(
                     device.getName(), device.getUsername(), encryption.decrypt(device.getPassword()), device.getSnmpCommunity(),
                     privateKey, session.getVpnIp(),
-                    router != null && notBlank(router.getInterfaceUplink()) ? router.getInterfaceUplink() : DEFAULT_WAN_INTERFACE,
+                    session.getExpectedUplink(),
                     router == null || !Boolean.FALSE.equals(router.getHotspotEnabled()),
                     router == null || !Boolean.FALSE.equals(router.getPppoeEnabled()),
                     portalHosts(session.getCompanyId(), origin),
                     // the address this router is fetching from right now is the fallback
                     loginPageService.fetchUrl(device, origin).orElse(null),
                     origin + "/api/v1/provision/bootstrap/complete?token=" + token,
-                    checkCertificate));
+                    checkCertificate,
+                    session.getDownlinkInterfaces() == null ? List.of() : List.of(session.getDownlinkInterfaces().split(","))));
         } catch (Rejection ex) {
             log.warn("[ZTP] Bootstrap script refused ({}): {}", ex.code, ex.getMessage());
             return templateEngine.renderErrorScript(ex.code, ex.advice);
@@ -420,6 +447,25 @@ public class RouterProvisioningService {
     private String externalOrigin(HttpServletRequest request) {
         return ServletUriComponentsBuilder.fromRequestUri(request).replacePath(null).replaceQuery(null).build().toUriString().replaceAll("/$", "");
     }
+    /** Downstream ports as asked: trimmed, each once, never the expected internet port, at most four. */
+    static List<String> downlinks(List<String> requested, String expectedUplink) {
+        if (requested == null) return List.of();
+        List<String> ports = new ArrayList<>();
+        for (String port : requested) {
+            if (!notBlank(port)) continue;
+            String name = port.trim();
+            if (!name.matches("^[A-Za-z0-9._-]{1,32}$")) {
+                throw new ApiException("Downstream port '" + name + "' is not a valid interface name", HttpStatus.BAD_REQUEST);
+            }
+            if (name.equals(expectedUplink)) {
+                throw new ApiException(name + " is the internet port, so it cannot also feed another router", HttpStatus.BAD_REQUEST);
+            }
+            if (!ports.contains(name)) ports.add(name);
+        }
+        if (ports.size() > 4) throw new ApiException("At most 4 downstream ports", HttpStatus.BAD_REQUEST);
+        return ports;
+    }
+
     private static boolean notBlank(String value) { return value != null && !value.isBlank(); }
     private static String randomSecret(int bytes) {
         byte[] buffer = new byte[bytes];

@@ -48,6 +48,8 @@ public class RouterUplinkCollector {
 
     static final int PROBE_THREADS = 4;
     static final int PROBE_TIMEOUT_MS = 8_000;
+    /** probe_error of a check whose login to the router failed; the contact panel looks for it. */
+    static final String LOGIN_FAILED = "the router's API could not be reached or logged in to";
     private static final String ACTOR = "job:router-uplink";
 
     private final NetworkRouterRepository routerRepository;
@@ -231,21 +233,66 @@ public class RouterUplinkCollector {
                 view = reading.view();
                 probeError = reading.notes().isEmpty() ? null : String.join("; ", reading.notes());
             } else {
-                probeError = "the router's API could not be reached or logged in to";
+                probeError = LOGIN_FAILED;
             }
         }
-        UplinkVerdict.Result verdict = UplinkVerdict.decide(peer != null, handshakeAge, radiusAge, online, view);
         String publicIp = peer == null ? null : peer.endpointIp();
+        Integer endpointPort = peer == null ? null : peer.endpointPort();
+        UplinkVerdict.Window window = view == null ? null : window(router, now, view, publicIp, endpointPort);
+        UplinkVerdict.Result verdict = UplinkVerdict.decide(peer != null, handshakeAge, radiusAge, online, view, window);
 
         UplinkStore.Check check = new UplinkStore.Check(router.getIdxno(), router.getName(), router.getCompanyId(),
                 now, kind, requestedBy, verdict.status().name(), verdict.reason(), tunnelIp, publicIp,
                 ispLookup.providerOf(publicIp), seconds(handshakeAge), seconds(radiusAge), online,
                 view == null ? null : view.defaultRouteOk(), view == null ? null : view.wanRunning(),
                 view == null ? null : view.pingLossPct(), view == null ? null : view.pingAvgMs(),
-                view == null ? null : view.wanRxBps(), view == null ? null : view.wanTxBps(), probeError, null, null);
+                view == null ? null : view.wanRxBps(), view == null ? null : view.wanTxBps(), probeError,
+                view == null ? null : view.pingSent(), view == null ? null : view.pingJitterMs(), endpointPort,
+                view == null ? null : view.uplinkInterface(),
+                view == null || view.wanList() == null ? null : String.join(",", view.wanList()),
+                window == null ? null : window.lossPct(), window == null ? null : window.avgMs(),
+                window == null ? null : window.baselineMs(), window == null ? null : window.reconnects(),
+                null, null);
         save(router, check);
         logChange(router, verdict);
         return check;
+    }
+
+    /**
+     * The stored checks of the verdict's window plus this one. Null when they cannot be read: the
+     * latest check then decides alone, as before the window existed.
+     */
+    private UplinkVerdict.Window window(NetworkRouter router, Instant now, UplinkVerdict.RouterView view,
+                                        String publicIp, Integer endpointPort) {
+        try {
+            long id = router.getIdxno();
+            List<UplinkWindow.Sample> samples = new ArrayList<>(tenantRunner.callAsPlatform(ACTOR,
+                    () -> store.recent(id, now.minus(UplinkVerdict.WINDOW))));
+            samples.add(new UplinkWindow.Sample(now, view.pingSent(), view.pingLossPct(), view.pingAvgMs(),
+                    publicIp, endpointPort));
+            return UplinkWindow.of(samples, baseline(id, now));
+        } catch (RuntimeException e) {
+            log.debug("[UPLINK] window of {} not read: {}", router.getName(), e.getMessage());
+            return null;
+        }
+    }
+
+    static final Duration BASELINE_REFRESH = Duration.ofHours(1);
+
+    private record Baseline(Integer ms, Instant at) {
+    }
+
+    private final Map<Long, Baseline> baselines = new ConcurrentHashMap<>();
+
+    /** The router's quiet-time latency, worked out again once an hour (a week of checks moves slowly). */
+    private Integer baseline(long routerId, Instant now) {
+        Baseline known = baselines.get(routerId);
+        if (known != null && known.at().plus(BASELINE_REFRESH).isAfter(now)) {
+            return known.ms();
+        }
+        Integer ms = tenantRunner.callAsPlatform(ACTOR, () -> store.baselineMs(routerId));
+        baselines.put(routerId, new Baseline(ms, now));
+        return ms;
     }
 
     private RouterUplinkProbe.Reading probe(NetworkRouter router, String host) {

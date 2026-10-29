@@ -7,6 +7,7 @@ import com.ikonex.ibs_api.common.audit.AuditModules;
 import com.ikonex.ibs_api.security.SecurityUtils;
 import com.ikonex.ibs_api.subscribertime.SubscriberTimeDtos.AddDaysRequest;
 import com.ikonex.ibs_api.subscribertime.SubscriberTimeDtos.AddMinutesRequest;
+import com.ikonex.ibs_api.subscribertime.SubscriberTimeDtos.CorrectDatesRequest;
 import com.ikonex.ibs_api.subscribertime.SubscriberTimeDtos.HotspotSessionTime;
 import com.ikonex.ibs_api.subscribertime.SubscriberTimeDtos.PppoeSubscriptionTime;
 import com.ikonex.ibs_api.subscribertime.SubscriberTimeDtos.ReasonRequest;
@@ -161,6 +162,21 @@ public class SubscriberTimeController {
         audit("PPPoE Subscription Paused", "Paused PPPoE subscription " + subscriptionId + " — " + request.reason(),
                 "/pppoe-subscriptions/" + subscriptionId + "/pause");
         return ResponseFactory.success("Subscription paused", result);
+    }
+
+    @PostMapping("/pppoe-subscriptions/{subscriptionId}/correct-dates")
+    @PreAuthorize("hasAnyRole('SYSADMIN','ADMIN','01')")
+    @Operation(summary = "Correct the start and expiry dates of an active PPPoE subscription (administrators)")
+    public ResponseEntity<ApiResponse<PppoeSubscriptionTime>> correctPppoeDates(@PathVariable UUID subscriptionId,
+                                                                               @RequestBody CorrectDatesRequest request) {
+        PppoeSubscriptionTime before = pppoeService.get(subscriptionId);
+        PppoeSubscriptionTime result = pppoeService.correctDates(subscriptionId, request.startDate(), request.expiryDate(),
+                request.reason());
+        audit("PPPoE Dates Corrected", "Corrected PPPoE subscription " + subscriptionId + " of " + result.username()
+                + " from " + before.startDate() + ".." + before.expiryDate()
+                + " to " + result.startDate() + ".." + result.expiryDate() + " — " + request.reason(),
+                "/pppoe-subscriptions/" + subscriptionId + "/correct-dates");
+        return ResponseFactory.success("Subscription dates corrected", result);
     }
 
     @PostMapping("/pppoe-subscriptions/{subscriptionId}/resume")

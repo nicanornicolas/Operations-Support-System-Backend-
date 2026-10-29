@@ -186,6 +186,31 @@ class RouterProvisioningServiceTest {
     }
 
     @Test
+    void relinkingARouterWhoseRecordLostItsKeyFreesTheAddressFromTheEarlierPeer() {
+        // first linking, completed
+        when(devices.findByNameAndCompanyId("tukutane-k", COMPANY)).thenAnswer(call -> Optional.ofNullable(storedDevice));
+        String first = tokenOf(service.createBootstrapToken(request("tukutane-k"), COMPANY, null));
+        service.deliverProvisioningScript(first);
+        String firstKey = storedDevice.getWireguardPublicKey();
+        assertTrue(service.completeProvisioning(first));
+        // what happened on production: the record was written over and lost its key and status
+        storedDevice.setWireguardPublicKey(null);
+        storedDevice.setWireguardStatus("ZTP_PENDING");
+        when(sessions.findByDeviceIdAndStatusIn(org.mockito.ArgumentMatchers.eq(77L), any()))
+                .thenAnswer(call -> savedSessions.stream()
+                        .filter(session -> ((List<?>) call.getArgument(1)).contains(session.getStatus()))
+                        .toList());
+
+        String again = tokenOf(service.createBootstrapToken(request("tukutane-k"), COMPANY, null));
+        String script = service.deliverProvisioningScript(again);
+
+        assertTrue(script.contains("private-key"), "the router is linked again");
+        verify(wireGuard).removePeer(firstKey);
+        verify(wireGuard).registerZtpPeer(storedDevice.getWireguardPublicKey(), "10.8.16.1");
+        assertEquals("10.8.16.1", storedDevice.getVpnIp(), "the router keeps its tunnel address");
+    }
+
+    @Test
     void aPeerThatCannotBeRegisteredServesNoScript() {
         String token = tokenOf(service.createBootstrapToken(request("westlands-02"), COMPANY, null));
         org.mockito.Mockito.doThrow(new IllegalStateException("address already held"))
@@ -252,5 +277,39 @@ class RouterProvisioningServiceTest {
         assertTrue(refused.getMessage().contains("WireGuard interface"));
         verify(allocator, never()).allocate(anyString());
         verify(devices, never()).save(any());
+    }
+
+    @Test
+    void theInternetPortCheckComesFromThisRegistrationOnly() {
+        BootstrapTokenRequest request = request("ujamaa-2");
+        request.setDownlinkInterfaces(java.util.List.of(" ether7", "ether8", "ether7"));
+        BootstrapTokenResponse response = service.createBootstrapToken(request, COMPANY, null);
+        ProvisioningSession first = savedSessions.get(savedSessions.size() - 1);
+        assertNull(first.getExpectedUplink(), "no port given: the router detects its own");
+        assertEquals("ether7,ether8", first.getDownlinkInterfaces());
+        assertTrue(response.preflightCommand().contains("[:toarray \"ether7,ether8\"]"));
+
+        String script = service.deliverProvisioningScript(tokenOf(response));
+        assertTrue(script.contains(":local wanExpected \"\""));
+        assertTrue(script.contains("interface=\"ether8\" comment=\"IBS downstream link\""));
+        assertNull(storedRouter.getInterfaceUplink(), "no ether1 default is stored any more");
+
+        // a router record still saying ether1 (every router linked before) never becomes the check
+        storedRouter.setInterfaceUplink("ether1");
+        when(devices.findByNameAndCompanyId("ujamaa-2", COMPANY)).thenAnswer(call -> Optional.of(storedDevice));
+        String again = service.deliverProvisioningScript(tokenOf(service.createBootstrapToken(request("ujamaa-2"), COMPANY, null)));
+        assertTrue(again.contains(":local wanExpected \"\""));
+    }
+
+    @Test
+    void theInternetPortCannotAlsoFeedAnotherRouter() {
+        BootstrapTokenRequest request = request("ujamaa-2");
+        request.setWanInterface("sfp-sfpplus1");
+        request.setDownlinkInterfaces(java.util.List.of("sfp-sfpplus1"));
+        assertThrows(ApiException.class, () -> service.createBootstrapToken(request, COMPANY, null));
+
+        request.setDownlinkInterfaces(java.util.List.of("ether7"));
+        service.createBootstrapToken(request, COMPANY, null);
+        assertEquals("sfp-sfpplus1", savedSessions.get(savedSessions.size() - 1).getExpectedUplink());
     }
 }

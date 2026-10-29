@@ -26,6 +26,50 @@ class UplinkParsingTest {
     }
 
     @Test
+    void pingJitterAndSentFromTheReplies() {
+        var replies = List.of(
+                Map.of("seq", "0", "time", "20ms", "sent", "1", "received", "1", "packet-loss", "0"),
+                Map.of("seq", "1", "status", "timeout", "sent", "2", "received", "1", "packet-loss", "50"),
+                Map.of("seq", "2", "time", "40ms", "sent", "3", "received", "2", "packet-loss", "33"),
+                Map.of("seq", "3", "time", "30ms500us", "sent", "4", "received", "3", "packet-loss", "25",
+                        "avg-rtt", "30ms166us"));
+        var ping = RouterUplinkProbe.parsePing(replies);
+        assertThat(ping.sent()).isEqualTo(4);
+        assertThat(ping.lossPct()).isEqualTo(25);
+        assertThat(ping.avgMs()).isEqualTo(30);
+        assertThat(ping.jitterMs()).isEqualTo(15); // |40 - 20| and |30.5 - 40|, averaged
+    }
+
+    /** BEDAK-UJAMAA 2's route as RouterOS 7 printed it on 23 Oct. */
+    @Test
+    void uplinkInterfaceFromTheActiveDefaultRoute() {
+        var ujamaa2 = Map.of("dst-address", "0.0.0.0/0", "routing-table", "main", "gateway", "102.215.79.140",
+                "immediate-gw", "102.215.79.140%INTERNET_VLAN_2755", "active", "true", "static", "true");
+        assertThat(RouterUplinkProbe.uplinkInterface(List.of(ujamaa2))).isEqualTo("INTERNET_VLAN_2755");
+
+        var pppoe = Map.of("dst-address", "0.0.0.0/0", "gateway", "pppoe-out1", "immediate-gw", "pppoe-out1",
+                "active", "true");
+        assertThat(RouterUplinkProbe.uplinkInterface(List.of(pppoe))).isEqualTo("pppoe-out1");
+
+        var v6 = Map.of("dst-address", "0.0.0.0/0", "gateway", "192.168.8.1",
+                "gateway-status", "192.168.8.1 reachable via  ether2", "active", "true");
+        assertThat(RouterUplinkProbe.uplinkInterface(List.of(v6))).isEqualTo("ether2");
+    }
+
+    @Test
+    void policyAndInactiveRoutesAreNotTheUplink() {
+        var policy = Map.of("dst-address", "0.0.0.0/0", "routing-table", "to-lte", "immediate-gw", "10.0.0.1%lte1",
+                "active", "true");
+        var backup = Map.of("dst-address", "0.0.0.0/0", "immediate-gw", "192.168.1.1%ether2", "active", "false");
+        var main = Map.of("dst-address", "0.0.0.0/0", "routing-table", "main", "immediate-gw", "192.168.100.1%ether1",
+                "active", "true");
+        assertThat(RouterUplinkProbe.uplinkInterface(List.of(policy, backup, main))).isEqualTo("ether1");
+        assertThat(RouterUplinkProbe.uplinkInterface(List.of(policy, backup))).isNull();
+        assertThat(RouterUplinkProbe.routeInterface(Map.of("gateway", "192.168.8.1"))).isNull();
+        assertThat(RouterUplinkProbe.routeInterface(Map.of("immediate-gw", "2001:db8::1"))).isNull();
+    }
+
+    @Test
     void pingWithoutPacketLossFieldUsesSentAndReceived() {
         var ping = RouterUplinkProbe.parsePing(List.of(Map.of("sent", "3", "received", "0")));
         assertThat(ping.lossPct()).isEqualTo(100);

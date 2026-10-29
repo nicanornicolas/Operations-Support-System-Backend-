@@ -57,7 +57,7 @@ public class DeviceHealthService {
 
         if (host == null) {
             applyFailure(device, cache, "RouterOS API port is unreachable");
-            deviceRepository.save(device);
+            writeHealth(device);
             return false;
         }
 
@@ -75,18 +75,25 @@ public class DeviceHealthService {
                 log.info("[HealthCheck] Device '{}' is reachable and RouterOS API authenticated via {}", device.getName(), host);
             }
             device.setJsonrecord(objectMapper.writeValueAsString(cache));
-            deviceRepository.save(device);
+            writeHealth(device);
             return true;
         } catch (Exception e) {
             // A successful TCP probe still means ONLINE; this separately identifies API/auth failure.
             applyFailure(device, cache, "RouterOS API authentication or status query failed");
             device.setOnline(true);
-            deviceRepository.save(device);
+            writeHealth(device);
             log.warn("[HealthCheck] Device '{}' reachable via {} but RouterOS API is unavailable", device.getName(), host);
             return false;
         } finally {
             mikrotikClient.disconnect();
         }
+    }
+
+    /** Only the columns this check owns: the rest of the record may have changed during the round. */
+    private void writeHealth(NetworkDevice device) {
+        deviceRepository.writeHealth(device.getId(), device.getLastCheckedAt(), device.getOnline(),
+                device.getApiAuthenticated(), device.getHealthDetail(), device.getLastSeenAt(),
+                device.getJsonrecord(), device.getCpuLoad(), device.getUptime());
     }
 
     private String firstReachableHost(NetworkDevice device, int port) {

@@ -97,6 +97,74 @@ class RouterUplinkCollectorTest {
         assertThat(check.probeError()).contains("could not be reached");
     }
 
+    private static Map<String, String> re(String... kv) {
+        Map<String, String> row = new java.util.HashMap<>();
+        row.put(".reply", "!re");
+        for (int i = 0; i < kv.length; i += 2) row.put(kv[i], kv[i + 1]);
+        return row;
+    }
+
+    /** A router whose internet is a VLAN on its SFP port while its ibs-wan list holds ether1 (BEDAK-UJAMAA 2). */
+    private static com.ikonex.ibs_api.networkdevice.client.MikrotikConnection ujamaa2(int pingMs) {
+        return mock(com.ikonex.ibs_api.networkdevice.client.MikrotikConnection.class, inv -> {
+            if (!"executeCommand".equals(inv.getMethod().getName())) return null;
+            String command = inv.getArgument(0);
+            return switch (command) {
+                case "/ip/route/print" -> java.util.List.of(re("dst-address", "0.0.0.0/0", "routing-table", "main",
+                        "immediate-gw", "102.215.79.140%INTERNET_VLAN_2755", "active", "true"));
+                case "/interface/list/member/print" -> java.util.List.of(re("list", "ibs-wan", "interface", "ether1"));
+                case "/interface/print" -> java.util.List.of(re("name", "ether1", "running", "false"),
+                        re("name", "INTERNET_VLAN_2755", "running", "true"));
+                case "/ping" -> java.util.List.of(re("seq", "9", "time", pingMs + "ms", "sent", "10", "received", "10",
+                        "packet-loss", "0", "avg-rtt", pingMs + "ms"));
+                case "/interface/monitor-traffic" -> java.util.List.of(re("rx-bits-per-second", "30000000",
+                        "tx-bits-per-second", "4000000"));
+                default -> java.util.List.of();
+            };
+        });
+    }
+
+    @Test
+    void theRealUplinkIsMeasuredAndAStaleListIsNotAVerdict() throws Exception {
+        NetworkRouter router = tukutaneK();
+        var peer = new WireGuardInterface.PeerStatus("key", "102.215.79.141", 5000, NOW.minusSeconds(30), 0, 0);
+        when(mikrotik.openConnectionWithTimeout(anyString(), anyInt(), anyString(), anyString(), anyInt()))
+                .thenReturn(ujamaa2(7));
+
+        UplinkStore.Check check = collector.check(router, Map.of("10.8.16.7", peer), Map.of(), "AUTO", null);
+
+        assertThat(check.status()).isEqualTo("UP");
+        assertThat(check.wanRunning()).isTrue();
+        assertThat(check.uplinkInterface()).isEqualTo("INTERNET_VLAN_2755");
+        assertThat(check.wanRxBps()).isEqualTo(30_000_000L);
+        assertThat(check.pingSent()).isEqualTo(10);
+        assertThat(check.endpointPort()).isEqualTo(5000);
+        assertThat(check.drift()).contains("holds ether1");
+    }
+
+    @Test
+    void theVerdictIsDrawnFromTheStoredWindowAgainstTheBaseline() throws Exception {
+        NetworkRouter router = tukutaneK();
+        var peer = new WireGuardInterface.PeerStatus("key", "102.215.79.141", 5000, NOW.minusSeconds(30), 0, 0);
+        when(mikrotik.openConnectionWithTimeout(anyString(), anyInt(), anyString(), anyString(), anyInt()))
+                .thenReturn(ujamaa2(49));
+        java.util.List<UplinkWindow.Sample> stored = new java.util.ArrayList<>();
+        for (int m = 14; m >= 1; m--) {
+            stored.add(new UplinkWindow.Sample(NOW.minusSeconds(m * 60L), 10, m % 4 == 0 ? 10 : 0, 49,
+                    "102.215.79.141", 5000));
+        }
+        when(store.recent(org.mockito.ArgumentMatchers.eq(100L), any())).thenReturn(stored);
+        when(store.baselineMs(100L)).thenReturn(6);
+
+        UplinkStore.Check check = collector.check(router, Map.of("10.8.16.7", peer), Map.of(), "AUTO", null);
+
+        assertThat(check.status()).isEqualTo("SLOW");
+        assertThat(check.reason()).contains("49 ms against 6 ms");
+        assertThat(check.baselineMs()).isEqualTo(6);
+        assertThat(check.windowLossPct()).isEqualTo(2); // 3 of 150
+        assertThat(check.reconnects()).isZero();
+    }
+
     @Test
     void customerEquipmentAndRetiredRoutersAreNotSiteRouters() {
         NetworkRouter site = tukutaneK();

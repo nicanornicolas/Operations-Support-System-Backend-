@@ -53,7 +53,14 @@ public class PppoeAccountService {
         account.setStatus(PppoeAccountStatus.SUSPENDED);
         pppoeAccountRepository.save(account);
         radiusUserService.disableUser(account.getUsername());
-        mikrotikService.disconnectUser(account);
+        // A router that cannot be reached (offline in an outage) must not undo the suspension:
+        // the login is already refused, so the session ends at its next sign-in at the latest.
+        try {
+            mikrotikService.disconnectUser(account);
+        } catch (RuntimeException ex) {
+            log.warn("PPPoE session of {} not dropped on router {}: {}", account.getUsername(),
+                    account.getRouterIp(), ex.getMessage());
+        }
         log.info("Suspended PPPoE account {} on router {}", id, account.getRouterIp() != null ? account.getRouterIp() : "unknown");
     }
 

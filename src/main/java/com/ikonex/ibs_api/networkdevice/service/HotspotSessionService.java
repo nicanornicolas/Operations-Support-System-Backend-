@@ -100,6 +100,16 @@ public class HotspotSessionService {
     private final VoucherIdempotencyService voucherIdempotencyService;
     private final ScopedQueryService scopedQueryService;
     private final ExecutorService mikrotikCleanupExecutor = Executors.newSingleThreadExecutor();
+    /**
+     * Logs a paid customer in on the router after the payment is settled. Its own threads: the
+     * M-Pesa callback used to wait for the router (7.5 s on 20 Oct over the site tunnel) before
+     * Safaricom got its answer, although the voucher already worked.
+     */
+    private final ExecutorService hotspotLoginExecutor = Executors.newFixedThreadPool(2, runnable -> {
+        Thread thread = new Thread(runnable, "hotspot-auto-login");
+        thread.setDaemon(true);
+        return thread;
+    });
     private static final AtomicBoolean timezoneLogged = new AtomicBoolean(false);
 
     @Value("${hotspot.radius.only:true}")
@@ -628,12 +638,18 @@ public class HotspotSessionService {
             TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
                 @Override
                 public void afterCommit() {
-                    loginHotspotUserByVoucher(session);
+                    queueVoucherLogin(session);
                 }
             });
         } else {
-            loginHotspotUserByVoucher(session);
+            queueVoucherLogin(session);
         }
+    }
+
+    /** The router login runs after the caller has answered, for the session's company. */
+    void queueVoucherLogin(HotspotSession session) {
+        hotspotLoginExecutor.submit(TenantTaskDecorator.forCompany(
+                session.getCompanyId(), "job:hotspot-auto-login", () -> loginHotspotUserByVoucher(session)));
     }
 
     /** Largest batch one request may mint (same ceiling as the finance batch path). */
@@ -2192,6 +2208,33 @@ public class HotspotSessionService {
         }
     }
 
+    /**
+     * Drops a device's active hotspot login on its router, by MAC. For a device whose access has
+     * ended when the router did not accept the RADIUS disconnect. True when the router answered.
+     */
+    public boolean removeActiveByMac(Long routerId, String normalizedMac) {
+        NetworkDevice device = routerId == null ? null : deviceRepository.findById(routerId).orElse(null);
+        if (device == null || normalizedMac == null) {
+            return false;
+        }
+        try {
+            connectToDevice(device);
+            mikrotikClient.executeCommand("/ip/hotspot/active/print", "?mac-address=" + normalizedMac)
+                    .stream()
+                    .map(u -> u.get(".id"))
+                    .filter(id -> id != null)
+                    .forEach(id -> mikrotikClient.executeCommand("/ip/hotspot/active/remove", "=.id=" + id));
+            log.info("[MikroTik] Removed active login for MAC {} on {}", normalizedMac, device.getName());
+            return true;
+        } catch (Exception e) {
+            log.warn("[MikroTik] Could not remove active login for MAC {} on {}: {}", normalizedMac, device.getName(),
+                    e.getMessage());
+            return false;
+        } finally {
+            try { mikrotikClient.disconnect(); } catch (Exception ignored) {}
+        }
+    }
+
     private void queueMikrotikUserRemoval(HotspotSession session) {
         // runs for the session's company, whoever expired it (scheduler, portal, staff)
         mikrotikCleanupExecutor.submit(TenantTaskDecorator.forCompany(
@@ -2306,18 +2349,33 @@ public class HotspotSessionService {
      */
     public List<RouterLease> leasesForPortalCaller(String clientIp) {
         boolean noIp = clientIp == null || clientIp.isBlank();
-        NetworkDevice device = (noIp ? signedPortalRouter() : resolveDeviceStrictly(clientIp))
-                .orElseThrow(() -> new ApiException(
-                        "Could not resolve your hotspot device. Discovery is restricted to the local wireless network.",
-                        HttpStatus.FORBIDDEN));
+        // The signed router id is proof of the router; the caller is then proven to be on it by
+        // holding one of its leases (below). That does not depend on hotspot_subnet, which routers
+        // linked by ZTP before 19 Oct do not have: the subnet check refused every one of them.
+        Optional<NetworkDevice> signed = signedPortalRouter();
+        NetworkDevice device = (signed.isPresent() ? signed : noIp ? Optional.<NetworkDevice>empty()
+                : resolveDeviceStrictly(clientIp))
+                .orElseThrow(() -> {
+                    log.warn("[Hotspot] Lease discovery refused: no signed router and no router for client {}", clientIp);
+                    return new ApiException(
+                            "Could not resolve your hotspot device. Discovery is restricted to the local wireless network.",
+                            HttpStatus.FORBIDDEN);
+                });
+        List<RouterLease> leases;
         try {
-            return readBoundLeases(device).stream()
-                    .filter(lease -> noIp || !clientIp.trim().equals(lease.address()))
-                    .toList();
+            leases = readBoundLeases(device);
         } catch (Exception e) {
             log.warn("[Hotspot] Lease discovery failed on {}: {}", device.getName(), e.getMessage());
             throw new ApiException("Device discovery unavailable", HttpStatus.SERVICE_UNAVAILABLE);
         }
+        if (signed.isPresent() && !noIp && leases.stream().noneMatch(l -> clientIp.trim().equals(l.address()))) {
+            log.warn("[Hotspot] Lease discovery refused on {}: client {} holds no lease there", device.getName(), clientIp);
+            throw new ApiException("Could not resolve your hotspot device. Discovery is restricted to the local wireless network.",
+                    HttpStatus.FORBIDDEN);
+        }
+        return leases.stream()
+                .filter(lease -> noIp || !clientIp.trim().equals(lease.address()))
+                .toList();
     }
 
     /** Whether the router currently holds a lease for this MAC; empty when the router could not be asked. */
