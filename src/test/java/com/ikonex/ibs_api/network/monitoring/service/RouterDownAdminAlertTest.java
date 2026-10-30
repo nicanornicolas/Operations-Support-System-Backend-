@@ -3,50 +3,58 @@ package com.ikonex.ibs_api.network.monitoring.service;
 import com.ikonex.ibs_api.customer.service.SmsService;
 import com.ikonex.ibs_api.networkdevice.repository.HotspotSessionRepository;
 import com.ikonex.ibs_api.networkdevice.service.HotspotSessionService;
+import com.ikonex.ibs_api.notification.staffalerts.RouterStaffAlerts;
+import com.ikonex.ibs_api.notification.staffalerts.StaffAlert;
+import com.ikonex.ibs_api.notification.staffalerts.StaffAlertService;
+import com.ikonex.ibs_api.notification.staffalerts.StaffAlertType;
 import com.ikonex.ibs_api.platform.tenancy.TenantRunner;
 import org.junit.jupiter.api.Test;
-import org.mockito.ArgumentCaptor;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.core.ResultSetExtractor;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.transaction.support.TransactionTemplate;
 
-import java.util.List;
-import java.util.Optional;
 import java.util.UUID;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyString;
-import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 class RouterDownAdminAlertTest {
 
+    private final TenantRunner tenantRunner = mock(TenantRunner.class);
+    private final StaffAlertService staffAlerts = mock(StaffAlertService.class);
+    private final RouterStaffAlerts routerAlerts = mock(RouterStaffAlerts.class);
+    private final SmsService sms = mock(SmsService.class);
+    private final OutageResponseService service = new OutageResponseService(mock(JdbcTemplate.class),
+            mock(TransactionTemplate.class), tenantRunner, mock(HotspotSessionRepository.class),
+            mock(HotspotSessionService.class), sms, staffAlerts, routerAlerts);
+
     @Test
-    @SuppressWarnings("unchecked")
-    void eachCompanyAdminIsTextedOncePerOutage() {
-        JdbcTemplate jdbc = mock(JdbcTemplate.class);
-        SmsService sms = mock(SmsService.class);
+    void theOutageRaisesOneStaffAlertInsteadOfTextingAdminsDirectly() {
         UUID outage = UUID.randomUUID();
-        when(jdbc.query(anyString(), any(ResultSetExtractor.class), eq(outage))).thenReturn("ADRINOLD-WESTLANDS");
-        when(jdbc.queryForList(anyString(), eq(String.class), eq("CMP-ADRINOLD")))
-                .thenReturn(List.of("0712345678", "0722000000"));
-        when(sms.enqueue(any())).thenReturn(Optional.of(new com.ikonex.ibs_api.customer.entity.SmsMessage()));
-        OutageResponseService service = new OutageResponseService(jdbc, mock(TransactionTemplate.class),
-                mock(TenantRunner.class), mock(HotspotSessionRepository.class), mock(HotspotSessionService.class), sms);
+        UUID tenant = UUID.randomUUID();
+        StaffAlert alert = new StaffAlert(StaffAlertType.ROUTER_DOWN, tenant, "router-down:" + outage, "Router down",
+                "body", null, "sms", StaffAlert.Audience.platform());
+        when(tenantRunner.tenantIdOf("CMP-ADRINOLD")).thenReturn(tenant);
+        when(routerAlerts.down(outage, tenant, 10)).thenReturn(alert);
+        ReflectionTestUtils.setField(service, "smsAfterMinutes", 10);
 
-        assertEquals(2, service.queueToAdmins(outage, "CMP-ADRINOLD"));
+        service.alertStaff(outage, "CMP-ADRINOLD");
 
-        ArgumentCaptor<SmsService.SmsRequest> sent = ArgumentCaptor.forClass(SmsService.SmsRequest.class);
-        verify(sms, times(2)).enqueue(sent.capture());
-        SmsService.SmsRequest first = sent.getAllValues().get(0);
-        assertEquals("CMP-ADRINOLD", first.companyCode());
-        assertEquals("router-down:" + outage + ":0712345678", first.dedupeKey());
-        assertTrue(first.content().contains("ADRINOLD-WESTLANDS"));
-        assertTrue(first.content().length() <= 160);
+        verify(staffAlerts).raise(alert);
+        verifyNoInteractions(sms);
+    }
+
+    @Test
+    void anOutageThatCannotBeReadRaisesNothing() {
+        when(routerAlerts.down(any(), any(), anyInt())).thenReturn(null);
+
+        service.alertStaff(UUID.randomUUID(), "CMP-ADRINOLD");
+
+        verify(staffAlerts, never()).raise(any());
     }
 }

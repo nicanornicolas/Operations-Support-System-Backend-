@@ -1,6 +1,9 @@
 package com.ikonex.ibs_api.domain.platformfee;
 
 import com.ikonex.ibs_api.customer.service.SmsService;
+import com.ikonex.ibs_api.notification.staffalerts.StaffAlert;
+import com.ikonex.ibs_api.notification.staffalerts.StaffAlertService;
+import com.ikonex.ibs_api.notification.staffalerts.StaffAlertType;
 import com.ikonex.ibs_api.platform.tenancy.CompanyWork;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -47,7 +50,7 @@ public class PlatformFeeReminderService {
 
     public record RunResult(int agreementsOwing, int remindersQueued, int withoutPhone) { }
 
-    private record Owing(UUID agreementId, String agreementCode, String kind, UUID tenantId, String companyCode,
+    record Owing(UUID agreementId, String agreementCode, String kind, UUID tenantId, String companyCode,
                          String companyName, UUID investorId, String investorName, String investorPhone) { }
 
     private static final ZoneId EAT = ZoneId.of("Africa/Nairobi");
@@ -59,6 +62,7 @@ public class PlatformFeeReminderService {
     private final CompanyWork companyWork;
     private final PlatformFeeService fees;
     private final SmsService smsService;
+    private final StaffAlertService staffAlerts;
 
     @Value("${platform.fees.reminders-enabled:true}")
     private boolean enabled;
@@ -113,6 +117,7 @@ public class PlatformFeeReminderService {
                     adminPhones(agreement.tenantId()).forEach(phone -> messages.putIfAbsent(phone,
                             noticeToCompany(stage, standing, agreement.investorName())));
                 }
+                emailAlerts(stage, standing, agreement, companyPays).forEach(staffAlerts::raise);
                 if (payers.isEmpty()) {
                     withoutPhone++;
                     log.warn("PLATFORM_FEE_REMINDERS {} ({}) owes {} but {} has no phone number on record",
@@ -175,6 +180,46 @@ public class PlatformFeeReminderService {
             case SUSPENDED -> "System fee " + agreementCode + ", " + amount + ", is unpaid: " + stops
                     + " are stopped. They resume as soon as it is paid." + how;
         };
+    }
+
+    /**
+     * The same reminder by email: to whoever pays (the investor's accounts and address, or the
+     * company's admins) and, for an investor's agreement, a notice to the company's admins.
+     * Once per charge and stage, like the SMS.
+     */
+    List<StaffAlert> emailAlerts(Stage stage, PlatformFeeService.Standing standing, Owing agreement, boolean companyPays) {
+        String key = "fee:" + agreement.agreementId() + ":" + standing.oldestDueDate() + ":" + stage;
+        String amount = "KES " + new DecimalFormat("#,##0.00").format(standing.balance());
+        String facts = "\n\nAgreement: " + agreement.agreementCode()
+                + "\nCompany: " + agreement.companyName() + " (" + agreement.companyCode() + ")"
+                + (companyPays ? "" : "\nInvestor: " + agreement.investorName())
+                + "\nAmount owing: " + amount
+                + "\nDue: " + standing.oldestDueDate().format(DAY)
+                + (suspensionEnforced ? "\nNew sales stop on: " + standing.suspendDate().format(DAY) : "");
+        String subject = switch (stage) {
+            case STATEMENT -> "System fee statement " + agreement.agreementCode() + ": " + amount;
+            case DUE_SOON -> "System fee due " + standing.oldestDueDate().format(DAY) + ": " + amount;
+            case DUE_TODAY -> "System fee due today: " + amount;
+            case LAST_DAY -> "Final reminder: system fee overdue, " + amount;
+            case SUSPENDED -> "System fee unpaid: sales stopped";
+        };
+        StaffAlert toPayer = new StaffAlert(StaffAlertType.FEE_REMINDER, agreement.tenantId(), key, subject,
+                message(stage, standing, agreement.agreementCode(), companyPays, suspensionEnforced) + facts,
+                companyPays ? "/finance/expenses" : "/finance/investor", null,
+                companyPays ? StaffAlert.Audience.roles(Set.of(com.ikonex.ibs_api.security.Roles.COMPANY_ADMIN))
+                        : StaffAlert.Audience.roles(Set.of()).withInvestor(agreement.investorId()));
+        if (companyPays) {
+            return List.of(toPayer);
+        }
+        String notice = (stage == Stage.LAST_DAY || stage == Stage.SUSPENDED) && suspensionEnforced
+                ? noticeToCompany(stage, standing, agreement.investorName())
+                : "For your information: the system fee of " + agreement.investorName() + " for the routers they hold "
+                + "in your company. The investor pays it; this is the reminder they received.\n\n"
+                + message(stage, standing, agreement.agreementCode(), false, suspensionEnforced);
+        StaffAlert toCompany = new StaffAlert(StaffAlertType.FEE_REMINDER, agreement.tenantId(), key + ":company",
+                subject + " (" + agreement.investorName() + ")", notice + facts, "/finance/investors", null,
+                StaffAlert.Audience.roles(Set.of(com.ikonex.ibs_api.security.Roles.COMPANY_ADMIN)));
+        return List.of(toPayer, toCompany);
     }
 
     /** To the company's admins about an investor's agreement: they do not pay it, their customers feel it. */

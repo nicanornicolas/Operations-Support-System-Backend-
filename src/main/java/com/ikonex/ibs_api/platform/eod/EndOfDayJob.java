@@ -2,6 +2,9 @@ package com.ikonex.ibs_api.platform.eod;
 
 import com.ikonex.ibs_api.domain.company.entity.Company;
 import com.ikonex.ibs_api.notification.service.EmailSenderService;
+import com.ikonex.ibs_api.notification.staffalerts.StaffAlert;
+import com.ikonex.ibs_api.notification.staffalerts.StaffAlertService;
+import com.ikonex.ibs_api.notification.staffalerts.StaffAlertType;
 import com.ikonex.ibs_api.platform.tenancy.TenantRunner;
 import jakarta.annotation.PreDestroy;
 import lombok.RequiredArgsConstructor;
@@ -57,6 +60,7 @@ public class EndOfDayJob {
     private final EodHousekeeping housekeeping;
     private final EodRunLog runLog;
     private final EmailSenderService emailSender;
+    private final StaffAlertService staffAlerts;
 
     private final ExecutorService manualRuns = Executors.newSingleThreadExecutor(r -> {
         Thread t = new Thread(r, "eod-manual");
@@ -173,12 +177,11 @@ public class EndOfDayJob {
         }
     }
 
-    /** One email per failed run, through NotifyHub. Never throws. */
+    /**
+     * One alert per failed run: to the platform admins (their alert settings apply) and to any
+     * extra address in EOD_ALERT_EMAIL. Never throws.
+     */
     private void alert(LocalDate from, LocalDate to, String by, List<String> failures) {
-        if (alertEmail == null || alertEmail.isBlank()) {
-            log.warn("EOD {}..{} had {} failure(s) and EOD_ALERT_EMAIL is not set: {}", from, to, failures.size(), failures);
-            return;
-        }
         String subject = "IBS end of day FAILED for " + (from.equals(to) ? to : from + " to " + to);
         StringBuilder body = new StringBuilder()
                 .append("The IBS end-of-day batch had problems.\n\n")
@@ -192,6 +195,13 @@ public class EndOfDayJob {
         body.append("\nNothing that failed was half-done: a failed summary is rebuilt on the next run, and ")
                 .append("sessions are only moved after the summaries succeed.\n")
                 .append("Details: GET /api/v1/eod/runs, or table eod_runs. Re-run: POST /api/v1/eod/run?from=&to=\n");
+        staffAlerts.raise(new StaffAlert(StaffAlertType.NIGHTLY_BATCH_FAILED, null,
+                "eod-failed:" + from + ":" + to + ":" + System.currentTimeMillis(), subject, body.toString(), null, null,
+                StaffAlert.Audience.platform()));
+        if (alertEmail == null || alertEmail.isBlank()) {
+            log.warn("EOD {}..{} had {} failure(s): {}", from, to, failures.size(), failures);
+            return;
+        }
         for (String to1 : alertEmail.split("[,;]")) {
             if (!to1.isBlank()) {
                 emailSender.send(to1.trim(), subject, body.toString(), false);

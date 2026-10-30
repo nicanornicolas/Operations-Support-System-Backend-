@@ -49,6 +49,10 @@ public class AuthService {
     private final SignInCodeService signInCode;
     private static final int MAX_FAILED_LOGIN_ATTEMPTS = 5;
 
+    /** Welcome email to new accounts; absent in unit tests that build this service by hand. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ikonex.ibs_api.notification.staffalerts.StaffAlertService staffAlerts;
+
     public AuthResponse register(RegisterRequest request) {
 
         UserPrincipal caller = SecurityUtils.getCurrentUser();
@@ -134,6 +138,10 @@ public class AuthService {
                 .build();
 
         userRepository.save(user);
+        if (staffAlerts != null) {
+            staffAlerts.welcome(user.getIdxno(), user.getUsername(), user.getFirstname(), user.getEmail(),
+                    user.getCompanyId(), roleRepository.findByRoleCode(user.getRole()).map(r -> r.getName()).orElse(null));
+        }
 
         return AuthResponse.builder()
                .username(user.getUsername())
