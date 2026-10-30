@@ -335,6 +335,76 @@ class InvestorRegistryServiceTest {
         assertEquals(HttpStatus.CONFLICT, e.getStatus());
     }
 
+    private static final String CREDIT = """
+                UPDATE account_postings SET investor_id = ?, investor_agreement_id = ?
+                 WHERE router_id = ? AND company_id = ? AND investor_id IS NULL AND occurred_at >= ?
+                """;
+
+    @SuppressWarnings("unchecked")
+    private void lastStatementMonth(String period) {
+        when(jdbc.query(eq("SELECT max(period_year_month) FROM investor_billing_snapshots WHERE company_id = ?"),
+                any(ResultSetExtractor.class), eq(BEDAK))).thenReturn(period);
+    }
+
+    private void assigningRouter38() {
+        signIn("SYSADMIN", null);
+        routerBelongsTo(38L, BEDAK);
+        when(tenantRegistry.getCode(BEDAK)).thenReturn("CMP-BDK-001");
+        when(ownership.saveAndFlush(any())).thenAnswer(invocation -> {
+            RouterOwnershipHistory saved = invocation.getArgument(0);
+            saved.setId(UUID.randomUUID());
+            return saved;
+        });
+    }
+
+    @Test
+    void anOwnershipDatedEarlierTakesTheRevenueAlreadyPostedSinceThen() {
+        assigningRouter38();
+        lastStatementMonth("2026-09");
+        LocalDateTime midnight = LocalDateTime.of(2026, 10, 30, 0, 0);
+        try {
+            service.assignRouter(new AssignRouterRequest(38L, bedakAgreement.getId(), midnight, null));
+        } catch (java.util.NoSuchElementException ignored) {
+            // the view read back afterwards is not mocked
+        }
+        verify(jdbc).update(CREDIT, investorId, bedakAgreement.getId(), 38L, "CMP-BDK-001",
+                java.sql.Timestamp.valueOf(midnight));
+    }
+
+    @Test
+    void revenueOfAMonthAlreadyBilledStaysWhereItWas() {
+        assigningRouter38();
+        lastStatementMonth("2026-10");
+        try {
+            service.assignRouter(new AssignRouterRequest(38L, bedakAgreement.getId(), LocalDateTime.of(2026, 10, 5, 0, 0), null));
+        } catch (java.util.NoSuchElementException ignored) {
+            // the view read back afterwards is not mocked
+        }
+        // October has a statement: only revenue from November on is taken
+        verify(jdbc).update(CREDIT, investorId, bedakAgreement.getId(), 38L, "CMP-BDK-001",
+                java.sql.Timestamp.valueOf(LocalDateTime.of(2026, 11, 1, 0, 0)));
+    }
+
+    @Test
+    void anOwnershipEndedEarlierGivesTheLaterRevenueBack() {
+        signIn("SYSADMIN", null);
+        when(tenantRegistry.getCode(BEDAK)).thenReturn("CMP-BDK-001");
+        UUID assignment = UUID.randomUUID();
+        when(ownership.findById(assignment)).thenReturn(Optional.of(RouterOwnershipHistory.builder().id(assignment)
+                .routerId(38L).investorId(investorId).agreementId(bedakAgreement.getId())
+                .startDate(LocalDateTime.of(2026, 10, 1, 0, 0)).build()));
+        LocalDateTime end = LocalDateTime.of(2026, 10, 20, 0, 0);
+        try {
+            service.endAssignment(assignment, end);
+        } catch (java.util.NoSuchElementException ignored) {
+            // the view read back afterwards is not mocked
+        }
+        verify(jdbc).update("""
+                UPDATE account_postings SET investor_id = NULL, investor_agreement_id = NULL
+                 WHERE router_id = ? AND company_id = ? AND investor_agreement_id = ? AND occurred_at >= ?
+                """, 38L, "CMP-BDK-001", bedakAgreement.getId(), java.sql.Timestamp.valueOf(end));
+    }
+
     @Test
     void anAgreementWithRoutersStillAssignedCannotBeEnded() {
         signIn("SYSADMIN", null);

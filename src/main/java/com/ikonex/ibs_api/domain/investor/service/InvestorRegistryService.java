@@ -420,9 +420,57 @@ public class InvestorRegistryService {
             // the database rule: one owner per router at a time
             throw new ApiException(routerLabel(routerId) + " already has an owner in that period.", HttpStatus.CONFLICT);
         }
+        int credited = creditEarlierRevenue(agreement, routerId, start);
         audit("Router ownership", "CREATE", "Router " + routerId + " assigned under agreement "
-                + agreement.getAgreementCode() + " from " + start);
+                + agreement.getAgreementCode() + " from " + start
+                + (credited > 0 ? "; " + credited + " ledger line(s) already posted since then credited to the investor" : ""));
         return saved.getId();
+    }
+
+    /**
+     * Owner decision, 2026-10-30: an ownership dated in the past also takes the router's revenue
+     * already posted since that date. Payments are stamped with the router's owner when they are
+     * posted, so an assignment saved at 14:00 but owned from midnight left the morning's sales
+     * with the company. Only lines with no investor yet are taken, and never in a month that
+     * already has a month-end statement: a statement once issued keeps its figures.
+     *
+     * @return the ledger lines credited to the investor
+     */
+    private int creditEarlierRevenue(InvestorAgreement agreement, Long routerId, LocalDateTime start) {
+        LocalDateTime from = laterOf(start, firstUnbilledMoment(agreement.getCompanyId()));
+        return jdbcTemplate.update("""
+                UPDATE account_postings SET investor_id = ?, investor_agreement_id = ?
+                 WHERE router_id = ? AND company_id = ? AND investor_id IS NULL AND occurred_at >= ?
+                """, agreement.getInvestorId(), agreement.getId(), routerId,
+                tenantRegistry.getCode(agreement.getCompanyId()), Timestamp.valueOf(from));
+    }
+
+    /**
+     * The other side of {@link #creditEarlierRevenue}: an ownership ended at a past moment gives
+     * the revenue posted since then back to the company, again only in months not yet billed.
+     *
+     * @return the ledger lines given back
+     */
+    private int releaseLaterRevenue(InvestorAgreement agreement, Long routerId, LocalDateTime end) {
+        LocalDateTime from = laterOf(end, firstUnbilledMoment(agreement.getCompanyId()));
+        return jdbcTemplate.update("""
+                UPDATE account_postings SET investor_id = NULL, investor_agreement_id = NULL
+                 WHERE router_id = ? AND company_id = ? AND investor_agreement_id = ? AND occurred_at >= ?
+                """, routerId, tenantRegistry.getCode(agreement.getCompanyId()), agreement.getId(),
+                Timestamp.valueOf(from));
+    }
+
+    /** The first day of the month after the company's latest month-end statement; null when it has none. */
+    private LocalDateTime firstUnbilledMoment(UUID tenant) {
+        String lastBilled = jdbcTemplate.query(
+                "SELECT max(period_year_month) FROM investor_billing_snapshots WHERE company_id = ?",
+                rs -> rs.next() ? rs.getString(1) : null, tenant);
+        return lastBilled == null ? null
+                : java.time.YearMonth.parse(lastBilled).plusMonths(1).atDay(1).atStartOfDay();
+    }
+
+    private static LocalDateTime laterOf(LocalDateTime a, LocalDateTime b) {
+        return b == null || a.isAfter(b) ? a : b;
     }
 
     /** "Router <name>" for a refusal that may be about one of several routers, "This router" without a name. */
@@ -449,8 +497,10 @@ public class InvestorRegistryService {
         ownership.setEndDate(end);
         ownership.setEndedBy(SecurityUtils.getCurrentUsername());
         ownershipRepository.saveAndFlush(ownership);
+        int released = releaseLaterRevenue(agreement, ownership.getRouterId(), end);
         audit("Router ownership", "UPDATE", "Ownership of router " + ownership.getRouterId() + " under agreement "
-                + agreement.getAgreementCode() + " ended at " + end);
+                + agreement.getAgreementCode() + " ended at " + end
+                + (released > 0 ? "; " + released + " ledger line(s) posted since then given back to the company" : ""));
         return assignments(null, null, null, false).stream()
                 .filter(a -> a.id().equals(assignmentId)).findFirst().orElseThrow();
     }
