@@ -9,6 +9,8 @@ public record RouterAttributionItem(
     String stationName,
     BigDecimal hotspotRevenue,
     Integer pppoeSubscribers,
-    BigDecimal totalAttributedRevenue
+    BigDecimal totalAttributedRevenue,
+    /** All the router took in over the whole month, whoever it was credited to; null outside an investor view. */
+    BigDecimal routerMonthRevenue
 ) {
 }
