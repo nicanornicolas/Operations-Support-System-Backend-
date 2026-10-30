@@ -41,6 +41,7 @@ class InvestorLiveFigureTest {
     private InvestorAgreementRepository agreements;
     private RevenueShareRuleRepository rules;
     private InvestorService service;
+    private JdbcTemplate jdbc;
 
     @BeforeEach
     void setUp() {
@@ -57,8 +58,13 @@ class InvestorLiveFigureTest {
         // the company's own: 3% and KES 25
         rule(companyAgreement, RevenueShareServiceType.HOTSPOT, CalculationBasis.PERCENTAGE_OF_GROSS, "3");
         rule(companyAgreement, RevenueShareServiceType.PPPOE, CalculationBasis.FIXED_PER_ACTIVE_SUBSCRIBER, "25");
+        jdbc = mock(JdbcTemplate.class);
+        com.ikonex.ibs_api.platform.tenancy.CompanyWork work = mock(com.ikonex.ibs_api.platform.tenancy.CompanyWork.class);
+        // in a unit test there is no database binding to change: run the work in place
+        when(work.callUnder(any(), org.mockito.ArgumentMatchers.anyString(), any())).thenAnswer(invocation ->
+                ((java.util.function.Supplier<?>) invocation.getArgument(2)).get());
         service = new InvestorService(postings, agreements, mock(InvestorBillingSnapshotRepository.class),
-                mock(RouterHealthSnapshotRepository.class), mock(JdbcTemplate.class), new InvestorChargeEngine(), rules, registry);
+                mock(RouterHealthSnapshotRepository.class), jdbc, new InvestorChargeEngine(), rules, registry, work);
     }
 
     @Test
@@ -82,6 +88,37 @@ class InvestorLiveFigureTest {
         // gross revenue is the revenue side of each payment, counted once
         assertEquals(0, new BigDecimal("3500").compareTo(summary.hotspotGrossRevenue()));
         assertEquals(0, new BigDecimal("6500").compareTo(summary.totalGrossRevenue()));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void anInvestorSeesWhatTheirRoutersTookInOverTheWholeMonth() {
+        UUID investor = UUID.randomUUID();
+        when(postings.findRevenuePostingsScoped(isNull(), eq(investor), any(), any())).thenReturn(List.of(
+                posting("HOTSPOT", "2370", investorAgreement, null)));
+        when(postings.findRevenueByRouterScoped(isNull(), eq(investor), any(), any())).thenReturn(List.<Object[]>of(
+                new Object[]{96L, "BEDAK-NEWYORK", "BEDAK-NEWYORK", new BigDecimal("2370"), 0, new BigDecimal("2370")}));
+        // the whole month on each router the investor held, read on their behalf
+        when(jdbc.query(org.mockito.ArgumentMatchers.anyString(), any(org.springframework.jdbc.core.RowMapper.class),
+                any(), any(), any(), any(), any(), any(), any())).thenReturn(List.of(
+                new InvestorService.RouterMonth(96L, "BEDAK-NEWYORK", "BEDAK-NEWYORK", new BigDecimal("94645")),
+                new InvestorService.RouterMonth(97L, "BEDAK-UJAMAA 1", "UJAMAA", new BigDecimal("12000"))));
+
+        InvestorRevenueSummaryResponse summary = service.getRevenueSummary(null, investor, YearMonth.of(2026, 10));
+
+        assertEquals(0, new BigDecimal("106645").compareTo(summary.routersMonthRevenue()));
+        assertEquals(0, new BigDecimal("2370").compareTo(summary.totalGrossRevenue()));
+        assertEquals(2, summary.routerBreakdown().size());
+        assertEquals(0, new BigDecimal("94645").compareTo(summary.routerBreakdown().get(0).routerMonthRevenue()));
+        // held in the month, nothing credited yet: still listed
+        assertEquals("BEDAK-UJAMAA 1", summary.routerBreakdown().get(1).routerName());
+        assertEquals(0, BigDecimal.ZERO.compareTo(summary.routerBreakdown().get(1).totalAttributedRevenue()));
+    }
+
+    @Test
+    void aCompanyViewHasNoRouterMonthFigure() {
+        when(postings.findRevenuePostingsScoped(eq("CMP-BEDAK"), isNull(), any(), any())).thenReturn(List.of());
+        assertEquals(null, service.getRevenueSummary("CMP-BEDAK", null, YearMonth.of(2026, 10)).routersMonthRevenue());
     }
 
     private void rule(UUID agreement, RevenueShareServiceType type, CalculationBasis basis, String rate) {

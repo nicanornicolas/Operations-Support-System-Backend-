@@ -33,6 +33,7 @@ public class InvestorService {
     private final InvestorChargeEngine chargeEngine;
     private final com.ikonex.ibs_api.domain.investor.repository.RevenueShareRuleRepository ruleRepository;
     private final com.ikonex.ibs_api.platform.tenancy.TenantRegistry tenantRegistry;
+    private final com.ikonex.ibs_api.platform.tenancy.CompanyWork companyWork;
 
     /**
      * RB-5.1 scope-aware revenue summary. A null {@code companyId} means platform scope
@@ -85,7 +86,10 @@ public class InvestorService {
 
         BigDecimal netInvestorPayout = totalGrossRevenue.subtract(totalMaintenanceDue);
 
-        List<RouterAttributionItem> routerBreakdown = getRouterAttribution(companyId, investorId, start, end);
+        List<RouterMonth> routerMonths = investorId == null ? List.of() : routerMonths(companyId, investorId, start, end);
+        List<RouterAttributionItem> routerBreakdown = getRouterAttribution(companyId, investorId, start, end, routerMonths);
+        BigDecimal routersMonthRevenue = investorId == null ? null : routerMonths.stream()
+                .map(RouterMonth::revenue).reduce(BigDecimal.ZERO, BigDecimal::add);
 
         return new InvestorRevenueSummaryResponse(
                 investorId,
@@ -98,7 +102,8 @@ public class InvestorService {
                 pppoeMaintenanceFee,
                 totalMaintenanceDue,
                 netInvestorPayout,
-                routerBreakdown
+                routerBreakdown,
+                routersMonthRevenue
         );
     }
 
@@ -173,18 +178,27 @@ public class InvestorService {
         return (int) uniqueCustomers;
     }
 
+    /**
+     * One row per router: what is credited to the investor, and for an investor's routers what
+     * the router took in over the whole month. A router the investor held in the month with
+     * nothing credited yet is listed too, with zero credited.
+     */
     private List<RouterAttributionItem> getRouterAttribution(String companyId, UUID investorId,
-                                                             java.time.LocalDateTime start, java.time.LocalDateTime end) {
+                                                             java.time.LocalDateTime start, java.time.LocalDateTime end,
+                                                             List<RouterMonth> routerMonths) {
         List<Object[]> results = accountPostingRepository.findRevenueByRouterScoped(companyId, investorId, start, end);
+        java.util.Map<Long, RouterMonth> months = new java.util.LinkedHashMap<>();
+        routerMonths.forEach(m -> months.put(m.routerId(), m));
 
         List<RouterAttributionItem> items = new ArrayList<>();
         for (Object[] result : results) {
-            Long routerId = (Long) result[0];
+            Long routerId = result[0] == null ? null : ((Number) result[0]).longValue();
             String routerName = (String) result[1];
             String stationName = (String) result[2];
             BigDecimal hotspotRevenue = (BigDecimal) result[3];
             Integer pppoeSubscribers = ((Number) result[4]).intValue();
             BigDecimal totalAttributedRevenue = (BigDecimal) result[5];
+            RouterMonth month = routerId == null ? null : months.remove(routerId);
 
             items.add(new RouterAttributionItem(
                     UUID.randomUUID(),
@@ -192,9 +206,48 @@ public class InvestorService {
                     stationName,
                     hotspotRevenue,
                     pppoeSubscribers,
-                    totalAttributedRevenue
+                    totalAttributedRevenue,
+                    month == null ? null : month.revenue()
             ));
         }
+        for (RouterMonth month : months.values()) {
+            items.add(new RouterAttributionItem(UUID.randomUUID(), month.routerName(), month.stationName(),
+                    BigDecimal.ZERO, 0, BigDecimal.ZERO, month.revenue()));
+        }
         return items;
+    }
+
+    /** What one router took in over the whole month, whoever it was credited to. */
+    record RouterMonth(Long routerId, String routerName, String stationName, BigDecimal revenue) {
+    }
+
+    /**
+     * Every router the investor held at some point in the month, with all it took in over the
+     * whole month (hotspot, PPPoE and TV; the router page's figure). Read in platform scope:
+     * under row security an investor reads only the lines already credited to it, and part of
+     * the month may have been taken before the router was theirs. Nothing but these totals
+     * leaves the read.
+     */
+    private List<RouterMonth> routerMonths(String companyId, UUID investorId,
+                                           java.time.LocalDateTime start, java.time.LocalDateTime end) {
+        UUID tenant = companyId == null ? null : tenantRegistry.getId(companyId);
+        return companyWork.callUnder(null, "investor:router-month", () -> jdbcTemplate.query("""
+                SELECT o.router_id, COALESCE(nd.name, 'Unknown Router') AS router_name, s.name AS station_name,
+                       COALESCE(-SUM(ap.amount), 0) AS revenue
+                  FROM (SELECT DISTINCT router_id, tenant_id FROM router_ownership_history
+                         WHERE investor_id = ? AND start_date <= ? AND (end_date IS NULL OR end_date >= ?)
+                           AND (CAST(? AS uuid) IS NULL OR tenant_id = ?)) o
+                  JOIN network_device nd ON nd.id = o.router_id
+                  LEFT JOIN stations s ON s.idxno::text = nd.station_id AND s.tenant_id = o.tenant_id
+                  LEFT JOIN account_postings ap ON ap.router_id = o.router_id AND ap.tenant_id = o.tenant_id
+                       AND ap.occurred_at BETWEEN ? AND ? AND ap.amount < 0
+                       AND ((ap.account_code LIKE '4%' AND ap.account_code <> '4700')
+                            OR ap.account_code IN ('HOTSPOT_REVENUE', 'PPPOE_REVENUE'))
+                 GROUP BY o.router_id, nd.name, s.name
+                 ORDER BY nd.name
+                """, (rs, n) -> new RouterMonth(rs.getLong("router_id"), rs.getString("router_name"),
+                        rs.getString("station_name"), rs.getBigDecimal("revenue")),
+                investorId, java.sql.Timestamp.valueOf(end), java.sql.Timestamp.valueOf(start), tenant, tenant,
+                java.sql.Timestamp.valueOf(start), java.sql.Timestamp.valueOf(end)));
     }
 }
