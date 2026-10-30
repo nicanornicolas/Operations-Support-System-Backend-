@@ -6,6 +6,9 @@ import com.ikonex.ibs_api.customer.service.SmsService;
 import com.ikonex.ibs_api.networkdevice.entity.HotspotSession;
 import com.ikonex.ibs_api.networkdevice.repository.HotspotSessionRepository;
 import com.ikonex.ibs_api.networkdevice.service.HotspotSessionService;
+import com.ikonex.ibs_api.notification.staffalerts.RouterStaffAlerts;
+import com.ikonex.ibs_api.notification.staffalerts.StaffAlert;
+import com.ikonex.ibs_api.notification.staffalerts.StaffAlertService;
 import com.ikonex.ibs_api.platform.tenancy.TenantRunner;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -66,6 +69,8 @@ public class OutageResponseService {
     private final HotspotSessionRepository sessionRepository;
     private final HotspotSessionService sessionService;
     private final SmsService smsService;
+    private final StaffAlertService staffAlerts;
+    private final RouterStaffAlerts routerStaffAlerts;
 
     @Value("${outage.credit.enabled:${OUTAGE_CREDIT_ENABLED:true}}")
     private boolean creditEnabled;
@@ -87,7 +92,10 @@ public class OutageResponseService {
     @Value("${outage.sms.restored-text:${OUTAGE_SMS_RESTORED_TEXT:}}")
     private String restoredSmsText;
 
-    /** One SMS to the company's admins (role 01) when an outage has lasted outage.sms.after-minutes. */
+    /**
+     * The "router down" staff alert when an outage has lasted outage.sms.after-minutes: email to
+     * the company's admins, the station's staff and the router's investor; SMS to the admins.
+     */
     @Value("${outage.admin-alert.enabled:${OUTAGE_ADMIN_ALERT_ENABLED:true}}")
     boolean adminAlertEnabled = true;
 
@@ -136,8 +144,7 @@ public class OutageResponseService {
                 continue;
             }
             if (adminAlertEnabled) {
-                int admins = queueToAdmins(outageId, companyCode);
-                log.warn("[OUTAGE] outage {} ({}): router-down alert queued to {} admin(s)", outageId, companyCode, admins);
+                alertStaff(outageId, companyCode);
             }
             if (!smsEnabled) {
                 continue;
@@ -282,30 +289,16 @@ public class OutageResponseService {
     }
 
     /**
-     * Tells the company's admins (role 01, active, able to sign in) that a router is down,
-     * once per outage and phone number. Waits as long as the customer message, so a router
-     * that blinks does not wake anyone.
+     * Raises the "router down" staff alert, once per outage (its event key). Waits as long as
+     * the customer message, so a router that blinks does not wake anyone. Who is told, and
+     * whether by text as well, follows each person's alert settings.
      */
-    int queueToAdmins(UUID outageId, String companyCode) {
-        String router = jdbcTemplate.query("""
-                SELECT r.name FROM network_outages o JOIN network_routers r ON r.idxno = o.router_idxno WHERE o.id = ?
-                """, rs -> rs.next() ? rs.getString(1) : null, outageId);
-        List<String> phones = jdbcTemplate.queryForList("""
-                SELECT DISTINCT phone_number FROM users
-                WHERE lower(company_id) = lower(?) AND role = '01' AND deleted_at IS NULL
-                  AND COALESCE(isactive, true) AND COALESCE(can_login, true)
-                  AND phone_number IS NOT NULL AND btrim(phone_number) <> ''
-                """, String.class, companyCode);
-        String text = "IBS alert: router " + (router == null ? "" : router + " ") + "has been unreachable for "
-                + smsAfterMinutes + " minutes. See Network > Outages.";
-        int queued = 0;
-        for (String phone : phones) {
-            if (smsService.enqueue(new SmsService.SmsRequest(phone, text, "ROUTER_DOWN_ADMIN", companyCode, null,
-                    "router-down:" + outageId + ":" + phone.trim())).isPresent()) {
-                queued++;
-            }
+    void alertStaff(UUID outageId, String companyCode) {
+        StaffAlert alert = routerStaffAlerts.down(outageId, tenantRunner.tenantIdOf(companyCode), smsAfterMinutes);
+        if (alert != null) {
+            staffAlerts.raise(alert);
+            log.warn("[OUTAGE] outage {} ({}): router-down staff alert raised", outageId, companyCode);
         }
-        return queued;
     }
 
     /** The "service is back" SMS: only phone numbers whose session was given time back for this outage. */

@@ -52,6 +52,10 @@ public class CompanyService {
     private final org.springframework.context.ApplicationEventPublisher eventPublisher;
     private final PaymentShortCodeDirectory shortCodes;
 
+    /** "New company" alert to the platform admins; absent in unit tests that build this service by hand. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ikonex.ibs_api.notification.staffalerts.StaffAlertService staffAlerts;
+
     private static final Pattern HEX_COLOR_PATTERN = Pattern.compile("^#[0-9a-fA-F]{6}$");
     private static final Pattern PHONE_PATTERN = Pattern.compile("^[0-9+\\-]+$");
     private static final Pattern SLUG_PATTERN = Pattern.compile("^[a-z0-9][a-z0-9\\-]*[a-z0-9]$|^[a-z0-9]$");
@@ -110,6 +114,19 @@ public class CompanyService {
                 "/api/v1/companies",
                 true
         );
+        if (staffAlerts != null) {
+            String by = SecurityUtils.getCurrentUsername();
+            staffAlerts.raise(new com.ikonex.ibs_api.notification.staffalerts.StaffAlert(
+                    com.ikonex.ibs_api.notification.staffalerts.StaffAlertType.COMPANY_ONBOARDED, null,
+                    "company-onboarded:" + company.getId(),
+                    "New company: " + company.getName() + " (" + company.getCode() + ")",
+                    "A company was added to the platform.\n\n"
+                            + "Name: " + company.getName() + "\nCode: " + company.getCode()
+                            + "\nAdded by: " + (by == null ? "unknown" : by) + "\n\n"
+                            + "Next: its admin account, payment account (paybill/till), stations and routers.",
+                    "/system/companies", null,
+                    com.ikonex.ibs_api.notification.staffalerts.StaffAlert.Audience.platform()));
+        }
         return toResponse(company);
     }
 

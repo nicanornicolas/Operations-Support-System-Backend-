@@ -324,6 +324,7 @@ public class RouterDiscoveryService {
 
                 routerNotificationService
                         .sendNewRouterDetected(
+                                mikrotikCompanyId,
                                 ip,
                                 mac,
                                 interfaceName

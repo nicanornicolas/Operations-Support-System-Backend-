@@ -38,6 +38,10 @@ public class SystemUserService {
     private final com.ikonex.ibs_api.domain.investor.repository.InvestorRepository investorRepository;
     private final PasswordEncoder passwordEncoder;
 
+    /** Welcome email to new accounts; absent in unit tests that build this service by hand. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ikonex.ibs_api.notification.staffalerts.StaffAlertService staffAlerts;
+
     @Transactional(readOnly = true)
     public Page<SystemUserResponse> listUsers(String query, String roleCode, Boolean active, int page, int size) {
         requireStaffReader();
@@ -108,7 +112,13 @@ public class SystemUserService {
                 .phoneNumber(clean(request.getPhoneNumber())).isActive(request.getIsactive() == null || request.getIsactive())
                 .canLogin(request.getCanLogin() == null || request.getCanLogin()).stationId(clean(stationId)).companyId(companyId)
                 .investorId(investorId).build();
-        return mapToResponse(systemUserRepository.save(user), role);
+        CustomerUser saved = systemUserRepository.save(user);
+        if (staffAlerts != null) {
+            // sent once the account is committed
+            staffAlerts.welcome(saved.getIdxno(), saved.getUsername(), saved.getFirstname(), saved.getEmail(),
+                    companyId, role.getName());
+        }
+        return mapToResponse(saved, role);
     }
 
     @Transactional

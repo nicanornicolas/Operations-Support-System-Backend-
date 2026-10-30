@@ -155,6 +155,8 @@ class CompanyRequiredInterceptorTest {
                 "SystemSetupController.assignPermission",
                 "SystemSetupController.create",
                 "SystemSetupController.update",
+                // a person's own alert settings: personal, keyed by the account, no company rows (2026-10-30)
+                "StaffAlertController.saveMine",
                 "SystemUserController",
                 "SystemUsersCrudController",
                 "WireGuardController")), marked);

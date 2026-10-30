@@ -44,6 +44,25 @@ public class TicketService {
     private final com.ikonex.ibs_api.platform.tenancy.CompanyAccess companyAccess;
     private final com.ikonex.ibs_api.platform.tenancy.CompanyAssignment companyAssignment;
 
+    /** Staff alerts (new, assigned, overdue); absent in unit tests that build this service by hand. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ikonex.ibs_api.notification.staffalerts.StaffAlertService staffAlerts;
+
+    private void alertStaff(java.util.function.BiFunction<Ticket, java.util.UUID,
+            com.ikonex.ibs_api.notification.staffalerts.StaffAlert> build, Ticket ticket) {
+        if (staffAlerts == null) {
+            return;
+        }
+        try {
+            java.util.UUID tenantId = staffAlerts.tenantOf(ticket.getCompanyId());
+            if (tenantId != null) {
+                staffAlerts.raise(build.apply(ticket, tenantId));
+            }
+        } catch (RuntimeException ex) {
+            log.warn("Ticket {}: staff alert not raised: {}", ticket.getTicketNumber(), ex.getMessage());
+        }
+    }
+
     /** A ticket of another company is "not found", the same answer as one that does not exist (D-11). */
     private Ticket findTicket(Long ticketId) {
         Ticket ticket = ticketRepository.findById(ticketId)
@@ -163,6 +182,7 @@ public class TicketService {
         
         // Notify customer or agent if applicable
         notifyTicketCreation(savedTicket);
+        alertStaff(com.ikonex.ibs_api.notification.staffalerts.TicketStaffAlerts::created, savedTicket);
 
         return mapToResponse(savedTicket);
     }
@@ -184,7 +204,9 @@ public class TicketService {
         ticket.setStatus(TicketStatus.ASSIGNED);
         ticket.setUpdatedAt(LocalDateTime.now());
 
-        return mapToResponse(ticketRepository.save(ticket));
+        Ticket saved = ticketRepository.save(ticket);
+        alertStaff(com.ikonex.ibs_api.notification.staffalerts.TicketStaffAlerts::assigned, saved);
+        return mapToResponse(saved);
     }
 
     @Transactional
@@ -420,9 +442,13 @@ public class TicketService {
             ticket.setUpdatedAt(BusinessTime.nowEat());
             log.warn("Ticket {} has breached SLA and is now escalated.", ticket.getTicketNumber());
         }
-        ticketRepository.saveAll(tickets);
+        List<Ticket> saved = ticketRepository.saveAll(tickets);
         // Required so the scheduler's next page-0 query sees isEscalated=true and cannot reread the same batch.
         ticketRepository.flush();
+        // the saved copies belong to this transaction, so their agent and customer can still be read
+        for (Ticket ticket : saved) {
+            alertStaff(com.ikonex.ibs_api.notification.staffalerts.TicketStaffAlerts::overdue, ticket);
+        }
     }
 
     private String generateTicketNumber() {
