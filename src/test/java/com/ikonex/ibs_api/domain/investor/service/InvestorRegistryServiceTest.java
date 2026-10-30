@@ -126,10 +126,79 @@ class InvestorRegistryServiceTest {
     @Test
     void twoInvestorsCannotShareOneName() {
         signIn("SYSADMIN", null);
-        when(investors.existsByLegalNameIgnoreCase("Jane Capital")).thenReturn(true);
+        when(investors.existsByKindAndLegalNameIgnoreCase("INVESTOR", "Jane Capital")).thenReturn(true);
         ApiException e = assertThrows(ApiException.class,
                 () -> service.createInvestor(new InvestorRequest(" Jane Capital ", null, null, null, null, null)));
         assertEquals(HttpStatus.CONFLICT, e.getStatus());
+    }
+
+    @Test
+    void aCompanysOwnRecordDoesNotTakeTheNameFromAnInvestor() {
+        signIn("SYSADMIN", null);
+        when(investors.saveAndFlush(any())).thenAnswer(invocation -> {
+            Investor saved = invocation.getArgument(0);
+            saved.setId(investorId);
+            return saved;
+        });
+
+        service.createInvestor(new InvestorRequest("Beesmart F", null, null, null, null, null));
+
+        // only investors are compared: company Beesmart F's own record is not
+        verify(investors).existsByKindAndLegalNameIgnoreCase("INVESTOR", "Beesmart F");
+        verify(investors).saveAndFlush(any());
+    }
+
+    private void history(String table, int count) {
+        when(jdbc.queryForObject(eq("SELECT count(*) FROM " + table + " WHERE investor_id = ?"), eq(Integer.class),
+                eq(investorId))).thenReturn(count);
+    }
+
+    @Test
+    void anInvestorWithHistoryIsRetiredNotDeleted() {
+        signIn("SYSADMIN", null);
+        history("investor_agreements", 1);
+        history("router_ownership_history", 2);
+        ApiException e = assertThrows(ApiException.class, () -> service.deleteInvestor(investorId));
+        assertEquals(HttpStatus.CONFLICT, e.getStatus());
+        assertEquals("Investor INV-000001 has history (1 agreement(s), 2 router assignment(s)) and cannot be deleted. "
+                + "Retire it instead.", e.getMessage());
+        verify(investors, never()).delete(any());
+    }
+
+    @Test
+    void anInvestorWithALoginInUseIsNotDeleted() {
+        signIn("SYSADMIN", null);
+        when(jdbc.queryForObject(eq("SELECT count(*) FROM users WHERE investor_id = ? AND deleted_at IS NULL"),
+                eq(Integer.class), eq(investorId))).thenReturn(1);
+        ApiException e = assertThrows(ApiException.class, () -> service.deleteInvestor(investorId));
+        assertEquals(HttpStatus.CONFLICT, e.getStatus());
+        verify(investors, never()).delete(any());
+    }
+
+    @Test
+    void anInvestorWithNoHistoryIsDeletedWithItsCompanyLinks() {
+        signIn("SYSADMIN", null);
+        service.deleteInvestor(investorId);
+        verify(jdbc).update("DELETE FROM company_investors WHERE investor_id = ?", investorId);
+        verify(investors).delete(any());
+    }
+
+    @Test
+    void onlyASysadminDeletesAnInvestor() {
+        signIn("01", "CMP-BDK-001");
+        ApiException e = assertThrows(ApiException.class, () -> service.deleteInvestor(investorId));
+        assertEquals(HttpStatus.FORBIDDEN, e.getStatus());
+        verify(investors, never()).delete(any());
+    }
+
+    @Test
+    void aCompanysOwnRecordIsNeverDeleted() {
+        signIn("SYSADMIN", null);
+        when(investors.findById(investorId)).thenReturn(Optional.of(Investor.builder().id(investorId)
+                .code("INV-000005").legalName("Beesmart F").kind("COMPANY").build()));
+        ApiException e = assertThrows(ApiException.class, () -> service.deleteInvestor(investorId));
+        assertEquals(HttpStatus.CONFLICT, e.getStatus());
+        verify(investors, never()).delete(any());
     }
 
     @Test

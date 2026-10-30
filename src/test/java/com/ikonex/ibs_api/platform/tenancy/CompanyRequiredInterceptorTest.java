@@ -135,6 +135,7 @@ class CompanyRequiredInterceptorTest {
                 "AuthController",
                 "CompanyController",
                 "InvestorRegistryController.create",
+                "InvestorRegistryController.delete",
                 "InvestorRegistryController.update",
                 "MpesaPullTriggerController.registerPull",
                 "MpesaPullTriggerController.triggerPull",

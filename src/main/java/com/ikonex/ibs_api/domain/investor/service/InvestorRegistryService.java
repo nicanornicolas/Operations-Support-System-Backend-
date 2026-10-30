@@ -153,7 +153,7 @@ public class InvestorRegistryService {
         // while a company is selected (under row security a company sees only its investors
         // and writes none).
         Investor saved = companyWork.callUnder(null, "investors:register", () -> {
-            if (investorRepository.existsByLegalNameIgnoreCase(name)) {
+            if (investorRepository.existsByKindAndLegalNameIgnoreCase(Investor.KIND_INVESTOR, name)) {
                 throw new ApiException("An investor named \"" + name + "\" is already registered.", HttpStatus.CONFLICT);
             }
             return investorRepository.saveAndFlush(Investor.builder()
@@ -179,9 +179,10 @@ public class InvestorRegistryService {
         Investor investor = companyWork.callUnder(null, "investors:update", () -> {
             Investor found = investorRepository.findById(investorId)
                     .orElseThrow(() -> new ApiException("Investor not found", HttpStatus.NOT_FOUND));
+            requireInvestorKind(found);
             String name = request.legalName().trim();
-            if (investorRepository.existsByLegalNameIgnoreCaseAndIdNot(name, investorId)) {
-                throw new ApiException("An found named \"" + name + "\" is already registered.", HttpStatus.CONFLICT);
+            if (investorRepository.existsByKindAndLegalNameIgnoreCaseAndIdNot(Investor.KIND_INVESTOR, name, investorId)) {
+                throw new ApiException("An investor named \"" + name + "\" is already registered.", HttpStatus.CONFLICT);
             }
             if (request.status() != null && !request.status().isBlank()) {
                 String status = request.status().trim().toUpperCase();
@@ -190,7 +191,7 @@ public class InvestorRegistryService {
                 }
                 if (Investor.RETIRED.equals(status) && ownershipRepository.findByInvestorId(investorId).stream()
                         .anyMatch(o -> o.getEndDate() == null)) {
-                    throw new ApiException("This found still owns routers. End those assignments first.", HttpStatus.CONFLICT);
+                    throw new ApiException("This investor still owns routers. End those assignments first.", HttpStatus.CONFLICT);
                 }
                 found.setStatus(status);
             }
@@ -204,6 +205,66 @@ public class InvestorRegistryService {
         auditLogService.logPlatform(SecurityUtils.getCurrentUsername(), AUDIT_MODULE, "Register", "UPDATE",
                 "Updated investor " + investor.getCode() + " (" + investor.getStatus() + ")", "INVESTOR");
         return getInvestor(investorId);
+    }
+
+    /**
+     * Removes an investor registered by mistake (owner decision, 2026-10-30). Only an investor
+     * with no history may go: no agreement, statement, router ownership, ledger posting, fee
+     * entry or fee payment request, and no login that is still in use. Anything else is
+     * retired instead, so its money trail stays whole.
+     */
+    @Transactional
+    public void deleteInvestor(UUID investorId) {
+        requirePlatformAdmin();
+        // the register is the platform's, and the history to check spans every company
+        Investor investor = companyWork.callUnder(null, "investors:delete", () -> {
+            Investor found = investorRepository.findById(investorId)
+                    .orElseThrow(() -> new ApiException("Investor not found", HttpStatus.NOT_FOUND));
+            requireInvestorKind(found);
+            List<String> history = new ArrayList<>();
+            countHistory(history, "investor_agreements", investorId, "agreement(s)");
+            countHistory(history, "investor_billing_snapshots", investorId, "month-end statement(s)");
+            countHistory(history, "router_ownership_history", investorId, "router assignment(s)");
+            countHistory(history, "account_postings", investorId, "ledger posting(s)");
+            countHistory(history, "platform_fee_entries", investorId, "system fee entr(ies)");
+            countHistory(history, "platform_fee_payment_requests", investorId, "fee payment request(s)");
+            if (!history.isEmpty()) {
+                throw new ApiException("Investor " + found.getCode() + " has history (" + String.join(", ", history)
+                        + ") and cannot be deleted. Retire it instead.", HttpStatus.CONFLICT);
+            }
+            Integer logins = jdbcTemplate.queryForObject(
+                    "SELECT count(*) FROM users WHERE investor_id = ? AND deleted_at IS NULL", Integer.class, investorId);
+            if (logins != null && logins > 0) {
+                throw new ApiException("Investor " + found.getCode() + " still has " + logins
+                        + " login(s). Delete them or link them to another investor in System Users first.",
+                        HttpStatus.CONFLICT);
+            }
+            // deleted logins keep their history but no longer point at the investor
+            jdbcTemplate.update("UPDATE users SET investor_id = NULL WHERE investor_id = ? AND deleted_at IS NOT NULL",
+                    investorId);
+            jdbcTemplate.update("DELETE FROM company_investors WHERE investor_id = ?", investorId);
+            investorRepository.delete(found);
+            investorRepository.flush();
+            return found;
+        });
+        auditLogService.logPlatform(SecurityUtils.getCurrentUsername(), AUDIT_MODULE, "Register", "DELETE",
+                "Deleted investor " + investor.getCode() + " " + investor.getLegalName() + " (no history)", "INVESTOR");
+    }
+
+    private void countHistory(List<String> history, String table, UUID investorId, String label) {
+        Integer count = jdbcTemplate.queryForObject(
+                "SELECT count(*) FROM " + table + " WHERE investor_id = ?", Integer.class, investorId);
+        if (count != null && count > 0) {
+            history.add(count + " " + label);
+        }
+    }
+
+    /** A company's own record is kept by the system and is never edited or removed here. */
+    private static void requireInvestorKind(Investor investor) {
+        if (!Investor.KIND_INVESTOR.equals(investor.getKind())) {
+            throw new ApiException("This record stands for the company itself, not an investor. The system keeps it.",
+                    HttpStatus.CONFLICT);
+        }
     }
 
     // ------------------------------------------------------------------ company link

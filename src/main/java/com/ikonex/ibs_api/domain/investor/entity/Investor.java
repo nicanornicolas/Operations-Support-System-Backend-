@@ -34,6 +34,7 @@ public class Investor {
 
     public static final String ACTIVE = "ACTIVE";
     public static final String RETIRED = "RETIRED";
+    public static final String KIND_INVESTOR = "INVESTOR";
 
     @Id
     @GeneratedValue(strategy = GenerationType.UUID)

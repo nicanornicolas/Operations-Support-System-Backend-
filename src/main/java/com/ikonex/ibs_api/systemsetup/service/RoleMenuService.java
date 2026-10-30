@@ -117,6 +117,8 @@ public class RoleMenuService {
                 .filter(Objects::nonNull)
                 .collect(Collectors.toSet());
 
+        requireSysadminKeepsAccessControl(role, incoming);
+
         // Replace-set: a toggle removed from the request must be deleted, not left behind.
         List<RoleMenuPermission> removed = permissionRepository.findByRoleId(role.getIdxno())
                 .stream()
@@ -142,5 +144,26 @@ public class RoleMenuService {
 
         // Invalidate cached decisions only once this transaction commits.
         rbacCacheEvictor.evictAfterCommit();
+    }
+
+    /**
+     * Access Control is the only screen where menus are given back, so SYSADMIN may not take
+     * it away from itself: without view and edit on it every platform administrator is locked
+     * out of the screen and only a database change restores it.
+     */
+    private void requireSysadminKeepsAccessControl(Role role, List<RoleMenuPermissionRequest.MenuPermission> incoming) {
+        if (!"SYSADMIN".equalsIgnoreCase(role.getRoleCode())) {
+            return;
+        }
+        Long accessMenuId = menuRepository.findByPermissionKey("SYSTEM_ACCESS").map(MenuItem::getIdxno).orElse(null);
+        if (accessMenuId == null) {
+            return;
+        }
+        boolean kept = incoming.stream().anyMatch(p -> accessMenuId.equals(p.getMenuItemId())
+                && Boolean.TRUE.equals(p.getCanView()) && Boolean.TRUE.equals(p.getCanEdit()));
+        if (!kept) {
+            throw new ApiException("SYSADMIN must keep View and Edit on Access Control, or no one could change "
+                    + "menus again. Tick them and save.", HttpStatus.BAD_REQUEST);
+        }
     }
 }

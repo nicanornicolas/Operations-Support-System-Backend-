@@ -104,6 +104,16 @@ public class InvestorRegistryController {
         return ok(registry.updateInvestor(investorId, request));
     }
 
+    /** Only an investor with no history; one with history is retired instead. */
+    @DeleteMapping("/{investorId}")
+    @RequiresPermission(menu = "nav-finance_investors", action = Action.DELETE)
+    @PreAuthorize("hasRole('SYSADMIN')")
+    @PlatformWrite("The investor register belongs to the platform: one investor may work with several companies.")
+    public ResponseEntity<ApiResponse<Void>> delete(@PathVariable UUID investorId) {
+        registry.deleteInvestor(investorId);
+        return ok(null);
+    }
+
     // ---- company link (a company record: needs the company selected) ----
 
     @PostMapping("/{investorId}/companies")

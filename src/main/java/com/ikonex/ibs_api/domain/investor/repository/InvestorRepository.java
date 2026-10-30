@@ -9,9 +9,10 @@ import java.util.UUID;
 @Repository
 public interface InvestorRepository extends JpaRepository<Investor, UUID> {
 
-    boolean existsByLegalNameIgnoreCase(String legalName);
+    /** Names are unique among investors; a company's own record (kind COMPANY) may share one. */
+    boolean existsByKindAndLegalNameIgnoreCase(String kind, String legalName);
 
-    boolean existsByLegalNameIgnoreCaseAndIdNot(String legalName, UUID id);
+    boolean existsByKindAndLegalNameIgnoreCaseAndIdNot(String kind, String legalName, UUID id);
 
     boolean existsByIdAndStatus(UUID id, String status);
 }
