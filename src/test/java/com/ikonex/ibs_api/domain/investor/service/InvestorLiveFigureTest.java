@@ -79,6 +79,9 @@ class InvestorLiveFigureTest {
         assertEquals(0, new BigDecimal("190").compareTo(summary.totalMaintenanceDue()));
         // the standing agreement is looked up once, not per line
         verify(agreements, times(1)).findByCompanyIdAndStatus(bedak, AgreementStatus.ACTIVE);
+        // gross revenue is the revenue side of each payment, counted once
+        assertEquals(0, new BigDecimal("3500").compareTo(summary.hotspotGrossRevenue()));
+        assertEquals(0, new BigDecimal("6500").compareTo(summary.totalGrossRevenue()));
     }
 
     private void rule(UUID agreement, RevenueShareServiceType type, CalculationBasis basis, String rate) {
@@ -87,8 +90,9 @@ class InvestorLiveFigureTest {
                         .rateValue(new BigDecimal(rate)).isActive(true).build()));
     }
 
+    /** The revenue side of a payment of {@code amount}: a credit, so stored negative. */
     private static AccountPosting posting(String service, String amount, UUID agreement, Long customer) {
-        return AccountPosting.builder().serviceType(service).amount(new BigDecimal(amount))
+        return AccountPosting.builder().serviceType(service).amount(new BigDecimal(amount).negate())
                 .investorAgreementId(agreement).customerId(customer).companyId("CMP-BEDAK").build();
     }
 }

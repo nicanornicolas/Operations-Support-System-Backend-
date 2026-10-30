@@ -110,31 +110,43 @@ public interface AccountPostingRepository extends JpaRepository<AccountPosting, 
      * Scope-aware revenue postings for the investor revenue summary (RB-5.1): a null
      * {@code companyId} means platform scope, a null {@code investorId} means the whole
      * company/platform population; supplying both filters to one investor in one company.
+     * Only the revenue side of each entry (a credit, so negative, on a 4xxx income account other
+     * than 4700, the platform's fee income): the same rule as the router page's revenue.
      */
     @Query("""
             SELECT ap FROM AccountPosting ap
             WHERE (:companyId IS NULL OR ap.companyId = :companyId)
               AND (:investorId IS NULL OR ap.investorId = :investorId)
               AND ap.occurredAt BETWEEN :start AND :end
+              AND ap.amount < 0
+              AND ((ap.accountCode LIKE '4%' AND ap.accountCode <> '4700')
+                   OR ap.accountCode IN ('HOTSPOT_REVENUE', 'PPPOE_REVENUE'))
             """)
     List<AccountPosting> findRevenuePostingsScoped(@Param("companyId") String companyId,
                                                    @Param("investorId") UUID investorId,
                                                    @Param("start") LocalDateTime start,
                                                    @Param("end") LocalDateTime end);
 
+    /**
+     * Revenue per router for the investor page: the revenue side of each entry only, as
+     * {@link #findRevenuePostingsScoped}. Summing both sides of an entry counted every payment twice.
+     */
     @Query(value = """
             SELECT ap.router_id AS routerId,
                    COALESCE(nd.name, 'Unknown Router') AS routerName,
                    COALESCE(s.name, 'Default Station') AS stationName,
-                   COALESCE(SUM(CASE WHEN ap.service_type = 'HOTSPOT' THEN ABS(ap.amount) ELSE 0 END), 0) AS hotspotRevenue,
+                   COALESCE(-SUM(CASE WHEN ap.service_type = 'HOTSPOT' THEN ap.amount ELSE 0 END), 0) AS hotspotRevenue,
                    COUNT(DISTINCT CASE WHEN ap.service_type = 'PPPOE' THEN ap.customer_id END) AS pppoeSubCount,
-                   COALESCE(SUM(ABS(ap.amount)), 0) AS totalRevenue
+                   COALESCE(-SUM(ap.amount), 0) AS totalRevenue
             FROM account_postings ap
             LEFT JOIN network_device nd ON ap.router_id = nd.id
             LEFT JOIN stations s ON ap.station_id = s.idxno
             WHERE (CAST(:companyId AS varchar) IS NULL OR ap.company_id = :companyId)
               AND (CAST(:investorId AS uuid) IS NULL OR ap.investor_id = :investorId)
               AND ap.occurred_at BETWEEN :start AND :end
+              AND ap.amount < 0
+              AND ((ap.account_code LIKE '4%' AND ap.account_code <> '4700')
+                   OR ap.account_code IN ('HOTSPOT_REVENUE', 'PPPOE_REVENUE'))
             GROUP BY ap.router_id, nd.name, s.name
             """, nativeQuery = true)
     List<Object[]> findRevenueByRouterScoped(@Param("companyId") String companyId,

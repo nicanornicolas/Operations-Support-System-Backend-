@@ -154,12 +154,13 @@ public class InvestorService {
                 .findFirst().orElse(null);
     }
 
+    /** The postings are the revenue side of each entry, credits: their negated sum is the revenue. */
     private BigDecimal calculateRevenueByServiceType(List<AccountPosting> postings, String serviceType) {
         return postings.stream()
                 .filter(p -> serviceType.equals(p.getServiceType()))
-                .filter(p -> p.getAmount().compareTo(BigDecimal.ZERO) > 0)
                 .map(AccountPosting::getAmount)
-                .reduce(BigDecimal.ZERO, BigDecimal::add);
+                .reduce(BigDecimal.ZERO, BigDecimal::add)
+                .negate();
     }
 
     private Integer countActivePppoeSubscribers(List<AccountPosting> postings) {
