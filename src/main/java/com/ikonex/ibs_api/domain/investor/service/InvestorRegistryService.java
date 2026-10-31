@@ -713,6 +713,18 @@ public class InvestorRegistryService {
         return value == null || value.isBlank() ? null : value.trim();
     }
 
+    /**
+     * The company an administrator's view of this investor is narrowed to: a company admin's
+     * own, or the company a SYSADMIN has selected; null for a SYSADMIN looking at all companies.
+     * An investor the caller may not see is "not found".
+     */
+    @Transactional(readOnly = true)
+    public UUID portfolioScope(UUID investorId) {
+        UUID tenant = visibleTenantOrNull();
+        requireVisibleInvestor(investorId, tenant);
+        return tenant;
+    }
+
     /** Used by the account form: an account may only be linked to a registered, active investor. */
     @Transactional(readOnly = true)
     public boolean isActiveInvestor(UUID investorId) {

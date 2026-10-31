@@ -61,6 +61,7 @@ public class InvestorRegistryController {
     private final InvestorBillingScheduler billingScheduler;
     private final CompanyAssignment companyAssignment;
     private final TenantRegistry tenantRegistry;
+    private final com.ikonex.ibs_api.domain.investor.service.InvestorPortfolioService portfolioService;
 
     // ---- register ----
 
@@ -85,6 +86,21 @@ public class InvestorRegistryController {
     @PreAuthorize("hasAnyRole('SYSADMIN','01')")
     public ResponseEntity<ApiResponse<InvestorDetail>> get(@PathVariable UUID investorId) {
         return ok(registry.getInvestor(investorId));
+    }
+
+    /**
+     * One investor's month, as their own page shows it, for the administrators: a SYSADMIN
+     * sees every company (or the one selected), a company admin only their own company's part
+     * of an investor linked to it. Login accounts are listed to a SYSADMIN only.
+     */
+    @GetMapping("/{investorId}/portfolio")
+    @RequiresPermission(menu = "nav-finance_investors", action = Action.VIEW)
+    @PreAuthorize("hasAnyRole('SYSADMIN','01')")
+    public ResponseEntity<ApiResponse<com.ikonex.ibs_api.domain.investor.dto.InvestorPortfolio>> portfolio(
+            @PathVariable UUID investorId, @RequestParam(required = false) String period) {
+        UUID tenant = registry.portfolioScope(investorId);
+        return ok(portfolioService.portfolio(investorId, tenant, InvestorController.parsePeriod(period),
+                com.ikonex.ibs_api.security.SecurityUtils.isPlatformAdmin()));
     }
 
     @PostMapping
