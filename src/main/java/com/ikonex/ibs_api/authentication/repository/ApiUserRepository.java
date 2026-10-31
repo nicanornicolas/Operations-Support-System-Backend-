@@ -10,4 +10,7 @@ public interface ApiUserRepository
         extends JpaRepository<ApiUser, Long>
 {
     Optional<ApiUser> findByUsername(String username);
+
+    /** A system administrator by email (any letter case); the database keeps emails unique across accounts. */
+    Optional<ApiUser> findFirstByEmailIgnoreCase(String email);
 }

@@ -4,6 +4,8 @@ import com.ikonex.ibs_api.authentication.dto.ForgotPasswordRequest;
 import com.ikonex.ibs_api.authentication.dto.ResetPasswordWithOtpRequest;
 import com.ikonex.ibs_api.authentication.dto.VerifyOtpRequest;
 import com.ikonex.ibs_api.authentication.entity.OtpToken;
+import com.ikonex.ibs_api.authentication.entity.ApiUser;
+import com.ikonex.ibs_api.authentication.repository.ApiUserRepository;
 import com.ikonex.ibs_api.authentication.repository.OtpTokenRepository;
 import com.ikonex.ibs_api.customer.entity.CustomerUser;
 import com.ikonex.ibs_api.customer.repository.CustomerUserRepository;
@@ -28,6 +30,8 @@ public class OtpService {
     private final CustomerUserRepository userRepository;
     private final EmailSenderService   emailSenderService;
     private final PasswordEncoder      passwordEncoder;
+    /** Platform administrators recover their password the same way, from their own email. */
+    private final ApiUserRepository    apiUserRepository;
 
    
     /**
@@ -43,7 +47,7 @@ public class OtpService {
         }
         String email = request.getEmail().trim().toLowerCase();
 
-        if (userRepository.findByEmail(email).isEmpty()) {
+        if (userRepository.findByEmail(email).isEmpty() && apiUserRepository.findFirstByEmailIgnoreCase(email).isEmpty()) {
             log.info("Password reset asked for an email no account uses");
             return false;
         }
@@ -79,14 +83,24 @@ public class OtpService {
         token.setUsed(true);
         otpTokenRepository.save(token);
      
-        CustomerUser user = userRepository.findByEmail(email)
-                .orElseThrow(() -> new RuntimeException("User not found"));
-
-        user.setPassword(passwordEncoder.encode(request.getNewPassword()));
-        // the emailed code proves ownership, so a lock from wrong passwords ends with it
-        user.setAccountLocked(false);
-        user.setFailedLoginAttempts(0);
-        userRepository.save(user);
+        java.util.Optional<CustomerUser> companyAccount = userRepository.findByEmail(email);
+        if (companyAccount.isPresent()) {
+            CustomerUser user = companyAccount.get();
+            user.setPassword(passwordEncoder.encode(request.getNewPassword()));
+            // the emailed code proves ownership, so a lock from wrong passwords ends with it
+            user.setAccountLocked(false);
+            user.setFailedLoginAttempts(0);
+            userRepository.save(user);
+        } else {
+            ApiUser admin = apiUserRepository.findFirstByEmailIgnoreCase(email)
+                    .orElseThrow(() -> new RuntimeException("User not found"));
+            // an administrator's password keeps the stricter rule
+            SysAdminAuthService.requirePasswordPolicy(request.getNewPassword());
+            admin.setLoginpassword(passwordEncoder.encode(request.getNewPassword()));
+            admin.setLocked(false);
+            admin.setLoginattempts(0);
+            apiUserRepository.save(admin);
+        }
 
         log.info("Password reset successfully for {}", email);
     }

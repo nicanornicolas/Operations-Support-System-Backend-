@@ -429,6 +429,18 @@ public class AuthController {
         return ResponseFactory.success("System administrator unlocked", null);
     }
 
+    @Operation(summary = "Set another SYSADMIN's password and unlock the account (forgotten password, no working email)",
+               security = @SecurityRequirement(name = "bearerAuth"))
+    @PreAuthorize("hasRole('SYSADMIN')")
+    @PostMapping("/sysadmins/{username}/reset-password")
+    @RequiresPermission(menu = "SYSTEM_USERS", action = com.ikonex.ibs_api.security.permission.Action.EDIT)
+    public ResponseEntity<ApiResponse<Void>> resetSysAdminPassword(
+            @org.springframework.web.bind.annotation.PathVariable String username,
+            @jakarta.validation.Valid @RequestBody com.ikonex.ibs_api.authentication.dto.ResetSysAdminPasswordRequest request) {
+        accountRecoveryService.resetSysAdminPassword(username, request.getNewPassword());
+        return ResponseFactory.success("System administrator password reset", null);
+    }
+
     @Operation(summary = "Step-up re-authentication — verifies the password and issues a 10-minute step-up token",
                security = @SecurityRequirement(name = "bearerAuth"))
     @PostMapping("/step-up/verify")
