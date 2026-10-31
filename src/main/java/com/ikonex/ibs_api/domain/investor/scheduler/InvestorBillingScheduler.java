@@ -127,19 +127,12 @@ public class InvestorBillingScheduler {
             return false;
         }
 
-        // a company's own standing agreement is charged on what no investor agreement holds
-        boolean own = "COMPANY".equals(agreement.getKind());
-        BigDecimal hotspotGrossRevenue = own ? queryUnheldHotspotRevenue(agreement, period)
-                : queryHotspotGrossRevenue(agreement, period);
-        int activePppoeSubscribers = own ? queryUnheldPppoePayers(agreement, period)
-                : queryActivePppoeSubscribers(agreement, period);
-
-        List<RevenueShareRule> hotspotRules = rulesFor(agreement, RevenueShareServiceType.HOTSPOT);
-        List<RevenueShareRule> pppoeRules = rulesFor(agreement, RevenueShareServiceType.PPPOE);
-
-        BigDecimal hotspotMaintenanceFee = chargeEngine.calculateMaintenanceFee(hotspotRules, hotspotGrossRevenue, 0);
-        BigDecimal pppoeMaintenanceFee = chargeEngine.calculateMaintenanceFee(pppoeRules, BigDecimal.ZERO, activePppoeSubscribers);
-        BigDecimal totalMaintenanceDue = hotspotMaintenanceFee.add(pppoeMaintenanceFee);
+        MonthFigures figures = monthFigures(agreement, period);
+        BigDecimal hotspotGrossRevenue = figures.hotspotGross();
+        int activePppoeSubscribers = figures.pppoePayers();
+        BigDecimal hotspotMaintenanceFee = figures.hotspotFee();
+        BigDecimal pppoeMaintenanceFee = figures.pppoeFee();
+        BigDecimal totalMaintenanceDue = figures.totalFee();
 
         InvestorBillingSnapshot snapshot = buildSnapshot(agreement, periodStr, hotspotGrossRevenue,
                 hotspotMaintenanceFee, activePppoeSubscribers, pppoeMaintenanceFee, totalMaintenanceDue);
@@ -153,6 +146,59 @@ public class InvestorBillingScheduler {
         // the platform's own record of what this investor now owes, with its due and suspension dates
         platformFeeService.recordCharge(snapshot);
         return true;
+    }
+
+    /** What one agreement's month-end statement charges for a month: its base and its fee. */
+    public record MonthFigures(BigDecimal hotspotGross, int pppoePayers, BigDecimal hotspotFee, BigDecimal pppoeFee) {
+        public BigDecimal totalFee() {
+            return hotspotFee.add(pppoeFee);
+        }
+    }
+
+    /**
+     * The figures a statement for {@code period} carries, worked out now: the statement run
+     * and the investor pages both use this, so a live figure and the bill cannot disagree.
+     * Hotspot income includes TV; PPPoE is charged per customer who paid in the month.
+     */
+    public MonthFigures monthFigures(InvestorAgreement agreement, YearMonth period) {
+        // a company's own standing agreement is charged on what no investor agreement holds
+        boolean own = "COMPANY".equals(agreement.getKind());
+        BigDecimal hotspotGrossRevenue = own ? queryUnheldHotspotRevenue(agreement, period)
+                : queryHotspotGrossRevenue(agreement, period);
+        int activePppoeSubscribers = own ? queryUnheldPppoePayers(agreement, period)
+                : queryActivePppoeSubscribers(agreement, period);
+        BigDecimal hotspotFee = chargeEngine.calculateMaintenanceFee(
+                rulesFor(agreement, RevenueShareServiceType.HOTSPOT), hotspotGrossRevenue, 0);
+        BigDecimal pppoeFee = chargeEngine.calculateMaintenanceFee(
+                rulesFor(agreement, RevenueShareServiceType.PPPOE), BigDecimal.ZERO, activePppoeSubscribers);
+        return new MonthFigures(hotspotGrossRevenue, activePppoeSubscribers, hotspotFee, pppoeFee);
+    }
+
+    /**
+     * PPPoE customers who paid in the month, per router, on routers held under this investor
+     * agreement when they paid: the statement's count, split by router.
+     */
+    public java.util.Map<Long, Integer> pppoePayersByRouter(InvestorAgreement agreement, YearMonth period) {
+        LocalDateTime start = period.atDay(1).atStartOfDay();
+        LocalDateTime end = period.plusMonths(1).atDay(1).atStartOfDay();
+        java.util.Map<Long, Integer> byRouter = new java.util.HashMap<>();
+        jdbcTemplate.query("""
+                SELECT roh.router_id, COUNT(DISTINCT pa.id)
+                FROM pppoe_payments pp
+                JOIN pppoe_accounts pa ON pa.id = pp.account_id AND pa.tenant_id = pp.tenant_id
+                JOIN router_ownership_history roh ON roh.router_id = pa.network_device_id AND roh.tenant_id = pp.tenant_id
+                WHERE roh.agreement_id = ?
+                  AND pp.tenant_id = ?
+                  AND pp.status = 'COMPLETED'
+                  AND COALESCE(pp.updated_at, pp.created_at) >= ?
+                  AND COALESCE(pp.updated_at, pp.created_at) < ?
+                  AND roh.start_date <= COALESCE(pp.updated_at, pp.created_at)
+                  AND (roh.end_date IS NULL OR roh.end_date > COALESCE(pp.updated_at, pp.created_at))
+                GROUP BY roh.router_id
+                """, rs -> {
+            byRouter.put(rs.getLong(1), rs.getInt(2));
+        }, agreement.getId(), agreement.getCompanyId(), start, end);
+        return byRouter;
     }
 
     private List<RevenueShareRule> rulesFor(InvestorAgreement agreement, RevenueShareServiceType serviceType) {

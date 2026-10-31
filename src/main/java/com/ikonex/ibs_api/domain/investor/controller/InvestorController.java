@@ -3,6 +3,7 @@ package com.ikonex.ibs_api.domain.investor.controller;
 import com.ikonex.ibs_api.common.exception.ApiException;
 import com.ikonex.ibs_api.domain.investor.dto.InvestorAgreementView;
 import com.ikonex.ibs_api.domain.investor.dto.InvestorBillingSnapshotView;
+import com.ikonex.ibs_api.domain.investor.dto.InvestorPortfolio;
 import com.ikonex.ibs_api.domain.investor.dto.InvestorRevenueSummaryResponse;
 import com.ikonex.ibs_api.domain.investor.dto.InvestorRouterListItem;
 import com.ikonex.ibs_api.domain.investor.service.InvestorRouterViewService;
@@ -47,6 +48,7 @@ public class InvestorController {
 
     private final InvestorService investorService;
     private final InvestorRouterViewService routerViewService;
+    private final com.ikonex.ibs_api.domain.investor.service.InvestorPortfolioService portfolioService;
 
     /** Effective revenue scope: nullable company (platform/company) and investor (narrowing). */
     record RevenueScope(String companyId, UUID investorId) {
@@ -142,6 +144,34 @@ public class InvestorController {
         }
         log.info("Agreements requested for investor: {}", effectiveInvestorId);
         return ResponseEntity.ok(investorService.getAgreements(effectiveInvestorId));
+    }
+
+    /**
+     * The signed-in investor's month: their routers, what each took in and what was credited
+     * to them, the system fee, what they have paid, and their agreements. Always their own.
+     */
+    @GetMapping("/portfolio")
+    @PreAuthorize("hasRole('04')")
+    @RequiresPermission(menu = "MENU-FINANCE-INVESTOR", action = Action.VIEW)
+    public ResponseEntity<InvestorPortfolio> getPortfolio(@RequestParam(required = false) String period) {
+        UserPrincipal user = SecurityUtils.getCurrentUser();
+        UUID scope = user == null ? null : user.getInvestorScope();
+        if (scope == null) {
+            throw new ApiException("Investor scope is not linked to this account", HttpStatus.NOT_FOUND);
+        }
+        return ResponseEntity.ok(portfolioService.portfolio(scope, null, parsePeriod(period), false));
+    }
+
+    /** {@code 2026-10}; the current month (Nairobi time) when absent. */
+    static YearMonth parsePeriod(String period) {
+        if (period == null || period.isBlank()) {
+            return YearMonth.now(java.time.ZoneId.of("Africa/Nairobi"));
+        }
+        try {
+            return YearMonth.parse(period.trim());
+        } catch (java.time.format.DateTimeParseException e) {
+            throw new ApiException("period must look like 2026-10", HttpStatus.BAD_REQUEST);
+        }
     }
 
     @GetMapping("/routers")
