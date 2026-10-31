@@ -74,7 +74,13 @@ public class AuditLogService {
             entry.setAccessTo(accessTo);
             entry.setAccessTime(now);
             entry.setStationId(stationId);
-            platformAuditLogRepository.save(entry);
+            // like a company line: an audit line that cannot be written never fails the action
+            // it records (a sign-in, for one)
+            try {
+                platformAuditLogRepository.save(entry);
+            } catch (RuntimeException e) {
+                log.error("AUDIT_WRITE_FAILED platform module={} action={}: {}", module, action, e.getMessage());
+            }
             return;
         }
         AuditLog entry = new AuditLog();
