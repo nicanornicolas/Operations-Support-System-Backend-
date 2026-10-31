@@ -26,7 +26,8 @@ class ForgotPasswordSameAnswerTest {
     private final CustomerUserRepository users = mock(CustomerUserRepository.class);
     private final OtpTokenRepository tokens = mock(OtpTokenRepository.class);
     private final EmailSenderService email = mock(EmailSenderService.class);
-    private final OtpService service = new OtpService(tokens, users, email, mock(PasswordEncoder.class));
+    private final com.ikonex.ibs_api.authentication.repository.ApiUserRepository apiUsers = mock(com.ikonex.ibs_api.authentication.repository.ApiUserRepository.class);
+    private final OtpService service = new OtpService(tokens, users, email, mock(PasswordEncoder.class), apiUsers);
 
     @Test
     void anUnknownEmailSendsNothingAndDoesNotThrow() {

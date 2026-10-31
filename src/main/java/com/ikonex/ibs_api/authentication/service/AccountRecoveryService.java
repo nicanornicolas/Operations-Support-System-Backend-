@@ -68,6 +68,24 @@ public class AccountRecoveryService {
                 "/api/v1/auth/sysadmins/" + admin.getUsername() + "/unlock", true);
     }
 
+    /**
+     * A platform administrator sets another administrator's password (a forgotten one with no
+     * working email). The account is unlocked too, and the change is audited.
+     */
+    @Transactional
+    public void resetSysAdminPassword(String username, String newPassword) {
+        ApiUser admin = apiUserRepository.findByUsername(username)
+                .orElseThrow(() -> new ApiException("System administrator not found", HttpStatus.NOT_FOUND));
+        SysAdminAuthService.requirePasswordPolicy(newPassword);
+        admin.setLoginpassword(passwordEncoder.encode(newPassword));
+        admin.setLocked(false);
+        admin.setLoginattempts(0);
+        apiUserRepository.save(admin);
+        auditLogService.log(SecurityUtils.getCurrentUsername(), AuditModules.AUTHENTICATION, AuditModules.Sub.PASSWORD_CHANGE,
+                AuditModules.Action.POST, "Password of system administrator '" + admin.getUsername() + "' reset by an administrator",
+                "/api/v1/auth/sysadmins/" + admin.getUsername() + "/reset-password", true);
+    }
+
     private void requireCurrent(String supplied, String storedHash) {
         if (supplied == null || storedHash == null || !passwordEncoder.matches(supplied, storedHash)) {
             throw new ApiException("The current password is not correct", HttpStatus.BAD_REQUEST);

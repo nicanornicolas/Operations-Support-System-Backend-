@@ -48,7 +48,8 @@ private String bootstrapUsername;
 @Value("${app.bootstrap-email:}")
 private String bootstrapEmail;
 
-@Transactional
+/** Wrong passwords are counted (and lock the account at five), so they are not rolled back. */
+@Transactional(noRollbackFor = ApiException.class)
     public AuthResponse login(SysAdminLoginRequest request)
     {
         ApiUser user = apiUserRepository
