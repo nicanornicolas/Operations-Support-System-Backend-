@@ -42,8 +42,24 @@ public class SystemUserService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ikonex.ibs_api.notification.staffalerts.StaffAlertService staffAlerts;
 
+    /** Reads which investors a company is linked to; absent in unit tests that build this service by hand. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private org.springframework.jdbc.core.JdbcTemplate jdbcTemplate;
+
     @Transactional(readOnly = true)
     public Page<SystemUserResponse> listUsers(String query, String roleCode, Boolean active, int page, int size) {
+        return listUsers(query, roleCode, active, page, size, null);
+    }
+
+    /**
+     * @param sysadminCompany a SYSADMIN with this company selected: its accounts, and the
+     *                        Network Partner logins of the investors linked to it. Those
+     *                        logins belong to no company, so the caller reads in platform
+     *                        scope and narrows here. Null for everyone else.
+     */
+    @Transactional(readOnly = true)
+    public Page<SystemUserResponse> listUsers(String query, String roleCode, Boolean active, int page, int size,
+                                              String sysadminCompany) {
         requireStaffReader();
         var scope = com.ikonex.ibs_api.security.SecurityUtils.currentDataScope();
         Specification<CustomerUser> spec = (root, cq, cb) -> cb.notEqual(root.get("role"), "05");
@@ -55,7 +71,13 @@ public class SystemUserService {
         }
         if (roleCode != null && !roleCode.isBlank()) spec = spec.and((r, q, cb) -> cb.equal(r.get("role"), RoleCodes.normalizeOrOriginal(roleCode)));
         if (active != null) spec = spec.and((r, q, cb) -> cb.equal(r.get("isActive"), active));
-        if (scope.level() == com.ikonex.ibs_api.security.SecurityUtils.ScopeLevel.COMPANY)
+        if (sysadminCompany != null && com.ikonex.ibs_api.security.SecurityUtils.isPlatformAdmin()) {
+            List<java.util.UUID> linked = investorsLinkedTo(sysadminCompany);
+            spec = spec.and((r, q, cb) -> linked.isEmpty()
+                    ? cb.equal(r.get("companyId"), sysadminCompany)
+                    : cb.or(cb.equal(r.get("companyId"), sysadminCompany),
+                            cb.and(cb.equal(r.get("role"), "04"), r.get("investorId").in(linked))));
+        } else if (scope.level() == com.ikonex.ibs_api.security.SecurityUtils.ScopeLevel.COMPANY)
             spec = spec.and((r, q, cb) -> cb.equal(r.get("companyId"), scope.companyId()));
         else if (scope.level() == com.ikonex.ibs_api.security.SecurityUtils.ScopeLevel.STATION)
             spec = spec.and((r, q, cb) -> cb.and(cb.equal(r.get("companyId"), scope.companyId()), cb.equal(r.get("stationId"), scope.stationId())));
@@ -64,6 +86,17 @@ public class SystemUserService {
         Page<CustomerUser> users = systemUserRepository.findAll(spec, PageRequest.of(page, size, Sort.by("idxno").descending()));
         Map<String, Role> roles = roleRepository.findAll().stream().collect(Collectors.toMap(Role::getRoleCode, r -> r));
         return users.map(user -> mapToResponse(user, roles.get(user.getRole())));
+    }
+
+    /** The investors linked to a company (by its code) and not unlinked. */
+    private List<java.util.UUID> investorsLinkedTo(String companyCode) {
+        if (jdbcTemplate == null) {
+            return List.of();
+        }
+        return jdbcTemplate.query("""
+                SELECT ci.investor_id FROM company_investors ci JOIN companies c ON c.id = ci.tenant_id
+                 WHERE c.code = ? AND ci.status = 'ACTIVE'
+                """, (rs, n) -> rs.getObject(1, java.util.UUID.class), companyCode);
     }
 
     @Transactional(readOnly = true)
