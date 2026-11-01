@@ -21,7 +21,7 @@ public class PromoStore {
     public record Campaign(long id, String companyId, String name, String message, String optOutLine, String status,
                            Integer recipients, String createdBy, Instant createdAt, String queuedBy, Instant queuedAt,
                            String cancelledBy, Instant cancelledAt,
-                           int queued, int sent, int failed, int expired, int cancelled) {
+                           int queued, int sent, int failed, int expired, int cancelled, String audience) {
     }
 
     public record OptOut(long id, String phone, String channel, String note, String createdBy, Instant createdAt) {
@@ -78,17 +78,59 @@ public class PromoStore {
         return phones.isEmpty() ? null : phones.get(0);
     }
 
-    public long createDraft(UUID tenantId, String companyCode, String name, String message, String createdBy) {
+    /** {@code audience} is the chosen part of the network as JSON; null = the whole company. */
+    public long createDraft(UUID tenantId, String companyCode, String name, String message, String audience,
+                            String createdBy) {
         Long id = jdbc.queryForObject("""
-                INSERT INTO sms_campaigns (tenant_id, company_id, name, message, created_by)
-                VALUES (?, ?, ?, ?, ?) RETURNING id
-                """, Long.class, tenantId, companyCode, name, message, createdBy);
+                INSERT INTO sms_campaigns (tenant_id, company_id, name, message, audience, created_by)
+                VALUES (?, ?, ?, ?, CAST(? AS jsonb), ?) RETURNING id
+                """, Long.class, tenantId, companyCode, name, message, audience, createdBy);
         return id == null ? 0 : id;
     }
 
-    public void updateDraft(long id, UUID tenantId, String name, String message) {
-        jdbc.update("UPDATE sms_campaigns SET name = ?, message = ? WHERE id = ? AND tenant_id = ? AND status = 'DRAFT'",
-                name, message, id, tenantId);
+    public void updateDraft(long id, UUID tenantId, String name, String message, String audience) {
+        jdbc.update("""
+                UPDATE sms_campaigns SET name = ?, message = ?, audience = CAST(? AS jsonb)
+                 WHERE id = ? AND tenant_id = ? AND status = 'DRAFT' AND kind = 'PROMOTION'
+                """, name, message, audience, id, tenantId);
+    }
+
+    /** How many of these numbers have not opted out. */
+    public int countNotOptedOut(UUID tenantId, List<String> phones) {
+        Integer n = jdbc.queryForObject("""
+                SELECT count(*) FROM unnest(CAST(? AS text[])) AS p(phone)
+                 WHERE NOT EXISTS (SELECT 1 FROM sms_optouts o WHERE o.tenant_id = ? AND o.phone = p.phone)
+                """, Integer.class, textArray(phones), tenantId);
+        return n == null ? 0 : n;
+    }
+
+    /**
+     * {@link #queue} for a promotion sent to a part of the network: these numbers, without the
+     * ones that opted out.
+     */
+    public int queuePhones(long id, UUID tenantId, String companyCode, String fullText, String optOutLine,
+                           String queuedBy, List<String> phones) {
+        int marked = jdbc.update("""
+                UPDATE sms_campaigns SET status = 'QUEUED', opt_out_line = ?, queued_by = ?, queued_at = now()
+                WHERE id = ? AND tenant_id = ? AND status = 'DRAFT'
+                """, optOutLine, queuedBy, id, tenantId);
+        if (marked == 0) {
+            return 0;
+        }
+        int queued = jdbc.update("""
+                INSERT INTO sms_messages (tenant_id, company_id, phone_number, direction, template_code, content, status,
+                                          sent_at, attempts, priority, campaign_id, dedupe_key)
+                SELECT CAST(? AS uuid), ?, p.phone, 'OUTBOUND', 'PROMOTION', ?, 'QUEUED', now(), 0, 1, ?, ? || p.phone
+                  FROM unnest(CAST(? AS text[])) AS p(phone)
+                 WHERE NOT EXISTS (SELECT 1 FROM sms_optouts o WHERE o.tenant_id = ? AND o.phone = p.phone)
+                ON CONFLICT DO NOTHING
+                """, tenantId, companyCode, fullText, id, "promo:" + id + ":", textArray(phones), tenantId);
+        jdbc.update("UPDATE sms_campaigns SET recipients = ? WHERE id = ?", queued, id);
+        return queued;
+    }
+
+    private static String textArray(List<String> values) {
+        return "{" + String.join(",", values) + "}";
     }
 
     /**
@@ -147,7 +189,7 @@ public class PromoStore {
                        count(m.id) FILTER (WHERE m.status = 'CANCELLED') AS n_cancelled
                 FROM sms_campaigns c
                 LEFT JOIN sms_messages m ON m.campaign_id = c.id AND m.tenant_id = c.tenant_id
-                WHERE c.tenant_id = ? AND (CAST(? AS bigint) IS NULL OR c.id = CAST(? AS bigint))
+                WHERE c.tenant_id = ? AND c.kind = 'PROMOTION' AND (CAST(? AS bigint) IS NULL OR c.id = CAST(? AS bigint))
                 GROUP BY c.id
                 ORDER BY c.created_at DESC
                 LIMIT 100
@@ -187,7 +229,7 @@ public class PromoStore {
                 instant(rs, "created_at"), rs.getString("queued_by"), instant(rs, "queued_at"),
                 rs.getString("cancelled_by"), instant(rs, "cancelled_at"),
                 rs.getInt("n_queued"), rs.getInt("n_sent"), rs.getInt("n_failed"), rs.getInt("n_expired"),
-                rs.getInt("n_cancelled"));
+                rs.getInt("n_cancelled"), rs.getString("audience"));
     }
 
     private static Instant instant(ResultSet rs, String column) throws SQLException {

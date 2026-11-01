@@ -1,6 +1,10 @@
 package com.ikonex.ibs_api.notification.promo;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ikonex.ibs_api.common.exception.ApiException;
+import com.ikonex.ibs_api.notification.audience.AudienceScope;
+import com.ikonex.ibs_api.notification.audience.NetworkAudienceService;
 import com.ikonex.ibs_api.platform.tenancy.TenantRunner;
 import com.ikonex.ibs_api.security.service.ScopedQueryService;
 import org.springframework.beans.factory.annotation.Value;
@@ -18,6 +22,11 @@ import java.util.UUID;
  * recipient on the normal SMS queue at the lowest priority: it goes out through NotifyHub, inside the
  * company's daily limit, after every operational SMS, 08:00-19:00 only (see SmsDispatcher). Every
  * promotion ends with the company's call/WhatsApp number for opting out.
+ * <p>
+ * A promotion goes to the whole company, or to the part of the network chosen for it (regions,
+ * locations, stations, MikroTiks, customer types; see {@link NetworkAudienceService}). The choice is kept
+ * with the draft and the audience is worked out again when it is sent.
+ * </p>
  */
 @Service
 public class PromoService {
@@ -34,6 +43,8 @@ public class PromoService {
     private final boolean smsEnabled;
     private final String windowStart;
     private final String windowEnd;
+    private final NetworkAudienceService audience;
+    private final ObjectMapper json;
 
     public PromoService(PromoStore store, ScopedQueryService scope, TenantRunner tenants,
                         @Value("${sms.daily-limit-per-company:${SMS_DAILY_LIMIT_PER_COMPANY:1000}}") int dailyLimit,
@@ -41,7 +52,8 @@ public class PromoService {
                         @Value("${sms.promo.cost-per-sms:${SMS_PROMO_COST_PER_SMS:}}") String costPerSms,
                         @Value("${sms.enabled:${SMS_ENABLED:false}}") boolean smsEnabled,
                         @Value("${sms.promo.window-start:08:00}") String windowStart,
-                        @Value("${sms.promo.window-end:19:00}") String windowEnd) {
+                        @Value("${sms.promo.window-end:19:00}") String windowEnd,
+                        NetworkAudienceService audience, ObjectMapper json) {
         this.store = store;
         this.scope = scope;
         this.tenants = tenants;
@@ -51,6 +63,8 @@ public class PromoService {
         this.smsEnabled = smsEnabled;
         this.windowStart = windowStart;
         this.windowEnd = windowEnd;
+        this.audience = audience;
+        this.json = json;
     }
 
     record Company(String code, UUID tenantId) {
@@ -87,12 +101,13 @@ public class PromoService {
         return optOutLine == null ? message.trim() : message.trim() + "\n" + optOutLine;
     }
 
-    public Preview preview(String message) {
+    public Preview preview(String message, AudienceScope scope) {
         Company c = company();
         String text = message == null ? "" : message;
         String line = optOutLine(c.code());
         String full = fullText(text, line);
-        int recipients = store.audienceCount(c.code(), c.tenantId());
+        int recipients = isWholeCompany(scope) ? store.audienceCount(c.code(), c.tenantId())
+                : store.countNotOptedOut(c.tenantId(), phones(c, scope));
         int parts = PromoText.parts(full);
         int total = recipients * parts;
         Integer perDay = dailyLimit > 0 ? Math.max(0, dailyLimit - reserve) : null;
@@ -105,21 +120,21 @@ public class PromoService {
                 perDay, days, windowStart + "-" + windowEnd, smsEnabled, problem);
     }
 
-    public PromoStore.Campaign createDraft(String name, String message, String actor) {
+    public PromoStore.Campaign createDraft(String name, String message, AudienceScope scope, String actor) {
         validate(name, message);
         Company c = company();
-        long id = store.createDraft(c.tenantId(), c.code(), name.trim(), message.trim(), actor);
+        long id = store.createDraft(c.tenantId(), c.code(), name.trim(), message.trim(), toJson(scope), actor);
         return one(c, id);
     }
 
-    public PromoStore.Campaign updateDraft(long id, String name, String message) {
+    public PromoStore.Campaign updateDraft(long id, String name, String message, AudienceScope scope) {
         validate(name, message);
         Company c = company();
         PromoStore.Campaign campaign = one(c, id);
         if (!"DRAFT".equals(campaign.status())) {
             throw new ApiException("Only a draft can be changed.", HttpStatus.CONFLICT);
         }
-        store.updateDraft(id, c.tenantId(), name.trim(), message.trim());
+        store.updateDraft(id, c.tenantId(), name.trim(), message.trim(), toJson(scope));
         return one(c, id);
     }
 
@@ -134,7 +149,13 @@ public class PromoService {
             throw new ApiException("The company has no support or contact phone, so customers could not opt out. "
                     + "Add one under Companies, then send.", HttpStatus.CONFLICT);
         }
-        store.queue(id, c.tenantId(), c.code(), fullText(campaign.message(), line), line, actor);
+        AudienceScope scope = fromJson(campaign.audience());
+        if (isWholeCompany(scope)) {
+            store.queue(id, c.tenantId(), c.code(), fullText(campaign.message(), line), line, actor);
+        } else {
+            store.queuePhones(id, c.tenantId(), c.code(), fullText(campaign.message(), line), line, actor,
+                    phones(c, scope));
+        }
         return one(c, id);
     }
 
@@ -171,6 +192,38 @@ public class PromoService {
     public void removeOptOut(long id) {
         if (store.removeOptOut(company().tenantId(), id) == 0) {
             throw new ApiException("Opt-out not found.", HttpStatus.NOT_FOUND);
+        }
+    }
+
+    private static boolean isWholeCompany(AudienceScope scope) {
+        return scope == null || scope.isEveryone();
+    }
+
+    /** The mobile numbers in this part of the network, once each. */
+    private List<String> phones(Company c, AudienceScope scope) {
+        return audience.people(c.tenantId(), scope).stream()
+                .map(NetworkAudienceService.Person::phone).filter(java.util.Objects::nonNull).distinct().toList();
+    }
+
+    String toJson(AudienceScope scope) {
+        if (isWholeCompany(scope)) {
+            return null;
+        }
+        try {
+            return json.writeValueAsString(scope.normalised());
+        } catch (JsonProcessingException ex) {
+            throw new IllegalStateException(ex);
+        }
+    }
+
+    AudienceScope fromJson(String value) {
+        if (value == null || value.isBlank()) {
+            return null;
+        }
+        try {
+            return json.readValue(value, AudienceScope.class);
+        } catch (JsonProcessingException ex) {
+            throw new ApiException("This promotion's recipients could not be read; choose them again.", HttpStatus.CONFLICT);
         }
     }
 
