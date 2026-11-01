@@ -1,6 +1,7 @@
 package com.ikonex.ibs_api.notification.promo;
 
 import com.ikonex.ibs_api.common.response.ApiResponse;
+import com.ikonex.ibs_api.notification.audience.AudienceScope;
 import com.ikonex.ibs_api.common.response.ResponseFactory;
 import com.ikonex.ibs_api.security.SecurityUtils;
 import com.ikonex.ibs_api.security.permission.RequiresPermission;
@@ -39,10 +40,11 @@ public class PromoController {
     private final PromoService service;
     private final AuditLogService audit;
 
-    public record DraftRequest(String name, String message) {
+    /** {@code scope}: the part of the network it goes to; absent = the whole company. */
+    public record DraftRequest(String name, String message, AudienceScope scope) {
     }
 
-    public record PreviewRequest(String message) {
+    public record PreviewRequest(String message, AudienceScope scope) {
     }
 
     public record OptOutRequest(String phone, String channel, String note) {
@@ -52,7 +54,8 @@ public class PromoController {
     @PreAuthorize("hasAnyRole('SYSADMIN','ADMIN','01','02')")
     @Operation(summary = "Who would receive this message, how many SMS and what it would cost, with the opt-out line added")
     public ResponseEntity<ApiResponse<PromoService.Preview>> preview(@RequestBody PreviewRequest request) {
-        return ResponseFactory.success("Preview ready", service.preview(request == null ? null : request.message()));
+        return ResponseFactory.success("Preview ready", service.preview(request == null ? null : request.message(),
+                request == null ? null : request.scope()));
     }
 
     @GetMapping
@@ -67,14 +70,14 @@ public class PromoController {
     @Operation(summary = "Save a draft promotion")
     public ResponseEntity<ApiResponse<PromoStore.Campaign>> create(@RequestBody DraftRequest request) {
         return ResponseFactory.success("Draft saved",
-                service.createDraft(request.name(), request.message(), SecurityUtils.getCurrentUsername()));
+                service.createDraft(request.name(), request.message(), request.scope(), SecurityUtils.getCurrentUsername()));
     }
 
     @PutMapping("/{id}")
     @PreAuthorize("hasAnyRole('SYSADMIN','ADMIN','01','02')")
     @Operation(summary = "Change a draft")
     public ResponseEntity<ApiResponse<PromoStore.Campaign>> update(@PathVariable long id, @RequestBody DraftRequest request) {
-        return ResponseFactory.success("Draft saved", service.updateDraft(id, request.name(), request.message()));
+        return ResponseFactory.success("Draft saved", service.updateDraft(id, request.name(), request.message(), request.scope()));
     }
 
     @PostMapping("/{id}/send")

@@ -4,7 +4,7 @@ package com.ikonex.ibs_api.notification.promo;
 public final class PromoText {
 
     /** SQL that turns a stored phone number into 2547XXXXXXXX / 2541XXXXXXXX, or NULL; %s is the column. */
-    static final String NORMALISE_SQL = """
+    public static final String NORMALISE_SQL = """
             (CASE WHEN regexp_replace(%1$s, '\\D', '', 'g') ~ '^254[17][0-9]{8}$' THEN regexp_replace(%1$s, '\\D', '', 'g')
                   WHEN regexp_replace(%1$s, '\\D', '', 'g') ~ '^0[17][0-9]{8}$' THEN '254' || substr(regexp_replace(%1$s, '\\D', '', 'g'), 2)
                   WHEN regexp_replace(%1$s, '\\D', '', 'g') ~ '^[17][0-9]{8}$' THEN '254' || regexp_replace(%1$s, '\\D', '', 'g')
