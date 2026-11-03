@@ -114,6 +114,7 @@ public class SubscriptionService {
             // an account created without a package waits as SUSPENDED: its first package starts it
             account.setStatus(PppoeAccountStatus.ACTIVE);
             account.setIsActive(true);
+            clearDisconnectMarks(account);
             pppoeAccountRepository.save(account);
             radiusUserService.enableUser(account.getUsername());
             // Business expiry is EAT midnight, independent of JVM/default/UTC timezone.
@@ -169,18 +170,20 @@ public class SubscriptionService {
 
     @Transactional
     public void renewOrReactivateSubscriptionForPayment(UUID customerId, UUID accountId, UUID subscriptionId) {
-        if (subscriptionId != null) {
-            renewOrReactivateSubscriptionInternal(customerId, accountId, subscriptionId);
-            return;
-        }
-        renewOrReactivateSubscriptionInternal(customerId, accountId);
+        renewOrReactivateSubscriptionForPayment(customerId, accountId, subscriptionId, 1);
+    }
+
+    /** A payment of {@code periods} times the package price renews that many periods (at least one). */
+    @Transactional
+    public void renewOrReactivateSubscriptionForPayment(UUID customerId, UUID accountId, UUID subscriptionId, int periods) {
+        renewOrReactivateSubscriptionInternal(customerId, accountId, subscriptionId, Math.max(1, periods));
     }
 
     private void renewOrReactivateSubscriptionInternal(UUID customerId, UUID accountId) {
-        renewOrReactivateSubscriptionInternal(customerId, accountId, null);
+        renewOrReactivateSubscriptionInternal(customerId, accountId, null, 1);
     }
 
-    private void renewOrReactivateSubscriptionInternal(UUID customerId, UUID accountId, UUID subscriptionId) {
+    private void renewOrReactivateSubscriptionInternal(UUID customerId, UUID accountId, UUID subscriptionId, int periods) {
         validatePppoeCustomer(customerId);
 
         CustomerUser customer = customerUserRepository.findByUserid(customerId.toString())
@@ -211,13 +214,23 @@ public class SubscriptionService {
         PppoePackage pppoePackage = pppoePackageRepository.findById(subscription.getPackageId())
                 .orElseThrow(() -> new ApiException("Package not found", HttpStatus.NOT_FOUND));
 
-        LocalDate today = LocalDate.now();
-        LocalDate baseDate = subscription.getExpiryDate() != null && subscription.getExpiryDate().isAfter(today)
-                ? subscription.getExpiryDate()
-                : today;
+        LocalDate today = LocalDate.now(EAT_ZONE);
+        LocalDate baseDate;
+        if (subscription.getPausedAt() != null) {
+            // Paid while paused: the days the pause kept come back first, then the paid period.
+            // Leaving the pause in place let a later Resume reset the expiry and drop what was paid.
+            int kept = subscription.getPausedRemainingDays() == null ? 0 : subscription.getPausedRemainingDays();
+            baseDate = today.plusDays(kept);
+            subscription.setPausedAt(null);
+            subscription.setPausedRemainingDays(null);
+        } else {
+            baseDate = subscription.getExpiryDate() != null && subscription.getExpiryDate().isAfter(today)
+                    ? subscription.getExpiryDate()
+                    : today;
+        }
 
         subscription.setStartDate(today);
-        subscription.setExpiryDate(baseDate.plusDays(resolveDurationDays(pppoePackage)));
+        subscription.setExpiryDate(baseDate.plusDays((long) resolveDurationDays(pppoePackage) * periods));
         subscription.setStatus(PppoeSubscriptionStatus.ACTIVE);
         subscription.setIsActive(true);
         subscription.setCustomerIdxno(customerIdxno);
@@ -242,6 +255,7 @@ public class SubscriptionService {
         if (accountToRenew != null) {
             accountToRenew.setStatus(PppoeAccountStatus.ACTIVE);
             accountToRenew.setIsActive(true);
+            clearDisconnectMarks(accountToRenew);
             accountToRenew.setCustomerIdxno(customerIdxno);
             pppoeAccountRepository.save(accountToRenew);
             radiusUserService.enableUser(accountToRenew.getUsername());
@@ -324,6 +338,17 @@ public class SubscriptionService {
                 .createdAt(subscription.getCreatedAt())
                 .updatedAt(subscription.getUpdatedAt())
                 .build();
+    }
+
+    /**
+     * The expiry jobs mark an account when they cut it off. A running account must not carry the
+     * marks of an earlier expiry: the 5-minute job skips an account already marked, so the next
+     * expiry went unnoticed until midnight.
+     */
+    static void clearDisconnectMarks(PppoeAccount account) {
+        account.setDisconnectAttemptedAt(null);
+        account.setDisconnectConfirmedAt(null);
+        account.setDisconnectAttemptCount(0);
     }
 
     private int resolveDurationDays(PppoePackage pppoePackage) {

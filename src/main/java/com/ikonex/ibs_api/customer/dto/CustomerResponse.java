@@ -32,6 +32,9 @@ public class CustomerResponse {
     private String custtype;
     private Boolean isSubActive;
 
+    /** PPPoE account number the customer pays the paybill to and renews with (e.g. BDK0069). */
+    private String accountNumber;
+
     /** Start of the current PPPoE subscription; empty for other customers. */
     private LocalDateTime startDate;
     private LocalDateTime expiryDate;

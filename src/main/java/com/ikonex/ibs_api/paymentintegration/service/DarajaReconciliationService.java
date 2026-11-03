@@ -92,6 +92,11 @@ public class DarajaReconciliationService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ikonex.ibs_api.domain.company.service.PaymentShortCodeDirectory shortCodes;
 
+    /** Renews PPPoE accounts paid by account number; optional and lazy (tests, no cycle). */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    @org.springframework.context.annotation.Lazy
+    private com.ikonex.ibs_api.customer.service.PaymentService paymentService;
+
     // Per-window customer-name caches — cleared at the start of each sweep so we
     // NEVER issue one Customer lookup per reconciliation row (N+1 avoidance).
     private final Map<String, String> customerNameByPhone = new HashMap<>();
@@ -343,6 +348,13 @@ public class DarajaReconciliationService {
                 customerName = resolveHotspotCustomerName(phone);
                 serviceType = "HOTSPOT";
                 matched++;
+            } else if (renewedByAccountNumber(transaction)) {
+                outcome = "AUTO_RENEWED";
+                resolved = true;
+                notes = "Paybill payment to PPPoE account number " + transaction.billReference() + ": renewed automatically";
+                phone = transaction.phoneNumber() != null ? transaction.phoneNumber() : transaction.msisdn();
+                serviceType = "PPPOE";
+                autoHealed++;
             } else if (healUnmatched(transaction, intentsByCheckout, eventReceipts, companyUuid)) {
                 outcome = "AUTO_HEALED";
                 resolved = true;
@@ -576,11 +588,35 @@ public class DarajaReconciliationService {
                         parseDate(text(node, "TransactionDate", null)),
                         text(node, "PhoneNumber", null),
                         text(node, "MSISDN", null),
-                        node.toString()
+                        node.toString(),
+                        // the paybill "Account Number"; Safaricom's field name differs between APIs
+                        text(node, "BillRefNumber", text(node, "billreference", text(node, "BillReference",
+                                text(node, "AccountReference", null))))
                 ));
             }
         }
         return results.stream().filter(t -> t.receiptNo() != null && t.amount() != null).toList();
+    }
+
+    /**
+     * A paybill payment with a PPPoE account number as its "Account Number" renews that account,
+     * as a paid prompt would. Only accounts of the company this window runs for are found (row
+     * security). A failure is logged and the line stays for manual review.
+     */
+    private boolean renewedByAccountNumber(DarajaTransaction transaction) {
+        if (paymentService == null || transaction.billReference() == null || transaction.billReference().isBlank()) {
+            return false;
+        }
+        try {
+            var result = paymentService.settleByAccountNumber(transaction.billReference(), transaction.receiptNo(),
+                    transaction.amount(), transaction.phoneNumber() != null ? transaction.phoneNumber() : transaction.msisdn(),
+                    "M-Pesa Paybill");
+            return result == com.ikonex.ibs_api.customer.service.PaymentService.AccountNumberOutcome.RENEWED;
+        } catch (RuntimeException ex) {
+            log.warn("[Daraja] Paybill payment {} to account {} not renewed automatically: {}",
+                    transaction.receiptNo(), transaction.billReference(), ex.getMessage());
+            return false;
+        }
     }
 
     private void upsertEntry(LocalDate day, String companyCode, String receiptNo, String checkoutRequestId,
@@ -882,14 +918,21 @@ public class DarajaReconciliationService {
      * correct today only because M-Pesa receipt numbers happen to be globally unique, which
      * is an external accident rather than a tenant-isolation control.
      */
+    /** @param billReference the "Account Number" the payer typed on a paybill payment, when M-Pesa gives it */
     public record DarajaTransaction(String companyCode, String receiptNo, String checkoutRequestId,
                                     BigDecimal amount, LocalDateTime transactionDate, String phoneNumber,
-                                    String msisdn, String rawPayload) {
+                                    String msisdn, String rawPayload, String billReference) {
+
+        public DarajaTransaction(String companyCode, String receiptNo, String checkoutRequestId,
+                                 BigDecimal amount, LocalDateTime transactionDate, String phoneNumber,
+                                 String msisdn, String rawPayload) {
+            this(companyCode, receiptNo, checkoutRequestId, amount, transactionDate, phoneNumber, msisdn, rawPayload, null);
+        }
 
         /** The same statement line, reconciled for another company (a shared paybill). */
         public DarajaTransaction withCompany(String company) {
             return new DarajaTransaction(company, receiptNo, checkoutRequestId, amount, transactionDate, phoneNumber,
-                    msisdn, rawPayload);
+                    msisdn, rawPayload, billReference);
         }
     }
 

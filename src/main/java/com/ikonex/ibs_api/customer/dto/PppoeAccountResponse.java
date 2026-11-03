@@ -14,6 +14,8 @@ import java.util.UUID;
 public class PppoeAccountResponse {
     private UUID id;
     private UUID customerId;
+    /** Number the customer pays the paybill to and renews with (e.g. BDK0069). */
+    private String accountNumber;
     private String username;
     private UUID routerId;
     private Long networkDeviceId;

@@ -46,6 +46,7 @@ public class CustomerService {
     private final SubscriptionService subscriptionService;
     private final org.springframework.jdbc.core.JdbcTemplate jdbcTemplate;
     private final MikrotikService mikrotikService;
+    private final PppoeAccountNumbers pppoeAccountNumbers;
 
  
     /**
@@ -149,7 +150,7 @@ public class CustomerService {
 
         if (router != null) {
             String routerIp = hasText(router.getVpnIp()) ? router.getVpnIp() : router.getIpAddress();
-            pppoeAccountRepository.save(com.ikonex.ibs_api.customer.entity.PppoeAccount.builder()
+            var pppoeAccount = com.ikonex.ibs_api.customer.entity.PppoeAccount.builder()
                     .customerId(UUID.fromString(user.getUserid()))
                     .customerIdxno(user.getIdxno())
                     .username(user.getUsername())
@@ -162,7 +163,10 @@ public class CustomerService {
                     .isActive(false)
                     .stationId(parseStationId(stationId))
                     .companyId(companyId)
-                    .build());
+                    .build();
+            // the number the customer pays the paybill to and renews with (e.g. BDK0069)
+            pppoeAccountNumbers.assign(pppoeAccount);
+            pppoeAccountRepository.save(pppoeAccount);
         }
 
         return toResponse(user, sub);
@@ -252,6 +256,7 @@ public class CustomerService {
         builder.customerId(account.getCustomerId().toString())
                 .pppoeAccountStatus(account.getStatus() != null ? account.getStatus().name() : null)
                 .custtype("pppoe")
+                .accountNumber(account.getAccountNumber())
                 .lastActiveDate(state.lastActive());
         var subscription = state.subscription();
         if (subscription == null) {

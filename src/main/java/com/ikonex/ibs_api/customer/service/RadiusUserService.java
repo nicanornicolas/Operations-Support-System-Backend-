@@ -24,6 +24,9 @@ import java.util.Map;
 public class RadiusUserService {
 
     private static final ZoneId EAT_ZONE = ZoneId.of("Africa/Nairobi");
+    /** FreeRADIUS Expiration format; the times are Nairobi time, as for hotspot logins. */
+    private static final java.time.format.DateTimeFormatter RADIUS_EXPIRATION_FORMAT =
+            java.time.format.DateTimeFormatter.ofPattern("dd MMM yyyy HH:mm:ss", java.util.Locale.ENGLISH);
 
     private final JdbcTemplate jdbcTemplate;
     private final RadiusPasswordHashService passwordHashService;
@@ -83,7 +86,7 @@ public class RadiusUserService {
         // The plan's own check rows are rewritten below (one row per attribute is allowed);
         // the password rows and any refusal are kept.
         jdbcTemplate.update(
-                "DELETE FROM radcheck WHERE username = ? AND attribute IN ('Max-Octets', 'Login-Time')", username);
+                "DELETE FROM radcheck WHERE username = ? AND attribute IN ('Max-Octets', 'Login-Time', 'Expiration')", username);
         if (normalizedMac != null) {
             jdbcTemplate.update("DELETE FROM radcheck WHERE username = ?", normalizedMac);
             jdbcTemplate.update("DELETE FROM radreply WHERE username = ?", normalizedMac);
@@ -103,6 +106,13 @@ public class RadiusUserService {
         }
 
         for (String target : targets(username, normalizedMac)) {
+            if (expiryDate != null) {
+                // FreeRADIUS refuses the login from this moment and ends each session there, even
+                // if the expiry jobs do not run; Session-Timeout below is only a fixed duration.
+                jdbcTemplate.update(
+                        "INSERT INTO radcheck (username, attribute, op, value) VALUES (?, 'Expiration', ':=', ?)",
+                        target, expiryDate.format(RADIUS_EXPIRATION_FORMAT));
+            }
             if (rateLimit != null && !rateLimit.isBlank()) {
                 jdbcTemplate.update(
                         "INSERT INTO radreply (username, attribute, op, value) VALUES (?, 'Mikrotik-Rate-Limit', ':=', ?)",

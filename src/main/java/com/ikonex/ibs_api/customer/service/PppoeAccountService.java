@@ -82,6 +82,7 @@ public class PppoeAccountService {
         }
         account.setStatus(PppoeAccountStatus.ACTIVE);
         account.setIsActive(true);
+        SubscriptionService.clearDisconnectMarks(account);
         pppoeAccountRepository.save(account);
         radiusUserService.enableUser(account.getUsername());
         log.info("Activated PPPoE account {} on router {}", id, account.getRouterIp() != null ? account.getRouterIp() : "unknown");
@@ -117,6 +118,7 @@ public class PppoeAccountService {
                 .id(account.getId())
                 .customerId(account.getCustomerId())
                 .username(account.getUsername())
+                .accountNumber(account.getAccountNumber())
                 .routerId(account.getRouterId())
                 .networkDeviceId(account.getNetworkDeviceId())
                 .routerIp(account.getRouterIp())
