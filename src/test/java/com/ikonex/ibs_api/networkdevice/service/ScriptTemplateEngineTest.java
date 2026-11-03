@@ -171,6 +171,33 @@ class ScriptTemplateEngineTest {
     }
 
     @Test
+    void aRouterWithoutAHotspotSaysSoInItsReport() {
+        String script = configured().compile(parameters(true, true, "https://api.example.test/login.html"));
+        assertTrue(script.contains(":local ibsReport \"https://api.example.test/api/v1/provision/bootstrap/complete?token=abc\"\n"
+                + ":if (!$ibsHasHotspot) do={ :set ibsReport ($ibsReport . \"&hotspot=none\") }\n"
+                + ":do { /tool fetch url=$ibsReport keep-result=no"));
+
+        String pppoeOnly = configured().compile(parameters(false, true, null));
+        assertFalse(pppoeOnly.contains("ibsHasHotspot"), "no probe, nothing to report");
+        assertTrue(pppoeOnly.contains(":do { /tool fetch url=$ibsReport keep-result=no"));
+    }
+
+    @Test
+    void anOlderRouterOsStopsBeforeTheFirstChange() {
+        String script = configured().compile(parameters(true, true, null));
+        int check = script.indexOf("IBS ZTP bootstrap rejected (ROUTEROS_TOO_OLD)");
+        assertTrue(check > 0 && check < script.indexOf("# 0. The uplink"), "checked before anything else runs");
+        assertTrue(script.contains(":error \"IBS ZTP: RouterOS 7 is required\""));
+    }
+
+    @Test
+    void thePreflightShowsTheVersionFirst() {
+        String preflight = ScriptTemplateEngine.preflightCommand(List.of());
+        assertTrue(preflight.startsWith(":local v [/system resource get version]; :put (\"RouterOS: \" . $v); "));
+        assertTrue(preflight.contains("STOP: this router needs RouterOS 7.14 or later"));
+    }
+
+    @Test
     void aGuardedBlockIsEscapedForRouterOs() {
         String block = ScriptTemplateEngine.whereHotspot("# a note\n:local hsDir \"hotspot\"\n/x set a=$hsDir b=\"c\\\\d\"\n");
         assertTrue(block.contains("# a note\n:if ($ibsHasHotspot) do={"), "comments stay outside the parsed text");

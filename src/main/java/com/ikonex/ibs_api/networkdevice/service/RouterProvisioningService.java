@@ -16,6 +16,7 @@ import com.ikonex.ibs_api.networkdevice.portal.HotspotLoginPageService;
 import com.ikonex.ibs_api.networkdevice.repository.NetworkDeviceRepository;
 import com.ikonex.ibs_api.networkdevice.repository.ProvisioningSessionRepository;
 import com.ikonex.ibs_api.networkdevice.util.AesEncryptionUtil;
+import com.ikonex.ibs_api.networkdevice.util.RouterOsVersion;
 import com.ikonex.ibs_api.networkdevice.util.TunnelIpAllocator;
 import com.ikonex.ibs_api.networkdevice.util.WireGuardKeyUtil;
 import com.ikonex.ibs_api.networkdiscovery.entity.NetworkRouter;
@@ -196,8 +197,12 @@ public class RouterProvisioningService {
         session.setDownlinkInterfaces(downlinks.isEmpty() ? null : String.join(",", downlinks));
         sessionRepository.save(session);
         String token = templateEngine.generateBootstrapJwt(device.getId(), company, jti, expiresAt);
-        String command = "/tool fetch url=\"" + origin + "/api/v1/provision/bootstrap?token=" + token
-                + "\" dst-path=ibs-init.rsc check-certificate=" + (checkCertificate ? "yes" : "no")
+        // The router adds its RouterOS version to the fetch ("7.16.2", "6.49.20"; the text before the
+        // first space), so a router the script is not written for is refused before its tunnel key is
+        // made, and the command stays usable once the router is upgraded.
+        String command = "/tool fetch url=(\"" + origin + "/api/v1/provision/bootstrap?token=" + token
+                + "&ros=\" . [:pick [/system resource get version] 0 [:find ([/system resource get version] . \" \") \" \"]])"
+                + " dst-path=ibs-init.rsc check-certificate=" + (checkCertificate ? "yes" : "no")
                 // run detached from the terminal: the script re-homes the port the technician is plugged
                 // into and rebuilds the tunnel, and an import tied to that session would stop half-way
                 + "; :delay 2s; :execute script=\"/import ibs-init.rsc\" file=ibs-ztp-result"
@@ -236,10 +241,29 @@ public class RouterProvisioningService {
         }
     }
 
+    /** For a command issued before routers reported their version: the script checks it itself. */
     @Transactional
     public String deliverProvisioningScript(String token) {
+        return deliverProvisioningScript(token, null);
+    }
+
+    /**
+     * {@code reportedVersion} is what the router's {@code /system resource get version} printed. A
+     * RouterOS older than {@link RouterOsVersion#MINIMUM_ZTP} is refused before anything changes:
+     * no tunnel key is made and the session stays PENDING, so the same command works once the
+     * router is upgraded.
+     */
+    @Transactional
+    public String deliverProvisioningScript(String token, String reportedVersion) {
         try {
             ProvisioningSession session = openSession(token);
+            Optional<RouterOsVersion> version = RouterOsVersion.parse(reportedVersion);
+            if (version.isPresent() && !version.get().supportsZtp()) {
+                throw new Rejection("ROUTEROS_TOO_OLD", "This router runs RouterOS " + version.get()
+                        + ". Upgrade it to RouterOS " + RouterOsVersion.MINIMUM_ZTP + " or later (System > Packages > "
+                        + "Check For Updates), reboot, then paste the same command again.",
+                        "device " + session.getDeviceId() + " reported RouterOS " + reportedVersion);
+            }
             NetworkDevice device = deviceRepository.findById(session.getDeviceId()).orElseThrow(() -> new IllegalArgumentException("Missing device"));
             String privateKey;
             if (session.getWireguardPublicKey() == null) {
@@ -308,6 +332,16 @@ public class RouterProvisioningService {
     /** Called by the last line of the script. After it the token is spent: the script is not served again. */
     @Transactional
     public boolean completeProvisioning(String token) {
+        return completeProvisioning(token, false);
+    }
+
+    /**
+     * {@code noHotspot}: the router's RouterOS has no hotspot menu, so the script skipped the
+     * hotspot (hAP lite on smips builds). The router is then recorded with its hotspot off, so the
+     * dashboard does not show or sync a hotspot it cannot run.
+     */
+    @Transactional
+    public boolean completeProvisioning(String token, boolean noHotspot) {
         try {
             ProvisioningSession session = openSession(token);
             if (session.getStatus() != ProvisioningSessionStatus.DELIVERED) return false;
@@ -321,6 +355,11 @@ public class RouterProvisioningService {
                 // the telemetry collector only reads routers marked as authenticated: without this a
                 // linked router gets no readings and its page shows it offline with no figures
                 router.setAuthenticationStatus("AUTHENTICATED");
+                if (noHotspot && !Boolean.FALSE.equals(router.getHotspotEnabled())) {
+                    router.setHotspotEnabled(false);
+                    log.warn("[ZTP] Router {} ({}) has no hotspot in its RouterOS: hotspot switched off for it",
+                            device.getName(), device.getVpnIp());
+                }
                 routerRepository.save(router);
                 // the script it just ran was built when it was fetched, with the server's password then
                 if (radiusSecretTracker != null) radiusSecretTracker.recordCurrent(router.getIdxno(), "ZTP");

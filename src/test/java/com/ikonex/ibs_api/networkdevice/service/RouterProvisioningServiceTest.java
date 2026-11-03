@@ -109,7 +109,7 @@ class RouterProvisioningServiceTest {
     private static String tokenOf(BootstrapTokenResponse response) {
         String command = response.fetchCommand();
         int start = command.indexOf("token=") + 6;
-        return command.substring(start, command.indexOf('"', start));
+        return command.substring(start, command.indexOf('&', start));
     }
 
     @Test
@@ -129,7 +129,10 @@ class RouterProvisioningServiceTest {
         assertEquals(900L, response.routerIdxno());
         assertEquals("10.8.16.1", storedRouter.getVpnIp());
         assertEquals(storedDevice.getPassword(), storedRouter.getRouterPassword());
-        assertTrue(response.fetchCommand().startsWith("/tool fetch url=\"" + BASE + "/api/v1/provision/bootstrap?token="));
+        assertTrue(response.fetchCommand().startsWith("/tool fetch url=(\"" + BASE + "/api/v1/provision/bootstrap?token="));
+        // the router adds its own RouterOS version (the text before the first space) to the fetch
+        assertTrue(response.fetchCommand().contains("&ros=\" . [:pick [/system resource get version] 0 "
+                + "[:find ([/system resource get version] . \" \") \" \"]]) dst-path=ibs-init.rsc"));
         // the import runs detached from the terminal session, which the script itself interrupts
         assertTrue(response.fetchCommand().contains(":execute script=\"/import ibs-init.rsc\" file=ibs-ztp-result"));
     }
@@ -183,6 +186,51 @@ class RouterProvisioningServiceTest {
 
         assertFalse(service.completeProvisioning(token));
         assertFalse(service.deliverProvisioningScript(token).contains("private-key"), "a spent token serves no keys");
+    }
+
+    @Test
+    void aRouterTooOldForTheScriptIsRefusedBeforeAnythingChangesAndTheCommandStaysUsable() {
+        String token = tokenOf(service.createBootstrapToken(request("westlands-02"), COMPANY, null));
+
+        String refused = service.deliverProvisioningScript(token, "6.49.20");
+        assertTrue(refused.contains("rejected (ROUTEROS_TOO_OLD)"));
+        assertTrue(refused.contains("This router runs RouterOS 6.49. Upgrade it to RouterOS 7.14 or later"));
+        assertFalse(refused.contains("private-key"));
+        assertTrue(service.deliverProvisioningScript(token, "7.12.1").contains("rejected (ROUTEROS_TOO_OLD)"));
+        verify(wireGuard, never()).registerZtpPeer(anyString(), anyString());
+        assertEquals(ProvisioningSessionStatus.PENDING, savedSessions.get(0).getStatus());
+
+        // upgraded, the same command works
+        assertTrue(service.deliverProvisioningScript(token, "7.20.8").contains("private-key"));
+        assertEquals(ProvisioningSessionStatus.DELIVERED, savedSessions.get(0).getStatus());
+    }
+
+    @Test
+    void aVersionThatCannotBeReadIsLeftToTheScriptsOwnCheck() {
+        String token = tokenOf(service.createBootstrapToken(request("westlands-02"), COMPANY, null));
+        assertTrue(service.deliverProvisioningScript(token, "").contains("private-key"));
+    }
+
+    @Test
+    void aRouterWithoutAHotspotIsRecordedWithItsHotspotOff() {
+        String token = tokenOf(service.createBootstrapToken(request("hap-lite"), COMPANY, null));
+        service.deliverProvisioningScript(token, "7.20.8");
+
+        assertTrue(service.completeProvisioning(token, true));
+
+        assertEquals(Boolean.FALSE, storedRouter.getHotspotEnabled());
+        assertEquals(ProvisioningSessionStatus.COMPLETED, savedSessions.get(0).getStatus());
+    }
+
+    @Test
+    void aRouterWithAHotspotKeepsIt() {
+        String token = tokenOf(service.createBootstrapToken(request("rb4011"), COMPANY, null));
+        Boolean before = storedRouter.getHotspotEnabled();
+        service.deliverProvisioningScript(token, "7.20.8");
+
+        assertTrue(service.completeProvisioning(token));
+
+        assertEquals(before, storedRouter.getHotspotEnabled());
     }
 
     @Test

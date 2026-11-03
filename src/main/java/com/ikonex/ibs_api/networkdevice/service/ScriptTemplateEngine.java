@@ -1,5 +1,6 @@
 package com.ikonex.ibs_api.networkdevice.service;
 
+import com.ikonex.ibs_api.networkdevice.util.RouterOsVersion;
 import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.SignatureAlgorithm;
@@ -103,6 +104,9 @@ public class ScriptTemplateEngine {
         values.put("certificate", certificate);
         values.put("loginPageUrl", q(p.loginPageUrl()));
         values.put("completionUrl", q(p.completionUrl()));
+        // a router whose RouterOS has no hotspot says so, and the server records its hotspot as off
+        values.put("reportNoHotspot", p.hotspot()
+                ? ":if (!$ibsHasHotspot) do={ :set ibsReport ($ibsReport . \"&hotspot=none\") }\n" : "");
 
         StringBuilder script = new StringBuilder(BASE);
         script.append(downlinkSection(p.vpnIp(), p.downlinkInterfaces()));
@@ -182,6 +186,16 @@ public class ScriptTemplateEngine {
 
     private static final String BASE = """
 # IBS zero-touch provisioning. Replaces the matching RouterOS configuration.
+# Written for RouterOS 7. Stop before changing anything on an older router: RouterOS 6 has no
+# WireGuard and the import would end half-way with the router cut off. The server refuses versions
+# before 7.14 when the router reports its version with the fetch; this is the backstop.
+:do {
+    :local ibsVersion [/system resource get version]
+    :if ([:tonum [:pick $ibsVersion 0 [:find $ibsVersion "."]]] < 7) do={
+        :log error ("IBS ZTP bootstrap rejected (ROUTEROS_TOO_OLD). This router runs RouterOS " . $ibsVersion . ". Upgrade it to RouterOS 7.14 or later, reboot, then paste the same command again.")
+        :error "IBS ZTP: RouterOS 7 is required"
+    }
+}
 :log info "IBS ZTP: starting"
 
 # 0. The uplink: whatever this router fetched the script over. Nothing is changed in this section;
@@ -401,7 +415,8 @@ public class ScriptTemplateEngine {
     private static final String FINISH = """
 
 # 11. Report back, then remove the script file: it holds this router's keys
-:do { /tool fetch url="{{completionUrl}}" keep-result=no check-certificate={{certificate}} } on-error={ :log warning "IBS ZTP: the completion report did not reach the controller" }
+:local ibsReport "{{completionUrl}}"
+{{reportNoHotspot}}:do { /tool fetch url=$ibsReport keep-result=no check-certificate={{certificate}} } on-error={ :log warning "IBS ZTP: the completion report did not reach the controller" }
 :log info "IBS ZTP: provisioning complete"
 :do { /file remove [find name="ibs-init.rsc"] } on-error={}
 """;
@@ -465,7 +480,11 @@ public class ScriptTemplateEngine {
      */
     public static String preflightCommand(List<String> downlinks) {
         String down = q(String.join(",", downlinks == null ? List.of() : downlinks));
-        return ":local keep [:toarray \"\"]; :local down [:toarray \"" + down + "\"]; "
+        // the version first: the route lookup below is RouterOS 7 syntax and fails on 6
+        return ":local v [/system resource get version]; :put (\"RouterOS: \" . $v); "
+                + ":if ([:tonum [:pick $v 0 [:find $v \".\"]]] < 7) do={ :put \"STOP: this router needs RouterOS "
+                + RouterOsVersion.MINIMUM_ZTP + " or later; upgrade it first\" }; "
+                + ":local keep [:toarray \"\"]; :local down [:toarray \"" + down + "\"]; "
                 + ":foreach r in=[/ip route find where dst-address=\"0.0.0.0/0\" && active && routing-table=\"main\"] do={ "
                 + ":local gw [:tostr [/ip route get $r immediate-gw]]; :local c [:find $gw \"%\"]; "
                 + ":if ([:typeof $c]=\"num\") do={ :set gw [:pick $gw ($c+1) [:len $gw]] }; :local more true; :local d 0; "
