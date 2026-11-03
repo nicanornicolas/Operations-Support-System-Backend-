@@ -89,13 +89,6 @@ public interface HotspotSessionRepository extends JpaRepository<HotspotSession, 
            "AND s.expiresAt <= :threshold")
     List<HotspotSession> findSessionsExpiringSoon(LocalDateTime threshold);
 
-    @Query("SELECT COUNT(s) FROM HotspotSession s WHERE s.sessionStatus = 'ACTIVE' " +
-           "AND s.clientPhone = :phone AND s.expiresAt > :now AND s.macAddress <> :mac")
-    long countActiveSessionsForPhoneExcludingMac(
-            @Param("phone") String phone,
-            @Param("mac") String mac,
-            @Param("now") LocalDateTime now);
-
     @Modifying
     @Query("UPDATE HotspotSession s SET s.sessionStatus = 'FAILED' " +
            "WHERE s.sessionStatus = 'PENDING' AND s.payerPhone = :phone AND s.macAddress = :mac")

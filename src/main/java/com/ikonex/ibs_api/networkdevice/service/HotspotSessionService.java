@@ -265,14 +265,9 @@ public class HotspotSessionService {
                     HttpStatus.BAD_REQUEST);
         }
 
-        // Concurrent device limit validation check
-        long activeCount = sessionRepository.countActiveSessionsForPhoneExcludingMac(
-                phone, mac, LocalDateTime.now());
-
-        int maxAllowed = pkg.getMaxDevices() != null ? pkg.getMaxDevices() : 1;
-        if (activeCount + 1 > maxAllowed) {
-            throw new ApiException("Concurrent device limit exceeded for this package. Max allowed: " + maxAllowed, HttpStatus.BAD_REQUEST);
-        }
+        // One phone number may pay for several devices: each purchase is its own session, bound to
+        // its own MAC. The package's maxDevices is how many devices share ONE purchase (RADIUS
+        // Simultaneous-Use), not how many purchases one payer may hold.
 
         // Cancel stale PENDING sessions for this MAC
         sessionRepository.markPendingSessionsFailedForPhoneAndMac(phone, mac);
