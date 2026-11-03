@@ -157,6 +157,7 @@ public class ClientImportService {
     private static final Map<String, ReentrantLock> RUNNING_IMPORTS = new ConcurrentHashMap<>();
 
     private final CustomerUserRepository customerUserRepository;
+    private final PppoeAccountNumbers pppoeAccountNumbers;
     private final SubscriberRepository subscriberRepository;
     private final PppoePackageRepository pppoePackageRepository;
     private final NetPackageRepository netPackageRepository;
@@ -766,6 +767,7 @@ public class ClientImportService {
                         .stationId(parseStationIdToLong(stationId))
                         .companyId(companyId)
                         .build();
+                pppoeAccountNumbers.assign(account);
                 pppoeAccountsToSave.add(account);
                 if (row.pppoePackage() != null) {
                     // Paid time is exactly what the old system gave: no expiry means none. A renewal
@@ -883,7 +885,7 @@ public class ClientImportService {
         }
         if (!pppoeBatch.isEmpty()) {
             radiusUserService.createUsersBatch(pppoeBatch);
-            // PPPoE has no Expiration attribute: a closed login is disabled (Auth-Type Reject).
+            // A closed PPPoE login is disabled (Auth-Type Reject); its Expiration is written with the plan.
             // A renewal rewrites the user's radcheck rows, which re-enables it.
             provisions.stream()
                     .filter(p -> PPPOE.equals(p.connection()) && !p.open())

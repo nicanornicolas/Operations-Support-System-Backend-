@@ -29,6 +29,13 @@ public class PppoeAccount {
     @Column(nullable = false, unique = true, length = 100)
     private String username;
 
+    /**
+     * Short, stable number the customer pays to (paybill "Account Number") and renews with:
+     * company letters + customer number, e.g. BDK0069. Set once; a username change keeps it.
+     */
+    @Column(name = "account_number", length = 20, updatable = false)
+    private String accountNumber;
+
     @Column(name = "password_hash", nullable = false)
     private String passwordHash;
 

@@ -262,6 +262,8 @@ public class SecurityConfig {
                 .requestMatchers(HttpMethod.GET, "/api/v1/hotspot/devices/**").permitAll()
                 .requestMatchers(HttpMethod.GET, "/api/v1/hotspot/branding/**").permitAll()
                 .requestMatchers(HttpMethod.GET, "/api/v1/public/branding").permitAll()
+                // "Renew my internet": by account number, no sign-in (rate limited in the controller)
+                .requestMatchers("/api/v1/public/pppoe-renew/**").permitAll()
                 .requestMatchers(HttpMethod.POST, "/api/v1/hotspot/provision/radius/*").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
                 .requestMatchers(HttpMethod.POST, "/api/v1/hotspot/provision/radius/*/fixup").hasAnyRole("SYSADMIN", "ADMIN", "01", "02")
                 .requestMatchers(HttpMethod.POST,
@@ -269,7 +271,9 @@ public class SecurityConfig {
                     "/api/v1/hotspot/payment/callback",
                     "/api/payments/mpesa/callback",
                     "/api/v1/payments/mpesa/callback",
-                    "/api/v1/platform-fees/mpesa/callback"
+                    "/api/v1/platform-fees/mpesa/callback",
+                    "/api/v1/payments/mpesa/c2b/validation",
+                    "/api/v1/payments/mpesa/c2b/confirmation"
                 ).access((authentication, context) -> {
                     HttpServletRequest req = context.getRequest();
                     String tokenHeader = context.getRequest().getHeader("X-Callback-Auth-Token");

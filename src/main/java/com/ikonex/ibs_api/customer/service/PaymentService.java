@@ -47,6 +47,15 @@ public class PaymentService {
     private final PppoePackageRepository pppoePackageRepository;
     private final CustomerRepository customerRepository;
     private final com.ikonex.ibs_api.platform.tenancy.CompanyAccess companyAccess;
+    /** This bean through its proxy, so @Transactional on initiateStkPush applies when called from here. */
+    @org.springframework.beans.factory.annotation.Autowired
+    @org.springframework.context.annotation.Lazy
+    private PaymentService selfProxy;
+
+    private PaymentService self() {
+        return selfProxy != null ? selfProxy : this;
+    }
+
     /** Injected by Spring; absent in unit tests that build this service by hand. */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ikonex.ibs_api.domain.platformfee.FeeSuspensionGuard feeSuspensionGuard;
@@ -333,9 +342,143 @@ public class PaymentService {
 
         UUID accountId = payment.getAccount() != null ? payment.getAccount().getId() : null;
         UUID subscriptionId = payment.getSubscription() != null ? payment.getSubscription().getId() : null;
-        subscriptionService.renewOrReactivateSubscriptionForPayment(payment.getCustomerId(), accountId, subscriptionId);
+        subscriptionService.renewOrReactivateSubscriptionForPayment(payment.getCustomerId(), accountId, subscriptionId,
+                periodsPaidFor(payment));
         eventPublisher.publishEvent(new com.ikonex.ibs_api.paymentintegration.event.PaymentConfirmedEvent(
                 payment.getPhoneNumber(), companyId, payment.getAmount(), trimmedReceipt, "PPPOE", payment.getCustomerIdxno()));
+    }
+
+    /** Most periods one payment renews: a guard against a mistyped amount. */
+    static final int MAX_PERIODS_PER_PAYMENT = 12;
+
+    /**
+     * How many package periods a payment covers: the amount over the package price, at least one,
+     * at most {@link #MAX_PERIODS_PER_PAYMENT}. A package without a price renews one period.
+     */
+    int periodsPaidFor(PppoePayment payment) {
+        BigDecimal price = payment.getSubscription() == null || payment.getSubscription().getPackageId() == null ? null
+                : pppoePackageRepository.findById(payment.getSubscription().getPackageId()).map(PppoePackage::getPrice).orElse(null);
+        return periodsFor(payment.getAmount(), price);
+    }
+
+    static int periodsFor(BigDecimal amount, BigDecimal price) {
+        if (amount == null || price == null || price.signum() <= 0) {
+            return 1;
+        }
+        int periods = amount.divideToIntegralValue(price).intValue();
+        return Math.max(1, Math.min(MAX_PERIODS_PER_PAYMENT, periods));
+    }
+
+    /** What happened to a paybill payment matched by account number. */
+    public enum AccountNumberOutcome {
+        /** renewed and booked */
+        RENEWED,
+        /** the receipt was settled before (a second delivery of the same payment) */
+        ALREADY_SETTLED,
+        /** no PPPoE account with that number in this company */
+        UNKNOWN_ACCOUNT,
+        /** the account has no package to renew */
+        NO_PACKAGE,
+        /** less than the package price: left for staff, nothing renewed */
+        UNDERPAID
+    }
+
+    /**
+     * Settles a payment made to the company's paybill with a PPPoE account number as the M-Pesa
+     * "Account Number" (live C2B confirmation or the hourly Daraja pull): the same booking and
+     * renewal as a paid prompt. Idempotent on the receipt. Runs in its own transaction, so a
+     * failure here never undoes the caller's work (one pull window holds many payments).
+     * Must run bound to the company that owns the account.
+     */
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.REQUIRES_NEW)
+    public AccountNumberOutcome settleByAccountNumber(String accountNumber, String receipt, BigDecimal amount,
+                                                      String payerPhone, String channel) {
+        String number = PppoeAccountNumbers.normalize(accountNumber);
+        if (number == null || number.isBlank() || receipt == null || receipt.isBlank() || amount == null || amount.signum() <= 0) {
+            return AccountNumberOutcome.UNKNOWN_ACCOUNT;
+        }
+        String trimmedReceipt = receipt.trim();
+        if (pppoePaymentRepository.findByMpesaReceipt(trimmedReceipt).isPresent()) {
+            return AccountNumberOutcome.ALREADY_SETTLED;
+        }
+        PppoeAccount account = pppoeAccountRepository.findByAccountNumberIgnoreCase(number).orElse(null);
+        if (account == null) {
+            return AccountNumberOutcome.UNKNOWN_ACCOUNT;
+        }
+        PppoeSubscription subscription = latestRenewable(account);
+        if (subscription == null) {
+            log.warn("[PPPOE-ACCOUNT-PAY] {} paid {} (receipt {}) but has no package: left for staff",
+                    number, amount, trimmedReceipt);
+            return AccountNumberOutcome.NO_PACKAGE;
+        }
+        BigDecimal price = pppoePackageRepository.findById(subscription.getPackageId()).map(PppoePackage::getPrice).orElse(null);
+        if (price != null && amount.compareTo(price) < 0) {
+            log.warn("[PPPOE-ACCOUNT-PAY] {} paid {} (receipt {}), less than the package price {}: left for staff",
+                    number, amount, trimmedReceipt, price);
+            return AccountNumberOutcome.UNDERPAID;
+        }
+        CustomerUser customer = customerUserRepository.findByUserid(account.getCustomerId().toString()).orElse(null);
+        String phone = com.ikonex.ibs_api.common.util.PhoneUtil.toKenyanMobile(payerPhone);
+        if (phone == null && customer != null) {
+            // M-Pesa may hide the payer's number; the confirmation text then goes to the customer's own
+            phone = com.ikonex.ibs_api.common.util.PhoneUtil.toKenyanMobile(customer.getPhoneNumber());
+        }
+        PppoePayment payment = pppoePaymentRepository.save(PppoePayment.builder()
+                .customerId(account.getCustomerId())
+                .customerIdxno(account.getCustomerIdxno())
+                .account(account)
+                .subscription(subscription)
+                .phoneNumber(phone)
+                .amount(amount)
+                .status(PppoePaymentStatus.PENDING)
+                .paymentChannel(channel)
+                .isActive(true)
+                .build());
+        completePayment(payment, trimmedReceipt);
+        log.info("[PPPOE-ACCOUNT-PAY] {} paid {} (receipt {}, {}): renewed", number, amount, trimmedReceipt, channel);
+        return AccountNumberOutcome.RENEWED;
+    }
+
+    /** The subscription a payment renews: the latest one not cancelled, expired or not. */
+    private PppoeSubscription latestRenewable(PppoeAccount account) {
+        return pppoeSubscriptionRepository.findByAccount_Id(account.getId()).stream()
+                .filter(s -> s.getStatus() != PppoeSubscriptionStatus.CANCELLED)
+                .max((s1, s2) -> s1.getCreatedAt().compareTo(s2.getCreatedAt()))
+                .orElse(null);
+    }
+
+    /**
+     * The "Renew my internet" page: an M-Pesa prompt for one period of the account's package, to
+     * the phone the customer gives. Must run bound to the company that owns the account.
+     */
+    public PppoeStkPushResponse initiateStkPushForAccountNumber(String accountNumber, String phoneNumber) {
+        PppoeAccount account = pppoeAccountRepository.findByAccountNumberIgnoreCase(PppoeAccountNumbers.normalize(accountNumber))
+                .orElseThrow(() -> new ApiException("No account with that number.", HttpStatus.NOT_FOUND));
+        PppoeSubscription subscription = latestRenewable(account);
+        if (subscription == null) {
+            throw new ApiException("This account has no package yet. Contact your provider.", HttpStatus.CONFLICT);
+        }
+        BigDecimal price = pppoePackageRepository.findById(subscription.getPackageId()).map(PppoePackage::getPrice).orElse(null);
+        if (price == null || price.signum() <= 0) {
+            throw new ApiException("This package has no price set. Contact your provider.", HttpStatus.CONFLICT);
+        }
+        PppoePaymentRequest request = new PppoePaymentRequest();
+        request.setCustomerId(account.getCustomerId());
+        request.setAccountId(account.getId());
+        request.setSubscriptionId(subscription.getId());
+        request.setPhoneNumber(phoneNumber);
+        request.setAmount(price);
+        return self().initiateStkPush(request);
+    }
+
+    /** A payment started from the renewal page, read by its account number (another account's is "not found"). */
+    @Transactional(readOnly = true)
+    public PppoePaymentStatusResponse getPaymentStatusForAccountNumber(String accountNumber, UUID paymentId) {
+        PppoePayment payment = pppoePaymentRepository.findById(paymentId)
+                .filter(p -> p.getAccount() != null && p.getAccount().getAccountNumber() != null
+                        && p.getAccount().getAccountNumber().equalsIgnoreCase(PppoeAccountNumbers.normalize(accountNumber)))
+                .orElseThrow(() -> new ApiException("Payment not found", HttpStatus.NOT_FOUND));
+        return getPaymentStatus(payment.getId());
     }
 
     /**

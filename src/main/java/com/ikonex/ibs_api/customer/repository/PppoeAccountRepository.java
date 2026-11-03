@@ -12,6 +12,10 @@ import java.util.UUID;
 @Repository
 public interface PppoeAccountRepository extends JpaRepository<PppoeAccount, UUID> {
     Optional<PppoeAccount> findByUsername(String username);
+
+    Optional<PppoeAccount> findByAccountNumberIgnoreCase(String accountNumber);
+
+    boolean existsByAccountNumberIgnoreCase(String accountNumber);
     List<PppoeAccount> findByUsernameIn(java.util.Collection<String> usernames);
 
     /** Lower-cased usernames of PPPoE accounts (any company) matching the given lower-cased values. */
