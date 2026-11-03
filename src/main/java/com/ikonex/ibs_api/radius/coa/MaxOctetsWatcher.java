@@ -1,5 +1,6 @@
 package com.ikonex.ibs_api.radius.coa;
 
+import com.ikonex.ibs_api.customer.service.HotspotRadiusService;
 import com.ikonex.ibs_api.customer.service.MikrotikService;
 import com.ikonex.ibs_api.networkdevice.repository.HotspotSessionRepository;
 import com.ikonex.ibs_api.networkdevice.repository.NetworkDeviceRepository;
@@ -27,6 +28,7 @@ public class MaxOctetsWatcher {
     private final MikrotikService mikrotikService;
     private final NetworkDeviceRepository networkDeviceRepository;
     private final HotspotSessionRepository hotspotSessionRepository;
+    private final HotspotRadiusService hotspotRadiusService;
     private final TenantRunner tenantRunner;
 
     @Scheduled(fixedDelay = 60_000)
@@ -107,11 +109,19 @@ public class MaxOctetsWatcher {
                         .orElse(null));
     }
 
+    /**
+     * Ends the package at its data limit. Its RADIUS login goes too: otherwise the device signs
+     * back in by MAC with a fresh allowance, and the next accounting record reopens the session.
+     */
     private void closeHotspotSession(String username, String sessionId) {
-        hotspotSessionRepository.findFirstByVoucherCodeOrderByCreatedAtDesc(username).ifPresent(session -> {
+        // the login may be the voucher code or the device's MAC
+        hotspotSessionRepository.findFirstByVoucherCodeOrderByCreatedAtDesc(username)
+                .or(() -> hotspotSessionRepository.findActiveSessionsByMacAddress(username).stream().findFirst())
+                .ifPresent(session -> {
             session.setSessionStatus("DISCONNECTED");
             session.setEndedAt(LocalDateTime.now(EAT_ZONE));
             hotspotSessionRepository.save(session);
+            hotspotRadiusService.deleteHotspotUser(session.getVoucherCode(), session.getMacAddress(), session.getClientPhone());
             log.info("[Quota] Closed hotspot session {} for voucher {} reason=QUOTA_REACHED", sessionId, username);
         });
     }

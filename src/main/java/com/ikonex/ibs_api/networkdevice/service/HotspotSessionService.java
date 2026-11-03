@@ -1438,43 +1438,57 @@ public class HotspotSessionService {
     }
 
     // ── STEP 3: Reconnection check ─────────────────────────────────────────
+    /**
+     * Asked by the portal when it opens: does this device already have paid time? A device
+     * whose MAC login did not happen by itself (after a power cut, a Wi-Fi drop) is signed back
+     * in. Only the device the serving router sees at the caller's address is signed in, so a
+     * MAC typed into the request never opens someone else's session.
+     */
+    @Transactional
     public ReconnectResponse checkReconnect(String macAddress, String ipAddress) {
-        String mac = MacUtils.normalize(macAddress);
-        Optional<HotspotSession> activeSession =
-                sessionRepository.findActiveSessionByMac(mac, LocalDateTime.now());
-
         ReconnectResponse response = new ReconnectResponse();
+        response.setHasActiveSession(false);
+        response.setMessage("No active session. Please purchase a package.");
 
-        if (activeSession.isPresent()) {
-            HotspotSession session = activeSession.get();
-            session.setIpAddress(ipAddress);
-            sessionRepository.save(session);
-
-            // force MikroTik login via RADIUS creds if session has voucherCode + real MAC+IP
-            if (session.getVoucherCode() != null && session.getIpAddress() != null
-                && session.getMacAddress() != null
-                && !session.getMacAddress().equals(session.getVoucherCode())) {
-                try {
-                    connectToDevice(session.getDevice());
-                    loginHotspotUserByVoucher(session);
-                } catch (Exception e) {
-                    log.warn("[Hotspot] Reconnect auto-login failed for voucher {}: {}", session.getVoucherCode(), e.getMessage());
-                } finally {
-                    try { mikrotikClient.disconnect(); } catch (Exception ignored) {}
-                }
-            }
-
-            long minutesLeft = ChronoUnit.MINUTES.between(LocalDateTime.now(), session.getExpiresAt());
-            response.setHasActiveSession(true);
-            response.setMessage("Welcome back! You have " + minutesLeft + " minutes remaining.");
-            response.setSession(toSessionResponse(session));
-
-            log.info("[Hotspot] Reconnect — MAC: {}, {} min left", mac, minutesLeft);
-        } else {
-            response.setHasActiveSession(false);
-            response.setMessage("No active session. Please purchase a package.");
+        String mac = safeNormalizeMac(macAddress);
+        if (mac == null || ZERO_MAC_ADDRESS.equals(mac) || ipAddress == null || ipAddress.isBlank()) {
+            return response;
+        }
+        LocalDateTime now = BusinessTime.nowEat();
+        Optional<HotspotSession> found = sessionRepository
+                .findFirstByMacAddressAndSessionStatusAndExpiresAtAfterOrderByExpiresAtDesc(mac, "ACTIVE", now);
+        if (found.isEmpty()) {
+            return response;
+        }
+        HotspotSession session = found.get();
+        NetworkDevice router = signedPortalRouter().orElse(session.getDevice());
+        if (router == null) {
+            return response;
+        }
+        if (Boolean.TRUE.equals(session.getDeviceLocked()) && session.getDevice() != null
+                && !session.getDevice().getId().equals(router.getId())) {
+            return response;
+        }
+        if (!mac.equals(resolvePhysicalMacFromRouter(router, ipAddress).orElse(null))) {
+            log.warn("[Hotspot] Reconnect refused for MAC {}: router {} does not see it at {}",
+                    mac, router.getName(), ipAddress);
+            return response;
         }
 
+        session.setDevice(router);
+        session.setIpAddress(ipAddress.trim());
+        sessionRepository.save(session);
+        // the login carries the current end time, which an outage credit may just have moved
+        syncHotspotVoucherToRadius(session);
+        loginAfterCommit(session);
+
+        long minutesLeft = Math.max(0, ChronoUnit.MINUTES.between(now, session.getExpiresAt()));
+        response.setHasActiveSession(true);
+        response.setMessage("Welcome back! You have " + minutesLeft + " minutes remaining.");
+        response.setExpiresAt(ApiTime.fromEat(session.getExpiresAt()));
+        response.setMinutesRemaining(minutesLeft);
+        response.setPackageName(session.getPackageName());
+        log.info("[Hotspot] Reconnect — MAC: {} on {}, {} min left", mac, router.getName(), minutesLeft);
         return response;
     }
 
@@ -2033,16 +2047,36 @@ public class HotspotSessionService {
                     LocalDateTime.now(ZoneId.of("Africa/Nairobi")));
         }
         if ("Start".equalsIgnoreCase(status) || "Alive".equalsIgnoreCase(status) || "Interim-Update".equalsIgnoreCase(status)) {
-            if (!"ACTIVE".equals(session.getSessionStatus()) && session.getExpiresAt() != null
-                    && session.getExpiresAt().isAfter(LocalDateTime.now())) {
+            if (resumesOnSignIn(session)) {
                 session.setSessionStatus("ACTIVE");
+                session.setEndedAt(null);
             }
         } else if ("Stop".equalsIgnoreCase(status)) {
-            session.setSessionStatus("DISCONNECTED");
-            session.setEndedAt(LocalDateTime.now());
+            // A Stop only says the device left the router: a Wi-Fi drop, a phone asleep, or a
+            // power cut (when the router boots, its Accounting-On closes every login at once).
+            // Paid time keeps running, so the session is left as it is: the device signs back in
+            // by itself, the outage credit finds it, and the expiry job ends it on time.
+            if (session.getExpiresAt() == null) {
+                session.setSessionStatus("DISCONNECTED");
+                session.setEndedAt(LocalDateTime.now());
+            }
         }
 
         sessionRepository.save(session);
+    }
+
+    /**
+     * A Start or Interim for a session that is not ACTIVE. Until November 2026 a router Stop
+     * ended a paid session (DISCONNECTED) while its time was still running; such a session is
+     * taken back when its device signs in again. A late record never brings back a session
+     * that was paused, revoked or expired, nor one staff disconnected or cut at its data limit
+     * (those have no RADIUS login left).
+     */
+    private boolean resumesOnSignIn(HotspotSession session) {
+        return "DISCONNECTED".equals(session.getSessionStatus())
+                && session.getExpiresAt() != null
+                && session.getExpiresAt().isAfter(BusinessTime.nowEat())
+                && hotspotRadiusService.hasUncappedLogin(session.getVoucherCode());
     }
 
     // ── MikroTik: ensure bandwidth profile exists ──────────────────────────

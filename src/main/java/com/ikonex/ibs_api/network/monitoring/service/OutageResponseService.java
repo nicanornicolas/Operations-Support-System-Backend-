@@ -1,6 +1,7 @@
 package com.ikonex.ibs_api.network.monitoring.service;
 
 import com.ikonex.ibs_api.common.exception.ApiException;
+import com.ikonex.ibs_api.common.util.BusinessTime;
 import com.ikonex.ibs_api.common.util.PhoneUtil;
 import com.ikonex.ibs_api.customer.service.SmsService;
 import com.ikonex.ibs_api.networkdevice.entity.HotspotSession;
@@ -106,6 +107,27 @@ public class OutageResponseService {
     @Value("${outage.sms.pppoe.enabled:${OUTAGE_SMS_PPPOE_ENABLED:true}}")
     boolean pppoeSmsEnabled = true;
 
+    /** How far back outages credited before the ledger are checked for sessions their credit missed. */
+    @Value("${outage.credit.missed-backfill-days:30}")
+    int missedBackfillDays = 30;
+
+    /**
+     * Sessions that hold paid time: running, or ended by a router Stop while their time was still
+     * running (before November 2026; still signed in to RADIUS, no data limit). A session staff
+     * disconnected, or cut at its data limit, has no RADIUS login and holds nothing.
+     */
+    private static final String HOLDS_PAID_TIME = """
+            (s.session_status = 'ACTIVE'
+             OR (s.session_status = 'DISCONNECTED'
+                 AND EXISTS (SELECT 1 FROM radcheck r WHERE r.username = s.voucher_code)
+                 AND NOT EXISTS (SELECT 1 FROM radcheck r WHERE r.username = s.voucher_code AND r.attribute = 'Max-Octets')))""";
+
+    private static final String SHIFT_COLUMNS = """
+            s.id,
+            CEIL(EXTRACT(EPOCH FROM (o.resolved_at - o.started_at)) / 60.0)::int AS shift_minutes,
+            CEIL(LEAST(EXTRACT(EPOCH FROM (o.resolved_at - o.started_at)),
+                       EXTRACT(EPOCH FROM (s.expires_at - o.started_at))) / 60.0)::int AS credit_minutes""";
+
     private record PendingOutage(UUID id, long routerId, String cause, boolean stale) {
     }
 
@@ -125,6 +147,7 @@ public class OutageResponseService {
             }
             if (creditEnabled) {
                 settleClosedOutages(company.getCode());
+                creditMissedSessions(company.getCode());
             }
         });
     }
@@ -189,20 +212,17 @@ public class OutageResponseService {
                 return null;
             }
             List<SessionShift> shifts = jdbcTemplate.query("""
-                    SELECT s.id,
-                           CEIL(EXTRACT(EPOCH FROM (o.resolved_at - o.started_at)) / 60.0)::int AS shift_minutes,
-                           CEIL(LEAST(EXTRACT(EPOCH FROM (o.resolved_at - o.started_at)),
-                                      EXTRACT(EPOCH FROM (s.expires_at - o.started_at))) / 60.0)::int AS credit_minutes
+                    SELECT %s
                     FROM network_outages o
                     JOIN network_device d ON d.router_id = o.router_idxno
                     JOIN hotspot_session s ON s.device_id = d.id
                     WHERE o.id = ?
-                      AND s.session_status = 'ACTIVE'
+                      AND %s
                       AND s.expires_at > o.started_at
                       AND COALESCE(s.started_at, s.created_at) < o.started_at
-                      AND s.outage_credit_outage_id IS DISTINCT FROM o.id
-                    """, (rs, i) -> new SessionShift(rs.getLong("id"), rs.getInt("shift_minutes"),
-                    rs.getInt("credit_minutes")), outageId);
+                      AND NOT EXISTS (SELECT 1 FROM hotspot_outage_credits c WHERE c.outage_id = o.id AND c.session_id = s.id)
+                    """.formatted(SHIFT_COLUMNS, HOLDS_PAID_TIME), (rs, i) -> new SessionShift(rs.getLong("id"),
+                    rs.getInt("shift_minutes"), rs.getInt("credit_minutes")), outageId);
             int sessions = 0;
             long minutes = 0;
             for (SessionShift shift : shifts) {
@@ -210,19 +230,18 @@ public class OutageResponseService {
                 if (session == null || session.getExpiresAt() == null || shift.shiftMinutes() <= 0) {
                     continue;
                 }
-                session.setExpiresAt(session.getExpiresAt().plusMinutes(shift.shiftMinutes()));
-                sessionRepository.save(session);
+                giveBack(session, shift.shiftMinutes(), outageId, "SETTLE");
                 jdbcTemplate.update(
                         "UPDATE hotspot_session SET outage_credit_outage_id = ?, outage_credit_minutes = ? WHERE id = ?",
                         outageId, shift.shiftMinutes(), shift.sessionId());
-                sessionService.resyncRadius(session);
                 sessions++;
                 minutes += shift.creditMinutes();
             }
+            // nothing was missed: every session holding paid time was in the query above
             jdbcTemplate.update("""
                     UPDATE network_outages
                     SET credit_status = 'APPLIED', credited_sessions = ?, credited_minutes = ?,
-                        credit_decided_at = now(), credit_decided_by = 'system'
+                        credit_decided_at = now(), credit_decided_by = 'system', missed_credit_checked_at = now()
                     WHERE id = ?
                     """, sessions, minutes, outageId);
             return new int[]{sessions, (int) Math.min(minutes, Integer.MAX_VALUE)};
@@ -239,6 +258,110 @@ public class OutageResponseService {
             jdbcTemplate.update("UPDATE network_outages SET restored_sms_at = now() WHERE id = ?", outageId);
             log.info("[OUTAGE] outage {}: restored SMS queued to {} phone number(s)", outageId, queued);
         }
+    }
+
+    /**
+     * Gives back the time an outage's credit missed, once per outage. Until November 2026 a
+     * router Stop marked a paid session DISCONNECTED and the credit took only ACTIVE sessions;
+     * after a power cut the router's Accounting-On had ended every login on it by the time the
+     * credit ran, so most of the site got nothing back.
+     * <p>
+     * A session whose last recorded credit is for this outage or a later one is left alone:
+     * before the ledger only the last credit was kept, so whether it also had this one cannot
+     * be told, and giving it twice is worse than not at all. A session that ran out while the
+     * time was owed runs again if the time given back reaches past now; otherwise there is
+     * nothing left to give and it is only counted.
+     */
+    private void creditMissedSessions(String companyCode) {
+        List<UUID> due = jdbcTemplate.queryForList("""
+                SELECT id FROM network_outages
+                WHERE lower(company_id) = lower(?) AND detected_by = 'PROBE' AND cause = 'POWER_LOSS'
+                  AND credit_status = 'APPLIED' AND missed_credit_checked_at IS NULL
+                  AND resolved_at > %s - make_interval(days => ?)
+                ORDER BY started_at
+                """.formatted(EAT_NOW), UUID.class, companyCode, missedBackfillDays);
+        for (UUID outageId : due) {
+            try {
+                creditMissed(outageId, companyCode);
+            } catch (RuntimeException ex) {
+                log.error("[OUTAGE] could not give back missed time for outage {}: {}", outageId, ex.getMessage(), ex);
+            }
+        }
+    }
+
+    private void creditMissed(UUID outageId, String companyCode) {
+        long[] totals = transactionTemplate.execute(tx -> {
+            List<String> status = jdbcTemplate.queryForList("""
+                    SELECT credit_status FROM network_outages
+                    WHERE id = ? AND missed_credit_checked_at IS NULL FOR UPDATE
+                    """, String.class, outageId);
+            if (status.isEmpty() || !"APPLIED".equals(status.get(0))) {
+                return null;
+            }
+            List<SessionShift> shifts = jdbcTemplate.query("""
+                    SELECT %s
+                    FROM network_outages o
+                    JOIN network_device d ON d.router_id = o.router_idxno
+                    JOIN hotspot_session s ON s.device_id = d.id
+                    WHERE o.id = ?
+                      AND (%s OR s.session_status = 'EXPIRED')
+                      AND s.expires_at > o.started_at
+                      AND COALESCE(s.started_at, s.created_at) < o.started_at
+                      AND NOT EXISTS (SELECT 1 FROM hotspot_outage_credits c WHERE c.outage_id = o.id AND c.session_id = s.id)
+                      AND NOT EXISTS (SELECT 1 FROM network_outages x
+                                      WHERE x.id = s.outage_credit_outage_id AND x.started_at >= o.started_at)
+                    """.formatted(SHIFT_COLUMNS, HOLDS_PAID_TIME), (rs, i) -> new SessionShift(rs.getLong("id"),
+                    rs.getInt("shift_minutes"), rs.getInt("credit_minutes")), outageId);
+            LocalDateTime now = BusinessTime.nowEat();
+            long sessions = 0;
+            long minutes = 0;
+            long tooLate = 0;
+            for (SessionShift shift : shifts) {
+                HotspotSession session = sessionRepository.findById(shift.sessionId()).orElse(null);
+                if (session == null || session.getExpiresAt() == null || shift.shiftMinutes() <= 0) {
+                    continue;
+                }
+                if (!"ACTIVE".equals(session.getSessionStatus())
+                        && !session.getExpiresAt().plusMinutes(shift.shiftMinutes()).isAfter(now)) {
+                    tooLate++;
+                    continue;
+                }
+                giveBack(session, shift.shiftMinutes(), outageId, "MISSED");
+                sessions++;
+                minutes += shift.creditMinutes();
+            }
+            jdbcTemplate.update("""
+                    UPDATE network_outages
+                    SET credited_sessions = credited_sessions + ?, credited_minutes = credited_minutes + ?,
+                        missed_credit_checked_at = now()
+                    WHERE id = ?
+                    """, sessions, minutes, outageId);
+            return new long[]{sessions, minutes, tooLate};
+        });
+        if (totals != null) {
+            log.warn("[OUTAGE] outage {} ({}): missed time given back to {} session(s), {} minute(s); "
+                    + "{} session(s) ran out too long ago to gain anything", outageId, companyCode, totals[0], totals[1], totals[2]);
+        }
+    }
+
+    /**
+     * Moves the session's end later and records the credit. A session ended by a router Stop,
+     * or one that ran out while the time was owed, runs again; its RADIUS login is rewritten
+     * with the new end, so the device signs back in by itself.
+     */
+    private void giveBack(HotspotSession session, int minutes, UUID outageId, String source) {
+        session.setExpiresAt(session.getExpiresAt().plusMinutes(minutes));
+        if (!"ACTIVE".equals(session.getSessionStatus())) {
+            session.setSessionStatus("ACTIVE");
+            session.setEndedAt(null);
+        }
+        sessionRepository.save(session);
+        jdbcTemplate.update("""
+                INSERT INTO hotspot_outage_credits (outage_id, session_id, tenant_id, minutes, source)
+                SELECT ?, id, tenant_id, ?, ? FROM hotspot_session WHERE id = ?
+                ON CONFLICT DO NOTHING
+                """, outageId, minutes, source, session.getId());
+        sessionService.resyncRadius(session);
     }
 
     private void decide(UUID outageId, String creditStatus, String actor) {
@@ -304,8 +427,9 @@ public class OutageResponseService {
     /** The "service is back" SMS: only phone numbers whose session was given time back for this outage. */
     private int queueToCredited(UUID outageId, String companyCode, String text) {
         List<String> phones = jdbcTemplate.queryForList("""
-                SELECT DISTINCT COALESCE(NULLIF(btrim(payer_phone), ''), client_phone)
-                FROM hotspot_session WHERE outage_credit_outage_id = ?
+                SELECT DISTINCT COALESCE(NULLIF(btrim(s.payer_phone), ''), s.client_phone)
+                FROM hotspot_outage_credits c JOIN hotspot_session s ON s.id = c.session_id
+                WHERE c.outage_id = ? AND c.source = 'SETTLE'
                 """, String.class, outageId);
         Set<String> seen = new LinkedHashSet<>();
         int queued = 0;
@@ -396,10 +520,10 @@ public class OutageResponseService {
             int count = 0;
             if ("APPLIED".equals(status.get(0))) {
                 List<Map<String, Object>> credited = jdbcTemplate.queryForList(
-                        "SELECT id, outage_credit_minutes FROM hotspot_session WHERE outage_credit_outage_id = ?", outageId);
+                        "SELECT session_id, minutes FROM hotspot_outage_credits WHERE outage_id = ?", outageId);
                 for (Map<String, Object> row : credited) {
-                    long sessionId = ((Number) row.get("id")).longValue();
-                    int minutes = row.get("outage_credit_minutes") == null ? 0 : ((Number) row.get("outage_credit_minutes")).intValue();
+                    long sessionId = ((Number) row.get("session_id")).longValue();
+                    int minutes = row.get("minutes") == null ? 0 : ((Number) row.get("minutes")).intValue();
                     HotspotSession session = sessionRepository.findById(sessionId).orElse(null);
                     if (session != null && minutes > 0 && session.getExpiresAt() != null
                             && "ACTIVE".equals(session.getSessionStatus())) {
@@ -408,10 +532,12 @@ public class OutageResponseService {
                         sessionService.resyncRadius(session);
                         count++;
                     }
-                    jdbcTemplate.update(
-                            "UPDATE hotspot_session SET outage_credit_outage_id = NULL, outage_credit_minutes = NULL WHERE id = ?",
-                            sessionId);
+                    jdbcTemplate.update("""
+                            UPDATE hotspot_session SET outage_credit_outage_id = NULL, outage_credit_minutes = NULL
+                            WHERE id = ? AND outage_credit_outage_id = ?
+                            """, sessionId, outageId);
                 }
+                jdbcTemplate.update("DELETE FROM hotspot_outage_credits WHERE outage_id = ?", outageId);
             }
             jdbcTemplate.update("""
                     UPDATE network_outages
