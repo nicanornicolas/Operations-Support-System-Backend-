@@ -81,37 +81,6 @@ public class ScriptTemplateEngine {
     public String compile(ScriptParameters p) {
         validateProvisioningConfiguration();
         String certificate = p.checkCertificate() ? "yes" : "no";
-        StringBuilder script = new StringBuilder(BASE);
-        script.append(downlinkSection(p.vpnIp(), p.downlinkInterfaces()));
-        if (p.hotspot()) {
-            script.append(HOTSPOT);
-            for (String host : p.portalHosts()) {
-                String h = q(host);
-                script.append("/ip hotspot walled-garden add dst-host=\"*").append(h).append("*\" comment=\"IBS portal\"\n");
-                script.append("/ip hotspot walled-garden ip add action=accept dst-host=\"").append(h).append("\" comment=\"IBS portal\"\n");
-            }
-            for (String host : WALLED_GARDEN_HOSTS) {
-                script.append("/ip hotspot walled-garden add dst-host=\"").append(host).append("\" comment=\"IBS payment\"\n");
-            }
-            if (endpointHost().matches("^\\d{1,3}(\\.\\d{1,3}){3}$")) {
-                script.append("/ip hotspot walled-garden ip add action=accept dst-address=").append(endpointHost()).append(" comment=\"IBS server\"\n");
-            }
-            for (String cidr : walledGardenCidrs.split(",")) {
-                if (cidr.trim().matches("^\\d{1,3}(\\.\\d{1,3}){3}(/\\d{1,2})?$")) {
-                    script.append("/ip hotspot walled-garden ip add action=accept dst-address=").append(cidr.trim()).append(" comment=\"IBS payment\"\n");
-                }
-            }
-        }
-        if (p.pppoe()) {
-            script.append(PPPOE);
-        }
-        script.append(RADIUS_AND_FIREWALL);
-        if (p.hotspot()) {
-            script.append(p.loginPageUrl() == null || p.loginPageUrl().isBlank()
-                    ? ":log warning \"IBS ZTP: no hotspot login page was issued; sync hotspot files from the dashboard\"\n"
-                    : LOGIN_PAGE);
-        }
-        script.append(FINISH);
         Map<String, String> values = new LinkedHashMap<>();
         values.put("identity", q(p.identity()));
         values.put("apiUser", q(p.apiUsername()));
@@ -134,11 +103,79 @@ public class ScriptTemplateEngine {
         values.put("certificate", certificate);
         values.put("loginPageUrl", q(p.loginPageUrl()));
         values.put("completionUrl", q(p.completionUrl()));
-        String rendered = script.toString();
+
+        StringBuilder script = new StringBuilder(BASE);
+        script.append(downlinkSection(p.vpnIp(), p.downlinkInterfaces()));
+        if (p.hotspot()) {
+            // The hotspot lines run only where this RouterOS has a hotspot (see whereHotspot). The
+            // subscriber network (gateway address, pool, DHCP) is built either way, after the old
+            // hotspot that uses the pool is gone.
+            script.append(HOTSPOT_PROBE);
+            script.append(whereHotspot(fill(HOTSPOT_TEARDOWN, values)));
+            script.append(SUBSCRIBER_NETWORK);
+            StringBuilder hotspot = new StringBuilder(HOTSPOT);
+            for (String host : p.portalHosts()) {
+                String h = q(host);
+                hotspot.append("/ip hotspot walled-garden add dst-host=\"*").append(h).append("*\" comment=\"IBS portal\"\n");
+                hotspot.append("/ip hotspot walled-garden ip add action=accept dst-host=\"").append(h).append("\" comment=\"IBS portal\"\n");
+            }
+            for (String host : WALLED_GARDEN_HOSTS) {
+                hotspot.append("/ip hotspot walled-garden add dst-host=\"").append(host).append("\" comment=\"IBS payment\"\n");
+            }
+            if (endpointHost().matches("^\\d{1,3}(\\.\\d{1,3}){3}$")) {
+                hotspot.append("/ip hotspot walled-garden ip add action=accept dst-address=").append(endpointHost()).append(" comment=\"IBS server\"\n");
+            }
+            for (String cidr : walledGardenCidrs.split(",")) {
+                if (cidr.trim().matches("^\\d{1,3}(\\.\\d{1,3}){3}(/\\d{1,2})?$")) {
+                    hotspot.append("/ip hotspot walled-garden ip add action=accept dst-address=").append(cidr.trim()).append(" comment=\"IBS payment\"\n");
+                }
+            }
+            script.append(whereHotspot(fill(hotspot.toString(), values)));
+        }
+        if (p.pppoe()) {
+            script.append(PPPOE);
+        }
+        script.append(RADIUS_AND_FIREWALL);
+        if (p.hotspot()) {
+            script.append(p.loginPageUrl() == null || p.loginPageUrl().isBlank()
+                    ? ":log warning \"IBS ZTP: no hotspot login page was issued; sync hotspot files from the dashboard\"\n"
+                    : whereHotspot(fill(LOGIN_PAGE, values)));
+        }
+        script.append(FINISH);
+        return fill(script.toString(), values);
+    }
+
+    private static String fill(String text, Map<String, String> values) {
+        String rendered = text;
         for (Map.Entry<String, String> value : values.entrySet()) {
             rendered = rendered.replace("{{" + value.getKey() + "}}", value.getValue());
         }
         return rendered;
+    }
+
+    /**
+     * Runs a piece of hotspot configuration only where this RouterOS has a hotspot. Some RouterOS 7
+     * builds for small routers (hAP lite RB941, smips) have no /ip hotspot menu, and a hotspot line
+     * written straight into the file is refused as the line is read, before any on-error can catch
+     * it: the import stopped there, before PPPoE, RADIUS, the firewall and the completion report
+     * (seen 2026-11-03, RouterOS 7.20.8). Here the lines are compiled on the router with :parse only
+     * after the probe found the menu. The piece cannot see the script's other :local variables.
+     */
+    static String whereHotspot(String body) {
+        // comments stay readable above the block; only commands go into the parsed text
+        StringBuilder comments = new StringBuilder();
+        StringBuilder commands = new StringBuilder();
+        for (String line : body.replace("\r", "").split("\n")) {
+            if (line.isBlank()) continue;
+            (line.trim().startsWith("#") ? comments : commands).append(line).append('\n');
+        }
+        String escaped = commands.toString().replace("\\", "\\\\").replace("\"", "\\\"").replace("$", "\\$")
+                .replace("\n", "\\n");
+        return "\n" + comments
+                + ":if ($ibsHasHotspot) do={\n"
+                + "    :local ibsSection [:parse \"" + escaped + "\"]\n"
+                + "    $ibsSection\n"
+                + "}\n";
     }
 
     private static final List<String> WALLED_GARDEN_HOSTS = List.of("*.safaricom.co.ke", "*.safaricom.com");
@@ -263,13 +300,23 @@ public class ScriptTemplateEngine {
 }
 """;
 
-    private static final String HOTSPOT = """
+    private static final String HOTSPOT_PROBE = """
 
-# 6. Hotspot on the subscriber bridge, with MAC sign-in for devices that have no browser
-:local hsDir "hotspot"
-:if ([:len [/file find name="flash"]] > 0) do={ :set hsDir "flash/hotspot" }
+# 6. Hotspot on the subscriber bridge, with MAC sign-in for devices that have no browser.
+# Only where this RouterOS has a hotspot: the subscriber network below is built either way.
+:local ibsHasHotspot true
+:do { :local ibsProbe [:parse "/ip hotspot print count-only"]; $ibsProbe } on-error={ :set ibsHasHotspot false }
+:if (!$ibsHasHotspot) do={ :log warning "IBS ZTP: this RouterOS has no hotspot menu; the hotspot is skipped, the subscriber network, PPPoE and the rest carry on" }
+""";
+
+    /** The old hotspot goes first: it holds the address pool the network below replaces. */
+    private static final String HOTSPOT_TEARDOWN = """
 :do { /ip hotspot remove [find] } on-error={}
 :do { /ip hotspot profile remove [find name="hsprof-ibs"] } on-error={}
+""";
+
+    private static final String SUBSCRIBER_NETWORK = """
+# 6a. The subscriber network on the bridge: gateway address, address pool and DHCP
 :do { /ip dhcp-server remove [find interface="bridge-subscribers"] } on-error={}
 :do { /ip dhcp-server network remove [find address="{{hs}}.0/24"] } on-error={}
 :do { /ip address remove [find interface="bridge-subscribers"] } on-error={}
@@ -278,6 +325,12 @@ public class ScriptTemplateEngine {
 /ip address add address={{hs}}.1/24 interface="bridge-subscribers" comment="IBS hotspot gateway"
 /ip dhcp-server network add address={{hs}}.0/24 gateway={{hs}}.1 dns-server={{hs}}.1 comment="IBS hotspot"
 /ip dhcp-server add name="hs-dhcp" interface="bridge-subscribers" address-pool="hs-pool" lease-time=1h disabled=no
+""";
+
+    private static final String HOTSPOT = """
+# 6b. The hotspot and its walled garden
+:local hsDir "hotspot"
+:if ([:len [/file find name="flash"]] > 0) do={ :set hsDir "flash/hotspot" }
 /ip hotspot profile add name="hsprof-ibs" hotspot-address={{hs}}.1 html-directory=$hsDir login-by=cookie,http-pap,http-chap,mac mac-auth-mode=mac-as-username-and-password radius-mac-format=XX:XX:XX:XX:XX:XX http-cookie-lifetime=3d use-radius=yes radius-accounting=yes radius-interim-update=5m
 /ip hotspot add name="hotspot-ibs" interface="bridge-subscribers" profile="hsprof-ibs" address-pool="hs-pool" disabled=no
 :do { /ip hotspot walled-garden remove [find dynamic=no] } on-error={}
@@ -340,6 +393,8 @@ public class ScriptTemplateEngine {
 
 # 10. This router's own hotspot login page (signed router id; valid for this router only)
 :delay 3s
+:local hsDir "hotspot"
+:if ([:len [/file find name="flash"]] > 0) do={ :set hsDir "flash/hotspot" }
 :do { /tool fetch url="{{loginPageUrl}}" dst-path=($hsDir . "/login.html") check-certificate={{certificate}} } on-error={ :log error "IBS ZTP: the hotspot login page could not be fetched; sync hotspot files from the dashboard" }
 """;
 
