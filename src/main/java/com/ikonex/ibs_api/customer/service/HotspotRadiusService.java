@@ -337,6 +337,22 @@ public class HotspotRadiusService {
         log.info("[Hotspot-Radius] Created RADIUS users batch of size: {} with PAP/CHAP/MS-CHAPv2 password forms", requests.size());
     }
 
+    /**
+     * True when the voucher can still sign in through RADIUS and has no data limit. Staff
+     * disconnects and data-limit cut-offs remove the login, so a session that still has one
+     * was ended by the network (a router Stop), not by a decision.
+     */
+    public boolean hasUncappedLogin(String voucherCode) {
+        if (voucherCode == null || voucherCode.isBlank()) {
+            return false;
+        }
+        Boolean found = jdbcTemplate.queryForObject("""
+                SELECT EXISTS (SELECT 1 FROM radcheck WHERE username = ?)
+                   AND NOT EXISTS (SELECT 1 FROM radcheck WHERE username = ? AND attribute = 'Max-Octets')
+                """, Boolean.class, voucherCode, voucherCode);
+        return Boolean.TRUE.equals(found);
+    }
+
     public void deleteHotspotUser(String voucherCode) {
         deleteHotspotUser(voucherCode, null, null);
     }

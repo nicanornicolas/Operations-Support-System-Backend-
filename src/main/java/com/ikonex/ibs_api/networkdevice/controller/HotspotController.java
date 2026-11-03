@@ -308,10 +308,14 @@ public class HotspotController {
                 sessionService.getPrintableVouchers(voucherBatchId, stationId, companyId));
     }
 
-    @Operation(summary = "Check reconnect status for a device (public)")
+    @Operation(summary = "Check reconnect status for a device and sign it back in (public)",
+            description = "Anonymous; same per-IP rate limit as voucher activation. A device with paid time "
+                    + "left is signed back in when the serving router sees its MAC at clientIp.")
     @PostMapping("/reconnect")
     @PublicEndpoint("POST /api/v1/hotspot/reconnect — captive-portal reconnect status")
-    public ResponseEntity<ApiResponse<ReconnectResponse>> checkReconnect(@RequestBody HotspotConnectRequest request) {
+    public ResponseEntity<ApiResponse<ReconnectResponse>> checkReconnect(@RequestBody HotspotConnectRequest request,
+                                                                         HttpServletRequest servletRequest) {
+        publicVoucherRateLimiter.check(servletRequest);
         ReconnectResponse response = sessionService.checkReconnect(request.getMacAddress(), request.getClientIp());
         return ResponseFactory.success(response.getMessage(), response);
     }

@@ -17,9 +17,9 @@ import java.util.Optional;
 @Repository
 public interface HotspotSessionRepository extends JpaRepository<HotspotSession, Long>, JpaSpecificationExecutor<HotspotSession> {
 
-    @Query("SELECT s FROM HotspotSession s WHERE s.macAddress = :mac " +
-           "AND s.sessionStatus = 'ACTIVE' AND s.expiresAt > :now")
-    Optional<HotspotSession> findActiveSessionByMac(String mac, LocalDateTime now);
+    /** The session ending last, when a device holds more than one (it paid again). */
+    Optional<HotspotSession> findFirstByMacAddressAndSessionStatusAndExpiresAtAfterOrderByExpiresAtDesc(
+            String macAddress, String sessionStatus, LocalDateTime now);
 
     @Query("SELECT s FROM HotspotSession s WHERE s.payerPhone = :phone " +
            "AND s.sessionStatus = 'PENDING' ORDER BY s.createdAt DESC")
