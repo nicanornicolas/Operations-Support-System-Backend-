@@ -42,10 +42,32 @@ class ScriptTemplateEngineTest {
         assertEquals("session-a", claims.getId());
     }
 
+    /** The script with every guarded hotspot block written out as the router runs it after :parse. */
+    private static String decoded(String script) {
+        String open = ":local ibsSection [:parse \"";
+        StringBuilder out = new StringBuilder();
+        int from = 0;
+        for (int start = script.indexOf(open); start >= 0; start = script.indexOf(open, from)) {
+            out.append(script, from, start);
+            int i = start + open.length();
+            for (; script.charAt(i) != '"'; i++) {
+                char c = script.charAt(i);
+                if (c == '\\') {
+                    char n = script.charAt(++i);
+                    out.append(n == 'n' ? '\n' : n);
+                } else {
+                    out.append(c);
+                }
+            }
+            from = i + 2; // past the closing quote and bracket
+        }
+        return out.append(script.substring(from)).toString();
+    }
+
     @Test
     void rendersTheFlatBridgeProfileWithEscapedValues() {
-        String script = configured().compile(parameters(true, true,
-                "https://api.example.test/api/v1/hotspot/branding/router/rid/login.html?sig=s"));
+        String script = decoded(configured().compile(parameters(true, true,
+                "https://api.example.test/api/v1/hotspot/branding/router/rid/login.html?sig=s")));
 
         assertFalse(script.contains("{{"), "every placeholder is filled in");
         assertTrue(script.contains("/system identity set name=\"edge-\\\"one\""));
@@ -91,7 +113,7 @@ class ScriptTemplateEngineTest {
 
     @Test
     void everyRemovalIsGuarded() {
-        String script = configured().compile(parameters(true, true, "https://api.example.test/login.html"));
+        String script = decoded(configured().compile(parameters(true, true, "https://api.example.test/login.html")));
         for (String line : script.split("\n")) {
             if (!line.startsWith("#") && line.contains(" remove ")) {
                 assertTrue(line.trim().startsWith(":do {") && line.contains("on-error={"), "unguarded removal: " + line);
@@ -109,6 +131,85 @@ class ScriptTemplateEngineTest {
         String hotspotOnly = configured().compile(parameters(true, false, null));
         assertFalse(hotspotOnly.contains("pppoe-server"));
         assertTrue(hotspotOnly.contains("no hotspot login page was issued"));
+    }
+
+    @Test
+    void everyHotspotLineRunsOnlyWhereTheRouterHasAHotspot() {
+        // hAP lite RB941 on RouterOS 7.20.8 smips has no /ip hotspot menu: an unguarded hotspot line
+        // stopped the import before PPPoE, RADIUS, the firewall and the completion report
+        String script = configured().compile(parameters(true, true, "https://api.example.test/login.html"));
+        for (String line : script.split("\n")) {
+            if (line.contains("/ip hotspot") && !line.trim().startsWith("#")) {
+                assertTrue(line.contains(":parse \""), "hotspot line outside a guarded block: " + line);
+            }
+        }
+        assertTrue(script.contains(":do { :local ibsProbe [:parse \"/ip hotspot print count-only\"]; $ibsProbe } "
+                + "on-error={ :set ibsHasHotspot false }"));
+        assertTrue(script.contains("this RouterOS has no hotspot"));
+        assertTrue(script.indexOf("ibsHasHotspot true") < script.indexOf(":if ($ibsHasHotspot)"));
+        // PPPoE, RADIUS, the firewall and the report are outside every guard
+        for (String marker : List.of("/interface pppoe-server server add", "/radius add", "/ip firewall nat add", "bootstrap/complete")) {
+            assertFalse(lineOf(script, marker).contains(":parse"), marker + " must run on every router");
+        }
+    }
+
+    @Test
+    void theSubscriberNetworkIsBuiltOnEveryRouterAfterTheOldHotspotIsGone() {
+        String script = configured().compile(parameters(true, true, "https://api.example.test/login.html"));
+        // gateway address, pool and DHCP are plain lines: a router without a hotspot still serves the bridge
+        for (String marker : List.of("/ip pool add name=\"hs-pool\"", "/ip address add address=10.50.50.1/24 interface=\"bridge-subscribers\"",
+                "/ip dhcp-server add name=\"hs-dhcp\" interface=\"bridge-subscribers\"",
+                "/ip dhcp-server network add address=10.50.50.0/24")) {
+            assertTrue(script.contains(marker), "missing or guarded: " + marker);
+            assertFalse(lineOf(script, marker).contains(":parse"), marker + " must not be guarded");
+        }
+        // the old hotspot holds the pool, so it is removed (guarded) before the pool is replaced,
+        // and the new hotspot is made after the pool exists
+        String plain = decoded(script);
+        assertTrue(plain.indexOf("/ip hotspot remove [find]") < plain.indexOf(":do { /ip pool remove [find name=\"hs-pool\"]"));
+        assertTrue(plain.indexOf("/ip pool add name=\"hs-pool\"") < plain.indexOf("/ip hotspot add name=\"hotspot-ibs\""));
+    }
+
+    @Test
+    void aRouterWithoutAHotspotSaysSoInItsReport() {
+        String script = configured().compile(parameters(true, true, "https://api.example.test/login.html"));
+        assertTrue(script.contains(":local ibsReport \"https://api.example.test/api/v1/provision/bootstrap/complete?token=abc\"\n"
+                + ":if (!$ibsHasHotspot) do={ :set ibsReport ($ibsReport . \"&hotspot=none\") }\n"
+                + ":do { /tool fetch url=$ibsReport keep-result=no"));
+
+        String pppoeOnly = configured().compile(parameters(false, true, null));
+        assertFalse(pppoeOnly.contains("ibsHasHotspot"), "no probe, nothing to report");
+        assertTrue(pppoeOnly.contains(":do { /tool fetch url=$ibsReport keep-result=no"));
+    }
+
+    @Test
+    void anOlderRouterOsStopsBeforeTheFirstChange() {
+        String script = configured().compile(parameters(true, true, null));
+        int check = script.indexOf("IBS ZTP bootstrap rejected (ROUTEROS_TOO_OLD)");
+        assertTrue(check > 0 && check < script.indexOf("# 0. The uplink"), "checked before anything else runs");
+        assertTrue(script.contains(":error \"IBS ZTP: RouterOS 7 is required\""));
+    }
+
+    @Test
+    void thePreflightShowsTheVersionFirst() {
+        String preflight = ScriptTemplateEngine.preflightCommand(List.of());
+        assertTrue(preflight.startsWith(":local v [/system resource get version]; :put (\"RouterOS: \" . $v); "));
+        assertTrue(preflight.contains("STOP: this router needs RouterOS 7.14 or later"));
+    }
+
+    @Test
+    void aGuardedBlockIsEscapedForRouterOs() {
+        String block = ScriptTemplateEngine.whereHotspot("# a note\n:local hsDir \"hotspot\"\n/x set a=$hsDir b=\"c\\\\d\"\n");
+        assertTrue(block.contains("# a note\n:if ($ibsHasHotspot) do={"), "comments stay outside the parsed text");
+        assertTrue(block.contains("[:parse \":local hsDir \\\"hotspot\\\"\\n/x set a=\\$hsDir b=\\\"c\\\\\\\\d\\\"\\n\"]"));
+        assertTrue(decoded(block).contains(":local hsDir \"hotspot\"\n/x set a=$hsDir b=\"c\\\\d\"\n"));
+    }
+
+    private static String lineOf(String script, String marker) {
+        for (String line : script.split("\n")) {
+            if (line.contains(marker)) return line;
+        }
+        return "";
     }
 
     @Test

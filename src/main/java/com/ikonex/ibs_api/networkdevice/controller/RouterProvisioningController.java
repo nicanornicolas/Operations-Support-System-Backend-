@@ -49,14 +49,20 @@ public class RouterProvisioningController {
     }
     @GetMapping(value = "/bootstrap", produces = MediaType.TEXT_PLAIN_VALUE)
     @PublicEndpoint("GET /api/v1/provision/bootstrap — RouterOS one-shot bootstrap script fetch (token in query)")
-    public ResponseEntity<String> bootstrap(@RequestParam String token) {
-        String script = forTokenCompany(token, "ztp:bootstrap", () -> service.deliverProvisioningScript(token), service.rejection());
+    public ResponseEntity<String> bootstrap(@RequestParam String token,
+                                            @RequestParam(name = "ros", required = false) String routerOsVersion) {
+        // ros: the router's RouterOS version, sent by commands issued since version detection; older ones omit it
+        String script = forTokenCompany(token, "ztp:bootstrap",
+                () -> service.deliverProvisioningScript(token, routerOsVersion), service.rejection());
         return ResponseEntity.ok().header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=ibs-init.rsc").body(script);
     }
     @GetMapping(value = "/bootstrap/complete", produces = MediaType.TEXT_PLAIN_VALUE)
     @PublicEndpoint("GET /api/v1/provision/bootstrap/complete — last line of the RouterOS bootstrap script (token in query)")
-    public ResponseEntity<String> complete(@RequestParam String token) {
-        boolean done = forTokenCompany(token, "ztp:complete", () -> service.completeProvisioning(token), false);
+    public ResponseEntity<String> complete(@RequestParam String token,
+                                           @RequestParam(name = "hotspot", required = false) String hotspot) {
+        // hotspot=none: the router has no hotspot menu and the script skipped the hotspot
+        boolean noHotspot = "none".equalsIgnoreCase(hotspot);
+        boolean done = forTokenCompany(token, "ztp:complete", () -> service.completeProvisioning(token, noHotspot), false);
         return done ? ResponseEntity.ok("ok") : ResponseEntity.status(HttpStatus.GONE).body("rejected");
     }
     /** The router has no sign-in: the request runs under the company its token was issued for. */
