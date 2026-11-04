@@ -183,12 +183,12 @@ public class InvestorPortfolioService {
         Map<UUID, List<Statement>> statements = new HashMap<>();
         jdbc.query("""
                 SELECT agreement_id, snapshot_number, period_year_month, hotspot_gross_revenue, active_pppoe_subscribers,
-                       total_maintenance_due, status
+                       total_maintenance_due, status, id
                   FROM investor_billing_snapshots WHERE investor_id = ?%s
                  ORDER BY period_year_month DESC
                 """.formatted(tenant == null ? "" : " AND company_id = '" + tenant + "'"), rs -> {
             statements.computeIfAbsent(rs.getObject(1, UUID.class), k -> new ArrayList<>()).add(new Statement(
-                    rs.getString(2), rs.getString(3), rs.getBigDecimal(4), rs.getInt(5), rs.getBigDecimal(6), rs.getString(7)));
+                    rs.getObject(8, UUID.class), rs.getString(2), rs.getString(3), rs.getBigDecimal(4), rs.getInt(5), rs.getBigDecimal(6), rs.getString(7)));
         }, investorId);
         Map<UUID, String[]> companies = new HashMap<>();
         jdbc.query("SELECT id, code, name FROM companies", rs -> {
