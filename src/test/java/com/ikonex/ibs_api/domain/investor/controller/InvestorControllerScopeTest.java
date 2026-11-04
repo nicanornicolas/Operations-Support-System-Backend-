@@ -35,7 +35,9 @@ class InvestorControllerScopeTest {
     private final InvestorService service = mock(InvestorService.class);
     private final InvestorController controller = new InvestorController(service,
             mock(com.ikonex.ibs_api.domain.investor.service.InvestorRouterViewService.class),
-            mock(com.ikonex.ibs_api.domain.investor.service.InvestorPortfolioService.class));
+            mock(com.ikonex.ibs_api.domain.investor.service.InvestorPortfolioService.class),
+            mock(com.ikonex.ibs_api.domain.investor.service.InvestorStatementPdfService.class),
+            mock(com.ikonex.ibs_api.domain.investor.service.InvestorMessageService.class));
 
     @AfterEach
     void clear() {

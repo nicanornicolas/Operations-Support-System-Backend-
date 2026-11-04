@@ -123,7 +123,8 @@ public record InvestorPortfolio(
     public record Rule(String serviceType, String calculationBasis, BigDecimal rate) {
     }
 
-    public record Statement(String number, String period, BigDecimal hotspotGross, int pppoePayers,
+    /** {@code id}: the statement's PDF is at .../statements/{id}/pdf. */
+    public record Statement(UUID id, String number, String period, BigDecimal hotspotGross, int pppoePayers,
                             BigDecimal fee, String status) {
     }
 

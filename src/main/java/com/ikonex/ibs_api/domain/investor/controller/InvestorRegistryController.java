@@ -62,6 +62,26 @@ public class InvestorRegistryController {
     private final CompanyAssignment companyAssignment;
     private final TenantRegistry tenantRegistry;
     private final com.ikonex.ibs_api.domain.investor.service.InvestorPortfolioService portfolioService;
+    private final com.ikonex.ibs_api.domain.investor.service.InvestorMessageService messageService;
+    private final com.ikonex.ibs_api.domain.investor.service.InvestorStatementPdfService statementPdf;
+
+    /** A message to investors: email and/or text. {@code companyCode}: whose SMS account carries the texts. */
+    public record MessageRequest(String subject, String body, String smsText, Boolean email, Boolean sms,
+                                 String companyCode) {
+        com.ikonex.ibs_api.domain.investor.service.InvestorMessageService.Message message() {
+            return new com.ikonex.ibs_api.domain.investor.service.InvestorMessageService.Message(subject, body, smsText,
+                    Boolean.TRUE.equals(email), Boolean.TRUE.equals(sms));
+        }
+
+        /** The company named, else the one selected in the top bar, else none (the investor's own). */
+        String company() {
+            if (companyCode != null && !companyCode.isBlank()) {
+                return companyCode.trim();
+            }
+            String selected = com.ikonex.ibs_api.security.context.TenantContext.getCompanyCode();
+            return selected == null || selected.isBlank() ? null : selected.trim();
+        }
+    }
 
     // ---- register ----
 
@@ -218,6 +238,55 @@ public class InvestorRegistryController {
         UUID company = tenantRegistry.getId(companyAssignment.resolveForNewRecord(null));
         int[] result = billingScheduler.runForCompany(company, period);
         return ok(new BillingRunResult(period.toString(), result[0], result[1]));
+    }
+
+    // ---- messages to investors (SYSADMIN) ----
+
+    @PostMapping("/{investorId}/messages")
+    @RequiresPermission(menu = "nav-finance_investors", action = Action.CREATE)
+    @PreAuthorize("hasRole('SYSADMIN')")
+    @PlatformWrite("An investor belongs to the platform; texts go under the company named or the investor's own.")
+    public ResponseEntity<ApiResponse<com.ikonex.ibs_api.domain.investor.service.InvestorMessageService.SendResult>> message(
+            @PathVariable UUID investorId, @RequestBody MessageRequest request) {
+        return created(messageService.sendToInvestor(investorId, request.company(), request.message()));
+    }
+
+    /** Every active investor linked to the company named, or to the one selected in the top bar. */
+    @PostMapping("/messages")
+    @RequiresPermission(menu = "nav-finance_investors", action = Action.CREATE)
+    @PreAuthorize("hasRole('SYSADMIN')")
+    @PlatformWrite("An investor belongs to the platform; texts go under the company whose investors are written to.")
+    public ResponseEntity<ApiResponse<com.ikonex.ibs_api.domain.investor.service.InvestorMessageService.SendResult>> messageAll(
+            @RequestBody MessageRequest request) {
+        return created(messageService.sendToCompanyInvestors(request.company(), request.message()));
+    }
+
+    @GetMapping("/{investorId}/messages")
+    @RequiresPermission(menu = "nav-finance_investors", action = Action.VIEW)
+    @PreAuthorize("hasRole('SYSADMIN')")
+    public ResponseEntity<ApiResponse<List<com.ikonex.ibs_api.domain.investor.service.InvestorMessageService.Sent>>> messages(
+            @PathVariable UUID investorId) {
+        return ok(messageService.history(investorId));
+    }
+
+    // ---- month-end statement as a PDF: SYSADMIN any, company admin their company's ----
+
+    @GetMapping("/statements/{statementId}/pdf")
+    @RequiresPermission(menu = "nav-finance_investors", action = Action.VIEW)
+    @PreAuthorize("hasAnyRole('SYSADMIN','01')")
+    public ResponseEntity<byte[]> statementPdf(@PathVariable UUID statementId) {
+        var viewer = com.ikonex.ibs_api.security.SecurityUtils.isPlatformAdmin()
+                ? com.ikonex.ibs_api.domain.investor.service.InvestorStatementPdfService.Viewer.platform()
+                : new com.ikonex.ibs_api.domain.investor.service.InvestorStatementPdfService.Viewer(null,
+                        tenantRegistry.getId(companyAssignment.resolveForNewRecord(null)));
+        return pdf(statementPdf.pdf(statementId, viewer));
+    }
+
+    static ResponseEntity<byte[]> pdf(com.ikonex.ibs_api.domain.investor.service.InvestorStatementPdfService.Pdf pdf) {
+        return ResponseEntity.ok()
+                .contentType(org.springframework.http.MediaType.APPLICATION_PDF)
+                .header(org.springframework.http.HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"" + pdf.fileName() + "\"")
+                .body(pdf.bytes());
     }
 
     private static <T> ResponseEntity<ApiResponse<T>> ok(T data) {

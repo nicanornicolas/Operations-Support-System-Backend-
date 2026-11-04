@@ -53,6 +53,10 @@ public class InvestorBillingScheduler {
     private final com.ikonex.ibs_api.domain.platformfee.PlatformFeeService platformFeeService;
     private final com.ikonex.ibs_api.domain.platformfee.CompanyAgreementService companyAgreements;
 
+    /** "Statement ready" email to the investor; absent in tests that build this by hand. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ikonex.ibs_api.domain.investor.service.InvestorStatementNotice statementNotice;
+
     @Scheduled(cron = "0 0 1 1 * *")
     public void runMonthEndBilling() {
         YearMonth previousMonth = YearMonth.now().minusMonths(1);
@@ -145,6 +149,10 @@ public class InvestorBillingScheduler {
         }
         // the platform's own record of what this investor now owes, with its due and suspension dates
         platformFeeService.recordCharge(snapshot);
+        // the investor is emailed that the statement is ready, with its figures (never throws)
+        if (statementNotice != null) {
+            statementNotice.announce(snapshot, agreement);
+        }
         return true;
     }
 

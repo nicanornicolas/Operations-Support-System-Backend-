@@ -49,6 +49,8 @@ public class InvestorController {
     private final InvestorService investorService;
     private final InvestorRouterViewService routerViewService;
     private final com.ikonex.ibs_api.domain.investor.service.InvestorPortfolioService portfolioService;
+    private final com.ikonex.ibs_api.domain.investor.service.InvestorStatementPdfService statementPdf;
+    private final com.ikonex.ibs_api.domain.investor.service.InvestorMessageService messageService;
 
     /** Effective revenue scope: nullable company (platform/company) and investor (narrowing). */
     record RevenueScope(String companyId, UUID investorId) {
@@ -150,6 +152,32 @@ public class InvestorController {
      * The signed-in investor's month: their routers, what each took in and what was credited
      * to them, the system fee, what they have paid, and their agreements. Always their own.
      */
+    /** One of the signed-in investor's month-end statements, as a PDF. */
+    @GetMapping("/statements/{statementId}/pdf")
+    @PreAuthorize("hasRole('04')")
+    @RequiresPermission(menu = "MENU-FINANCE-INVESTOR", action = Action.VIEW)
+    public ResponseEntity<byte[]> getStatementPdf(@PathVariable UUID statementId) {
+        return InvestorRegistryController.pdf(statementPdf.pdf(statementId,
+                new com.ikonex.ibs_api.domain.investor.service.InvestorStatementPdfService.Viewer(ownScope(), null)));
+    }
+
+    /** The messages the platform has sent the signed-in investor, newest first. */
+    @GetMapping("/messages")
+    @PreAuthorize("hasRole('04')")
+    @RequiresPermission(menu = "MENU-FINANCE-INVESTOR", action = Action.VIEW)
+    public ResponseEntity<List<com.ikonex.ibs_api.domain.investor.service.InvestorMessageService.Sent>> getMessages() {
+        return ResponseEntity.ok(messageService.history(ownScope()));
+    }
+
+    private static UUID ownScope() {
+        UserPrincipal user = SecurityUtils.getCurrentUser();
+        UUID scope = user == null ? null : user.getInvestorScope();
+        if (scope == null) {
+            throw new ApiException("Investor scope is not linked to this account", HttpStatus.NOT_FOUND);
+        }
+        return scope;
+    }
+
     @GetMapping("/portfolio")
     @PreAuthorize("hasRole('04')")
     @RequiresPermission(menu = "MENU-FINANCE-INVESTOR", action = Action.VIEW)

@@ -238,7 +238,7 @@ public class StaffAlertService {
         if (alert.link() != null && !alert.link().isBlank()) {
             parts.add("Open: " + publicUrl + alert.link());
         }
-        if (alert.type() != StaffAlertType.ACCOUNT_CREATED) {
+        if (alert.type() != StaffAlertType.ACCOUNT_CREATED && alert.type() != StaffAlertType.INVESTOR_MESSAGE) {
             parts.add("--\nYou receive this because of your role" + (alert.tenantId() != null && companyCode != null
                     ? " at " + companyCode : "") + ". Choose which alerts you get: " + publicUrl + "/account/alerts");
         }

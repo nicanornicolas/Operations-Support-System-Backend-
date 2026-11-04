@@ -45,6 +45,10 @@ public enum StaffAlertType {
     FEE_REMINDER("System fee",
             "System fee statements, due dates and suspension. Text reminders are sent as before.",
             Set.of(Roles.COMPANY_ADMIN, Roles.INVESTOR), null),
+    /** Email only: the fee reminders already send a text when a statement is issued. */
+    STATEMENT_READY("Statement ready",
+            "Your month-end statement is ready, with its figures and a link to the PDF.",
+            Set.of(Roles.INVESTOR), null),
     COMPANY_ONBOARDED("New company",
             "A company was added to the platform.",
             Set.of(Roles.SYSADMIN), null),
@@ -60,6 +64,13 @@ public enum StaffAlertType {
     /** To the new account itself; not something a person can switch off. */
     ACCOUNT_CREATED("Welcome",
             "Your account was created.",
+            Set.of(), null),
+    /**
+     * A platform administrator writing to an investor. Not something the investor can switch
+     * off; the administrator chooses email and/or text, and texts go out by InvestorMessageService.
+     */
+    INVESTOR_MESSAGE("Message from the platform",
+            "A message from the platform administrators.",
             Set.of(), null);
 
     private final String label;
