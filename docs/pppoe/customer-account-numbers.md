@@ -116,14 +116,48 @@ For a company with only a till, the text gives the link without the paybill. The
 
 Without this step, paybill payments by account number still renew customers, but only when the **hourly reconciliation** (Daraja Pull) picks them up. Whether the Pull returns the account number the customer typed has not yet been checked against a live Safaricom reply; confirm it with the first real payment (section 6).
 
-To renew within seconds, register the paybill's C2B URLs with Safaricom, once per paybill:
+To renew within seconds, Safaricom must send each paybill payment to our server as it happens. That is C2B: we tell Safaricom, once per paybill, the two addresses to call.
 
-- Confirmation URL: `https://<api host>/api/v1/payments/mpesa/c2b/confirmation`
-- Validation URL: `https://<api host>/api/v1/payments/mpesa/c2b/validation` (accepts every payment)
+### The two addresses
 
-**Before registering:** a paybill has one set of C2B URLs. If the paybill already sends its notifications to another system (an older billing system, a bank integration, the other companies sharing it), registering ours replaces that. Check with whoever manages the paybill first.
+| | Address |
+|---|---|
+| Confirmation URL | `https://beesmartbedak.com/api/v1/payments/paybill/confirmation` |
+| Validation URL | `https://beesmartbedak.com/api/v1/payments/paybill/validation` |
 
-Both URLs are protected like the M-Pesa payment callbacks: Safaricom's addresses, or the `X-Callback-Auth-Token` header.
+- **Host.** Use the same host as the STK prompt callback the server already gives Safaricom. On the server: `grep MPESA_CALLBACK_URL /home/ibsadmin/ibs-api/.env`. If it shows `https://api.beesmartbedak.com/...`, use `api.beesmartbedak.com` above instead. Both reach the API (`deploy/nginx/beesmartbedak.com.conf` sends every `/api/v1/` path on beesmartbedak.com to it).
+- **No "mpesa" in the path.** Safaricom refuses C2B addresses containing M-Pesa, Safaricom, exe, cmd, sql or query, in any letter case. That is why these are `/payments/paybill/...`.
+- Both addresses accept only Safaricom's servers or the `X-Callback-Auth-Token` header, like the payment callbacks.
+- The validation address accepts every payment. Safaricom calls it only if "external validation" was switched on for the paybill; otherwise it calls only the confirmation address. Either is fine.
+
+### Are C2B addresses already registered?
+
+The Safaricom "Go Live" email lists the products the paybill may use and Safaricom's own addresses our app calls (token, STK push, register URL, transaction status, ...). It does **not** show whether C2B addresses were ever registered, or where they point. The STK prompt does not need registration (its callback address travels with every prompt), so a working STK setup says nothing about C2B.
+
+Registering shows it: if the paybill already has C2B addresses, Safaricom refuses a new registration. Then ask Safaricom API support (apisupport@safaricom.co.ke) to remove the existing ones for that short code, and register again. **Before that, find out what the existing addresses are used for** (an older billing system, an accounting or bank integration, the other companies on a shared paybill): replacing them stops that system receiving payments.
+
+### Registering one paybill
+
+Run on any computer with internet access. It asks for the paybill's Daraja consumer key and secret (Daraja portal, the production app of that paybill) without showing them, and sends nothing else.
+
+```bash
+read -p "Paybill short code: " SHORTCODE
+read -s -p "Consumer key: " KEY; echo
+read -s -p "Consumer secret: " SECRET; echo
+TOKEN=$(curl -s -u "$KEY:$SECRET" "https://api.safaricom.co.ke/oauth/v1/generate?grant_type=client_credentials" | python3 -c "import sys,json; print(json.load(sys.stdin)['access_token'])")
+curl -s -X POST "https://api.safaricom.co.ke/mpesa/c2b/v2/registerurl" \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d "{\"ShortCode\":\"$SHORTCODE\",\"ResponseType\":\"Completed\",\"ConfirmationURL\":\"https://beesmartbedak.com/api/v1/payments/paybill/confirmation\",\"ValidationURL\":\"https://beesmartbedak.com/api/v1/payments/paybill/validation\"}"
+echo
+unset KEY SECRET TOKEN
+```
+
+- A reply with `"ResponseDescription":"Success"` means it is registered.
+- Any other reply: keep it and nothing has changed. A reply saying the addresses already exist is the case above.
+- `ResponseType` `Completed` means a payment still goes through if our server cannot be reached; it is then settled by the hourly reconciliation.
+- A paybill shared by several companies (Beesmart's 1279645) is registered once. Each payment renews the account whose number was typed, provided that account's company has the paybill among its payment accounts.
+
+Register a paybill only after the backend with these addresses is deployed: until then the addresses answer "not found".
 
 ## 6. Checking that it works
 

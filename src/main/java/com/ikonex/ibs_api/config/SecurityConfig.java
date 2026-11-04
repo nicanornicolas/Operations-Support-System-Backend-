@@ -272,8 +272,8 @@ public class SecurityConfig {
                     "/api/payments/mpesa/callback",
                     "/api/v1/payments/mpesa/callback",
                     "/api/v1/platform-fees/mpesa/callback",
-                    "/api/v1/payments/mpesa/c2b/validation",
-                    "/api/v1/payments/mpesa/c2b/confirmation"
+                    "/api/v1/payments/paybill/validation",
+                    "/api/v1/payments/paybill/confirmation"
                 ).access((authentication, context) -> {
                     HttpServletRequest req = context.getRequest();
                     String tokenHeader = context.getRequest().getHeader("X-Callback-Auth-Token");
