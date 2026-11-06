@@ -358,9 +358,10 @@ public class OmniSearchService {
             triggerWhere.append(" AND t.company_id = ?");
             triggerArgs.add(companyScope);
         }
-        triggerWhere.append(andOr("t.mpesa_receipt", q.patterns(), triggerArgs));
-        triggerWhere.append(andOr("t.checkout_request_id", q.patterns(), triggerArgs));
-        triggerWhere.append(andOr("t.customer_number", q.patterns(), triggerArgs));
+        // any of the columns may hold the query (they were AND-ed, so a receipt or phone
+        // search had to appear in all three and found nothing)
+        triggerWhere.append(anyOf(List.of("t.mpesa_receipt", "t.checkout_request_id", "t.customer_number"),
+                q.patterns(), triggerArgs));
         triggerWhere.append(" ORDER BY CASE WHEN t.mpesa_receipt ILIKE ? THEN 0 ELSE 1 END, t.datecreated DESC")
                 .append(" LIMIT ").append(CATEGORY_FETCH);
         triggerArgs.add(prefix(first));
@@ -388,8 +389,8 @@ public class OmniSearchService {
             pppoeWhere.append(" AND a.company_id = ?");
             pppoeArgs.add(companyScope);
         }
-        pppoeWhere.append(andOr("p.mpesa_receipt", q.patterns(), pppoeArgs));
-        pppoeWhere.append(andOr("p.checkout_request_id", q.patterns(), pppoeArgs));
+        pppoeWhere.append(anyOf(List.of("p.mpesa_receipt", "p.checkout_request_id", "p.phone_number"),
+                q.patterns(), pppoeArgs));
         pppoeWhere.append(" ORDER BY CASE WHEN p.mpesa_receipt ILIKE ? THEN 0 ELSE 1 END, p.created_at DESC")
                 .append(" LIMIT ").append(CATEGORY_FETCH);
         pppoeArgs.add(prefix(first));
@@ -409,7 +410,55 @@ public class OmniSearchService {
         } catch (Exception e) {
             log.warn("[OMNI-SEARCH] pppoe payment query failed: {}", e.getMessage());
         }
+
+        items.addAll(queryPaybillLines(companyScope, q));
         return items;
+    }
+
+    /**
+     * Paybill register lines (C2B / Daraja Pull): by receipt, by the account number the payer
+     * typed, or by phone, including the forms M-Pesa hides it in (SHA-256 hash, masked).
+     * Row security limits them to the caller's company; system administrators also see lines
+     * of a shared paybill that match no account.
+     */
+    private List<SearchResultItem> queryPaybillLines(String companyScope, SearchQueryNormalizer.NormalizedQuery q) {
+        List<Object> args = new ArrayList<>();
+        StringBuilder where = new StringBuilder(" WHERE 1=1");
+        if (companyScope != null && !companyScope.isBlank()) {
+            where.append(" AND t.tenant_id = (SELECT c.id FROM companies c WHERE upper(c.code) = upper(?))");
+            args.add(companyScope);
+        }
+        com.ikonex.ibs_api.paymentintegration.service.PaybillTransactionRegister.appendSearch(where, args, q.raw());
+        where.append(" ORDER BY COALESCE(t.paid_at, t.created_at) DESC LIMIT ").append(CATEGORY_FETCH);
+        try {
+            return jdbcTemplate.query(
+                    "SELECT t.receipt_no, t.amount, t.account_number, t.bill_ref, t.phone, t.msisdn, t.outcome, t.paid_at"
+                            + " FROM paybill_transactions t" + where,
+                    (rs, row) -> {
+                        String receipt = rs.getString("receipt_no");
+                        String account = rs.getString("account_number") != null ? rs.getString("account_number")
+                                : rs.getString("bill_ref");
+                        String payer = com.ikonex.ibs_api.paymentintegration.service.PaybillTransactionRegister
+                                .payerOf(rs.getString("phone"), rs.getString("msisdn"));
+                        BigDecimal amount = rs.getBigDecimal("amount");
+                        String outcome = rs.getString("outcome");
+                        return new SearchResultItem(
+                                "PAYBILL-" + receipt,
+                                "Paybill " + receipt + (account != null && !account.isBlank() ? " · Acc " + account : ""),
+                                subtitle(amount != null ? "KSh " + amount.toPlainString() : null,
+                                        payer != null ? "From " + payer : null),
+                                SearchResultItem.CATEGORY_PAYMENT,
+                                outcome,
+                                "NEEDS_REVIEW".equals(outcome) || "NEW".equals(outcome) ? "amber"
+                                        : ("RENEWED".equals(outcome) || "RECORDED".equals(outcome) || "HANDLED".equals(outcome) ? "emerald" : "zinc"),
+                                "/finance/reconciliation?paybill=" + receipt,
+                                Map.of("receipt", receipt));
+                    },
+                    args.toArray());
+        } catch (Exception e) {
+            log.warn("[OMNI-SEARCH] paybill register query failed: {}", e.getMessage());
+            return List.of();
+        }
     }
 
     private List<SearchResultItem> queryTickets(String companyScope, String stationId,
@@ -519,6 +568,23 @@ public class OmniSearchService {
             }
             sb.append(column).append(" ILIKE ?");
             args.add(contains(patterns.get(i)));
+        }
+        return sb.append(')').toString();
+    }
+
+    /** {@code AND (c1 ILIKE p1 OR c1 ILIKE p2 OR c2 ILIKE p1 ...)}: the query in any of the columns. */
+    private static String anyOf(List<String> columns, List<String> patterns, List<Object> args) {
+        StringBuilder sb = new StringBuilder(" AND (");
+        boolean first = true;
+        for (String column : columns) {
+            for (String pattern : patterns) {
+                if (!first) {
+                    sb.append(" OR ");
+                }
+                first = false;
+                sb.append(column).append(" ILIKE ?");
+                args.add(contains(pattern));
+            }
         }
         return sb.append(')').toString();
     }

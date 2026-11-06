@@ -142,6 +142,10 @@ class CompanyRequiredInterceptorTest {
                 "MpesaPullTriggerController.registerPull",
                 "MpesaPullTriggerController.triggerPull",
                 "NotificationProviderController",
+                // paybill register (2026-11-06): a shared-paybill line has no company until assigned;
+                // the renewal runs under the account's company
+                "PaybillTransactionController.assign",
+                "PaybillTransactionController.handled",
                 "PaymentController.triggerReconciliation",
                 // platform fee book (2026-10-09): payments received, fee terms per company, refresh
                 // platform fees: the platform's own book and settings (owner, 2026-10-12)
