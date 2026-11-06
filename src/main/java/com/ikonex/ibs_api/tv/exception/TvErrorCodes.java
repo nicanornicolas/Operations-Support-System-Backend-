@@ -24,6 +24,8 @@ public final class TvErrorCodes {
     public static final String TENANT_MISMATCH = "TV_TENANT_MISMATCH";
     /** The router or company is suspended for unpaid system fees; no new purchase. */
     public static final String SALES_PAUSED = "TV_SALES_PAUSED";
+    /** The system has lost all contact with the router: a purchase would never connect. */
+    public static final String ROUTER_UNREACHABLE = "TV_ROUTER_UNREACHABLE";
 
     // Input
     public static final String INVALID_PHONE = "TV_INVALID_PHONE";

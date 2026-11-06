@@ -96,6 +96,7 @@ public class TvPrepaymentService {
     private final TvRateLimiter rateLimiter;
     private final com.ikonex.ibs_api.networkdevice.service.HotspotSessionService hotspotSessionService;
     private final com.ikonex.ibs_api.domain.platformfee.FeeSuspensionGuard feeSuspensionGuard;
+    private final com.ikonex.ibs_api.network.monitoring.service.RouterContactGuard routerContactGuard;
     private final com.ikonex.ibs_api.systemsetup.service.PackageRouterService packageRouterService;
 
     /** A PENDING payment older than this reads as TIMED_OUT (reconciliation window 30 min + slack). */
@@ -130,7 +131,7 @@ public class TvPrepaymentService {
                 ? null : portalTokenService.verifyDeviceToken(request.getDeviceToken());
         String mac = normalizeMac(picked != null ? picked.mac() : request.getMacAddress());
         TvPortalTenantResolver.Tenant tenant = tenantResolver.resolve(
-                serverClientIp, request.getRouterIdentity(), request.getCompanyId());
+                serverClientIp, request.getClientIp(), request.getRouterIdentity(), request.getCompanyId());
         String company = tenant.companyCode();
         if (picked != null && picked.routerId() != null && tenant.routerId() != null
                 && !picked.routerId().equals(tenant.routerId())) {
@@ -266,6 +267,12 @@ public class TvPrepaymentService {
             feeSuspensionGuard.requireSalesAllowed(caller.routerId(), company);
         } catch (com.ikonex.ibs_api.common.exception.ApiException paused) {
             throw new TvApiException(HttpStatus.FORBIDDEN, TvErrorCodes.SALES_PAUSED, paused.getMessage());
+        }
+        // nor on a router the system has lost all contact with, as for hotspot
+        try {
+            routerContactGuard.requireReachable(caller.routerId());
+        } catch (com.ikonex.ibs_api.common.exception.ApiException unreachable) {
+            throw new TvApiException(HttpStatus.SERVICE_UNAVAILABLE, TvErrorCodes.ROUTER_UNREACHABLE, unreachable.getMessage());
         }
         // customerId is honoured only for staff JWTs (never portal, never CUSTOMER/05).
         Long staffCustomerId = caller.isPortal() || caller.isCustomer() ? null : request.getCustomerId();

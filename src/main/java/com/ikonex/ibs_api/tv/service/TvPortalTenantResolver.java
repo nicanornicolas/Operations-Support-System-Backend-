@@ -43,7 +43,11 @@ public class TvPortalTenantResolver {
     public record Tenant(String companyCode, String station, Long routerId, String resolvedVia) {
     }
 
-    public Tenant resolve(String serverClientIp, String routerIdentity, String declaredCompany) {
+    /**
+     * @param hotspotIp the device's hotspot address from the router redirect; only checked against
+     *                  a signed portal router, never used to choose one
+     */
+    public Tenant resolve(String serverClientIp, String hotspotIp, String routerIdentity, String declaredCompany) {
         UserPrincipal principal = SecurityUtils.getCurrentUser();
         String declared = blankToNull(declaredCompany);
         String identity = blankToNull(routerIdentity);
@@ -51,7 +55,8 @@ public class TvPortalTenantResolver {
         NetworkDevice device = null;
         try {
             // Anonymous callers never get to name the router; staff may.
-            device = hotspotSessionService.resolveServingDeviceForPortal(principal != null ? identity : null, serverClientIp);
+            device = hotspotSessionService.resolveServingDeviceForPortal(principal != null ? identity : null,
+                    serverClientIp, hotspotIp);
         } catch (ApiException e) {
             log.info("[TV-VERIFY] No serving router for clientIp={} (jwt={})", serverClientIp, principal != null);
         }
