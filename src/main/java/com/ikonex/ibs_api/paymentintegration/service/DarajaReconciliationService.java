@@ -68,6 +68,8 @@ import java.util.stream.Collectors;
 public class DarajaReconciliationService {
     private static final ZoneId EAT_ZONE = ZoneId.of("Africa/Nairobi");
     private static final DateTimeFormatter DARAJA_DATE_TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
+    /** At most this many pages of one statement per pull (a safety stop, far above a day's lines). */
+    private static final int MAX_PULL_PAGES = 50;
 
     private final MpesaService mpesaService;
     private final MpesaConfig mpesaConfig;
@@ -96,6 +98,9 @@ public class DarajaReconciliationService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     @org.springframework.context.annotation.Lazy
     private com.ikonex.ibs_api.customer.service.PaymentService paymentService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private PaybillTransactionRegister register;
 
     // Per-window customer-name caches — cleared at the start of each sweep so we
     // NEVER issue one Customer lookup per reconciliation row (N+1 avoidance).
@@ -136,28 +141,44 @@ public class DarajaReconciliationService {
 
     private List<DarajaTransaction> pullTransactionsForCompany(String companyCode, String shortCode, LocalDateTime from, LocalDateTime to) {
         try {
-            String rawPayload = webClientBuilder.build()
-                    .post()
-                    .uri(mpesaConfig.getPullTransactionsUrl())
-                    .header(HttpHeaders.AUTHORIZATION, "Bearer " + mpesaService.getAccessTokenForCompany(companyCode))
-                    .contentType(MediaType.APPLICATION_JSON)
-                    .bodyValue(Map.of(
-                            "ShortCode", shortCode,
-                            "StartDate", from.format(DARAJA_DATE_TIME),
-                            "EndDate", to.format(DARAJA_DATE_TIME),
-                            // Safaricom's Pull Transactions validator rejects missing/absent
-                            // pagination as "OffSetValue is not a number"; it must be sent as
-                            // a numeric string under the exact key OffSetValue (NOT "OffSet").
-                            "OffSetValue", "0"
-                    ))
-                    .retrieve()
-                    .bodyToMono(String.class)
-                    .block();
-            auditRepository.save(MpesaTransactionStatusAudit.builder()
-                    .statusSource("PULL_TRANSACTIONS")
-                    .rawPayload(rawPayload == null ? "{}" : rawPayload)
-                    .build());
-            return parseTransactions(companyCode, rawPayload);
+            // The statement comes in pages: OffSetValue is how many lines were already read.
+            // Stop at an empty page, or at a page that brings nothing new (should Safaricom
+            // count OffSetValue in pages instead, this still never loops for ever).
+            String token = mpesaService.getAccessTokenForCompany(companyCode);
+            Map<String, DarajaTransaction> byReceipt = new java.util.LinkedHashMap<>();
+            for (int page = 0; page < MAX_PULL_PAGES; page++) {
+                String rawPayload = webClientBuilder.build()
+                        .post()
+                        .uri(mpesaConfig.getPullTransactionsUrl())
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .bodyValue(Map.of(
+                                "ShortCode", shortCode,
+                                "StartDate", from.format(DARAJA_DATE_TIME),
+                                "EndDate", to.format(DARAJA_DATE_TIME),
+                                // Safaricom's Pull Transactions validator rejects missing/absent
+                                // pagination as "OffSetValue is not a number"; it must be sent as
+                                // a numeric string under the exact key OffSetValue (NOT "OffSet").
+                                "OffSetValue", String.valueOf(byReceipt.size())
+                        ))
+                        .retrieve()
+                        .bodyToMono(String.class)
+                        .block();
+                auditRepository.save(MpesaTransactionStatusAudit.builder()
+                        .statusSource("PULL_TRANSACTIONS")
+                        .rawPayload(rawPayload == null ? "{}" : rawPayload)
+                        .build());
+                int before = byReceipt.size();
+                for (DarajaTransaction transaction : parseTransactions(companyCode, rawPayload)) {
+                    byReceipt.putIfAbsent(transaction.receiptNo(), transaction);
+                }
+                if (byReceipt.size() == before) {
+                    break;
+                }
+            }
+            List<DarajaTransaction> transactions = List.copyOf(byReceipt.values());
+            recordInRegister(shortCode, transactions);
+            return transactions;
         } catch (WebClientResponseException.BadRequest ex) {
             // Safaricom rejects the pull (e.g. test shortcode not enabled for Transaction Pull).
             // Log the exact body and degrade gracefully so the reconciliation sweep returns a
@@ -280,6 +301,9 @@ public class DarajaReconciliationService {
             darajaReceipts.add(receiptNo);
             String receiptOwner = receiptOwners.get(receiptNo);
             if (com.ikonex.ibs_api.domain.company.service.PaymentShortCodeDirectory.PLATFORM_FEE.equals(receiptOwner)) {
+                if (register != null) {
+                    register.outcome(receiptNo, PaybillTransactionRegister.PLATFORM_FEE, null, null);
+                }
                 continue;
             }
             List<String> sharedWith = transaction.companyCode() == null ? null
@@ -324,6 +348,7 @@ public class DarajaReconciliationService {
             String phone = null;
             String customerName = null;
             String serviceType = null;
+            com.ikonex.ibs_api.customer.service.PaymentService.AccountNumberOutcome settled = null;
             if (pppoePayment != null && hotspotPayment != null) {
                 outcome = "AMBIGUOUS";
                 resolved = false;
@@ -348,7 +373,8 @@ public class DarajaReconciliationService {
                 customerName = resolveHotspotCustomerName(phone);
                 serviceType = "HOTSPOT";
                 matched++;
-            } else if (renewedByAccountNumber(transaction)) {
+            } else if ((settled = settleByAccountNumber(transaction))
+                    == com.ikonex.ibs_api.customer.service.PaymentService.AccountNumberOutcome.RENEWED) {
                 outcome = "AUTO_RENEWED";
                 resolved = true;
                 notes = "Paybill payment to PPPoE account number " + transaction.billReference() + ": renewed automatically";
@@ -377,6 +403,7 @@ public class DarajaReconciliationService {
             upsertEntry(day, companyCode, receiptNo, transaction.checkoutRequestId(), transaction.amount(),
                     transaction.transactionDate(), true, pppoePayment != null, hotspotPayment != null,
                     outcome, resolved, notes, phone, customerName, serviceType);
+            registerOutcome(transaction, outcome, companyUuid, sharedWith != null, settled);
         }
 
         // Only payments whose company has a REGISTERED Pull shortcode are eligible to be
@@ -574,28 +601,111 @@ public class DarajaReconciliationService {
         throw new ReconciliationException("Daraja QueryTransactionStatus circuit breaker fallback", throwable);
     }
 
-    private List<DarajaTransaction> parseTransactions(String companyCode, String rawPayload) throws Exception {
-        JsonNode root = objectMapper.readTree(rawPayload == null ? "{}" : rawPayload);
-        JsonNode transactions = root.path("Transactions").isArray() ? root.path("Transactions") : root.path("Result").path("Transactions");
+    /**
+     * The lines of a Pull reply. Safaricom documents
+     * {@code {"ResponseCode":"1000","Response":[[{"transactionId","trxDate","msisdn","sender",
+     * "transactiontype","billreference","amount","organizationname"}]]}} (a list of lists); the
+     * older {@code Transactions} / {@code Result.Transactions} shape with {@code ReceiptNo} is
+     * still read. "No records" (1001) has neither and gives no lines.
+     */
+    List<DarajaTransaction> parseTransactions(String companyCode, String rawPayload) throws Exception {
+        JsonNode root = objectMapper.readTree(rawPayload == null || rawPayload.isBlank() ? "{}" : rawPayload);
+        List<JsonNode> lines = new ArrayList<>();
+        for (JsonNode list : List.of(root.path("Transactions"), root.path("Result").path("Transactions"), root.path("Response"))) {
+            collectLines(list, lines);
+        }
         List<DarajaTransaction> results = new ArrayList<>();
-        if (transactions.isArray()) {
-            for (JsonNode node : transactions) {
-                results.add(new DarajaTransaction(
-                        companyCode,
-                        text(node, "ReceiptNo", text(node, "MpesaReceiptNumber", null)),
-                        text(node, "CheckoutRequestID", null),
-                        decimal(node, "Amount"),
-                        parseDate(text(node, "TransactionDate", null)),
-                        text(node, "PhoneNumber", null),
-                        text(node, "MSISDN", null),
-                        node.toString(),
-                        // the paybill "Account Number"; Safaricom's field name differs between APIs
-                        text(node, "BillRefNumber", text(node, "billreference", text(node, "BillReference",
-                                text(node, "AccountReference", null))))
-                ));
-            }
+        for (JsonNode node : lines) {
+            results.add(new DarajaTransaction(
+                    companyCode,
+                    text(node, "ReceiptNo", text(node, "MpesaReceiptNumber", text(node, "transactionId", null))),
+                    text(node, "CheckoutRequestID", null),
+                    amountOf(text(node, "Amount", text(node, "amount", null))),
+                    PaybillTransactionRegister.parseTime(text(node, "TransactionDate", text(node, "trxDate", null))),
+                    text(node, "PhoneNumber", null),
+                    text(node, "MSISDN", text(node, "msisdn", null)),
+                    node.toString(),
+                    // the paybill "Account Number"; Safaricom's field name differs between APIs
+                    text(node, "BillRefNumber", text(node, "billreference", text(node, "BillReference",
+                            text(node, "AccountReference", null))))
+            ));
         }
         return results.stream().filter(t -> t.receiptNo() != null && t.amount() != null).toList();
+    }
+
+    /** The line objects of a list, looking one level into nested lists ({@code [[{...}]]}). */
+    private static void collectLines(JsonNode list, List<JsonNode> into) {
+        if (list == null || !list.isArray()) {
+            return;
+        }
+        for (JsonNode item : list) {
+            if (item.isObject()) {
+                into.add(item);
+            } else if (item.isArray()) {
+                item.forEach(inner -> {
+                    if (inner.isObject()) {
+                        into.add(inner);
+                    }
+                });
+            }
+        }
+    }
+
+    private static BigDecimal amountOf(String value) {
+        try {
+            return value == null ? null : new BigDecimal(value.trim().replace(",", ""));
+        } catch (NumberFormatException ex) {
+            return null;
+        }
+    }
+
+    /** Each pulled line goes into the paybill register (what became of it is set by the reconciliation). */
+    private void recordInRegister(String shortCode, List<DarajaTransaction> transactions) {
+        if (register == null) {
+            return;
+        }
+        for (DarajaTransaction t : transactions) {
+            register.record(new PaybillTransactionRegister.Line(t.receiptNo(), shortCode, t.amount(), t.billReference(),
+                    com.ikonex.ibs_api.customer.service.PppoeAccountNumbers.normalize(t.billReference()),
+                    t.msisdn() != null ? t.msisdn() : t.phoneNumber(), null, t.transactionDate(),
+                    PaybillTransactionRegister.SOURCE_PULL, t.rawPayload()));
+        }
+    }
+
+    /**
+     * Writes what the reconciliation made of a pulled line into the register. A line left for
+     * review on a shared paybill whose account was not found belongs to no company (system
+     * administrators only); on a company's own paybill, to that company.
+     */
+    private void registerOutcome(DarajaTransaction transaction, String reconciliation, UUID companyUuid,
+                                 boolean sharedPaybill,
+                                 com.ikonex.ibs_api.customer.service.PaymentService.AccountNumberOutcome settled) {
+        if (register == null) {
+            return;
+        }
+        String outcome;
+        String reason = null;
+        UUID tenant = companyUuid;
+        switch (reconciliation) {
+            case "AUTO_RENEWED" -> outcome = PaybillTransactionRegister.RENEWED;
+            case "MATCHED", "AMBIGUOUS", "AUTO_HEALED" -> outcome = PaybillTransactionRegister.RECORDED;
+            default -> {
+                outcome = PaybillTransactionRegister.NEEDS_REVIEW;
+                boolean accountFound = settled == com.ikonex.ibs_api.customer.service.PaymentService.AccountNumberOutcome.NO_PACKAGE
+                        || settled == com.ikonex.ibs_api.customer.service.PaymentService.AccountNumberOutcome.UNDERPAID;
+                if (accountFound) {
+                    reason = PaybillTransactionRegister.reasonOf(settled);
+                } else {
+                    reason = transaction.billReference() == null || transaction.billReference().isBlank()
+                            ? PaybillTransactionRegister.REASON_NO_ACCOUNT_NUMBER
+                            : PaybillTransactionRegister.REASON_UNKNOWN_ACCOUNT;
+                    if (sharedPaybill) {
+                        tenant = null;
+                    }
+                }
+            }
+        }
+        register.outcome(transaction.receiptNo(), outcome, reason, tenant);
     }
 
     /**
@@ -603,19 +713,19 @@ public class DarajaReconciliationService {
      * as a paid prompt would. Only accounts of the company this window runs for are found (row
      * security). A failure is logged and the line stays for manual review.
      */
-    private boolean renewedByAccountNumber(DarajaTransaction transaction) {
+    private com.ikonex.ibs_api.customer.service.PaymentService.AccountNumberOutcome settleByAccountNumber(
+            DarajaTransaction transaction) {
         if (paymentService == null || transaction.billReference() == null || transaction.billReference().isBlank()) {
-            return false;
+            return null;
         }
         try {
-            var result = paymentService.settleByAccountNumber(transaction.billReference(), transaction.receiptNo(),
+            return paymentService.settleByAccountNumber(transaction.billReference(), transaction.receiptNo(),
                     transaction.amount(), transaction.phoneNumber() != null ? transaction.phoneNumber() : transaction.msisdn(),
                     "M-Pesa Paybill");
-            return result == com.ikonex.ibs_api.customer.service.PaymentService.AccountNumberOutcome.RENEWED;
         } catch (RuntimeException ex) {
             log.warn("[Daraja] Paybill payment {} to account {} not renewed automatically: {}",
                     transaction.receiptNo(), transaction.billReference(), ex.getMessage());
-            return false;
+            return null;
         }
     }
 
@@ -895,15 +1005,6 @@ public class DarajaReconciliationService {
     private BigDecimal decimal(JsonNode node, String field) {
         String text = text(node, field, null);
         return text == null ? null : new BigDecimal(text);
-    }
-
-    private LocalDateTime parseDate(String value) {
-        if (value == null || value.isBlank()) return null;
-        try {
-            return LocalDateTime.parse(value, DARAJA_DATE_TIME);
-        } catch (Exception ex) {
-            return null;
-        }
     }
 
     private boolean isCompleted(JsonNode root) {

@@ -53,7 +53,7 @@ The customer can renew three ways. All three end in the same renewal.
 
 | Way | What the customer does | When they are reconnected |
 |---|---|---|
-| **Paybill** | M-Pesa → Lipa na M-Pesa → Pay Bill → Business no. = company paybill, Account no. = `BDK0069`, Amount = package price | at once if M-Pesa's live notification (C2B) is registered for the paybill (section 5); otherwise at the next hourly reconciliation |
+| **Paybill** | M-Pesa → Lipa na M-Pesa → Pay Bill → Business no. = company paybill, Account no. = `BDK0069`, Amount = package price | at once if M-Pesa's live notification (C2B) is registered for the paybill (section 5); otherwise at the next hourly reconciliation, once Safaricom's statement (Pull) returns data for the paybill (it does not yet, see section 5) |
 | **Renew my internet** page | opens `/renew/BDK0069` on any phone (mobile data works while their line is off), enters the M-Pesa number, enters the PIN on the prompt | as soon as M-Pesa confirms, usually seconds |
 | **Staff prompt** | staff press Request M-Pesa payment on PPPoE Clients | as soon as M-Pesa confirms |
 
@@ -76,19 +76,47 @@ When a payment for `BDK0069` arrives:
    - their old session on the router dropped so the new one starts with the new plan.
 5. A payment confirmation text goes to the payer (or to the customer's own number when M-Pesa hides the payer's).
 
+### Every paybill payment is kept
+
+Every payment Safaricom tells us about is stored before anything else happens, whether or not it renews anyone: from the live notification (C2B) and from the hourly statement (Pull). They are listed under **Finance → M-Pesa reconciliation → Paybill payments**, kept **90 days**, with one of these outcomes:
+
+| Outcome | Meaning |
+|---|---|
+| **Renewed** | renewed the account typed (or the one staff gave it to) |
+| **Already in IBS** | a payment IBS already holds, e.g. a hotspot or Renew-page prompt |
+| **Needs review** | left for staff; the line says why (table below) |
+| **Handled** | closed by staff without a renewal, with their note |
+| **System fee** | a system fee payment into the paybill |
+
+Who sees a line:
+
+- a company sees the lines of its own paybill and the lines that renewed or belong to its customers;
+- on a **shared paybill** (Beesmart's 1279645), a payment whose account number matches no account has no known owner. Only **system administrators** see it (on "All companies"), so the sharing companies never see each other's payments.
+
+### Finding a customer's payment
+
+A customer says "I paid": press **Ctrl + K** and type the M-Pesa code (`TKF1AB2CD3`), the account number (`BDK0069`) or the customer's phone number (`0712 345 678`). Paybill payments show under **Payments**; opening one goes to the Paybill payments list on that receipt. The same three searches work in the list's own search box.
+
+Safaricom may hide the payer's number in the live notification: masked (`2547*****678`) or replaced by a code made from it. A phone search still finds those payments (it compares the same masked form or code); the list shows "Hidden by M-Pesa" when only the code came.
+
 ### What is left for staff
 
-These are **not** renewed automatically. They appear in **Payments → Reconciliation** as needing review:
+These are **not** renewed automatically. They appear under **Paybill payments** as **Needs review**:
 
 | Case | Why |
 |---|---|
-| Unknown account number (typo) | no account to renew |
-| Paid to another company's paybill | the money did not go to the customer's provider |
+| No account number typed | nothing to match |
+| Unknown account number (typo), or an account of a company that does not receive payments on that paybill | no account to renew; a payment to another company's paybill did not go to the customer's provider |
 | Less than the package price | not enough for a period |
 | The account has no package yet | nothing to renew |
 | The company has only a **till** (Buy Goods) | a till takes no account number; such customers renew through the page or a staff prompt |
 
-Staff resolve these by recording a manual payment, or by assigning a package first.
+Staff resolve them on the line itself:
+
+- **Assign**: type the right account number. The account is renewed exactly as if the customer had typed it (booked, reconnected, confirmation text). The account's company must receive payments on the paybill the money went to. For an account without a package, assign a package first; a payment below the package price cannot be assigned.
+- **Handled**: close the line with a note (refunded, recorded as a manual payment, not ours).
+
+Admins, management and staff can open the list; staff see only the Paybill payments part of the page. Assign and Handled need **edit** on the M-Pesa reconciliation menu for the role (System → Roles).
 
 ## 3. Reminders
 
@@ -114,9 +142,18 @@ For a company with only a till, the text gives the link without the paybill. The
 
 ## 5. Setting up a paybill for instant renewals (C2B)
 
-Without this step, paybill payments by account number still renew customers, but only when the **hourly reconciliation** (Daraja Pull) picks them up. Whether the Pull returns the account number the customer typed has not yet been checked against a live Safaricom reply; confirm it with the first real payment (section 6).
+Safaricom can tell us about a paybill payment two ways:
 
-To renew within seconds, Safaricom must send each paybill payment to our server as it happens. That is C2B: we tell Safaricom, once per paybill, the two addresses to call.
+| | How | State on 6 Nov 2026 |
+|---|---|---|
+| **C2B** (live notification) | Safaricom calls our server the moment a payment is made | to register, below |
+| **Pull** (statement) | our server asks Safaricom every hour for the paybill's payments | registered, but Safaricom answers `1001 "No records found or Organization Name not available"` for 4327155 and 1279645, every hour, even for a busy day |
+
+So **C2B is the only way a paybill payment reaches IBS on its own today**. Without it, a customer who pays the paybill is not renewed until staff assign the payment by hand, and staff would have nothing to assign it from. Register C2B for every paybill customers pay by account number.
+
+The Pull is the safety net for C2B notifications that never arrive (our server down, a network fault). Ask Safaricom to make it return data (see "The Pull" below).
+
+Every address below is Safaricom's production address (`https://api.safaricom.co.ke`). The Postman examples use `https://sandbox.safaricom.co.ke` with test credentials; the paths are the same. **C2B "simulate" exists only in the sandbox**: in production, test with a real payment of KES 1.
 
 ### The two addresses
 
@@ -154,10 +191,61 @@ unset KEY SECRET TOKEN
 
 - A reply with `"ResponseDescription":"Success"` means it is registered.
 - Any other reply: keep it and nothing has changed. A reply saying the addresses already exist is the case above.
-- `ResponseType` `Completed` means a payment still goes through if our server cannot be reached; it is then settled by the hourly reconciliation.
+- `ResponseType` `Completed` means a payment still goes through if our server cannot be reached. Safaricom may not send that notification again, so the payment can then reach IBS only through the Pull, which returns nothing yet.
 - A paybill shared by several companies (Beesmart's 1279645) is registered once. Each payment renews the account whose number was typed, provided that account's company has the paybill among its payment accounts.
+- `v1` (`/mpesa/c2b/v1/registerurl`) takes the same body. Use `v2` as above. Safaricom is believed to send the payer's number masked in v1 and as a code made from it in v2; IBS handles both. The first real payment shows which (below).
 
 Register a paybill only after the backend with these addresses is deployed: until then the addresses answer "not found".
+
+### After registering: the first real payment
+
+Pay KES 1 to the paybill with a known account number, then check, in this order:
+
+1. **Paybill payments** shows the receipt within seconds, marked **C2B**, with the outcome **Renewed** (or **Needs review** with a reason).
+2. The customer's page shows the renewal.
+3. In pgAdmin, what Safaricom sent for the payer (masked, a code, or the number), for the record:
+   ```sql
+   SELECT receipt_no, msisdn, phone, bill_ref, raw_payload FROM paybill_transactions WHERE via_c2b ORDER BY created_at DESC LIMIT 5;
+   ```
+
+### The Pull
+
+The Pull is registered from IBS: **Companies → Paybills & Tills**, the paybill's nominated phone number, **Register**. It asks Safaricom's `https://api.safaricom.co.ke/pulltransactions/v1/register` with `RequestType` `Pull` and our callback address. An "already registered" answer (`1001` there) is fine.
+
+Every hour IBS asks `https://api.safaricom.co.ke/pulltransactions/v1/query` for the last day of the paybill's payments (a query may span at most 48 hours, and long answers come in pages, which IBS follows). Every answer is kept; to see the latest:
+
+```sql
+SELECT created_at, left(raw_payload::text, 300) AS reply_start FROM mpesa_transaction_status_audit WHERE status_source = 'PULL_TRANSACTIONS' ORDER BY created_at DESC LIMIT 20;
+```
+
+To ask Safaricom yourself (any computer; the key and secret are not shown):
+
+```bash
+read -p "Paybill short code: " SHORTCODE
+read -s -p "Consumer key: " KEY; echo
+read -s -p "Consumer secret: " SECRET; echo
+TOKEN=$(curl -s -u "$KEY:$SECRET" "https://api.safaricom.co.ke/oauth/v1/generate?grant_type=client_credentials" | python3 -c "import sys,json; print(json.load(sys.stdin)['access_token'])")
+START=$(date -d '-24 hours' '+%Y-%m-%d %H:%M:%S'); END=$(date '+%Y-%m-%d %H:%M:%S')
+curl -s -X POST "https://api.safaricom.co.ke/pulltransactions/v1/query" \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d "{\"ShortCode\":\"$SHORTCODE\",\"StartDate\":\"$START\",\"EndDate\":\"$END\",\"OffSetValue\":\"0\"}"
+echo
+unset KEY SECRET TOKEN
+```
+
+`1001 "No records found or Organization Name not available"` for a paybill that did receive payments in that window means Safaricom has not switched the Pull on for that short code, or the Daraja app is not linked to the paybill's organisation for it. Send that reply, the short code and the app name to apisupport@safaricom.co.ke and ask them to enable Pull Transactions for the short code. A working reply looks like `{"ResponseCode":"1000","Response":[[{"transactionId":"...","trxDate":"...","msisdn":...,"billreference":"BDK0069","amount":"1500.0",...}]]}`; IBS reads that shape.
+
+### Safaricom's production addresses
+
+| Purpose | Address |
+|---|---|
+| Access token | `GET https://api.safaricom.co.ke/oauth/v1/generate?grant_type=client_credentials` (Basic auth: consumer key and secret) |
+| C2B: register addresses | `POST https://api.safaricom.co.ke/mpesa/c2b/v2/registerurl` (or `/v1/`) |
+| Pull: register / query | `POST https://api.safaricom.co.ke/pulltransactions/v1/register`, `.../pulltransactions/v1/query` |
+| Prompt (STK) / its status | `POST https://api.safaricom.co.ke/mpesa/stkpush/v1/processrequest`, `.../mpesa/stkpushquery/v1/query` |
+| Transaction status | `POST https://api.safaricom.co.ke/mpesa/transactionstatus/v1/query`: needs an initiator name and security credential issued for the paybill, which IBS does not hold; not usable yet |
+
+The Postman collection's "Transaction Status" example carries a prompt-status body; the real call takes `Initiator`, `SecurityCredential`, `CommandID` `TransactionStatusQuery`, `TransactionID`, `PartyA`, `IdentifierType`, `ResultURL` and `QueueTimeOutURL`.
 
 ## 6. Checking that it works
 
@@ -171,6 +259,11 @@ SELECT count(*) FILTER (WHERE account_number IS NOT NULL) AS numbered, count(*) 
 Payments renewed by account number in the last 7 days:
 ```sql
 SELECT p.created_at, a.account_number, p.amount, p.mpesa_receipt, p.payment_channel, p.status FROM pppoe_payments p JOIN pppoe_accounts a ON a.id = p.account_id WHERE p.payment_channel = 'M-Pesa Paybill' AND p.created_at > now() - interval '7 days' ORDER BY p.created_at DESC;
+```
+
+Paybill payments still needing review (what staff see under Paybill payments):
+```sql
+SELECT created_at, receipt_no, short_code, amount, bill_ref, outcome_reason, tenant_id IS NULL AS system_admins_only FROM paybill_transactions WHERE outcome IN ('NEW', 'NEEDS_REVIEW') ORDER BY created_at DESC;
 ```
 
 What the hourly reconciliation did with paybill payments by account number:
