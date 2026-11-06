@@ -29,10 +29,12 @@ import java.util.UUID;
  * happens here: the money is already taken, and a payment that cannot be matched (unknown number,
  * no package, less than the price) is left for staff in the payment reconciliation.
  * Gated like the STK callbacks in SecurityConfig (Safaricom addresses or the callback token).
+ * The path holds no "mpesa": Safaricom refuses C2B URLs containing M-Pesa, Safaricom, exe, cmd,
+ * sql or query in any case.
  */
 @Slf4j
 @RestController
-@RequestMapping("/api/v1/payments/mpesa/c2b")
+@RequestMapping("/api/v1/payments/paybill")
 @RequiredArgsConstructor
 @Tag(name = "M-Pesa C2B", description = "Paybill payments made with an account number")
 public class MpesaC2bController {
