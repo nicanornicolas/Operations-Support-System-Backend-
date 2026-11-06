@@ -97,6 +97,9 @@ public class HotspotSessionService {
     /** Injected by Spring; absent in unit tests that build this service by hand. */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ikonex.ibs_api.domain.platformfee.FeeSuspensionGuard feeSuspensionGuard;
+    /** Injected by Spring; absent in unit tests that build this service by hand. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ikonex.ibs_api.network.monitoring.service.RouterContactGuard routerContactGuard;
     private final VoucherIdempotencyService voucherIdempotencyService;
     private final ScopedQueryService scopedQueryService;
     private final ExecutorService mikrotikCleanupExecutor = Executors.newSingleThreadExecutor();
@@ -391,6 +394,10 @@ public class HotspotSessionService {
         // no new purchase on a router (or company) suspended for unpaid system fees
         if (feeSuspensionGuard != null) {
             feeSuspensionGuard.requireSalesAllowed(device != null ? device.getId() : null, sessionCompanyId);
+        }
+        // nor on a router the system has lost all contact with: the customer would pay and never connect
+        if (routerContactGuard != null) {
+            routerContactGuard.requireReachable(device != null ? device.getId() : null);
         }
 
         session.setStationId(sessionStationId);
@@ -2606,6 +2613,20 @@ public class HotspotSessionService {
      * identified unambiguously; callers decide whether to fall back.
      */
     public NetworkDevice resolveServingDeviceForPortal(String routerIdentity, String clientIp) {
+        return resolveServingDevice(routerIdentity, clientIp);
+    }
+
+    /**
+     * As above, for a caller whose {@code clientIp} is the address the server saw (the site's
+     * public address, behind the router's NAT): a signed router is checked against
+     * {@code hotspotIp}, the device's address on the hotspot from the router redirect.
+     */
+    public NetworkDevice resolveServingDeviceForPortal(String routerIdentity, String clientIp, String hotspotIp) {
+        Optional<NetworkDevice> signed = signedPortalRouter();
+        if (signed.isPresent()) {
+            checkPortalHost(signed.get(), hotspotIp);
+            return signed.get();
+        }
         return resolveServingDevice(routerIdentity, clientIp);
     }
 

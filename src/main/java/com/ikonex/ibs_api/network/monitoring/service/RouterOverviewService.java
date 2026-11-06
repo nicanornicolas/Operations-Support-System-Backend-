@@ -92,7 +92,10 @@ public class RouterOverviewService {
         routerInfo.put("online", online);
         routerInfo.put("statusSource", statusSource);
         routerInfo.put("telemetryNote", telemetryNote);
+        // lastSeenAt is the latest check, answered or not; readingAt is when the uptime, version and
+        // CPU/memory/disk figures were read (the last check the router answered), which can be hours older
         routerInfo.put("lastSeenAt", latest == null ? null : ((Timestamp) latest.get("created_at")).toInstant());
+        routerInfo.put("readingAt", latestReading == null ? null : ((Timestamp) latestReading.get("created_at")).toInstant());
         routerInfo.put("companyId", router.getCompanyId());
         routerInfo.put("stationName", device == null ? null : device.get("station_name"));
         routerInfo.put("hotspotEnabled", device == null ? null : device.get("hotspot_enabled"));

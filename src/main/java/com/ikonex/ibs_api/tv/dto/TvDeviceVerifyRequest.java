@@ -9,7 +9,8 @@ import lombok.Data;
         TV device verification. Public endpoint (captive portal). For anonymous callers the tenant is \
         resolved only from the router serving the server-derived client IP; routerIdentity and companyId \
         are cross-checks (400 TV_TENANT_MISMATCH on contradiction) and never choose the tenant; no router \
-        match fails closed with 503 TV_TENANT_UNRESOLVED. clientIp in the body is ignored.""")
+        match fails closed with 503 TV_TENANT_UNRESOLVED. clientIp in the body never chooses the router; \
+        it is only checked against a signed portal router (rid/sig).""")
 public class TvDeviceVerifyRequest {
 
     @NotBlank
@@ -40,8 +41,10 @@ public class TvDeviceVerifyRequest {
     @Schema(description = "RouterOS identity of the router serving the portal (preferred tenant source).", example = "IBS-HQ-HOTSPOT")
     private String routerIdentity;
 
-    @Deprecated
-    @Schema(deprecated = true, description = "Ignored. The client IP is taken from the connection (trusted proxies only).")
+    @Schema(description = """
+            The device's hotspot address from the router redirect. Never chooses the router; with a signed \
+            portal router it is checked against that router's hotspot network (the address the server sees is \
+            the site's public address).""")
     private String clientIp;
 
     @Schema(description = "Portal-declared company code: cross-check only (mismatch = 400). SYSADMIN JWT callers may use it to pick the company.", example = "IBS")
