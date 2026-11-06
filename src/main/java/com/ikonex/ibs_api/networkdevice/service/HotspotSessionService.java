@@ -141,6 +141,18 @@ public class HotspotSessionService {
     @Value("${hotspot.stk.resend-block-seconds:75}")
     private long stkResendBlockSeconds = 75;
 
+    /** One SMS per M-Pesa purchase with its code and how to get back online (owner, 2026-11-06). */
+    @Value("${hotspot.purchase-sms.enabled:${HOTSPOT_PURCHASE_SMS_ENABLED:true}}")
+    private boolean purchaseSmsEnabled = true;
+
+    /** Injected by Spring; absent in unit tests that build this service by hand. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ikonex.ibs_api.customer.service.SmsService smsService;
+
+    /** Injected by Spring; absent in unit tests that build this service by hand. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private ReconnectAttemptLimiter reconnectAttemptLimiter;
+
     public HotspotSession initiateSession(HotspotPaymentRequest request) {
         PreparedHotspotPayment prepared = prepareHotspotPayment(request);
         StkPushResponseDto stkResponse = sendHotspotStkPush(prepared);
@@ -535,6 +547,7 @@ public class HotspotSessionService {
         sessionRepository.save(session);
 
         syncHotspotVoucherToRadius(session);
+        queuePurchaseSmsAfterCommit(session, mpesaReference, paymentId);
 
         if (session.getIpAddress() != null && session.getMacAddress() != null
             && !session.getMacAddress().equals(session.getVoucherCode())) {
@@ -645,6 +658,45 @@ public class HotspotSessionService {
             });
         } else {
             queueVoucherLogin(session);
+        }
+    }
+
+    private static final java.time.format.DateTimeFormatter SMS_EXPIRY =
+            java.time.format.DateTimeFormatter.ofPattern("dd/MM HH:mm");
+
+    /**
+     * One SMS per M-Pesa purchase: the code, when it ends, and how to get back online with the
+     * M-Pesa code when the phone's Wi-Fi address changes. Queued only once the purchase is
+     * committed; a retried activation does not send it again (dedupe key per payment).
+     */
+    void queuePurchaseSmsAfterCommit(HotspotSession session, String mpesaReference, UUID paymentId) {
+        if (!purchaseSmsEnabled || smsService == null || mpesaReference == null || mpesaReference.isBlank()
+                || session.getExpiresAt() == null) {
+            return;
+        }
+        String text = "Wi-Fi code " + session.getVoucherCode() + ", valid to " + session.getExpiresAt().format(SMS_EXPIRY)
+                + ". Cut off? On the Wi-Fi page tap Already paid? and enter your phone and M-Pesa code "
+                + mpesaReference + ".";
+        com.ikonex.ibs_api.customer.service.SmsService.SmsRequest request =
+                new com.ikonex.ibs_api.customer.service.SmsService.SmsRequest(session.getPayerPhone(), text,
+                        "HOTSPOT_PURCHASE", session.getCompanyId(), null,
+                        "hotspot-code:" + (paymentId != null ? paymentId : session.getId()));
+        Runnable queue = () -> {
+            try {
+                smsService.enqueue(request);
+            } catch (RuntimeException e) {
+                log.warn("[Hotspot] Purchase SMS not queued for session {}: {}", session.getId(), e.getMessage());
+            }
+        };
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    queue.run();
+                }
+            });
+        } else {
+            queue.run();
         }
     }
 
@@ -873,41 +925,23 @@ public class HotspotSessionService {
             session.setDevice(servingDevice);
         }
 
-        String macToBind = null;
-        if (macAddress != null && !macAddress.isBlank() && !ZERO_MAC_ADDRESS.equals(macAddress.trim())) {
-            try {
-                macToBind = MacUtils.normalize(macAddress);
-            } catch (IllegalArgumentException e) {
-                throw new ApiException("Invalid MAC address format.", HttpStatus.BAD_REQUEST);
-            }
-        }
-        if (macToBind == null && clientIp != null && !clientIp.isBlank()) {
-            macToBind = resolvePhysicalMacFromRouter(session.getDevice(), clientIp).orElse(null);
-            if (macToBind != null) {
-                log.info("[Hotspot] Voucher activation recovered MAC {} from router for IP {}", macToBind, clientIp);
-            }
-        }
-        if (macToBind == null) {
-            throw new ApiException(
-                    "Unable to verify physical device MAC. Please ensure you are connected to the hotspot Wi-Fi network.",
-                    HttpStatus.BAD_REQUEST);
-        }
+        String macToBind = resolveMacToBind(session.getDevice(), macAddress, clientIp);
 
-        // Re-bind guard — only bind a MAC to unbound manual-voucher sessions; a session already
-        // carrying a real bound MAC (e.g. M-Pesa direct purchase) is owned by that device.
+        // First redemption binds the voucher to this device. A code already bound to another
+        // device moves to this one: its holder is the owner, and a phone's private Wi-Fi address
+        // changes (another router's network, a rotating address). One device per purchase.
         String existingMac = session.getMacAddress();
         boolean isManualVoucherSentinel = isUnboundVoucherSentinel(existingMac, session.getVoucherCode());
-        if (macToBind != null) {
-            if (isManualVoucherSentinel) {
-                session.setMacAddress(macToBind);
-                if (session.getRedeemedAt() == null) {
-                    session.setRedeemedAt(BusinessTime.nowEat());
-                }
-            } else if (!existingMac.equalsIgnoreCase(macToBind)) {
-                log.warn("[Hotspot] Voucher hijacking attempt — code {} already bound to {} but requested by {}",
-                        code, existingMac, macToBind);
-                throw new ApiException("This voucher is already bound to another device.", HttpStatus.CONFLICT);
-            } else if (session.getRedeemedAt() == null) {
+        if (isManualVoucherSentinel) {
+            session.setMacAddress(macToBind);
+            if (session.getRedeemedAt() == null) {
+                session.setRedeemedAt(BusinessTime.nowEat());
+            }
+        } else {
+            if (!existingMac.equalsIgnoreCase(macToBind)) {
+                moveToDevice(session, macToBind);
+            }
+            if (session.getRedeemedAt() == null) {
                 session.setRedeemedAt(session.getStartedAt() != null ? session.getStartedAt() : BusinessTime.nowEat());
             }
         }
@@ -938,6 +972,160 @@ public class HotspotSessionService {
 
         log.info("[Hotspot] Voucher activated — code: {}, MAC: {}", code, macToBind);
         return session;
+    }
+
+    /**
+     * "Already paid?": a customer whose phone is no longer signed in (its private Wi-Fi address
+     * changed, or the sign-in cookie was lost) gets their purchase back with the phone number
+     * that paid and the M-Pesa code from their SMS. The session moves to the device in front of
+     * the portal: one device per purchase. Wrong codes count against the phone number
+     * ({@link ReconnectAttemptLimiter}); every refusal for a code that is not this number's paid
+     * purchase on this network reads the same, so nothing is learnt about other customers.
+     */
+    @Transactional
+    public HotspotSession reconnectByReceipt(String phoneInput, String receiptInput, String macAddress, String clientIp) {
+        String phone = PhoneUtil.toKenyanMobile(phoneInput);
+        if (phone == null) {
+            throw new CodedApiException("INVALID_PHONE",
+                    "That is not a mobile number. Enter the M-Pesa number like 0712345678.", HttpStatus.BAD_REQUEST);
+        }
+        String receipt = receiptInput == null ? "" : receiptInput.replaceAll("\\s", "").toUpperCase();
+        if (!receipt.matches("^[A-Z0-9]{8,12}$")) {
+            throw new CodedApiException("INVALID_RECEIPT",
+                    "Enter the M-Pesa code from your payment SMS, for example UK3PC0ENZQ.", HttpStatus.BAD_REQUEST);
+        }
+        if (reconnectAttemptLimiter != null) {
+            reconnectAttemptLimiter.requireAllowed(phone);
+        }
+
+        // the portal request is bound to the router's company: another company's payment is not found
+        Optional<HotspotSession> found = triggerPaymentRepository.findByMpesaReceipt(receipt)
+                .filter(payment -> Boolean.TRUE.equals(payment.getIssuccessfull()))
+                .filter(payment -> samePhone(phone, payment.getCustomerNumber()))
+                .flatMap(payment -> (payment.getSessionId() != null
+                        ? sessionRepository.findById(payment.getSessionId())
+                        : Optional.<HotspotSession>empty())
+                        .or(() -> sessionRepository.findFirstByPaymentIdAndVoucherType(payment.getId(), "PAID")));
+        if (found.isEmpty()) {
+            if (reconnectAttemptLimiter != null) {
+                reconnectAttemptLimiter.failed(phone);
+            }
+            log.info("[Hotspot] Already-paid reconnect refused: no paid purchase {} for {}", receipt, phone);
+            throw new CodedApiException("PURCHASE_NOT_FOUND",
+                    "We could not find a paid package for that phone number and M-Pesa code on this Wi-Fi. "
+                            + "Check the code in your M-Pesa SMS and the number that paid.", HttpStatus.NOT_FOUND);
+        }
+        HotspotSession session = found.get();
+        String status = session.getSessionStatus() == null ? "" : session.getSessionStatus().toUpperCase();
+        switch (status) {
+            case "PAUSED" -> throw new ApiException("This package is paused. Please contact customer care to resume it.",
+                    HttpStatus.CONFLICT);
+            case "REVOKED" -> throw new ApiException("This payment was replaced by a voucher from customer care. "
+                    + "Enter that voucher code under Activate Voucher.", HttpStatus.GONE);
+            case "PENDING", "FAILED" -> throw new ApiException("We received this payment but the package is not ready "
+                    + "yet. Please try again in a minute, or contact customer care.", HttpStatus.CONFLICT);
+            case "DISCONNECTED" -> throw new ApiException("This package was stopped by customer care. "
+                    + "Please contact them.", HttpStatus.GONE);
+            default -> { }
+        }
+        if ("EXPIRED".equals(status) || session.getExpiresAt() == null
+                || !session.getExpiresAt().isAfter(BusinessTime.nowEat())) {
+            throw new ApiException("This package has ended. Please buy a new one.", HttpStatus.GONE);
+        }
+
+        NetworkDevice servingDevice = resolveVoucherServingDevice(session, null, clientIp);
+        if (servingDevice != null) {
+            session.setDevice(servingDevice);
+        }
+        String macToBind = resolveMacToBind(session.getDevice(), macAddress, clientIp);
+        if (!macToBind.equalsIgnoreCase(session.getMacAddress())) {
+            moveToDevice(session, macToBind);
+        }
+        if (clientIp != null && !clientIp.isBlank()) {
+            session.setIpAddress(clientIp);
+        }
+        // the login carries the current end time, which an outage credit may have moved
+        syncHotspotVoucherToRadius(session, macToBind);
+        sessionRepository.save(session);
+        saveMacHistory(phone, macToBind, null, null);
+        loginAfterCommit(session);
+        log.info("[Hotspot] Already-paid reconnect: receipt {} session {} now on MAC {}", receipt, session.getId(), macToBind);
+        return session;
+    }
+
+    /** Phone numbers compared on their last nine digits (07..., 2547..., +2547...). */
+    private static boolean samePhone(String a, String b) {
+        if (a == null || b == null) {
+            return false;
+        }
+        String x = a.replaceAll("\\D", "");
+        String y = b.replaceAll("\\D", "");
+        return x.length() >= 9 && y.length() >= 9 && x.substring(x.length() - 9).equals(y.substring(y.length() - 9));
+    }
+
+    /** The device's MAC: the one the portal sent, else the one the router sees at the device's address. */
+    private String resolveMacToBind(NetworkDevice device, String macAddress, String clientIp) {
+        String mac = null;
+        if (macAddress != null && !macAddress.isBlank() && !ZERO_MAC_ADDRESS.equals(macAddress.trim())) {
+            try {
+                mac = MacUtils.normalize(macAddress);
+            } catch (IllegalArgumentException e) {
+                throw new ApiException("Invalid MAC address format.", HttpStatus.BAD_REQUEST);
+            }
+        }
+        if ((mac == null || ZERO_MAC_ADDRESS.equals(mac)) && clientIp != null && !clientIp.isBlank()) {
+            mac = resolvePhysicalMacFromRouter(device, clientIp).orElse(null);
+            if (mac != null) {
+                log.info("[Hotspot] Recovered MAC {} from router for IP {}", mac, clientIp);
+            }
+        }
+        if (mac == null) {
+            throw new ApiException(
+                    "Unable to verify physical device MAC. Please ensure you are connected to the hotspot Wi-Fi network.",
+                    HttpStatus.BAD_REQUEST);
+        }
+        return mac;
+    }
+
+    /**
+     * Moves a purchase to another device: one device per purchase. The previous device's MAC
+     * login is removed (unless another running purchase of that device still needs it) and the
+     * device is signed out of the router. A package shared by several devices
+     * (concurrent_user_limit above 1) keeps the previous device and adds this one.
+     */
+    void moveToDevice(HotspotSession session, String newMac) {
+        String oldMac = session.getMacAddress();
+        boolean shared = session.getConcurrentUserLimit() != null && session.getConcurrentUserLimit() > 1;
+        if (oldMac != null && !oldMac.equalsIgnoreCase(newMac) && !shared) {
+            hotspotRadiusService.deleteHotspotUser(null, oldMac, null);
+            sessionRepository.findFirstByMacAddressAndSessionStatusAndExpiresAtAfterOrderByExpiresAtDesc(
+                            oldMac, "ACTIVE", BusinessTime.nowEat())
+                    .filter(other -> !other.getId().equals(session.getId()))
+                    .ifPresent(this::syncHotspotVoucherToRadius);
+            signOutAfterCommit(session, oldMac);
+            log.info("[Hotspot] Session {} moved from MAC {} to {}", session.getId(), oldMac, newMac);
+        }
+        session.setMacAddress(newMac);
+    }
+
+    /** Drops the previous device's active login on the router once the move is committed. */
+    private void signOutAfterCommit(HotspotSession session, String mac) {
+        Long routerId = session.getDevice() == null ? null : session.getDevice().getId();
+        if (routerId == null) {
+            return;
+        }
+        Runnable signOut = () -> hotspotLoginExecutor.submit(TenantTaskDecorator.forCompany(
+                session.getCompanyId(), "job:hotspot-move-sign-out", () -> removeActiveByMac(routerId, mac)));
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    signOut.run();
+                }
+            });
+        } else {
+            signOut.run();
+        }
     }
 
     /**

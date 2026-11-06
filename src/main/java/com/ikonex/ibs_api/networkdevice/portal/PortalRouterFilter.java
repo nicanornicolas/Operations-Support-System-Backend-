@@ -48,6 +48,7 @@ public class PortalRouterFilter extends OncePerRequestFilter {
             "GET /api/v1/hotspot/packages",
             "POST /api/v1/hotspot/initiate",
             "POST /api/v1/hotspot/vouchers/activate",
+            "POST /api/v1/hotspot/reconnect-by-receipt",
             "POST /api/v1/hotspot/reconnect",
             "POST /api/v1/tv/devices/verify");
 

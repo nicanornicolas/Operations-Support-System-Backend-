@@ -189,6 +189,31 @@ public class HotspotController {
         return ResponseFactory.success("Voucher status loaded", sessionService.toPublicVoucherResponse(session));
     }
 
+    @Operation(summary = "Already paid: get a paid package back with the phone number and M-Pesa code (public)",
+            description = "Anonymous, router-bound (rid/sig). The package moves to this device (one device per "
+                    + "purchase). Same per-IP rate limit as voucher activation (429 RATE_LIMITED); 5 wrong codes per "
+                    + "phone number in 15 minutes pause it (429 TOO_MANY_ATTEMPTS); 404 PURCHASE_NOT_FOUND when "
+                    + "the code is not this number's paid purchase on this network. Response is PublicVoucherResponse.")
+    @PostMapping("/reconnect-by-receipt")
+    @PublicEndpoint("POST /api/v1/hotspot/reconnect-by-receipt — captive-portal 'already paid' with the M-Pesa code")
+    public ResponseEntity<ApiResponse<PublicVoucherResponse>> reconnectByReceipt(
+            @RequestBody ReconnectByReceiptRequest request, HttpServletRequest servletRequest) {
+        publicVoucherRateLimiter.check(servletRequest);
+        HotspotSession session = sessionService.reconnectByReceipt(
+                request.getPhone(), request.getMpesaCode(), request.getMacAddress(), request.getClientIp());
+        auditLogService.log(
+                "HOTSPOT_CUSTOMER",
+                AuditModules.PAYMENT_INTEGRATION,
+                "Hotspot Package Reconnected With M-Pesa Code",
+                AuditModules.Action.POST,
+                "Session " + session.getId() + " moved to MAC " + session.getMacAddress(),
+                "/api/v1/hotspot/reconnect-by-receipt",
+                true
+        );
+        return ResponseFactory.success("Welcome back. You are connected again.",
+                sessionService.toPublicVoucherResponse(session));
+    }
+
     @Operation(summary = "Manually activate a voucher code from the captive portal (public)",
             description = "Anonymous. Response is PublicVoucherResponse (see GET /vouchers/{code}); same per-IP "
                     + "rate limit, 429 RATE_LIMITED.")
