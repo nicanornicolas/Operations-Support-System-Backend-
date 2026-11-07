@@ -38,7 +38,10 @@ highest="$(printf '%s\n' "$base_versions" | sort -V | tail -1)"
 status=0
 while IFS=$'\t' read -r version path; do
   [ -n "$version" ] || continue
-  if printf '%s\n' "$base_versions" | grep -qxF "$version"; then
+  # a here-string, not "printf | grep -q": grep -q stops reading at the first match, printf
+  # then dies of SIGPIPE, and under pipefail the whole test reads as "not found", flagging
+  # an existing migration as new (run #262, 2026-11-07, V2026100406)
+  if grep -qxF "$version" <<<"$base_versions"; then
     continue                                   # this version already existed
   fi
   # new version: it must sort after the highest existing one
