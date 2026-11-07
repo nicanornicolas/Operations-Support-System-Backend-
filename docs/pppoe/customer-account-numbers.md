@@ -144,14 +144,35 @@ For a company with only a till, the text gives the link without the paybill. The
 
 Safaricom can tell us about a paybill payment two ways:
 
-| | How | State on 6 Nov 2026 |
-|---|---|---|
-| **C2B** (live notification) | Safaricom calls our server the moment a payment is made | to register, below |
-| **Pull** (statement) | our server asks Safaricom every hour for the paybill's payments | registered, but Safaricom answers `1001 "No records found or Organization Name not available"` for 4327155 and 1279645, every hour, even for a busy day |
+| | How |
+|---|---|
+| **C2B** (live notification) | Safaricom calls our server the moment a payment is made |
+| **Pull** (statement) | our server asks Safaricom every hour for the paybill's payments |
 
-So **C2B is the only way a paybill payment reaches IBS on its own today**. Without it, a customer who pays the paybill is not renewed until staff assign the payment by hand, and staff would have nothing to assign it from. Register C2B for every paybill customers pay by account number.
+### State on 7 Nov 2026
 
-The Pull is the safety net for C2B notifications that never arrive (our server down, a network fault). Ask Safaricom to make it return data (see "The Pull" below).
+| Paybill | C2B | Pull | Nominated number | Still to do |
+|---|---|---|---|---|
+| 4327155 Adrinold | registered 7 Nov | **returns payments** since 08:43, after it was registered again with the number in `254…` form | 254720972096 | nothing |
+| 4328053 Bedak | registered 7 Nov | `1001 No records found or Organization Name not available` | 254721836176 | register the Pull (below) |
+| 1279645 Beesmart (shared) | registered 7 Nov | `1001 No records found or Organization Name not available` | 254711729812 | register the Pull (below) |
+
+What the Adrinold case showed:
+
+- `1001 "No records found or Organization Name not available"` means **the short code has no working Pull registration**, not "no payments". Adrinold's paybill answered it for days, then returned its payments from the moment it was registered with the nominated number written `254…`. Safaricom had refused the `07…` form (`Invalid NominatedNumber`) and answered `Shortcode already Registered!` to the `254…` form.
+- The Pull returns payments only from that moment on (Adrinold's start at 08:43 on 7 Nov), never older ones.
+- The nominated number must be the one Safaricom holds for the paybill; another number is refused the same way.
+- C2B and the Pull do not depend on each other: C2B works on all three paybills.
+
+### Registering the Pull for Bedak and Beesmart
+
+1. Companies → the company → Paybills & Tills → **Replace credentials** on the paybill. Fill in **only** the nominated number (since 7 Nov the system writes it as `254…` itself); leave the key, secret and passkey fields empty.
+   - Bedak, 4328053: `0721836176`
+   - Beesmart, 1279645 (shared): `0711729812`, on any one of the sharing companies; the registration is per paybill.
+2. Press **Register**. "Registered" or "already registered" are both fine; "Invalid NominatedNumber" means that is not the number Safaricom holds for the paybill: ask the paybill's owner which line is on its M-Pesa business account.
+3. After the next payment, run the Pull query (below). Payments in the answer: done. Still `1001` an hour after a payment: email apisupport@safaricom.co.ke with the short code, the register answer and the query answer, and ask them to enable Pull Transactions for the short code on the production app.
+
+Until the Pull works for a paybill, C2B is its only feed: a payment whose notification never arrives (our server down) is not seen by IBS.
 
 Every address below is Safaricom's production address (`https://api.safaricom.co.ke`). The Postman examples use `https://sandbox.safaricom.co.ke` with test credentials; the paths are the same. **C2B "simulate" exists only in the sandbox**: in production, test with a real payment of KES 1.
 

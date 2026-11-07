@@ -141,11 +141,13 @@ public class DarajaReconciliationService {
 
     private List<DarajaTransaction> pullTransactionsForCompany(String companyCode, String shortCode, LocalDateTime from, LocalDateTime to) {
         try {
-            // The statement comes in pages: OffSetValue is how many lines were already read.
-            // Stop at an empty page, or at a page that brings nothing new (should Safaricom
-            // count OffSetValue in pages instead, this still never loops for ever).
+            // The statement comes in pages of up to 100 lines. Safaricom's answer numbers them
+            // (CurrentPage, TotalPages, HasNext; seen 7 Nov 2026) and OffSetValue asks for the
+            // next page by its number. An answer without page numbers is followed by line count,
+            // and a page that brings nothing new ends it, so this never loops for ever.
             String token = mpesaService.getAccessTokenForCompany(companyCode);
             Map<String, DarajaTransaction> byReceipt = new java.util.LinkedHashMap<>();
+            String offset = "0";
             for (int page = 0; page < MAX_PULL_PAGES; page++) {
                 String rawPayload = webClientBuilder.build()
                         .post()
@@ -159,7 +161,7 @@ public class DarajaReconciliationService {
                                 // Safaricom's Pull Transactions validator rejects missing/absent
                                 // pagination as "OffSetValue is not a number"; it must be sent as
                                 // a numeric string under the exact key OffSetValue (NOT "OffSet").
-                                "OffSetValue", String.valueOf(byReceipt.size())
+                                "OffSetValue", offset
                         ))
                         .retrieve()
                         .bodyToMono(String.class)
@@ -175,6 +177,11 @@ public class DarajaReconciliationService {
                 if (byReceipt.size() == before) {
                     break;
                 }
+                PullPage next = nextPage(rawPayload, byReceipt.size());
+                if (next.last()) {
+                    break;
+                }
+                offset = next.offset();
             }
             List<DarajaTransaction> transactions = List.copyOf(byReceipt.values());
             recordInRegister(shortCode, transactions);
@@ -633,6 +640,27 @@ public class DarajaReconciliationService {
         return results.stream().filter(t -> t.receiptNo() != null && t.amount() != null).toList();
     }
 
+    /** What to ask for after this page: the next page's number, or none. */
+    record PullPage(boolean last, String offset) {
+    }
+
+    PullPage nextPage(String rawPayload, int linesSoFar) {
+        try {
+            JsonNode root = objectMapper.readTree(rawPayload == null || rawPayload.isBlank() ? "{}" : rawPayload);
+            JsonNode hasNext = root.path("HasNext");
+            if (!hasNext.isMissingNode() && !hasNext.isNull()) {
+                if (!hasNext.asBoolean(false)) {
+                    return new PullPage(true, null);
+                }
+                return new PullPage(false, String.valueOf(root.path("CurrentPage").asInt(0) + 1));
+            }
+        } catch (Exception ignored) {
+            // an answer we cannot read has no next page we could ask for
+            return new PullPage(true, null);
+        }
+        return new PullPage(false, String.valueOf(linesSoFar));
+    }
+
     /** The line objects of a list, looking one level into nested lists ({@code [[{...}]]}). */
     private static void collectLines(JsonNode list, List<JsonNode> into) {
         if (list == null || !list.isArray()) {
@@ -690,6 +718,9 @@ public class DarajaReconciliationService {
             case "AUTO_RENEWED" -> outcome = PaybillTransactionRegister.RENEWED;
             case "MATCHED", "AMBIGUOUS", "AUTO_HEALED" -> outcome = PaybillTransactionRegister.RECORDED;
             default -> {
+                if (PaybillTransactionRegister.isPromptReference(transaction.billReference())) {
+                    return;     // a prompt IBS sent: settled by its callback; PaybillPromptMatcher decides
+                }
                 outcome = PaybillTransactionRegister.NEEDS_REVIEW;
                 boolean accountFound = settled == com.ikonex.ibs_api.customer.service.PaymentService.AccountNumberOutcome.NO_PACKAGE
                         || settled == com.ikonex.ibs_api.customer.service.PaymentService.AccountNumberOutcome.UNDERPAID;
@@ -715,7 +746,8 @@ public class DarajaReconciliationService {
      */
     private com.ikonex.ibs_api.customer.service.PaymentService.AccountNumberOutcome settleByAccountNumber(
             DarajaTransaction transaction) {
-        if (paymentService == null || transaction.billReference() == null || transaction.billReference().isBlank()) {
+        if (paymentService == null || transaction.billReference() == null || transaction.billReference().isBlank()
+                || PaybillTransactionRegister.isPromptReference(transaction.billReference())) {
             return null;
         }
         try {

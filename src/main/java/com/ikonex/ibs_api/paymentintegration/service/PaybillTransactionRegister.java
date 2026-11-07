@@ -49,6 +49,8 @@ public class PaybillTransactionRegister {
     public static final String REASON_NO_PACKAGE = "NO_PACKAGE";
     public static final String REASON_UNDERPAID = "UNDERPAID";
     public static final String REASON_FAILED = "FAILED";
+    /** A prompt IBS sent was paid (Safaricom has the payment) but IBS never recorded it. */
+    public static final String REASON_PROMPT_NOT_SETTLED = "PROMPT_NOT_SETTLED";
 
     private static final ZoneId NAIROBI = ZoneId.of("Africa/Nairobi");
     private static final DateTimeFormatter C2B_TIME = DateTimeFormatter.ofPattern("yyyyMMddHHmmss");
@@ -150,6 +152,19 @@ public class PaybillTransactionRegister {
             case UNDERPAID -> REASON_UNDERPAID;
             case UNKNOWN_ACCOUNT -> REASON_UNKNOWN_ACCOUNT;
         };
+    }
+
+    /**
+     * The account reference of a prompt IBS sent (hotspot IBS_HOTSPOT_n / IBS_WIFI, PPPoE
+     * IBS_PPPOE_..., TV TV-...). Safaricom reports such payments by C2B and in the Pull like any
+     * paybill payment; they are settled by the prompt's own callback, not by account number.
+     */
+    public static boolean isPromptReference(String billRef) {
+        if (billRef == null) {
+            return false;
+        }
+        String ref = billRef.trim().toUpperCase(java.util.Locale.ROOT);
+        return ref.startsWith("IBS_") || ref.startsWith("TV-");
     }
 
     /** 2547..., when Safaricom sent the payer's number in plain; null when masked or hashed. */
