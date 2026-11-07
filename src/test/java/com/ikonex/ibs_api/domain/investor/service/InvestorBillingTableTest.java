@@ -61,4 +61,25 @@ class InvestorBillingTableTest {
         assertEquals("bank transfer to account 0123456789 (KCB Moi Avenue), quoting AGR-2",
                 InvestorInvoiceService.instructions(new ReceivingAccount("BANK", "0123456789", "KCB Moi Avenue", false), "AGR-2"));
     }
+
+    @Test
+    void aMonthAddsUpItsAgreementsAndKeepsTheWorstStanding() {
+        var month = java.time.YearMonth.parse("2026-10");
+        var settled = new com.ikonex.ibs_api.domain.platformfee.PlatformFeeService.MonthShare(UUID.randomUUID(),
+                new BigDecimal("200"), new BigDecimal("200"), BigDecimal.ZERO,
+                LocalDate.parse("2026-11-10"), LocalDate.parse("2026-11-15"), "GOOD");
+        var late = new com.ikonex.ibs_api.domain.platformfee.PlatformFeeService.MonthShare(UUID.randomUUID(),
+                new BigDecimal("300"), new BigDecimal("50"), new BigDecimal("250"),
+                LocalDate.parse("2026-11-08"), LocalDate.parse("2026-11-13"), "OVERDUE");
+        var fees = InvestorRegistryService.summarizeMonth(month, true, new BigDecimal("16000"), 4, List.of(settled, late));
+
+        assertEquals("2026-10", fees.month());
+        assertTrue(fees.statement());
+        assertEquals(0, new BigDecimal("500").compareTo(fees.charged()));
+        assertEquals(0, new BigDecimal("250").compareTo(fees.paid()));
+        assertEquals(0, new BigDecimal("250").compareTo(fees.outstanding()));
+        assertEquals("OVERDUE", fees.standing());
+        assertEquals(LocalDate.parse("2026-11-08"), fees.dueDate());
+        assertEquals(4, fees.pppoeCustomers());
+    }
 }

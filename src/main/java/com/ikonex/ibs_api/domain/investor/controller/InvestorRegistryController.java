@@ -93,8 +93,29 @@ public class InvestorRegistryController {
     @GetMapping
     @RequiresPermission(menu = "nav-finance_investors", action = Action.VIEW)
     @PreAuthorize("hasAnyRole('SYSADMIN','01')")
-    public ResponseEntity<ApiResponse<List<InvestorSummary>>> list() {
-        return ok(registry.listInvestors());
+    public ResponseEntity<ApiResponse<List<InvestorSummary>>> list(
+            @org.springframework.web.bind.annotation.RequestParam(required = false) String month) {
+        return ok(registry.listInvestors(parseMonth(month)));
+    }
+
+    /** The months that have statements, newest first: the choices of the list's month picker. */
+    @GetMapping("/statement-months")
+    @RequiresPermission(menu = "nav-finance_investors", action = Action.VIEW)
+    @PreAuthorize("hasAnyRole('SYSADMIN','01')")
+    public ResponseEntity<ApiResponse<List<String>>> statementMonths() {
+        return ok(registry.statementMonths());
+    }
+
+    private static java.time.YearMonth parseMonth(String month) {
+        if (month == null || month.isBlank()) {
+            return null;
+        }
+        try {
+            return java.time.YearMonth.parse(month.trim());
+        } catch (java.time.format.DateTimeParseException e) {
+            throw new com.ikonex.ibs_api.common.exception.ApiException("Give the month as YYYY-MM, for example 2026-10.",
+                    org.springframework.http.HttpStatus.BAD_REQUEST);
+        }
     }
 
     /** The picker on the staff-account form (link an account to an investor). */

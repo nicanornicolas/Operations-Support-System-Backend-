@@ -98,7 +98,20 @@ public final class InvestorAdminDtos {
 
     public record InvestorSummary(UUID id, String code, String legalName, String contactName, String phone,
                                   String email, String status, List<CompanyLink> companies,
-                                  int agreementCount, int routerCount, int accountCount, Fees fees) {
+                                  int agreementCount, int routerCount, int accountCount, Fees fees,
+                                  MonthFees month) {
+    }
+
+    /**
+     * One statement month of an investor (only when the list is asked for a month): what its
+     * routers took in, what that month's statements charged, how much of it payments have
+     * covered (oldest month first), what is left of it, and its standing. {@code statement} is
+     * false when no statement was made for the investor that month.
+     */
+    public record MonthFees(String month, boolean statement, java.math.BigDecimal hotspotRevenue,
+                            int pppoeCustomers, java.math.BigDecimal charged, java.math.BigDecimal paid,
+                            java.math.BigDecimal outstanding, String standing, java.time.LocalDate dueDate,
+                            java.time.LocalDate suspendDate) {
     }
 
     /**
