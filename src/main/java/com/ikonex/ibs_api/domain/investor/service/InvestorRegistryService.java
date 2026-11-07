@@ -78,6 +78,10 @@ public class InvestorRegistryService {
     private final AuditLogService auditLogService;
     private final com.ikonex.ibs_api.platform.tenancy.CompanyWork companyWork;
 
+    /** The fee balances shown on the list; absent in unit tests that build this by hand. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ikonex.ibs_api.domain.platformfee.PlatformFeeService platformFees;
+
     // ------------------------------------------------------------------ register
 
     @Transactional(readOnly = true)
@@ -88,6 +92,7 @@ public class InvestorRegistryService {
                 " WHERE i.kind = 'INVESTOR' AND EXISTS (SELECT 1 FROM company_investors ci WHERE ci.investor_id = i.id AND ci.tenant_id = ?)";
         Object[] args = tenant == null ? new Object[0] : new Object[]{tenant};
         Map<UUID, List<CompanyLink>> links = companyLinks(tenant, null);
+        Map<UUID, com.ikonex.ibs_api.domain.investor.dto.InvestorAdminDtos.Fees> fees = feesByInvestor(tenant);
         boolean platform = SecurityUtils.isPlatformAdmin();
         String tenantFilter = tenant == null ? "" : " AND x.tenant_id = '" + tenant + "'";
         return jdbcTemplate.query("""
@@ -103,8 +108,52 @@ public class InvestorRegistryService {
                     return new InvestorSummary(id, rs.getString("code"), rs.getString("legal_name"),
                             rs.getString("contact_name"), rs.getString("phone"), rs.getString("email"),
                             rs.getString("status"), links.getOrDefault(id, List.of()),
-                            rs.getInt("agreements"), rs.getInt("routers"), platform ? rs.getInt("accounts") : 0);
+                            rs.getInt("agreements"), rs.getInt("routers"), platform ? rs.getInt("accounts") : 0,
+                            fees.getOrDefault(id, com.ikonex.ibs_api.domain.investor.dto.InvestorAdminDtos.Fees.NONE));
                 }, args);
+    }
+
+    /** Each investor's fee figures, summed over its investor agreements (in the one company, when narrowed). */
+    private Map<UUID, com.ikonex.ibs_api.domain.investor.dto.InvestorAdminDtos.Fees> feesByInvestor(UUID tenant) {
+        if (platformFees == null) {
+            return Map.of();
+        }
+        Map<UUID, List<com.ikonex.ibs_api.domain.platformfee.PlatformFeeService.AgreementBalance>> byInvestor = new LinkedHashMap<>();
+        platformFees.balances(tenant, null).stream().filter(b -> "INVESTOR".equals(b.kind()))
+                .forEach(b -> byInvestor.computeIfAbsent(b.investorId(), k -> new ArrayList<>()).add(b));
+        Map<UUID, com.ikonex.ibs_api.domain.investor.dto.InvestorAdminDtos.Fees> result = new LinkedHashMap<>();
+        byInvestor.forEach((investor, list) -> result.put(investor, summarize(list)));
+        return result;
+    }
+
+    static com.ikonex.ibs_api.domain.investor.dto.InvestorAdminDtos.Fees summarize(
+            List<com.ikonex.ibs_api.domain.platformfee.PlatformFeeService.AgreementBalance> balances) {
+        java.math.BigDecimal charged = java.math.BigDecimal.ZERO, paid = java.math.BigDecimal.ZERO,
+                outstanding = java.math.BigDecimal.ZERO;
+        List<com.ikonex.ibs_api.domain.investor.dto.InvestorAdminDtos.OwingAgreement> owing = new ArrayList<>();
+        List<String> order = List.of("GOOD", "DUE", "OVERDUE", "SUSPENDED");
+        String standing = "GOOD";
+        java.time.LocalDate due = null, suspend = null;
+        for (var b : balances) {
+            charged = charged.add(b.charged());
+            paid = paid.add(b.paid());
+            if (b.balance().signum() > 0) {
+                outstanding = outstanding.add(b.balance());
+                owing.add(new com.ikonex.ibs_api.domain.investor.dto.InvestorAdminDtos.OwingAgreement(b.agreementId(),
+                        b.agreementCode(), b.companyCode(), b.companyName(), b.balance(), b.oldestDueDate(), b.feeStatus()));
+                if (b.oldestDueDate() != null && (due == null || b.oldestDueDate().isBefore(due))) {
+                    due = b.oldestDueDate();
+                }
+                if (b.suspendDate() != null && (suspend == null || b.suspendDate().isBefore(suspend))) {
+                    suspend = b.suspendDate();
+                }
+            }
+            if (order.indexOf(b.feeStatus()) > order.indexOf(standing)) {
+                standing = b.feeStatus();
+            }
+        }
+        return new com.ikonex.ibs_api.domain.investor.dto.InvestorAdminDtos.Fees(charged, paid, outstanding, standing,
+                due, suspend, owing);
     }
 
     @Transactional(readOnly = true)

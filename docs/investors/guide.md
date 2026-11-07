@@ -55,6 +55,47 @@ yourself and send it from your own mailbox.
 month that has ended. Use this when the 1st-of-the-month run was missed. An agreement that
 already has a statement for the month is skipped, never billed twice.
 
+## The investor list: who owes what
+
+Finance › Investors lists every investor (or those of the company selected in the top bar) with
+the system fee **Charged** by all their statements, what they have **Paid**, what is
+**Outstanding**, their standing and the next due day. The totals above the table add these up
+and count the investors overdue or suspended.
+
+Clicking a row opens the investor's page. The **⋮** menu at the end of the row has:
+
+| Action | What it does |
+| --- | --- |
+| View details | The investor's page: the month's money, routers, agreements, statements, messages. |
+| Manage agreements and routers | The set-up sheet: agreements, routers, company links, logins. |
+| Invoice: M-Pesa prompt or paybill | See below. Only while something is owed. |
+| Message | Email and/or text to this investor. |
+| Edit details | Name, contact, notes, status (Active or Retired). |
+| Delete | Only an investor with no history; anything else is refused with the reason (retire it instead). |
+
+A company admin sees the list for their own company with View details and Manage agreements and
+routers only.
+
+## Invoicing
+
+**⋮ › Invoice: M-Pesa prompt or paybill** shows each agreement that owes, with two ways to ask
+for the money:
+
+1. **Send M-Pesa prompt.** An STK push for what is owed goes to the investor's phone on record
+   (change the number or amount if needed). The investor enters their M-Pesa PIN and the payment
+   is recorded by itself; the window shows the answer.
+2. **Send paybill invoice.** An email and/or text (tick below) telling the investor what they
+   owe, by when, and exactly what to enter: M-Pesa paybill and account = the agreement code (or
+   the till, or the bank account, depending on the account the fee is paid into). With several
+   agreements owing, **Invoice all** sends one invoice for all of them.
+
+A paybill invoice is kept on the investor's page under **Messages sent**. A payment made that way
+appears in the paybill register as a system-fee receipt and must be recorded by hand (next
+section), quoting its M-Pesa code.
+
+The investor sees the same figures on their own page under **Your invoices**, with **Pay with
+M-Pesa prompt** and the account to pay straight into.
+
 ## Payments
 
 Payments settle the oldest unpaid statement first. The investor's standing (Paid up, Due,
@@ -62,7 +103,7 @@ Overdue, Suspended) is refreshed every night at 00:20.
 
 | The investor paid by | What you do |
 | --- | --- |
-| **Pay now** on their page (M-Pesa prompt to the platform's receiving account) | Nothing: it is recorded by itself. |
+| An M-Pesa prompt: **Pay with M-Pesa prompt** on their page, or one you sent from the invoice window | Nothing: it is recorded by itself. |
 | M-Pesa straight to the paybill, bank transfer, cash | Finance › Investors › **System fees** › the agreement › **Record payment**: amount, method, reference (the M-Pesa or bank reference). |
 | A payment was recorded by mistake | The fee register is append-only: a line is never edited or deleted. There is no screen for a correcting entry yet; ask the developers to add an adjustment for that agreement. |
 
@@ -89,7 +130,7 @@ In the message window:
 
 **Who receives it.** Email goes to the investor's active logins and to the email on the investor
 record; texts to the phone numbers of the same. Fix a missing address in System Users (the login)
-or Finance › Investors › Manage › Edit details (the investor record).
+or Finance › Investors › ⋮ › Edit details (the investor record).
 
 **Whose SMS account pays for the texts.** The company selected in the top bar. With **All
 companies** selected, the company of the investor's agreement. Texts need that company's SMS
