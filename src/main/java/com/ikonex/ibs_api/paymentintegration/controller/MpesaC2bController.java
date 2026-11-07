@@ -46,6 +46,7 @@ public class MpesaC2bController {
     private final PaymentService paymentService;
     private final TenantRunner tenantRunner;
     private final PaybillTransactionRegister register;
+    private final com.ikonex.ibs_api.paymentintegration.service.PaybillPromptMatcher matcher;
     private final ObjectMapper objectMapper;
 
     @PostMapping("/validation")
@@ -77,6 +78,12 @@ public class MpesaC2bController {
                     PaybillTransactionRegister.SOURCE_C2B, json(body)));
             return null;
         });
+        if (PaybillTransactionRegister.isPromptReference(billRef)) {
+            // a prompt IBS sent: its own callback settles it. Recognised now if that callback came
+            // first; otherwise it waits, and the register's matcher decides within minutes.
+            matcher.matchNow(receipt);
+            return ResponseEntity.ok(ACCEPTED);
+        }
         if (accountNumber == null || accountNumber.isBlank() || amount == null) {
             log.warn("[C2B] {} paid {} to {} without an account number: left for review", receipt, amount, shortCode);
             review(receipt, PaybillTransactionRegister.REASON_NO_ACCOUNT_NUMBER, null, shortCode);
