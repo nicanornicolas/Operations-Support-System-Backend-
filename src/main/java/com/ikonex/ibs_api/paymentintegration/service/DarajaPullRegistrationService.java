@@ -102,7 +102,8 @@ public class DarajaPullRegistrationService {
     }
 
     /**
-     * A nominated number as it is stored and sent: digits only. Null when nothing was given.
+     * A nominated number as it is stored and sent: digits only, a Kenyan mobile as 2547... /
+     * 2541.... Null when nothing was given.
      *
      * @throws IllegalArgumentException when something was given that is not a phone number
      */
@@ -114,7 +115,9 @@ public class DarajaPullRegistrationService {
         if (!digits.matches("\\d{9,12}")) {
             throw new IllegalArgumentException("The nominated number must be a phone number, for example 0722000000.");
         }
-        return digits;
+        // Safaricom refuses 0722000000 ("Invalid NominatedNumber") and takes 254722000000 (7 Nov 2026)
+        String international = com.ikonex.ibs_api.common.util.PhoneUtil.toKenyanMobile(digits);
+        return international != null ? international : digits;
     }
 
     /**
@@ -246,9 +249,25 @@ public class DarajaPullRegistrationService {
         }
     }
 
+    /**
+     * A field of Safaricom's answer, its name compared without spaces or case: the production
+     * register answer spells it "Response Status" / "Response Description" (7 Nov 2026), the
+     * documentation "ResponseStatus".
+     */
     private String text(JsonNode node, String field, String defaultValue) {
         JsonNode value = node.path(field);
-        return value.isMissingNode() || value.isNull() || value.asText().isBlank() ? defaultValue : value.asText();
+        if (value.isMissingNode() && node.isObject()) {
+            String wanted = field.replace(" ", "").toLowerCase(java.util.Locale.ROOT);
+            var names = node.fieldNames();
+            while (names.hasNext()) {
+                String name = names.next();
+                if (name.replace(" ", "").toLowerCase(java.util.Locale.ROOT).equals(wanted)) {
+                    value = node.get(name);
+                    break;
+                }
+            }
+        }
+        return value == null || value.isMissingNode() || value.isNull() || value.asText().isBlank() ? defaultValue : value.asText();
     }
 
     private String truncate(String value) {
