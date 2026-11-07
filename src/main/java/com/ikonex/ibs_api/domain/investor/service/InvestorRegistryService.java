@@ -86,7 +86,15 @@ public class InvestorRegistryService {
 
     @Transactional(readOnly = true)
     public List<InvestorSummary> listInvestors() {
+        return listInvestors(null);
+    }
+
+    /** The register; with a month, each row also carries that statement month's figures. */
+    @Transactional(readOnly = true)
+    public List<InvestorSummary> listInvestors(java.time.YearMonth month) {
         UUID tenant = visibleTenantOrNull();
+        Map<UUID, com.ikonex.ibs_api.domain.investor.dto.InvestorAdminDtos.MonthFees> monthly =
+                month == null ? Map.of() : monthFeesByInvestor(tenant, month);
         // a company's own standing account (kind COMPANY) is not an investor and is not listed
         String where = tenant == null ? " WHERE i.kind = 'INVESTOR'" :
                 " WHERE i.kind = 'INVESTOR' AND EXISTS (SELECT 1 FROM company_investors ci WHERE ci.investor_id = i.id AND ci.tenant_id = ?)";
@@ -109,8 +117,99 @@ public class InvestorRegistryService {
                             rs.getString("contact_name"), rs.getString("phone"), rs.getString("email"),
                             rs.getString("status"), links.getOrDefault(id, List.of()),
                             rs.getInt("agreements"), rs.getInt("routers"), platform ? rs.getInt("accounts") : 0,
-                            fees.getOrDefault(id, com.ikonex.ibs_api.domain.investor.dto.InvestorAdminDtos.Fees.NONE));
+                            fees.getOrDefault(id, com.ikonex.ibs_api.domain.investor.dto.InvestorAdminDtos.Fees.NONE),
+                            month == null ? null : monthly.getOrDefault(id, noStatement(month)));
                 }, args);
+    }
+
+    /** The months that have statements (in the one company, when narrowed), newest first. */
+    @Transactional(readOnly = true)
+    public List<String> statementMonths() {
+        UUID tenant = visibleTenantOrNull();
+        return jdbcTemplate.queryForList("""
+                SELECT DISTINCT s.period_year_month FROM investor_billing_snapshots s
+                  JOIN investors i ON i.id = s.investor_id AND i.kind = 'INVESTOR'
+                 WHERE (CAST(? AS uuid) IS NULL OR s.company_id = CAST(? AS uuid))
+                 ORDER BY 1 DESC
+                """, String.class, tenant == null ? null : tenant.toString(), tenant == null ? null : tenant.toString());
+    }
+
+    private static com.ikonex.ibs_api.domain.investor.dto.InvestorAdminDtos.MonthFees noStatement(java.time.YearMonth month) {
+        return new com.ikonex.ibs_api.domain.investor.dto.InvestorAdminDtos.MonthFees(month.toString(), false,
+                java.math.BigDecimal.ZERO, 0, java.math.BigDecimal.ZERO, java.math.BigDecimal.ZERO,
+                java.math.BigDecimal.ZERO, "GOOD", null, null);
+    }
+
+    /**
+     * Each investor's figures for one statement month: revenue and paying PPPoE customers from
+     * that month's statements, and the month's charge, the part payments have covered and the
+     * rest, from the fee register (in the one company, when narrowed).
+     */
+    private Map<UUID, com.ikonex.ibs_api.domain.investor.dto.InvestorAdminDtos.MonthFees> monthFeesByInvestor(
+            UUID tenant, java.time.YearMonth month) {
+        record Statement(java.math.BigDecimal revenue, int customers) { }
+        Map<UUID, Statement> statements = new LinkedHashMap<>();
+        String tenantText = tenant == null ? null : tenant.toString();
+        jdbcTemplate.query("""
+                SELECT s.investor_id, SUM(s.hotspot_gross_revenue), SUM(s.active_pppoe_subscribers)
+                  FROM investor_billing_snapshots s
+                 WHERE s.period_year_month = ?
+                   AND (CAST(? AS uuid) IS NULL OR s.company_id = CAST(? AS uuid))
+                 GROUP BY s.investor_id
+                """, rs -> {
+            statements.put(rs.getObject(1, UUID.class), new Statement(rs.getBigDecimal(2), rs.getInt(3)));
+        }, month.toString(), tenantText, tenantText);
+        Map<UUID, List<com.ikonex.ibs_api.domain.platformfee.PlatformFeeService.MonthShare>> shares = new LinkedHashMap<>();
+        if (platformFees != null) {
+            Map<UUID, UUID> investorOf = new LinkedHashMap<>();
+            jdbcTemplate.query("""
+                    SELECT a.id, a.investor_id FROM investor_agreements a
+                     WHERE a.kind = 'INVESTOR' AND (CAST(? AS uuid) IS NULL OR a.tenant_id = CAST(? AS uuid))
+                    """, rs -> {
+                investorOf.put(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class));
+            }, tenantText, tenantText);
+            platformFees.monthShares(tenant, month).forEach((agreement, share) -> {
+                UUID investor = investorOf.get(agreement);
+                if (investor != null) {
+                    shares.computeIfAbsent(investor, k -> new ArrayList<>()).add(share);
+                }
+            });
+        }
+        Map<UUID, com.ikonex.ibs_api.domain.investor.dto.InvestorAdminDtos.MonthFees> result = new LinkedHashMap<>();
+        java.util.Set<UUID> investors = new java.util.LinkedHashSet<>(statements.keySet());
+        investors.addAll(shares.keySet());
+        for (UUID investor : investors) {
+            Statement statement = statements.get(investor);
+            result.put(investor, summarizeMonth(month, statement != null || shares.containsKey(investor),
+                    statement == null ? java.math.BigDecimal.ZERO : statement.revenue(),
+                    statement == null ? 0 : statement.customers(), shares.getOrDefault(investor, List.of())));
+        }
+        return result;
+    }
+
+    static com.ikonex.ibs_api.domain.investor.dto.InvestorAdminDtos.MonthFees summarizeMonth(
+            java.time.YearMonth month, boolean statement, java.math.BigDecimal revenue, int customers,
+            List<com.ikonex.ibs_api.domain.platformfee.PlatformFeeService.MonthShare> shares) {
+        java.math.BigDecimal charged = java.math.BigDecimal.ZERO, paid = java.math.BigDecimal.ZERO,
+                outstanding = java.math.BigDecimal.ZERO;
+        List<String> order = List.of("GOOD", "DUE", "OVERDUE", "SUSPENDED");
+        String standing = "GOOD";
+        java.time.LocalDate due = null, suspend = null;
+        for (var s : shares) {
+            charged = charged.add(s.charged());
+            paid = paid.add(s.paid());
+            outstanding = outstanding.add(s.outstanding());
+            if (s.dueDate() != null && (due == null || s.dueDate().isBefore(due))) {
+                due = s.dueDate();
+                suspend = s.suspendDate();
+            }
+            if (order.indexOf(s.status()) > order.indexOf(standing)) {
+                standing = s.status();
+            }
+        }
+        return new com.ikonex.ibs_api.domain.investor.dto.InvestorAdminDtos.MonthFees(month.toString(), statement,
+                revenue == null ? java.math.BigDecimal.ZERO : revenue, customers, charged, paid, outstanding,
+                standing, due, suspend);
     }
 
     /** Each investor's fee figures, summed over its investor agreements (in the one company, when narrowed). */

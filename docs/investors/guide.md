@@ -62,6 +62,22 @@ the system fee **Charged** by all their statements, what they have **Paid**, wha
 **Outstanding**, their standing and the next due day. The totals above the table add these up
 and count the investors overdue or suspended.
 
+**Show** above the totals picks the figures:
+
+- **All months: what is owed now** (the default): everything charged and paid so far, as above.
+- **A statement month** (for example "October 2026 statement"; only months with statements are
+  offered): a **Revenue** column appears with what the investor's routers took in that month and
+  the paying PPPoE customers counted, and Charged, Paid and Outstanding become that month's
+  charge, the part of it payments have covered and what is left of it. The standing and due day
+  are that month's.
+
+Payments are not tied to a month: each one settles the oldest unpaid month first. So in a month
+view, a payment counts toward that month only once every earlier month is paid. An investor with
+no statement for the month shows **No statement**; a statement with nothing to charge shows
+**Nothing charged**. Routers is always today's count, and the invoice always asks for everything
+owed now, whichever month is shown. The chosen month is in the address (`?month=2026-10`), so
+the view can be bookmarked or shared.
+
 Clicking a row opens the investor's page. The **⋮** menu at the end of the row has:
 
 | Action | What it does |

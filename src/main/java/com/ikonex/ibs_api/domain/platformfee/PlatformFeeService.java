@@ -19,7 +19,9 @@ import java.time.LocalDateTime;
 import java.time.YearMonth;
 import java.time.ZoneId;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 /**
@@ -227,6 +229,81 @@ public class PlatformFeeService {
                     charged, paid, charged.subtract(paid), standing.oldestDueDate(), standing.suspendDate(),
                     standing.status(), rs.getString(12));
         }, str(tenantId), str(tenantId), str(investorId), str(investorId));
+    }
+
+    /**
+     * One statement month of each agreement charged for it: what that month's statement charged,
+     * how much of it payments have covered (payments settle the oldest charge first, so a payment
+     * belongs to a month only once every earlier month is settled), what is left of it, and its
+     * standing (GOOD when covered). Keyed by agreement; agreements with no charge for the month
+     * are absent.
+     */
+    public Map<UUID, MonthShare> monthShares(UUID tenantId, YearMonth month) {
+        LocalDate today = LocalDate.now(EAT);
+        Map<UUID, List<FeeLine>> lines = new LinkedHashMap<>();
+        jdbc.query("""
+                SELECT e.agreement_id, e.amount, e.due_date, e.suspend_date, e.created_at, e.period_year_month
+                  FROM platform_fee_entries e
+                 WHERE (CAST(? AS uuid) IS NULL OR e.tenant_id = CAST(? AS uuid))
+                   AND e.agreement_id IN (SELECT c.agreement_id FROM platform_fee_entries c
+                                           WHERE c.period_year_month = ? AND c.amount > 0)
+                 ORDER BY e.agreement_id, COALESCE(e.due_date, e.created_at::date), e.created_at
+                """, rs -> {
+            LocalDate entered = rs.getTimestamp(5).toLocalDateTime().toLocalDate();
+            LocalDate due = rs.getObject(3, LocalDate.class);
+            LocalDate suspend = rs.getObject(4, LocalDate.class);
+            lines.computeIfAbsent(rs.getObject(1, UUID.class), k -> new ArrayList<>()).add(new FeeLine(
+                    rs.getBigDecimal(2), due != null ? due : entered, suspend != null ? suspend : entered.plusDays(5),
+                    rs.getString(6)));
+        }, str(tenantId), str(tenantId), month.toString());
+        Map<UUID, MonthShare> result = new LinkedHashMap<>();
+        lines.forEach((agreement, list) -> result.put(agreement, monthShare(agreement, list, month.toString(), today)));
+        return result;
+    }
+
+    public record MonthShare(UUID agreementId, BigDecimal charged, BigDecimal paid, BigDecimal outstanding,
+                             LocalDate dueDate, LocalDate suspendDate, String status) { }
+
+    /** One register line: a charge or adjustment (amount above zero) or a payment (below zero). */
+    record FeeLine(BigDecimal amount, LocalDate due, LocalDate suspend, String period) { }
+
+    /** The same oldest-first settling as {@link #standing}, narrowed to the lines of one month. */
+    static MonthShare monthShare(UUID agreementId, List<FeeLine> lines, String month, LocalDate today) {
+        BigDecimal left = BigDecimal.ZERO;
+        for (FeeLine line : lines) {
+            if (line.amount().signum() < 0) {
+                left = left.add(line.amount().negate());
+            }
+        }
+        BigDecimal charged = BigDecimal.ZERO;
+        BigDecimal paid = BigDecimal.ZERO;
+        FeeLine firstOpen = null;
+        FeeLine first = null;
+        for (FeeLine line : lines) {
+            if (line.amount().signum() <= 0) {
+                continue;
+            }
+            BigDecimal covered = left.min(line.amount());
+            left = left.subtract(covered);
+            if (month.equals(line.period())) {
+                charged = charged.add(line.amount());
+                paid = paid.add(covered);
+                if (first == null) {
+                    first = line;
+                }
+                if (firstOpen == null && covered.compareTo(line.amount()) < 0) {
+                    firstOpen = line;
+                }
+            }
+        }
+        BigDecimal outstanding = charged.subtract(paid);
+        if (firstOpen == null) {
+            return new MonthShare(agreementId, charged, paid, outstanding,
+                    first == null ? null : first.due(), first == null ? null : first.suspend(), GOOD);
+        }
+        String status = !today.isBefore(firstOpen.suspend()) ? SUSPENDED
+                : today.isAfter(firstOpen.due()) ? OVERDUE : DUE;
+        return new MonthShare(agreementId, charged, paid, outstanding, firstOpen.due(), firstOpen.suspend(), status);
     }
 
     public List<Entry> entries(UUID agreementId) {
