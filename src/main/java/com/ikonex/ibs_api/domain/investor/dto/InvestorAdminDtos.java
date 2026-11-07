@@ -98,7 +98,23 @@ public final class InvestorAdminDtos {
 
     public record InvestorSummary(UUID id, String code, String legalName, String contactName, String phone,
                                   String email, String status, List<CompanyLink> companies,
-                                  int agreementCount, int routerCount, int accountCount) {
+                                  int agreementCount, int routerCount, int accountCount, Fees fees) {
+    }
+
+    /**
+     * What the investor owes the platform, from issued statements and recorded payments (all
+     * time, within the company the list is narrowed to): the totals, the worst standing of its
+     * agreements, the earliest unpaid due and suspension days, and each agreement still owing.
+     */
+    public record Fees(java.math.BigDecimal charged, java.math.BigDecimal paid, java.math.BigDecimal outstanding,
+                       String standing, java.time.LocalDate nextDueDate, java.time.LocalDate suspendDate,
+                       List<OwingAgreement> owing) {
+        public static final Fees NONE = new Fees(java.math.BigDecimal.ZERO, java.math.BigDecimal.ZERO,
+                java.math.BigDecimal.ZERO, "GOOD", null, null, List.of());
+    }
+
+    public record OwingAgreement(UUID agreementId, String agreementCode, String companyCode, String companyName,
+                                 java.math.BigDecimal outstanding, java.time.LocalDate dueDate, String standing) {
     }
 
     public record InvestorDetail(UUID id, String code, String legalName, String contactName, String phone,

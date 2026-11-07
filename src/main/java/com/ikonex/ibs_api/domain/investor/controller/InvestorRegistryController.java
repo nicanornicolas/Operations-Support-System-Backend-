@@ -63,6 +63,11 @@ public class InvestorRegistryController {
     private final TenantRegistry tenantRegistry;
     private final com.ikonex.ibs_api.domain.investor.service.InvestorPortfolioService portfolioService;
     private final com.ikonex.ibs_api.domain.investor.service.InvestorMessageService messageService;
+    private final com.ikonex.ibs_api.domain.investor.service.InvestorInvoiceService invoiceService;
+
+    /** A paybill invoice: one agreement, or every one that owes (null); by email and/or text. */
+    public record InvoiceRequest(UUID agreementId, Boolean email, Boolean sms) {
+    }
     private final com.ikonex.ibs_api.domain.investor.service.InvestorStatementPdfService statementPdf;
 
     /** A message to investors: email and/or text. {@code companyCode}: whose SMS account carries the texts. */
@@ -259,6 +264,22 @@ public class InvestorRegistryController {
     public ResponseEntity<ApiResponse<com.ikonex.ibs_api.domain.investor.service.InvestorMessageService.SendResult>> messageAll(
             @RequestBody MessageRequest request) {
         return created(messageService.sendToCompanyInvestors(request.company(), request.message()));
+    }
+
+    /**
+     * An invoice for paying straight into the platform's account: what is owed and what to
+     * enter on M-Pesa (paybill, account = agreement code) or the bank transfer. The M-Pesa
+     * prompt is POST /api/v1/platform-fees/pay.
+     */
+    @PostMapping("/{investorId}/invoice")
+    @RequiresPermission(menu = "nav-finance_investors", action = Action.CREATE)
+    @PreAuthorize("hasRole('SYSADMIN')")
+    @PlatformWrite("An investor belongs to the platform; texts go under the owing agreement's company.")
+    public ResponseEntity<ApiResponse<com.ikonex.ibs_api.domain.investor.service.InvestorMessageService.SendResult>> invoice(
+            @PathVariable UUID investorId, @RequestBody InvoiceRequest request) {
+        boolean email = request == null || request.email() == null || request.email();
+        boolean sms = request != null && Boolean.TRUE.equals(request.sms());
+        return created(invoiceService.sendPaybillInvoice(investorId, request == null ? null : request.agreementId(), email, sms));
     }
 
     @GetMapping("/{investorId}/messages")
