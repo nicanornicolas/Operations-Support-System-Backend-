@@ -122,6 +122,37 @@ public class MpesaService {
         }
     }
 
+    /**
+     * Whether Safaricom issues a token for this key and secret, asked fresh (no cache). Used
+     * before saving replaced credentials: on 7 Nov 2026 a browser's saved login password was
+     * filled into a payment account's consumer key field and saved, and that company's
+     * prompts failed until it was noticed.
+     *
+     * @return null when accepted, otherwise why not
+     */
+    public String credentialsRefusal(String consumerKey, String consumerSecret) {
+        if (consumerKey == null || consumerKey.isBlank() || consumerSecret == null || consumerSecret.isBlank()) {
+            return "The consumer key and secret are both required.";
+        }
+        String encoded = Base64.getEncoder().encodeToString(
+                (consumerKey.trim() + ":" + consumerSecret.trim()).getBytes(StandardCharsets.UTF_8));
+        try {
+            Map response = webClientBuilder.build()
+                    .get()
+                    .uri(mpesaConfig.getAuthUrl())
+                    .header(HttpHeaders.AUTHORIZATION, "Basic " + encoded)
+                    .retrieve()
+                    .bodyToMono(Map.class)
+                    .block(java.time.Duration.ofSeconds(15));
+            return response != null && response.containsKey("access_token") ? null
+                    : "Safaricom gave no access token for this consumer key and secret.";
+        } catch (WebClientResponseException e) {
+            return "Safaricom refused this consumer key and secret (HTTP " + e.getStatusCode().value() + ").";
+        } catch (RuntimeException e) {
+            return "Safaricom could not be reached to check the consumer key and secret: " + e.getMessage();
+        }
+    }
+
     public record AccessTokenProbe(boolean ok, String message, long latencyMs) {}
 
     public AccessTokenProbe probeAccessToken(String companyCode) {

@@ -52,6 +52,9 @@ public class CompanyService {
     private final org.springframework.context.ApplicationEventPublisher eventPublisher;
     private final PaymentShortCodeDirectory shortCodes;
 
+    @org.springframework.beans.factory.annotation.Value("${mpesa.verify-credentials-on-save:true}")
+    private boolean verifyCredentialsOnSave = true;
+
     /** "New company" alert to the platform admins; absent in unit tests that build this service by hand. */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ikonex.ibs_api.notification.staffalerts.StaffAlertService staffAlerts;
@@ -230,6 +233,34 @@ public class CompanyService {
     }
 
     /**
+     * A replaced consumer key or secret is saved only when Safaricom accepts the pair it makes
+     * (the new value with the stored other half). Otherwise a mistake, or a browser filling a
+     * saved login password into the form, silently stops the company's payments.
+     * Switched off with {@code mpesa.verify-credentials-on-save=false} (local runs without Safaricom).
+     */
+    private void refuseUnusableCredentials(PaymentAccount account, PaymentAccountUpdateRequest request) {
+        if (!verifyCredentialsOnSave || (isBlank(request.getClientKey()) && isBlank(request.getClientSecret()))
+                || account.getAccountType() == PaymentAccountType.BANK) {
+            return;
+        }
+        String key = !isBlank(request.getClientKey()) ? request.getClientKey().trim() : decryptOrNull(account.getEncryptedConsumerKey());
+        String secret = !isBlank(request.getClientSecret()) ? request.getClientSecret().trim() : decryptOrNull(account.getEncryptedConsumerSecret());
+        String refusal = mpesaService.credentialsRefusal(key, secret);
+        if (refusal != null) {
+            throw new ApiException(refusal + " Nothing was saved. Copy the consumer key and secret again from the "
+                    + "paybill's production app on the Daraja portal.", HttpStatus.UNPROCESSABLE_ENTITY);
+        }
+    }
+
+    private String decryptOrNull(String encrypted) {
+        try {
+            return encrypted == null || encrypted.isBlank() ? null : encryptionUtil.decrypt(encrypted);
+        } catch (RuntimeException ex) {
+            return null;
+        }
+    }
+
+    /**
      * Replaces credentials, or changes which account is the default / whether it is active.
      * Only the fields sent are changed. An active company always keeps one default
      * collection account: the last one cannot be switched off or demoted.
@@ -242,6 +273,7 @@ public class CompanyService {
                 .orElseThrow(() -> new ApiException("Payment account not found", HttpStatus.NOT_FOUND));
 
         List<String> changed = new ArrayList<>();
+        refuseUnusableCredentials(account, request);
         if (!isBlank(request.getClientKey())) {
             account.setEncryptedConsumerKey(encryptionUtil.encrypt(request.getClientKey().trim()));
             changed.add("consumer key");
