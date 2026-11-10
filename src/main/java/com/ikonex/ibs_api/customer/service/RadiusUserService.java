@@ -206,6 +206,17 @@ public class RadiusUserService {
         return Boolean.TRUE.equals(found);
     }
 
+    /**
+     * The plain-text password RADIUS checks for a login ({@code Cleartext-Password}), or null when
+     * the login has none. This is the only readable copy: the application stores a one-way hash.
+     */
+    public String findCleartextPassword(String username) {
+        return jdbcTemplate.query(
+                "SELECT value FROM radcheck WHERE username = ? AND attribute = 'Cleartext-Password' ORDER BY id LIMIT 1",
+                rs -> rs.next() ? rs.getString(1) : null,
+                username);
+    }
+
     /** Removes a login from RADIUS: the router refuses it from the next sign-in. */
     public void deleteLogin(String username) {
         jdbcTemplate.update("DELETE FROM radcheck WHERE username = ?", username);

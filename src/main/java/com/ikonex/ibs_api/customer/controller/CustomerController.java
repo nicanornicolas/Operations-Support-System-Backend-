@@ -21,6 +21,7 @@ import org.springframework.web.bind.annotation.*;
 public class CustomerController {
 
     private final CustomerService customerService;
+    private final com.ikonex.ibs_api.systemsetup.service.AuditLogService auditLogService;
 
  
     @Operation(summary = "Create PPPoE customer")
@@ -90,6 +91,28 @@ public class CustomerController {
     public ResponseEntity<ApiResponse<String>> changePassword(@PathVariable Long idxno,@RequestParam String newPassword) {
         customerService.changePassword(idxno, newPassword);
         return ResponseFactory.success("Password updated successfully (RADIUS synced)","OK");
+    }
+
+    @Operation(summary = "Show a customer's PPPoE login",
+            description = "Username and current password, read from RADIUS. Company admin and management only, after "
+                    + "re-entering their own password (X-Step-Up-Token); every view is audit-logged.")
+    @RequiresPermission(menu = "CUSTOMERS", action = com.ikonex.ibs_api.security.permission.Action.EDIT)
+    @com.ikonex.ibs_api.security.stepup.RequireStepUp
+    @GetMapping("/{idxno}/pppoe-password")
+    public ResponseEntity<ApiResponse<CustomerService.PppoeCredentials>> revealPppoePassword(@PathVariable Long idxno) {
+        CustomerService.PppoeCredentials credentials = customerService.revealPppoeCredentials(idxno);
+        auditLogService.log(
+                com.ikonex.ibs_api.security.SecurityUtils.getCurrentUsername(),
+                com.ikonex.ibs_api.common.audit.AuditModules.CUSTOMER,
+                "PPPOE_PASSWORD_VIEWED",
+                com.ikonex.ibs_api.common.audit.AuditModules.Action.GET,
+                "Viewed the PPPoE password of customer " + idxno + " (login " + credentials.username() + ")",
+                "/api/v1/customers/" + idxno + "/pppoe-password",
+                true);
+        // a password must never be kept by a browser or proxy cache
+        return ResponseEntity.ok()
+                .cacheControl(org.springframework.http.CacheControl.noStore())
+                .body(ResponseFactory.success("PPPoE login", credentials).getBody());
     }
 
     @Operation(summary = "Change PPPoE username", description = "Renames the customer, their PPPoE account and RADIUS login together; the customer's router must dial the new name.")

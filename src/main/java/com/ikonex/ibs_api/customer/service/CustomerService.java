@@ -752,6 +752,27 @@ public class CustomerService {
      * The customer's router must dial the new name from now on.
      */
     @Transactional
+    /** A customer's PPPoE login as their router dials it. */
+    public record PppoeCredentials(String username, String password) {}
+
+    /**
+     * The PPPoE username and current password of a customer, for staff helping them set up
+     * their router. Read from RADIUS, which holds the only readable copy of the password; the
+     * caller must be allowed to act on the customer (company and station scope).
+     */
+    @Transactional(readOnly = true)
+    public PppoeCredentials revealPppoeCredentials(Long userIdxno) {
+        CustomerUser user = findUserOrThrow(userIdxno);
+        var accounts = pppoeAccountRepository.findByCustomerIdxno(userIdxno);
+        String login = accounts.isEmpty() ? user.getUsername() : accounts.get(0).getUsername();
+        String password = radiusUserService.findCleartextPassword(login);
+        if (password == null) {
+            throw new ApiException("No password is on record for this login. Set a new one with Change Password.",
+                    HttpStatus.NOT_FOUND);
+        }
+        return new PppoeCredentials(login, password);
+    }
+
     public CustomerResponse changePppoeUsername(Long userIdxno, String requested) {
         CustomerUser user = findUserOrThrow(userIdxno);
         var accounts = pppoeAccountRepository.findByCustomerIdxno(userIdxno);
