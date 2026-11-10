@@ -65,8 +65,10 @@ class HotspotPurchaseSmsTest {
 
         ArgumentCaptor<SmsService.SmsRequest> sent = ArgumentCaptor.forClass(SmsService.SmsRequest.class);
         verify(sms).enqueue(sent.capture());
-        assertThat(sent.getValue().content()).startsWith("Wi-Fi code F5C8B8B5, valid to ")
+        // the package waits for its first sign-in: its time starts then
+        assertThat(sent.getValue().content()).startsWith("Wi-Fi code F5C8B8B5, starts when you connect (by ")
                 .endsWith("M-Pesa code UK3PC0ENZQ.");
+        assertThat(sent.getValue().content().length()).isLessThanOrEqualTo(160); // one SMS part
         assertThat(sent.getValue().dedupeKey()).isEqualTo("hotspot-code:" + paymentId);
     }
 }

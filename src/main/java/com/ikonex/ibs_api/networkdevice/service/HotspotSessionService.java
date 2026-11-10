@@ -141,6 +141,14 @@ public class HotspotSessionService {
     @Value("${hotspot.stk.resend-block-seconds:75}")
     private long stkResendBlockSeconds = 75;
 
+    /** A paid package's time starts at its first sign-in, not at payment (owner, 2026-11-10). */
+    @Value("${hotspot.validity-from-first-sign-in:true}")
+    private boolean validityFromFirstSignIn = true;
+
+    /** The longest a paid package waits for its first sign-in (and never longer than the package). */
+    @Value("${hotspot.first-sign-in-window-minutes:180}")
+    private long firstSignInWindowMinutes = 180;
+
     /** One SMS per M-Pesa purchase with its code and how to get back online (owner, 2026-11-06). */
     @Value("${hotspot.purchase-sms.enabled:${HOTSPOT_PURCHASE_SMS_ENABLED:true}}")
     private boolean purchaseSmsEnabled = true;
@@ -603,11 +611,18 @@ public class HotspotSessionService {
         if (payment.getAmount() != null) {
             session.setAmountPaid(payment.getAmount());
         }
-        session.setStartedAt(BusinessTime.nowEat());
-        long durationSeconds = session.getSessionTimeout() != null && session.getSessionTimeout() > 0
-                ? session.getSessionTimeout()
-                : (long) session.getDurationHours() * 3600L;
-        session.setExpiresAt(BusinessTime.nowEat().plusSeconds(durationSeconds));
+        LocalDateTime paidAt = BusinessTime.nowEat();
+        session.setStartedAt(paidAt);
+        long durationSeconds = packageSeconds(session);
+        if (validityFromFirstSignIn) {
+            // Its time starts at its first sign-in, which must come within the package length and
+            // at most firstSignInWindowMinutes; until then expires_at is that last moment.
+            long waitSeconds = Math.min(durationSeconds, firstSignInWindowMinutes * 60L);
+            session.setAwaitsFirstSignIn(true);
+            session.setExpiresAt(paidAt.plusSeconds(waitSeconds));
+        } else {
+            session.setExpiresAt(paidAt.plusSeconds(durationSeconds));
+        }
         session.setConcurrentUserLimit(resolveConcurrentUserLimit(session));
         session.setVoucherType("PAID");
         session.setVoucherBatchId("HOT-" + payment.getId());
@@ -675,7 +690,11 @@ public class HotspotSessionService {
                 || session.getExpiresAt() == null) {
             return;
         }
-        String text = "Wi-Fi code " + session.getVoucherCode() + ", valid to " + session.getExpiresAt().format(SMS_EXPIRY)
+        // a package waiting for its first sign-in starts then; say until when it can be started
+        String validity = Boolean.TRUE.equals(session.getAwaitsFirstSignIn())
+                ? ", starts when you connect (by " + session.getExpiresAt().format(SMS_EXPIRY) + ")"
+                : ", valid to " + session.getExpiresAt().format(SMS_EXPIRY);
+        String text = "Wi-Fi code " + session.getVoucherCode() + validity
                 + ". Cut off? On the Wi-Fi page tap Already paid? and enter your phone and M-Pesa code "
                 + mpesaReference + ".";
         com.ikonex.ibs_api.customer.service.SmsService.SmsRequest request =
@@ -1403,6 +1422,19 @@ public class HotspotSessionService {
         releaseLogins(session);
     }
 
+    /**
+     * The end written to RADIUS. A purchase still waiting for its first sign-in gets the latest
+     * end it can have (its deadline plus the package length): the router fixes a sign-in's time
+     * limit when the sign-in starts, so the first sign-in must not be cut at the deadline. The
+     * exact end is written at the first sign-in, and the expiry job signs the device off on time.
+     */
+    private static LocalDateTime radiusEndOf(HotspotSession session) {
+        if (Boolean.TRUE.equals(session.getAwaitsFirstSignIn()) && session.getExpiresAt() != null) {
+            return session.getExpiresAt().plusSeconds(packageSeconds(session));
+        }
+        return session.getExpiresAt();
+    }
+
     private void syncHotspotVoucherToRadius(HotspotSession session, String macToBind) {
         Optional<NetPackage> pkg = session.getPackageId() == null
                 ? Optional.empty()
@@ -1410,7 +1442,7 @@ public class HotspotSessionService {
         hotspotRadiusService.createHotspotUsersBatch(List.of(new HotspotRadiusService.HotspotRadiusBatchRequest(
                 session.getVoucherCode(),
                 session.getBandwidthProfile(),
-                session.getExpiresAt(),
+                radiusEndOf(session),
                 session.getConcurrentUserLimit(),
                 macToBind != null ? macToBind : session.getMacAddress(),
                 session.getClientPhone(),
@@ -2235,15 +2267,8 @@ public class HotspotSessionService {
         if (callingStationMac != null) {
             session.setMacAddress(callingStationMac);
         }
-        // Webhook senders may pass raw 32-bit octets plus gigawords; the radacct
-        // poller passes totals already combined (gigawords null). Either way the
-        // stored value is the full 64-bit cumulative byte count.
-        if (request.getAcctInputOctets() != null) {
-            session.setDataUploadedBytes(RadacctByteMath.combine(request.getAcctInputGigawords(), request.getAcctInputOctets()));
-        }
-        if (request.getAcctOutputOctets() != null) {
-            session.setDataDownloadedBytes(RadacctByteMath.combine(request.getAcctOutputGigawords(), request.getAcctOutputOctets()));
-        }
+        applyUsage(session, request);
+        startValidityOnFirstSignIn(session);
 
         String status = request.getAcctStatusType();
         if ("Interim-Update".equalsIgnoreCase(status)) {
@@ -2271,6 +2296,69 @@ public class HotspotSessionService {
         }
 
         sessionRepository.save(session);
+    }
+
+    /**
+     * Usage across sign-ins. A record's counters cover one RADIUS sign-in (one Acct-Session-Id),
+     * and a phone signs in many times during a package (Wi-Fi drops, power cuts, phone asleep).
+     * The totals were overwritten with each sign-in's counters, so only the last one's usage
+     * was kept. When a new sign-in appears, what the previous ones used is kept, and the totals
+     * are that plus the current sign-in's counters.
+     * <p>
+     * Webhook senders may pass raw 32-bit octets plus gigawords; the radacct poller passes
+     * totals already combined (gigawords null). Either way a sign-in's counter is the full
+     * 64-bit cumulative byte count.
+     */
+    private void applyUsage(HotspotSession session, HotspotAccountingRequest request) {
+        String signIn = request.getAcctSessionId() == null || request.getAcctSessionId().isBlank()
+                ? null : request.getAcctSessionId().trim();
+        if (signIn != null && !signIn.equals(session.getUsageAcctSessionId())) {
+            if (session.getUsageAcctSessionId() != null) {
+                session.setUsageClosedUpBytes(orZero(session.getDataUploadedBytes()));
+                session.setUsageClosedDownBytes(orZero(session.getDataDownloadedBytes()));
+            }
+            session.setUsageAcctSessionId(signIn);
+        }
+        if (request.getAcctInputOctets() != null) {
+            session.setDataUploadedBytes(orZero(session.getUsageClosedUpBytes())
+                    + RadacctByteMath.combine(request.getAcctInputGigawords(), request.getAcctInputOctets()));
+        }
+        if (request.getAcctOutputOctets() != null) {
+            session.setDataDownloadedBytes(orZero(session.getUsageClosedDownBytes())
+                    + RadacctByteMath.combine(request.getAcctOutputGigawords(), request.getAcctOutputOctets()));
+        }
+    }
+
+    private static long orZero(Long value) {
+        return value == null ? 0L : value;
+    }
+
+    /**
+     * Validity from the first sign-in (owner, 2026-11-10): the first accounting record of a paid
+     * purchase starts its time. Until then expires_at is the last moment it may first be used.
+     */
+    private void startValidityOnFirstSignIn(HotspotSession session) {
+        if (!Boolean.TRUE.equals(session.getAwaitsFirstSignIn()) || !"ACTIVE".equals(session.getSessionStatus())) {
+            return;
+        }
+        LocalDateTime now = BusinessTime.nowEat();
+        if (session.getExpiresAt() != null && !session.getExpiresAt().isAfter(now)) {
+            return; // first used after its deadline: the expiry job ends it
+        }
+        session.setAwaitsFirstSignIn(false);
+        session.setFirstSignInAt(now);
+        session.setStartedAt(now);
+        session.setExpiresAt(now.plusSeconds(packageSeconds(session)));
+        // later sign-ins get the exact end; this one ends when the expiry job signs it off
+        syncHotspotVoucherToRadius(session);
+        log.info("[Hotspot] Session {} first signed in: valid until {}", session.getId(), session.getExpiresAt());
+    }
+
+    /** The package length in seconds. */
+    private static long packageSeconds(HotspotSession session) {
+        return session.getSessionTimeout() != null && session.getSessionTimeout() > 0
+                ? session.getSessionTimeout()
+                : (long) (session.getDurationHours() != null ? session.getDurationHours() : 1) * 3600L;
     }
 
     /**
@@ -2742,12 +2830,16 @@ public class HotspotSessionService {
     public PublicVoucherResponse toPublicVoucherResponse(HotspotSession s) {
         HotspotSessionResponse full = toSessionResponse(s);
         boolean unbound = isUnboundVoucherSentinel(s.getMacAddress(), s.getVoucherCode());
+        // waiting for its first sign-in (seconds away once the portal signs the device in):
+        // the customer is told the end the package will have, not the deadline to start it
+        boolean waiting = Boolean.TRUE.equals(s.getAwaitsFirstSignIn());
+        long packageMinutes = packageSeconds(s) / 60;
         return PublicVoucherResponse.builder()
                 .voucherCode(s.getVoucherCode())
                 .voucherState(full.getVoucherState())
                 .sessionStatus(full.getSessionStatus())
-                .expiresAt(full.getExpiresAt())
-                .minutesRemaining(full.getMinutesRemaining())
+                .expiresAt(waiting ? ApiTime.fromEat(BusinessTime.nowEat().plusSeconds(packageSeconds(s))) : full.getExpiresAt())
+                .minutesRemaining(waiting ? packageMinutes : full.getMinutesRemaining())
                 .packageName(full.getPackageName())
                 .packageValidityLabel(full.getPackageValidityLabel())
                 .packageSpeedLabel(full.getPackageSpeedLabel())
