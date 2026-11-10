@@ -183,6 +183,67 @@ public class TvCustomerTimeService {
         return get(entitlementId);
     }
 
+    /**
+     * Corrects the TV address (MAC) a package is tied to, when the wrong device was picked at
+     * payment. TVs sign in by their MAC (MAB): the wrong address loses its login and is signed
+     * off, and the right one gets the login the package gives. A paused TV gets its device
+     * record but no login; resume restores it. Admin and management only (controller).
+     */
+    @Transactional
+    public TvCustomerTime changeDevice(UUID entitlementId, String macInput, String reason) {
+        rules.requireReason(reason);
+        ServiceEntitlement e = require(entitlementId);
+        String newMac;
+        try {
+            newMac = com.ikonex.ibs_api.common.util.MacUtils.normalize(macInput == null ? "" : macInput.trim());
+        } catch (IllegalArgumentException ex) {
+            throw new ApiException("Enter the TV's MAC address like AA:BB:CC:DD:EE:FF.", HttpStatus.BAD_REQUEST);
+        }
+        String oldMac = e.getMacAddress();
+        if (newMac.equalsIgnoreCase(oldMac)) {
+            return get(entitlementId);
+        }
+        if (e.getStatus() != EntitlementStatus.ACTIVE && e.getStatus() != EntitlementStatus.SUSPENDED) {
+            throw new ApiException("Only a TV whose access is running or paused can be moved to another address.",
+                    HttpStatus.CONFLICT);
+        }
+        Integer taken = jdbcTemplate.queryForObject("""
+                SELECT count(*) FROM service_entitlements
+                WHERE upper(mac_address) = upper(?) AND service_type = 'TV' AND status IN ('ACTIVE', 'SUSPENDED') AND id <> ?
+                """, Integer.class, newMac, entitlementId);
+        if (taken != null && taken > 0) {
+            throw new ApiException("Another TV with running or paused access already uses " + newMac + ".",
+                    HttpStatus.CONFLICT);
+        }
+        CustomerDevice wrong = customerDeviceRepository.findInBoundCompany(oldMac)
+                .orElseThrow(() -> new ApiException("This TV has no device record, so its login cannot be moved. "
+                        + "Contact support with the TV's MAC address " + oldMac + ".", HttpStatus.CONFLICT));
+
+        // the wrong address loses its login and is signed off
+        wrong.setStatus(CustomerDeviceStatus.DISABLED);
+        customerDeviceRepository.save(wrong);
+        jdbcTemplate.update("DELETE FROM radcheck WHERE username = ?", oldMac);
+        jdbcTemplate.update("DELETE FROM radreply WHERE username = ?", oldMac);
+        afterCommit(() -> disconnect(e.getRouterId(), oldMac));
+
+        e.setMacAddress(newMac);
+        entitlementRepository.save(e);
+        tvProvisioningService.restoreMacLogin(wrong.getCustomerIdxno(), newMac, e.getPackageId(), wrong.getDeviceName());
+        if (e.getStatus() == EntitlementStatus.ACTIVE) {
+            afterCommit(() -> hotspotSessionService.retryMacLogin(e.getRouterId(), newMac));
+        } else {
+            // paused: the device record is there for resume, the login is not
+            customerDeviceRepository.findInBoundCompany(newMac).ifPresent(device -> {
+                device.setStatus(CustomerDeviceStatus.DISABLED);
+                customerDeviceRepository.save(device);
+            });
+            jdbcTemplate.update("DELETE FROM radcheck WHERE username = ?", newMac);
+            jdbcTemplate.update("DELETE FROM radreply WHERE username = ?", newMac);
+        }
+        log.info("[SUBSCRIBER-TIME] TV {} moved from {} to {} ({})", entitlementId, oldMac, newMac, reason);
+        return get(entitlementId);
+    }
+
     private ServiceEntitlement require(UUID entitlementId) {
         ServiceEntitlement e = entitlementRepository.findById(entitlementId)
                 .filter(x -> x.getServiceType() == ServiceType.TV)

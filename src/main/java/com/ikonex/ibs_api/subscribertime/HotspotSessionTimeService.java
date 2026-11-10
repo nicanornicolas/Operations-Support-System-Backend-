@@ -88,6 +88,31 @@ public class HotspotSessionTimeService {
         return toDto(session);
     }
 
+    /**
+     * Corrects the device a purchase is tied to, or removes it ({@code macAddress} blank): for a
+     * customer who paid from the wrong device or picked the wrong one. Any address, whatever phone
+     * paid. Admin and management only (controller).
+     */
+    @Transactional
+    public HotspotSessionTime changeDevice(Long sessionId, String macAddress, String reason) {
+        rules.requireReason(reason);
+        HotspotSession session = require(sessionId);
+        String status = session.getSessionStatus() == null ? "" : session.getSessionStatus();
+        if (!"ACTIVE".equals(status) && !"PAUSED".equals(status)) {
+            throw new ApiException("Only a running or paused package can be moved to another device.", HttpStatus.CONFLICT);
+        }
+        String mac = null;
+        if (macAddress != null && !macAddress.isBlank()) {
+            try {
+                mac = com.ikonex.ibs_api.common.util.MacUtils.normalize(macAddress.trim());
+            } catch (IllegalArgumentException ex) {
+                throw new ApiException("Enter the device's MAC address like AA:BB:CC:DD:EE:FF.", HttpStatus.BAD_REQUEST);
+            }
+        }
+        sessionService.correctDevice(session, mac);
+        return toDto(session);
+    }
+
     @Transactional
     public HotspotSessionTime resume(Long sessionId) {
         HotspotSession session = require(sessionId);

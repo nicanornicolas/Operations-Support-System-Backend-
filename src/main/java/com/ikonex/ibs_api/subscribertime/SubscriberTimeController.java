@@ -7,6 +7,7 @@ import com.ikonex.ibs_api.common.audit.AuditModules;
 import com.ikonex.ibs_api.security.SecurityUtils;
 import com.ikonex.ibs_api.subscribertime.SubscriberTimeDtos.AddDaysRequest;
 import com.ikonex.ibs_api.subscribertime.SubscriberTimeDtos.AddMinutesRequest;
+import com.ikonex.ibs_api.subscribertime.SubscriberTimeDtos.ChangeDeviceRequest;
 import com.ikonex.ibs_api.subscribertime.SubscriberTimeDtos.CorrectDatesRequest;
 import com.ikonex.ibs_api.subscribertime.SubscriberTimeDtos.HotspotSessionTime;
 import com.ikonex.ibs_api.subscribertime.SubscriberTimeDtos.PppoeSubscriptionTime;
@@ -91,6 +92,37 @@ public class SubscriberTimeController {
         audit("Hotspot Session Resumed", "Resumed hotspot session " + sessionId,
                 "/hotspot-sessions/" + sessionId + "/resume");
         return ResponseFactory.success("Session resumed", result);
+    }
+
+    @PostMapping("/hotspot-sessions/{sessionId}/device")
+    @PreAuthorize("hasAnyRole('SYSADMIN','ADMIN','01','02')")
+    @Operation(summary = "Correct or remove the device a hotspot package is tied to (admin and management)",
+            description = "For a package paid from, or tied to, the wrong device. Any MAC, whatever phone paid. The wrong "
+                    + "device loses its sign-in and is signed off; a blank macAddress leaves the package unbound, and "
+                    + "entering its code on the right device binds it there.")
+    public ResponseEntity<ApiResponse<HotspotSessionTime>> changeHotspotDevice(@PathVariable Long sessionId,
+                                                                               @RequestBody ChangeDeviceRequest request) {
+        HotspotSessionTime before = hotspotService.get(sessionId);
+        HotspotSessionTime result = hotspotService.changeDevice(sessionId, request.macAddress(), request.reason());
+        audit("Hotspot Device Corrected", "Hotspot session " + sessionId + " ("
+                + before.voucherCode() + ") moved to device "
+                + (request.macAddress() == null || request.macAddress().isBlank() ? "(none)" : request.macAddress().trim())
+                + " — " + request.reason(), "/hotspot-sessions/" + sessionId + "/device");
+        return ResponseFactory.success("Device corrected", result);
+    }
+
+    @PostMapping("/tv-customers/{entitlementId}/device")
+    @PreAuthorize("hasAnyRole('SYSADMIN','ADMIN','01','02')")
+    @Operation(summary = "Correct the TV address a TV package is tied to (admin and management)",
+            description = "TVs sign in by their MAC: the wrong address loses its login and is signed off, the right one "
+                    + "gets it. 409 when another TV with running or paused access uses the address.")
+    public ResponseEntity<ApiResponse<SubscriberTimeDtos.TvCustomerTime>> changeTvDevice(@PathVariable UUID entitlementId,
+                                                                                        @RequestBody ChangeDeviceRequest request) {
+        SubscriberTimeDtos.TvCustomerTime before = tvService.get(entitlementId);
+        SubscriberTimeDtos.TvCustomerTime result = tvService.changeDevice(entitlementId, request.macAddress(), request.reason());
+        audit("TV Device Corrected", "TV " + entitlementId + " moved from " + before.macAddress() + " to "
+                + result.macAddress() + " — " + request.reason(), "/tv-customers/" + entitlementId + "/device");
+        return ResponseFactory.success("TV address corrected", result);
     }
 
     @GetMapping("/tv-customers")

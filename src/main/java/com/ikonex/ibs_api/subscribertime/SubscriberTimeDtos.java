@@ -24,6 +24,13 @@ public final class SubscriberTimeDtos {
     public record ReasonRequest(String reason) {
     }
 
+    @Schema(description = "The device a package should be tied to; admin and management only.")
+    public record ChangeDeviceRequest(
+            @Schema(description = "MAC address, AA:BB:CC:DD:EE:FF. Blank removes a hotspot package's device "
+                    + "(its code then binds the device it is entered on); a TV needs one.") String macAddress,
+            String reason) {
+    }
+
     @Schema(description = "Corrected dates for a PPPoE subscription; administrators only.")
     public record CorrectDatesRequest(
             @Schema(description = "First day of the subscription; not after today.") LocalDate startDate,

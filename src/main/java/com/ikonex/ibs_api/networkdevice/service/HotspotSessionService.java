@@ -1128,6 +1128,54 @@ public class HotspotSessionService {
         session.setMacAddress(newMac);
     }
 
+    /**
+     * Staff correct the device a purchase is tied to (the wrong one was picked at payment), or
+     * remove it ({@code newMac} null). The wrong device loses its MAC login, unless another
+     * running purchase of that device still needs it, and is signed off the router; the right
+     * one gets the login and is signed in on the router. Removing leaves the purchase unbound:
+     * entering its code on the right device binds it there. Unlike a customer's own move this
+     * also applies to packages shared by several devices: the address was wrong.
+     */
+    public void correctDevice(HotspotSession session, String newMac) {
+        String oldMac = session.getMacAddress();
+        boolean wasBound = !isUnboundVoucherSentinel(oldMac, session.getVoucherCode());
+        if (wasBound && (newMac == null || !oldMac.equalsIgnoreCase(newMac))) {
+            Optional<HotspotSession> sameDevice = sessionRepository
+                    .findFirstByMacAddressAndSessionStatusAndExpiresAtAfterOrderByExpiresAtDesc(oldMac, "ACTIVE", BusinessTime.nowEat())
+                    .filter(other -> !other.getId().equals(session.getId()));
+            hotspotRadiusService.deleteHotspotUser(null, oldMac, null);
+            if (sameDevice.isPresent()) {
+                syncHotspotVoucherToRadius(sameDevice.get());
+            } else {
+                signOutAfterCommit(session, oldMac);
+            }
+        }
+        session.setMacAddress(newMac != null ? newMac : session.getVoucherCode());
+        sessionRepository.save(session);
+        boolean running = "ACTIVE".equals(session.getSessionStatus()) && session.getExpiresAt() != null
+                && session.getExpiresAt().isAfter(BusinessTime.nowEat());
+        if (running) {
+            syncHotspotVoucherToRadius(session);
+            Long routerId = session.getDevice() == null ? null : session.getDevice().getId();
+            if (newMac != null && routerId != null) {
+                Runnable signIn = () -> hotspotLoginExecutor.submit(TenantTaskDecorator.forCompany(
+                        session.getCompanyId(), "job:hotspot-device-corrected", () -> retryMacLogin(routerId, newMac)));
+                if (TransactionSynchronizationManager.isSynchronizationActive()) {
+                    TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                        @Override
+                        public void afterCommit() {
+                            signIn.run();
+                        }
+                    });
+                } else {
+                    signIn.run();
+                }
+            }
+        }
+        log.info("[Hotspot] Session {} device corrected from {} to {}", session.getId(), oldMac,
+                newMac == null ? "(none)" : newMac);
+    }
+
     /** Drops the previous device's active login on the router once the move is committed. */
     private void signOutAfterCommit(HotspotSession session, String mac) {
         Long routerId = session.getDevice() == null ? null : session.getDevice().getId();
