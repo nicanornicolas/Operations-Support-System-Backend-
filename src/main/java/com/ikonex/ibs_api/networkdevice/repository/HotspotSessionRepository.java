@@ -21,6 +21,10 @@ public interface HotspotSessionRepository extends JpaRepository<HotspotSession, 
     Optional<HotspotSession> findFirstByMacAddressAndSessionStatusAndExpiresAtAfterOrderByExpiresAtDesc(
             String macAddress, String sessionStatus, LocalDateTime now);
 
+    /** Whether another running purchase uses this phone number (one number may pay for several devices). */
+    boolean existsByClientPhoneAndSessionStatusAndExpiresAtAfterAndIdNot(
+            String clientPhone, String sessionStatus, LocalDateTime now, Long id);
+
     @Query("SELECT s FROM HotspotSession s WHERE s.payerPhone = :phone " +
            "AND s.sessionStatus = 'PENDING' ORDER BY s.createdAt DESC")
     List<HotspotSession> findPendingByPayerPhone(String phone);

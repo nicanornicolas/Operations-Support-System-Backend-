@@ -1396,13 +1396,10 @@ public class HotspotSessionService {
 
     /** Removes the session's RADIUS rows and drops it from the router (pause). */
     public void cutOff(HotspotSession session) {
-        if (session.getVoucherCode() != null) {
-            hotspotRadiusService.deleteHotspotUser(session.getVoucherCode(), session.getMacAddress(), session.getClientPhone());
-        }
         if (session.getDevice() != null) {
             Hibernate.initialize(session.getDevice());
-            queueMikrotikUserRemoval(session);
         }
+        releaseLogins(session);
     }
 
     private void syncHotspotVoucherToRadius(HotspotSession session, String macToBind) {
@@ -2164,13 +2161,7 @@ public class HotspotSessionService {
         session.setSessionStatus("DISCONNECTED");
         session.setEndedAt(LocalDateTime.now());
         sessionRepository.save(session);
-        
-        // Delete RADIUS user
-        if (session.getVoucherCode() != null) {
-            hotspotRadiusService.deleteHotspotUser(session.getVoucherCode(), session.getMacAddress(), session.getClientPhone());
-        }
-        
-        queueMikrotikUserRemoval(session);
+        releaseLogins(session);
         log.info("[Hotspot] Disconnected — MAC: {}", session.getMacAddress());
     }
 
@@ -2189,14 +2180,40 @@ public class HotspotSessionService {
         session.setSessionStatus("EXPIRED");
         session.setEndedAt(now);
         sessionRepository.save(session);
-
-        // Delete RADIUS user
-        if (session.getVoucherCode() != null) {
-            hotspotRadiusService.deleteHotspotUser(session.getVoucherCode(), session.getMacAddress(), session.getClientPhone());
-        }
-
-        queueMikrotikUserRemoval(session);
+        releaseLogins(session);
         log.info("[Hotspot] EXPIRED — MAC: {}", session.getMacAddress());
+    }
+
+    /**
+     * Removes a finished package's RADIUS logins and signs its device out of the router, but
+     * never what another running purchase still needs. The device's MAC login and its router
+     * session are shared by every package bought on that device: a customer who paid again
+     * before the first package ended (often because the first was slow to connect) was cut off
+     * when the first ended, with the second still paid for. The phone-number login is shared by
+     * every device one number pays for.
+     */
+    private void releaseLogins(HotspotSession session) {
+        LocalDateTime now = BusinessTime.nowEat();
+        Optional<HotspotSession> sameDevice = session.getMacAddress() == null ? Optional.empty()
+                : sessionRepository.findFirstByMacAddressAndSessionStatusAndExpiresAtAfterOrderByExpiresAtDesc(
+                                session.getMacAddress(), "ACTIVE", now)
+                        .filter(other -> !other.getId().equals(session.getId()));
+        boolean phoneStillPaying = session.getClientPhone() != null && session.getId() != null
+                && sessionRepository.existsByClientPhoneAndSessionStatusAndExpiresAtAfterAndIdNot(
+                        session.getClientPhone(), "ACTIVE", now, session.getId());
+        if (session.getVoucherCode() != null) {
+            hotspotRadiusService.deleteHotspotUser(session.getVoucherCode(),
+                    sameDevice.isPresent() ? null : session.getMacAddress(),
+                    phoneStillPaying ? null : session.getClientPhone());
+        }
+        if (sameDevice.isPresent()) {
+            // the device's MAC login carries the running package's end time from now on
+            syncHotspotVoucherToRadius(sameDevice.get());
+            log.info("[Hotspot] Session {} ended; device {} stays signed in on session {}",
+                    session.getId(), session.getMacAddress(), sameDevice.get().getId());
+        } else if (session.getDevice() != null) {
+            queueMikrotikUserRemoval(session);
+        }
     }
 
     @Transactional
