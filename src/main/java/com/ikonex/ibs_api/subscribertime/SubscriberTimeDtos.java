@@ -24,6 +24,20 @@ public final class SubscriberTimeDtos {
     public record ReasonRequest(String reason) {
     }
 
+    public record PauseRequest(
+            String reason,
+            @Schema(description = "Optional: when the pause ends by itself, with the time left given back. "
+                    + "In the future and at most subscriber-time.pause.max-days (90) ahead.")
+            java.time.OffsetDateTime resumeAt) {
+    }
+
+    @Schema(description = "The device a package should be tied to; admin and management only.")
+    public record ChangeDeviceRequest(
+            @Schema(description = "MAC address, AA:BB:CC:DD:EE:FF. Blank removes a hotspot package's device "
+                    + "(its code then binds the device it is entered on); a TV needs one.") String macAddress,
+            String reason) {
+    }
+
     @Schema(description = "Corrected dates for a PPPoE subscription; administrators only.")
     public record CorrectDatesRequest(
             @Schema(description = "First day of the subscription; not after today.") LocalDate startDate,
@@ -42,7 +56,8 @@ public final class SubscriberTimeDtos {
             @Schema(description = "Time left that will be given back on resume; null unless paused.") Long pausedRemainingSeconds,
             Instant pausedAt,
             int pausesUsed,
-            int pausesAllowed) {
+            int pausesAllowed,
+            @Schema(description = "When a pause ends by itself, UTC; null when a person resumes it.") Instant resumeAt) {
     }
 
     @Schema(description = "A TV customer: one TV's paid access, with its time and connection.")
@@ -64,7 +79,8 @@ public final class SubscriberTimeDtos {
             @Schema(description = "Start of the current or last RADIUS session, UTC.") Instant connectedSince,
             @Schema(description = "Last time the router reported the TV, UTC.") Instant lastSeenAt,
             @Schema(description = "Bytes the TV downloaded in its current or last session.") Long bytesDown,
-            @Schema(description = "Bytes the TV uploaded in its current or last session.") Long bytesUp) {
+            @Schema(description = "Bytes the TV uploaded in its current or last session.") Long bytesUp,
+            @Schema(description = "When a pause ends by itself, UTC; null when a person resumes it.") Instant resumeAt) {
     }
 
     @Schema(description = "A PPPoE subscription after add time, pause or resume.")
@@ -77,6 +93,7 @@ public final class SubscriberTimeDtos {
             LocalDate expiryDate,
             Integer pausedRemainingDays,
             int pausesUsed,
-            int pausesAllowed) {
+            int pausesAllowed,
+            @Schema(description = "When a pause ends by itself, UTC; null when a person resumes it.") Instant resumeAt) {
     }
 }

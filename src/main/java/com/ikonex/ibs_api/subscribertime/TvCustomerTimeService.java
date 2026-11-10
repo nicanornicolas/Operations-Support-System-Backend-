@@ -51,7 +51,7 @@ public class TvCustomerTimeService {
 
     private static final String SELECT = """
             SELECT e.id, e.mac_address, e.status, e.starts_at, e.expires_at, e.paused_at,
-                   e.paused_remaining_seconds, e.pause_count, e.package_id, e.router_id,
+                   e.paused_remaining_seconds, e.pause_count, e.package_id, e.router_id, e.resume_at,
                    np.package_name, nd.name AS router_name,
                    COALESCE(c.phone_number, u.phone_number) AS phone,
                    ra.acctstoptime IS NULL AND ra.radacctid IS NOT NULL AS online,
@@ -131,7 +131,14 @@ public class TvCustomerTimeService {
 
     @Transactional
     public TvCustomerTime pause(UUID entitlementId, String reason) {
+        return pause(entitlementId, reason, null);
+    }
+
+    /** {@code resumeAt}: when the pause ends by itself (null: a person resumes it). */
+    @Transactional
+    public TvCustomerTime pause(UUID entitlementId, String reason, OffsetDateTime resumeAt) {
         rules.requireReason(reason);
+        OffsetDateTime resumeBy = rules.requireResumeAt(resumeAt);
         ServiceEntitlement e = require(entitlementId);
         if (e.getStatus() != EntitlementStatus.ACTIVE) {
             throw new ApiException("Only a TV whose access is running can be paused.", HttpStatus.CONFLICT);
@@ -147,6 +154,7 @@ public class TvCustomerTimeService {
         e.setPausedAt(OffsetDateTime.now());
         e.setPausedRemainingSeconds(remaining);
         e.setPauseCount(used + 1);
+        e.setResumeAt(resumeBy);
         entitlementRepository.save(e);
 
         String mac = e.getMacAddress();
@@ -163,7 +171,29 @@ public class TvCustomerTimeService {
 
     @Transactional
     public TvCustomerTime resume(UUID entitlementId) {
-        ServiceEntitlement e = require(entitlementId);
+        resumeNow(require(entitlementId));
+        return get(entitlementId);
+    }
+
+    /**
+     * The scheduled resume: a paused TV whose resume time has come, resumed with the time it had
+     * left. Called by {@link ScheduledResumeJob} under the TV's company; false when it is no longer
+     * paused or not due.
+     */
+    @Transactional
+    public boolean resumeIfDue(UUID entitlementId) {
+        return entitlementRepository.findById(entitlementId)
+                .filter(e -> e.getServiceType() == ServiceType.TV && e.getStatus() == EntitlementStatus.SUSPENDED
+                        && e.getResumeAt() != null && !e.getResumeAt().isAfter(OffsetDateTime.now()))
+                .map(e -> {
+                    resumeNow(e);
+                    return true;
+                })
+                .orElse(false);
+    }
+
+    private void resumeNow(ServiceEntitlement e) {
+        UUID entitlementId = e.getId();
         if (e.getStatus() != EntitlementStatus.SUSPENDED) {
             throw new ApiException("This TV is not paused.", HttpStatus.CONFLICT);
         }
@@ -176,10 +206,71 @@ public class TvCustomerTimeService {
         e.setStatus(EntitlementStatus.ACTIVE);
         e.setPausedAt(null);
         e.setPausedRemainingSeconds(null);
+        e.setResumeAt(null);
         entitlementRepository.save(e);
         tvProvisioningService.restoreMacLogin(device.getCustomerIdxno(), mac, e.getPackageId(), device.getDeviceName());
         afterCommit(() -> hotspotSessionService.retryMacLogin(e.getRouterId(), mac));
         log.info("[SUBSCRIBER-TIME] resumed TV {} with {}s ({})", mac, remaining, entitlementId);
+    }
+
+    /**
+     * Corrects the TV address (MAC) a package is tied to, when the wrong device was picked at
+     * payment. TVs sign in by their MAC (MAB): the wrong address loses its login and is signed
+     * off, and the right one gets the login the package gives. A paused TV gets its device
+     * record but no login; resume restores it. Admin and management only (controller).
+     */
+    @Transactional
+    public TvCustomerTime changeDevice(UUID entitlementId, String macInput, String reason) {
+        rules.requireReason(reason);
+        ServiceEntitlement e = require(entitlementId);
+        String newMac;
+        try {
+            newMac = com.ikonex.ibs_api.common.util.MacUtils.normalize(macInput == null ? "" : macInput.trim());
+        } catch (IllegalArgumentException ex) {
+            throw new ApiException("Enter the TV's MAC address like AA:BB:CC:DD:EE:FF.", HttpStatus.BAD_REQUEST);
+        }
+        String oldMac = e.getMacAddress();
+        if (newMac.equalsIgnoreCase(oldMac)) {
+            return get(entitlementId);
+        }
+        if (e.getStatus() != EntitlementStatus.ACTIVE && e.getStatus() != EntitlementStatus.SUSPENDED) {
+            throw new ApiException("Only a TV whose access is running or paused can be moved to another address.",
+                    HttpStatus.CONFLICT);
+        }
+        Integer taken = jdbcTemplate.queryForObject("""
+                SELECT count(*) FROM service_entitlements
+                WHERE upper(mac_address) = upper(?) AND service_type = 'TV' AND status IN ('ACTIVE', 'SUSPENDED') AND id <> ?
+                """, Integer.class, newMac, entitlementId);
+        if (taken != null && taken > 0) {
+            throw new ApiException("Another TV with running or paused access already uses " + newMac + ".",
+                    HttpStatus.CONFLICT);
+        }
+        CustomerDevice wrong = customerDeviceRepository.findInBoundCompany(oldMac)
+                .orElseThrow(() -> new ApiException("This TV has no device record, so its login cannot be moved. "
+                        + "Contact support with the TV's MAC address " + oldMac + ".", HttpStatus.CONFLICT));
+
+        // the wrong address loses its login and is signed off
+        wrong.setStatus(CustomerDeviceStatus.DISABLED);
+        customerDeviceRepository.save(wrong);
+        jdbcTemplate.update("DELETE FROM radcheck WHERE username = ?", oldMac);
+        jdbcTemplate.update("DELETE FROM radreply WHERE username = ?", oldMac);
+        afterCommit(() -> disconnect(e.getRouterId(), oldMac));
+
+        e.setMacAddress(newMac);
+        entitlementRepository.save(e);
+        tvProvisioningService.restoreMacLogin(wrong.getCustomerIdxno(), newMac, e.getPackageId(), wrong.getDeviceName());
+        if (e.getStatus() == EntitlementStatus.ACTIVE) {
+            afterCommit(() -> hotspotSessionService.retryMacLogin(e.getRouterId(), newMac));
+        } else {
+            // paused: the device record is there for resume, the login is not
+            customerDeviceRepository.findInBoundCompany(newMac).ifPresent(device -> {
+                device.setStatus(CustomerDeviceStatus.DISABLED);
+                customerDeviceRepository.save(device);
+            });
+            jdbcTemplate.update("DELETE FROM radcheck WHERE username = ?", newMac);
+            jdbcTemplate.update("DELETE FROM radreply WHERE username = ?", newMac);
+        }
+        log.info("[SUBSCRIBER-TIME] TV {} moved from {} to {} ({})", entitlementId, oldMac, newMac, reason);
         return get(entitlementId);
     }
 
@@ -264,7 +355,9 @@ public class TvCustomerTimeService {
                 instant(rs.getTimestamp("acctstarttime")),
                 instant(rs.getTimestamp("last_seen")),
                 nullableLong(rs, "bytes_down"),
-                nullableLong(rs, "bytes_up"));
+                nullableLong(rs, "bytes_up"),
+                paused && rs.getObject("resume_at", OffsetDateTime.class) != null
+                        ? rs.getObject("resume_at", OffsetDateTime.class).toInstant() : null);
     }
 
     /** radacct times are stored in East Africa Time, like the rest of the session tables. */

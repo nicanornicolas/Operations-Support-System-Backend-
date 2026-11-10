@@ -66,7 +66,14 @@ public class HotspotSessionTimeService {
 
     @Transactional
     public HotspotSessionTime pause(Long sessionId, String reason) {
+        return pause(sessionId, reason, null);
+    }
+
+    /** {@code resumeAt}: when the pause ends by itself (null: a person resumes it). */
+    @Transactional
+    public HotspotSessionTime pause(Long sessionId, String reason, OffsetDateTime resumeAt) {
         rules.requireReason(reason);
+        OffsetDateTime resumeBy = rules.requireResumeAt(resumeAt);
         HotspotSession session = require(sessionId);
         if (!"ACTIVE".equals(session.getSessionStatus()) || session.getExpiresAt() == null) {
             throw new ApiException("Only an active session can be paused.", HttpStatus.CONFLICT);
@@ -82,15 +89,62 @@ public class HotspotSessionTimeService {
         session.setPausedAt(OffsetDateTime.now());
         session.setPausedRemainingSeconds(remaining);
         session.setPauseCount(used + 1);
+        session.setResumeAt(resumeBy);
         sessionRepository.save(session);
         sessionService.cutOff(session);
         log.info("[SUBSCRIBER-TIME] paused hotspot session {} with {}s left ({})", sessionId, remaining, session.getCompanyId());
         return toDto(session);
     }
 
+    /**
+     * Corrects the device a purchase is tied to, or removes it ({@code macAddress} blank): for a
+     * customer who paid from the wrong device or picked the wrong one. Any address, whatever phone
+     * paid. Admin and management only (controller).
+     */
+    @Transactional
+    public HotspotSessionTime changeDevice(Long sessionId, String macAddress, String reason) {
+        rules.requireReason(reason);
+        HotspotSession session = require(sessionId);
+        String status = session.getSessionStatus() == null ? "" : session.getSessionStatus();
+        if (!"ACTIVE".equals(status) && !"PAUSED".equals(status)) {
+            throw new ApiException("Only a running or paused package can be moved to another device.", HttpStatus.CONFLICT);
+        }
+        String mac = null;
+        if (macAddress != null && !macAddress.isBlank()) {
+            try {
+                mac = com.ikonex.ibs_api.common.util.MacUtils.normalize(macAddress.trim());
+            } catch (IllegalArgumentException ex) {
+                throw new ApiException("Enter the device's MAC address like AA:BB:CC:DD:EE:FF.", HttpStatus.BAD_REQUEST);
+            }
+        }
+        sessionService.correctDevice(session, mac);
+        return toDto(session);
+    }
+
     @Transactional
     public HotspotSessionTime resume(Long sessionId) {
-        HotspotSession session = require(sessionId);
+        return resumeNow(require(sessionId));
+    }
+
+    /**
+     * The scheduled resume: a paused session whose resume time has come, resumed with the time
+     * it had left. Called by {@link ScheduledResumeJob} under the session's company; false when it
+     * is no longer paused or not due.
+     */
+    @Transactional
+    public boolean resumeIfDue(Long sessionId) {
+        return sessionRepository.findById(sessionId)
+                .filter(session -> "PAUSED".equals(session.getSessionStatus()) && session.getResumeAt() != null
+                        && !session.getResumeAt().isAfter(OffsetDateTime.now()))
+                .map(session -> {
+                    resumeNow(session);
+                    return true;
+                })
+                .orElse(false);
+    }
+
+    private HotspotSessionTime resumeNow(HotspotSession session) {
+        Long sessionId = session.getId();
         if (!"PAUSED".equals(session.getSessionStatus())) {
             throw new ApiException("This session is not paused.", HttpStatus.CONFLICT);
         }
@@ -100,6 +154,7 @@ public class HotspotSessionTimeService {
         session.setEndedAt(null);
         session.setPausedAt(null);
         session.setPausedRemainingSeconds(null);
+        session.setResumeAt(null);
         sessionRepository.save(session);
         // RADIUS rows are back; the device signs in by itself (MAC login) the next time it connects.
         sessionService.resyncRadius(session);
@@ -160,6 +215,7 @@ public class HotspotSessionTimeService {
                 paused ? s.getPausedRemainingSeconds() : null,
                 s.getPausedAt() == null ? null : s.getPausedAt().toInstant(),
                 s.getPauseCount() == null ? 0 : s.getPauseCount(),
-                rules.pausesAllowed(packageHours(s)));
+                rules.pausesAllowed(packageHours(s)),
+                paused && s.getResumeAt() != null ? s.getResumeAt().toInstant() : null);
     }
 }

@@ -82,6 +82,10 @@ public class ServiceEntitlement {
     @Column(name = "paused_at")
     private java.time.OffsetDateTime pausedAt;
 
+    /** Set while paused when the pause names its end: resumed by itself then. */
+    @Column(name = "resume_at")
+    private java.time.OffsetDateTime resumeAt;
+
     /** Time given back on resume; null unless paused. */
     @Column(name = "paused_remaining_seconds")
     private Long pausedRemainingSeconds;

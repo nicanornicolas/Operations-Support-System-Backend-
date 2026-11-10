@@ -75,7 +75,14 @@ public class PppoeSubscriptionTimeService {
 
     @Transactional
     public PppoeSubscriptionTime pause(UUID subscriptionId, String reason) {
+        return pause(subscriptionId, reason, null);
+    }
+
+    /** {@code resumeAt}: when the pause ends by itself (null: a person resumes it). */
+    @Transactional
+    public PppoeSubscriptionTime pause(UUID subscriptionId, String reason, OffsetDateTime resumeAt) {
         rules.requireReason(reason);
+        OffsetDateTime resumeBy = rules.requireResumeAt(resumeAt);
         PppoeSubscription subscription = require(subscriptionId);
         if (subscription.getStatus() != PppoeSubscriptionStatus.ACTIVE || subscription.getPausedAt() != null) {
             throw new ApiException("Only an active subscription can be paused.", HttpStatus.CONFLICT);
@@ -91,6 +98,7 @@ public class PppoeSubscriptionTimeService {
         subscription.setPausedAt(OffsetDateTime.now());
         subscription.setPausedRemainingDays((int) remaining);
         subscription.setPauseCount(used + 1);
+        subscription.setResumeAt(resumeBy);
         subscriptionRepository.save(subscription);
         if (subscription.getAccount() != null) {
             accountService.suspendAccount(subscription.getAccount().getId());
@@ -101,7 +109,28 @@ public class PppoeSubscriptionTimeService {
 
     @Transactional
     public PppoeSubscriptionTime resume(UUID subscriptionId) {
-        PppoeSubscription subscription = require(subscriptionId);
+        return resumeNow(require(subscriptionId));
+    }
+
+    /**
+     * The scheduled resume: a paused subscription whose resume time has come, resumed with the
+     * days it had left. Called by {@link ScheduledResumeJob} under its company; false when it is no
+     * longer paused or not due.
+     */
+    @Transactional
+    public boolean resumeIfDue(UUID subscriptionId) {
+        return subscriptionRepository.findById(subscriptionId)
+                .filter(s -> s.getPausedAt() != null && s.getResumeAt() != null
+                        && !s.getResumeAt().isAfter(OffsetDateTime.now()))
+                .map(s -> {
+                    resumeNow(s);
+                    return true;
+                })
+                .orElse(false);
+    }
+
+    private PppoeSubscriptionTime resumeNow(PppoeSubscription subscription) {
+        UUID subscriptionId = subscription.getId();
         if (subscription.getPausedAt() == null) {
             throw new ApiException("This subscription is not paused.", HttpStatus.CONFLICT);
         }
@@ -111,6 +140,7 @@ public class PppoeSubscriptionTimeService {
         subscription.setIsActive(true);
         subscription.setPausedAt(null);
         subscription.setPausedRemainingDays(null);
+        subscription.setResumeAt(null);
         subscriptionRepository.save(subscription);
         if (subscription.getAccount() != null) {
             accountService.activateAccount(subscription.getAccount().getId());
@@ -250,6 +280,7 @@ public class PppoeSubscriptionTimeService {
                 s.getPausedAt() != null ? null : s.getExpiryDate(),
                 s.getPausedRemainingDays(),
                 s.getPauseCount() == null ? 0 : s.getPauseCount(),
-                rules.pausesAllowed(packageHours(s)));
+                rules.pausesAllowed(packageHours(s)),
+                s.getPausedAt() != null && s.getResumeAt() != null ? s.getResumeAt().toInstant() : null);
     }
 }

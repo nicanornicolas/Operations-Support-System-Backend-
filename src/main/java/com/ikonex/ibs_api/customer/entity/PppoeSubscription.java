@@ -61,6 +61,10 @@ public class PppoeSubscription {
     @Column(name = "paused_at")
     private java.time.OffsetDateTime pausedAt;
 
+    /** Set while paused when the pause names its end: resumed by itself then. */
+    @Column(name = "resume_at")
+    private java.time.OffsetDateTime resumeAt;
+
     /** Days the subscription had left when it was paused; given back when it is resumed. */
     @Column(name = "paused_remaining_days")
     private Integer pausedRemainingDays;

@@ -78,6 +78,10 @@ public class HotspotSession {
     @Column(name = "pause_count", nullable = false)
     private Integer pauseCount = 0;
 
+    /** Set while PAUSED when the pause names its end: the session is resumed by itself then. */
+    @Column(name = "resume_at")
+    private java.time.OffsetDateTime resumeAt;
+
     @Column(name = "concurrent_user_limit")
     private Integer concurrentUserLimit;
 
@@ -89,6 +93,43 @@ public class HotspotSession {
 
     @Column(name = "data_downloaded_bytes")
     private Long dataDownloadedBytes = 0L;
+
+    /** Bytes of the sign-ins before the current one; the data_* totals add the current one's counters. */
+    @Column(name = "usage_closed_up_bytes", nullable = false)
+    private Long usageClosedUpBytes = 0L;
+
+    @Column(name = "usage_closed_down_bytes", nullable = false)
+    private Long usageClosedDownBytes = 0L;
+
+    /** RADIUS Acct-Session-Id of the current sign-in: a new one means the previous sign-in ended. */
+    @Column(name = "usage_acct_session_id", length = 64)
+    private String usageAcctSessionId;
+
+    /**
+     * True for a purchase whose validity starts at its first sign-in: until then expires_at is the
+     * last moment it may first be used (at most the package length, and 3 hours).
+     */
+    @Column(name = "awaits_first_sign_in", nullable = false)
+    private Boolean awaitsFirstSignIn = false;
+
+    /** When the device first signed in with this purchase (EAT wall clock). */
+    @Column(name = "first_sign_in_at")
+    private LocalDateTime firstSignInAt;
+
+    public Long getUsageClosedUpBytes() { return usageClosedUpBytes; }
+    public void setUsageClosedUpBytes(Long usageClosedUpBytes) { this.usageClosedUpBytes = usageClosedUpBytes; }
+
+    public Long getUsageClosedDownBytes() { return usageClosedDownBytes; }
+    public void setUsageClosedDownBytes(Long usageClosedDownBytes) { this.usageClosedDownBytes = usageClosedDownBytes; }
+
+    public String getUsageAcctSessionId() { return usageAcctSessionId; }
+    public void setUsageAcctSessionId(String usageAcctSessionId) { this.usageAcctSessionId = usageAcctSessionId; }
+
+    public Boolean getAwaitsFirstSignIn() { return awaitsFirstSignIn; }
+    public void setAwaitsFirstSignIn(Boolean awaitsFirstSignIn) { this.awaitsFirstSignIn = awaitsFirstSignIn; }
+
+    public LocalDateTime getFirstSignInAt() { return firstSignInAt; }
+    public void setFirstSignInAt(LocalDateTime firstSignInAt) { this.firstSignInAt = firstSignInAt; }
 
     @Column(name = "created_at")
     private LocalDateTime createdAt = LocalDateTime.now();
@@ -120,6 +161,9 @@ public class HotspotSession {
 
     public Integer getPauseCount() { return pauseCount; }
     public void setPauseCount(Integer pauseCount) { this.pauseCount = pauseCount; }
+
+    public java.time.OffsetDateTime getResumeAt() { return resumeAt; }
+    public void setResumeAt(java.time.OffsetDateTime resumeAt) { this.resumeAt = resumeAt; }
 
     public Integer getConcurrentUserLimit() { return concurrentUserLimit; }
     public void setConcurrentUserLimit(Integer concurrentUserLimit) { this.concurrentUserLimit = concurrentUserLimit; }
