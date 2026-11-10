@@ -1,3 +1,16 @@
+    /*
+     * Hotspot user profiles (every RADIUS login uses one): idle-timeout=none, keepalive-timeout=30m.
+     * With the RouterOS default of 2m, a signed-in phone whose Wi-Fi slept with the screen off was
+     * signed out (Lost-Service, 57% of hotspot logouts in the week to 10 Nov 2026).
+     * - 30m, not 1d: keepalive stays under the 1h DHCP lease, so a sleeping phone keeps its address;
+     *   a 1d keepalive would need 1d leases, and the 245-address pool runs out on a busy site where
+     *   phones show a new private MAC. A phone back after longer is signed in again by MAC login.
+     * - A device that left holds its login (and with shared-users=1, its voucher code) for at most
+     *   30 minutes, and live screens stop showing it as online after that.
+     * - login-by keeps "mac": TVs and the automatic sign-in after payment depend on it. No
+     *   mac-cookie: it would let a device sign back in with a code moved to another device.
+     * Paid time ends at a fixed time in RADIUS, so the longer wait gives away nothing.
+     */
 package com.ikonex.ibs_api.networkdevice.service;
 
 import com.ikonex.ibs_api.networkdevice.util.RouterOsVersion;
@@ -353,7 +366,7 @@ public class ScriptTemplateEngine {
 :if ([:len [/file find name="flash"]] > 0) do={ :set hsDir "flash/hotspot" }
 /ip hotspot profile add name="hsprof-ibs" hotspot-address={{hs}}.1 html-directory=$hsDir login-by=cookie,http-pap,http-chap,mac mac-auth-mode=mac-as-username-and-password radius-mac-format=XX:XX:XX:XX:XX:XX http-cookie-lifetime=3d use-radius=yes radius-accounting=yes radius-interim-update=5m
 /ip hotspot add name="hotspot-ibs" interface="bridge-subscribers" profile="hsprof-ibs" address-pool="hs-pool" disabled=no
-/ip hotspot user profile set [find default=yes] keepalive-timeout=15m
+/ip hotspot user profile set [find] idle-timeout=none keepalive-timeout=30m
 :do { /ip hotspot walled-garden remove [find dynamic=no] } on-error={}
 :do { /ip hotspot walled-garden ip remove [find dynamic=no] } on-error={}
 """;
