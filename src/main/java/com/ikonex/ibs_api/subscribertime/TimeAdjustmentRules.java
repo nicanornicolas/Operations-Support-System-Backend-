@@ -39,6 +39,10 @@ public class TimeAdjustmentRules {
     @Value("${subscriber-time.pause.monthly-max:5}")
     private int monthlyMaxPauses = 5;
 
+    /** The furthest ahead a pause's resume time may be set. */
+    @Value("${subscriber-time.pause.max-days:90}")
+    private int maxPauseDays = 90;
+
     public String requireReason(String reason) {
         if (reason == null || reason.isBlank()) {
             throw new ApiException("Give a reason for this change.", HttpStatus.BAD_REQUEST);
@@ -77,6 +81,24 @@ public class TimeAdjustmentRules {
             throw new ApiException("This package has already been paused " + pausesUsed + " times, the most allowed for it.",
                     HttpStatus.CONFLICT);
         }
+    }
+
+    /**
+     * A pause may name when it ends (owner, 2026-11-10): the subscription is then resumed by itself
+     * at that moment, with the time it had left. Null leaves the resume to a person.
+     */
+    public java.time.OffsetDateTime requireResumeAt(java.time.OffsetDateTime resumeAt) {
+        if (resumeAt == null) {
+            return null;
+        }
+        java.time.OffsetDateTime now = java.time.OffsetDateTime.now();
+        if (!resumeAt.isAfter(now.plusMinutes(1))) {
+            throw new ApiException("The resume time must be in the future.", HttpStatus.BAD_REQUEST);
+        }
+        if (resumeAt.isAfter(now.plusDays(maxPauseDays))) {
+            throw new ApiException("A pause can last at most " + maxPauseDays + " days.", HttpStatus.BAD_REQUEST);
+        }
+        return resumeAt;
     }
 
     public static boolean isAdministrator() {

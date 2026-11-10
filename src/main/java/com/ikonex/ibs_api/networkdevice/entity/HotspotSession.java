@@ -78,6 +78,10 @@ public class HotspotSession {
     @Column(name = "pause_count", nullable = false)
     private Integer pauseCount = 0;
 
+    /** Set while PAUSED when the pause names its end: the session is resumed by itself then. */
+    @Column(name = "resume_at")
+    private java.time.OffsetDateTime resumeAt;
+
     @Column(name = "concurrent_user_limit")
     private Integer concurrentUserLimit;
 
@@ -157,6 +161,9 @@ public class HotspotSession {
 
     public Integer getPauseCount() { return pauseCount; }
     public void setPauseCount(Integer pauseCount) { this.pauseCount = pauseCount; }
+
+    public java.time.OffsetDateTime getResumeAt() { return resumeAt; }
+    public void setResumeAt(java.time.OffsetDateTime resumeAt) { this.resumeAt = resumeAt; }
 
     public Integer getConcurrentUserLimit() { return concurrentUserLimit; }
     public void setConcurrentUserLimit(Integer concurrentUserLimit) { this.concurrentUserLimit = concurrentUserLimit; }

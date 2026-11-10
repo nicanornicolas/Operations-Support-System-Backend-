@@ -10,6 +10,7 @@ import com.ikonex.ibs_api.subscribertime.SubscriberTimeDtos.AddMinutesRequest;
 import com.ikonex.ibs_api.subscribertime.SubscriberTimeDtos.ChangeDeviceRequest;
 import com.ikonex.ibs_api.subscribertime.SubscriberTimeDtos.CorrectDatesRequest;
 import com.ikonex.ibs_api.subscribertime.SubscriberTimeDtos.HotspotSessionTime;
+import com.ikonex.ibs_api.subscribertime.SubscriberTimeDtos.PauseRequest;
 import com.ikonex.ibs_api.subscribertime.SubscriberTimeDtos.PppoeSubscriptionTime;
 import com.ikonex.ibs_api.subscribertime.SubscriberTimeDtos.ReasonRequest;
 import com.ikonex.ibs_api.systemsetup.service.AuditLogService;
@@ -78,9 +79,9 @@ public class SubscriberTimeController {
             description = "Disconnects the customer and stops the clock. 409 when the package is too short or has "
                     + "used all its pauses (3 for weekly, 5 for monthly).")
     public ResponseEntity<ApiResponse<HotspotSessionTime>> pauseHotspot(@PathVariable Long sessionId,
-                                                                         @RequestBody ReasonRequest request) {
-        HotspotSessionTime result = hotspotService.pause(sessionId, request.reason());
-        audit("Hotspot Session Paused", "Paused hotspot session " + sessionId + " — " + request.reason(),
+                                                                         @RequestBody PauseRequest request) {
+        HotspotSessionTime result = hotspotService.pause(sessionId, request.reason(), request.resumeAt());
+        audit("Hotspot Session Paused", "Paused hotspot session " + sessionId + resumes(request) + " — " + request.reason(),
                 "/hotspot-sessions/" + sessionId + "/pause");
         return ResponseFactory.success("Session paused", result);
     }
@@ -155,9 +156,9 @@ public class SubscriberTimeController {
             description = "Disconnects the TV and stops the clock. 409 when the package is too short or has used "
                     + "all its pauses (3 for weekly, 5 for monthly).")
     public ResponseEntity<ApiResponse<SubscriberTimeDtos.TvCustomerTime>> pauseTv(@PathVariable UUID entitlementId,
-                                                                                 @RequestBody ReasonRequest request) {
-        SubscriberTimeDtos.TvCustomerTime result = tvService.pause(entitlementId, request.reason());
-        audit("TV Access Paused", "Paused TV " + result.macAddress() + " — " + request.reason(),
+                                                                                 @RequestBody PauseRequest request) {
+        SubscriberTimeDtos.TvCustomerTime result = tvService.pause(entitlementId, request.reason(), request.resumeAt());
+        audit("TV Access Paused", "Paused TV " + result.macAddress() + resumes(request) + " — " + request.reason(),
                 "/tv-customers/" + entitlementId + "/pause");
         return ResponseFactory.success("TV paused", result);
     }
@@ -189,9 +190,9 @@ public class SubscriberTimeController {
     @PostMapping("/pppoe-subscriptions/{subscriptionId}/pause")
     @Operation(summary = "Pause a PPPoE subscription")
     public ResponseEntity<ApiResponse<PppoeSubscriptionTime>> pausePppoe(@PathVariable UUID subscriptionId,
-                                                                         @RequestBody ReasonRequest request) {
-        PppoeSubscriptionTime result = pppoeService.pause(subscriptionId, request.reason());
-        audit("PPPoE Subscription Paused", "Paused PPPoE subscription " + subscriptionId + " — " + request.reason(),
+                                                                         @RequestBody PauseRequest request) {
+        PppoeSubscriptionTime result = pppoeService.pause(subscriptionId, request.reason(), request.resumeAt());
+        audit("PPPoE Subscription Paused", "Paused PPPoE subscription " + subscriptionId + resumes(request) + " — " + request.reason(),
                 "/pppoe-subscriptions/" + subscriptionId + "/pause");
         return ResponseFactory.success("Subscription paused", result);
     }
@@ -218,6 +219,10 @@ public class SubscriberTimeController {
         audit("PPPoE Subscription Resumed", "Resumed PPPoE subscription " + subscriptionId,
                 "/pppoe-subscriptions/" + subscriptionId + "/resume");
         return ResponseFactory.success("Subscription resumed", result);
+    }
+
+    private static String resumes(PauseRequest request) {
+        return request.resumeAt() == null ? "" : ", resumes by itself at " + request.resumeAt();
     }
 
     private void audit(String title, String detail, String path) {
