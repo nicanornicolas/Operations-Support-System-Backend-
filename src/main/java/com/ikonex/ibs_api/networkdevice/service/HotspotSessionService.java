@@ -547,7 +547,6 @@ public class HotspotSessionService {
         sessionRepository.save(session);
 
         syncHotspotVoucherToRadius(session);
-        queuePurchaseSmsAfterCommit(session, mpesaReference, paymentId);
 
         if (session.getIpAddress() != null && session.getMacAddress() != null
             && !session.getMacAddress().equals(session.getVoucherCode())) {
@@ -617,6 +616,8 @@ public class HotspotSessionService {
         sessionRepository.save(session);
 
         syncHotspotVoucherToRadius(session);
+        // the purchase SMS: this is the path every settled M-Pesa purchase takes (activateSession is not)
+        queuePurchaseSmsAfterCommit(session, payment.getMpesaReceipt(), payment.getId());
 
         if (session.getIpAddress() != null && session.getMacAddress() != null
                 && !session.getMacAddress().equals(session.getVoucherCode())) {
