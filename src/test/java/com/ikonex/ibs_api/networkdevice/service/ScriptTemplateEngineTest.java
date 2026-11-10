@@ -147,8 +147,14 @@ class ScriptTemplateEngineTest {
                 + "on-error={ :set ibsHasHotspot false }"));
         assertTrue(script.contains("this RouterOS has no hotspot"));
         assertTrue(script.indexOf("ibsHasHotspot true") < script.indexOf(":if ($ibsHasHotspot)"));
-        // a phone asleep for 2 minutes (the RouterOS default) is no longer signed out (Nov 2026)
-        assertTrue(lineOf(script, "/ip hotspot user profile set").contains("keepalive-timeout=15m"));
+        // a phone asleep for 2 minutes (the RouterOS default) is no longer signed out (Nov 2026), and
+        // the keepalive stays under the DHCP lease so a sleeping phone keeps its address
+        String profile = lineOf(script, "/ip hotspot user profile set");
+        assertTrue(profile.contains("[find] idle-timeout=none keepalive-timeout=30m"));
+        assertTrue(lineOf(script, "name=\"hs-dhcp\"").contains("lease-time=1h"));
+        // MAC login stays: TVs and the sign-in after payment depend on it; no mac-cookie
+        assertTrue(lineOf(script, "/ip hotspot profile add").contains("login-by=cookie,http-pap,http-chap,mac "));
+        assertFalse(script.contains("mac-cookie"));
         // PPPoE, RADIUS, the firewall and the report are outside every guard
         for (String marker : List.of("/interface pppoe-server server add", "/radius add", "/ip firewall nat add", "bootstrap/complete")) {
             assertFalse(lineOf(script, marker).contains(":parse"), marker + " must run on every router");

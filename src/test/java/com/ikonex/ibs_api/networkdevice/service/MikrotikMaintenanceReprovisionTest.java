@@ -40,6 +40,11 @@ class MikrotikMaintenanceReprovisionTest {
         // a stuck RADIUS entry is switched off and on now, and again a minute after every restart
         assertTrue(source.contains("/radius disable [find where address=\"10.8.0.1\"]; :delay 2s; /radius enable"));
         assertTrue(source.contains("name=\"ibs-radius-rearm\" start-time=startup"));
+        // existing routers get the 30-minute hotspot keepalive, guarded for routers without a hotspot menu
+        assertTrue(source.contains("[:parse \"/ip hotspot user profile set [find] idle-timeout=none keepalive-timeout=30m\"]"));
+        // hotspot logout reasons stay in the log; the API sign-ins do not
+        assertTrue(source.contains("topics=info,!account,!hotspot"));
+        assertTrue(source.contains("/system logging add topics=hotspot action=memory"));
         // time servers by address: a name looked up during a restart can come back wrong
         assertTrue(source.contains(":do { /system ntp client servers add address=162.159.200.1 } on-error={}\n"
                 + ":do { /system ntp client servers add address=162.159.200.123 } on-error={}"));
