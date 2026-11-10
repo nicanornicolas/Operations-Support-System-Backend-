@@ -54,6 +54,7 @@ public class HotspotController {
     private final AuditLogService auditLogService;
     private final UnifiedPaymentCallbackService unifiedPaymentCallbackService;
     private final PublicVoucherRateLimiter publicVoucherRateLimiter;
+    private final com.ikonex.ibs_api.paymentintegration.service.StkStatusCheck stkStatusCheck;
 
     @Operation(summary = "Initiate hotspot payment (public)")
     @PostMapping("/initiate")
@@ -185,6 +186,13 @@ public class HotspotController {
         } catch (com.ikonex.ibs_api.common.exception.ApiException ex) {
             publicVoucherRateLimiter.check(servletRequest);
             throw ex;
+        }
+        // Still waiting for the payment: ask Safaricom (at most every few seconds per payment)
+        // rather than wait for its callback, which can take long or never come. A paid prompt is
+        // settled and provisioned here, and the answer below already says connected.
+        if ("PENDING".equalsIgnoreCase(session.getSessionStatus())) {
+            stkStatusCheck.checkWhileWaiting(session.getId());
+            session = sessionService.getVoucherStatus(code);
         }
         return ResponseFactory.success("Voucher status loaded", sessionService.toPublicVoucherResponse(session));
     }

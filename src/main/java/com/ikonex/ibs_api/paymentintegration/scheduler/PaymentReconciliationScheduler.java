@@ -1,13 +1,10 @@
 package com.ikonex.ibs_api.paymentintegration.scheduler;
 
 import com.ikonex.ibs_api.common.util.BusinessTime;
-import com.ikonex.ibs_api.paymentintegration.dto.MpesaCallbackDto;
-import com.ikonex.ibs_api.paymentintegration.dto.StkPushQueryResponseDto;
 import com.ikonex.ibs_api.paymentintegration.entity.TriggerPayment;
 import com.ikonex.ibs_api.paymentintegration.repository.TriggerPaymentRepository;
 import com.ikonex.ibs_api.paymentintegration.service.HotspotProvisioningEventListener;
-import com.ikonex.ibs_api.paymentintegration.service.MpesaService;
-import com.ikonex.ibs_api.paymentintegration.service.UnifiedPaymentCallbackService;
+import com.ikonex.ibs_api.paymentintegration.service.StkStatusCheck;
 import com.ikonex.ibs_api.tv.service.TvPaymentProvisioningService;
 import com.ikonex.ibs_api.platform.tenancy.TenantRunner;
 import lombok.RequiredArgsConstructor;
@@ -17,7 +14,6 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
 import java.time.LocalDateTime;
-import java.util.ArrayList;
 import java.util.List;
 
 /** Recovery path for accepted STK requests whose callback was never delivered. */
@@ -27,8 +23,7 @@ import java.util.List;
 public class PaymentReconciliationScheduler {
 
     private final TriggerPaymentRepository triggerPaymentRepository;
-    private final MpesaService mpesaService;
-    private final UnifiedPaymentCallbackService callbackService;
+    private final StkStatusCheck stkStatusCheck;
     private final HotspotProvisioningEventListener hotspotProvisioningEventListener;
     private final TvPaymentProvisioningService tvPaymentProvisioningService;
     private final TenantRunner tenantRunner;
@@ -57,26 +52,8 @@ public class PaymentReconciliationScheduler {
                 return; // no accepted request exists to query
             }
             try {
-                // The payment's own tenant: queryStkPush(id) alone passes a null company,
-                // which MpesaService rejects, so recovery never ran.
-                StkPushQueryResponseDto result = mpesaService.queryStkPush(
-                        payment.getCheckoutRequestId(), payment.getCompanyId());
-                Integer resultCode = result.getResultCode();
-                if (resultCode == null) {
-                    log.debug("STK query for {} is not final yet: {}", payment.getCheckoutRequestId(), result.getResponseDescription());
-                } else if (resultCode == 0) {
-                    callbackService.processCallback(synthesizeCallback(payment.getCheckoutRequestId(), result));
-                    log.warn("Recovered successful payment {} through STK reconciliation", payment.getCheckoutRequestId());
-                } else if (isTerminalFailure(resultCode)) {
-                    // Conditional update, never a save of this detached snapshot: a callback
-                    // may have settled the row since it was loaded, and SETTLED must not
-                    // regress to FAILED.
-                    int updated = triggerPaymentRepository.markFailedIfNotSettled(
-                            payment.getId(), failedStatus(result.getResultDesc()), BusinessTime.nowEat());
-                    if (updated == 0) {
-                        log.info("STK query failure for {} ignored: payment already settled", payment.getCheckoutRequestId());
-                    }
-                }
+                // the payment's own tenant: StkStatusCheck queries with the payment's company
+                stkStatusCheck.check(payment);
             } catch (Exception e) {
                 log.error("STK reconciliation failed for {}", payment.getCheckoutRequestId(), e);
             }
@@ -137,37 +114,4 @@ public class PaymentReconciliationScheduler {
         });
     }
 
-    /** status is varchar(50). */
-    static String failedStatus(String resultDesc) {
-        String s = "FAILED: " + (resultDesc == null ? "" : resultDesc);
-        return s.length() > 50 ? s.substring(0, 50) : s;
-    }
-
-    private boolean isTerminalFailure(int resultCode) {
-        return resultCode != 0 && resultCode != 9999;
-    }
-
-    private MpesaCallbackDto synthesizeCallback(String checkoutRequestId, StkPushQueryResponseDto result) {
-        MpesaCallbackDto.StkCallback stkCallback = new MpesaCallbackDto.StkCallback();
-        stkCallback.setCheckoutRequestID(checkoutRequestId);
-        stkCallback.setResultCode(result.getResultCode());
-        stkCallback.setResultDesc(result.getResultDesc());
-        if (result.getCallbackMetadata() != null && result.getCallbackMetadata().getItem() != null) {
-            List<MpesaCallbackDto.CallbackItem> items = new ArrayList<>();
-            for (StkPushQueryResponseDto.CallbackItem sourceItem : result.getCallbackMetadata().getItem()) {
-                MpesaCallbackDto.CallbackItem item = new MpesaCallbackDto.CallbackItem();
-                item.setName(sourceItem.getName());
-                item.setValue(sourceItem.getValue());
-                items.add(item);
-            }
-            MpesaCallbackDto.CallbackMetadata metadata = new MpesaCallbackDto.CallbackMetadata();
-            metadata.setItem(items);
-            stkCallback.setCallbackMetadata(metadata);
-        }
-        MpesaCallbackDto.Body body = new MpesaCallbackDto.Body();
-        body.setStkCallback(stkCallback);
-        MpesaCallbackDto callback = new MpesaCallbackDto();
-        callback.setBody(body);
-        return callback;
-    }
 }
