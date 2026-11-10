@@ -280,6 +280,10 @@ public class ScriptTemplateEngine {
 # WinBox is not limited by address here: that can also shut out WinBox by MAC address, the only
 # way in for a technician at the router. The firewall below keeps WinBox by IP to the tunnel.
 /ip service set winbox address="" disabled=no
+# The log keeps 5000 lines; hotspot lines get a rule of their own and the controller's API sign-ins stay out
+:do { /system logging action set [find name=memory] memory-lines=5000 } on-error={}
+:do { /system logging set [find where action=memory and topics="info"] topics=info,!account,!hotspot } on-error={}
+:do { :if ([:len [/system logging find where action=memory and topics="hotspot"]] = 0) do={ /system logging add topics=hotspot action=memory } } on-error={}
 
 # 2. WAN and DNS. The uplink is never created or changed: it already worked for the fetch.
 /ip dns set allow-remote-requests=yes cache-size=4096 servers=1.1.1.1,8.8.8.8

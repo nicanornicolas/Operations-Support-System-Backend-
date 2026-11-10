@@ -128,6 +128,10 @@ public class MikrotikMaintenanceActionService {
      * name are left as they are.
      * The RADIUS entry is switched off and on (clears a stuck "binding: Address not available"),
      * and a startup task does the same a minute after every restart.
+     * Hotspot user profiles get idle-timeout=none and a 30-minute keepalive (see the setup script),
+     * read through :parse so a router without a hotspot menu runs the rest. The router log keeps
+     * 5000 lines, and hotspot lines get a rule of their own while the backend's API sign-ins
+     * (system,account) stay out, so hotspot logout reasons are not pushed out within minutes.
      * Explicitly NO factory reset and no hotspot-user wipe.
      */
     public void reprovision() {
@@ -148,6 +152,10 @@ public class MikrotikMaintenanceActionService {
                 %s
                 /system clock set time-zone-name="%s"
                 :do {/interface bridge port set [find where bridge="bridge-subscribers"] horizon=1} on-error={}
+                :do { :local ibsKeepalive [:parse "/ip hotspot user profile set [find] idle-timeout=none keepalive-timeout=30m"]; $ibsKeepalive } on-error={}
+                :do {/system logging action set [find name=memory] memory-lines=5000} on-error={}
+                :do {/system logging set [find where action=memory and topics="info"] topics=info,!account,!hotspot} on-error={}
+                :do {:if ([:len [/system logging find where action=memory and topics="hotspot"]] = 0) do={/system logging add topics=hotspot action=memory}} on-error={}
                 :do {/radius disable [find where address="%s"]; :delay 2s; /radius enable [find where address="%s"]} on-error={}
                 :do {/system scheduler remove [find name="ibs-radius-rearm"]} on-error={}
                 /system scheduler add name="ibs-radius-rearm" start-time=startup interval=0 comment="IBS: re-arm RADIUS once the tunnel is up" on-event=":delay 60s; /radius disable [find where address=\\\"%s\\\"]; :delay 2s; /radius enable [find where address=\\\"%s\\\"]"
