@@ -341,12 +341,19 @@ public class ScriptTemplateEngine {
 /ip dhcp-server add name="hs-dhcp" interface="bridge-subscribers" address-pool="hs-pool" lease-time=1h disabled=no
 """;
 
+    /*
+     * keepalive-timeout=15m on the default user profile (every RADIUS login uses it): with the
+     * RouterOS default of 2m, a signed-in phone whose Wi-Fi slept with the screen off was signed
+     * out and shown the portal again (Lost-Service, 57% of hotspot logouts in the week to
+     * 10 Nov 2026). Paid time ends at a fixed time in RADIUS, so the longer wait costs nothing.
+     */
     private static final String HOTSPOT = """
 # 6b. The hotspot and its walled garden
 :local hsDir "hotspot"
 :if ([:len [/file find name="flash"]] > 0) do={ :set hsDir "flash/hotspot" }
 /ip hotspot profile add name="hsprof-ibs" hotspot-address={{hs}}.1 html-directory=$hsDir login-by=cookie,http-pap,http-chap,mac mac-auth-mode=mac-as-username-and-password radius-mac-format=XX:XX:XX:XX:XX:XX http-cookie-lifetime=3d use-radius=yes radius-accounting=yes radius-interim-update=5m
 /ip hotspot add name="hotspot-ibs" interface="bridge-subscribers" profile="hsprof-ibs" address-pool="hs-pool" disabled=no
+/ip hotspot user profile set [find default=yes] keepalive-timeout=15m
 :do { /ip hotspot walled-garden remove [find dynamic=no] } on-error={}
 :do { /ip hotspot walled-garden ip remove [find dynamic=no] } on-error={}
 """;
