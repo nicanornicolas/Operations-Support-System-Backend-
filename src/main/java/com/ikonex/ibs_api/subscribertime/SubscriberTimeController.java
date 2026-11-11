@@ -197,6 +197,75 @@ public class SubscriberTimeController {
         return ResponseFactory.success("Subscription paused", result);
     }
 
+    @PostMapping("/hotspot-sessions/{sessionId}/deactivate")
+    @PreAuthorize("hasAnyRole('SYSADMIN','ADMIN','01','02')")
+    @Operation(summary = "Deactivate a hotspot package without losing its time (admin and management)",
+            description = "Like PPPoE's Deactivate: the device is signed off and the clock stops, for any package length, "
+                    + "and it is not one of the customer's pauses. Activate with /resume.")
+    public ResponseEntity<ApiResponse<HotspotSessionTime>> deactivateHotspot(@PathVariable Long sessionId,
+                                                                             @RequestBody SubscriberTimeDtos.ReasonRequest request) {
+        HotspotSessionTime result = hotspotService.deactivate(sessionId, request.reason());
+        audit("Hotspot Package Deactivated", "Deactivated hotspot session " + sessionId + " (" + result.voucherCode()
+                + ") — " + request.reason(), "/hotspot-sessions/" + sessionId + "/deactivate");
+        return ResponseFactory.success("Package deactivated. Its time is kept until it is activated again.", result);
+    }
+
+    @PostMapping("/hotspot-sessions/{sessionId}/correct-dates")
+    @PreAuthorize("hasAnyRole('SYSADMIN','ADMIN','01')")
+    @Operation(summary = "Correct when an active hotspot package started and ends (administrators)",
+            description = "May shorten; records no payment. An end at or before now ends the package now.")
+    public ResponseEntity<ApiResponse<HotspotSessionTime>> correctHotspotDates(@PathVariable Long sessionId,
+                                                                               @RequestBody SubscriberTimeDtos.CorrectTimesRequest request) {
+        HotspotSessionTime before = hotspotService.get(sessionId);
+        HotspotSessionTime result = hotspotService.correctDates(sessionId, request.startsAt(), request.endsAt(), request.reason());
+        audit("Hotspot Dates Corrected", "Corrected hotspot session " + sessionId + " (" + before.voucherCode() + ") from "
+                + before.startedAt() + ".." + before.expiresAt() + " to " + request.startsAt() + ".." + request.endsAt()
+                + " — " + request.reason(), "/hotspot-sessions/" + sessionId + "/correct-dates");
+        return ResponseFactory.success("ACTIVE".equals(result.status()) ? "Package dates corrected"
+                : "Package ended: the end you gave has passed", result);
+    }
+
+    @PostMapping("/tv-customers/{entitlementId}/deactivate")
+    @PreAuthorize("hasAnyRole('SYSADMIN','ADMIN','01','02')")
+    @Operation(summary = "Deactivate a TV without losing its time (admin and management)",
+            description = "The TV's login is removed and it is signed off; the clock stops, for any package length. Not one of "
+                    + "the customer's pauses. Activate with /resume.")
+    public ResponseEntity<ApiResponse<SubscriberTimeDtos.TvCustomerTime>> deactivateTv(@PathVariable UUID entitlementId,
+                                                                                      @RequestBody SubscriberTimeDtos.ReasonRequest request) {
+        SubscriberTimeDtos.TvCustomerTime result = tvService.deactivate(entitlementId, request.reason());
+        audit("TV Access Deactivated", "Deactivated TV " + result.macAddress() + " — " + request.reason(),
+                "/tv-customers/" + entitlementId + "/deactivate");
+        return ResponseFactory.success("TV deactivated. Its time is kept until it is activated again.", result);
+    }
+
+    @PostMapping("/tv-customers/{entitlementId}/end")
+    @PreAuthorize("hasAnyRole('SYSADMIN','ADMIN','01','02')")
+    @Operation(summary = "End a TV's package now; the time left is lost (admin and management)",
+            description = "Like the hotspot Disconnect. The TV is signed off within a minute by the expiry sweep.")
+    public ResponseEntity<ApiResponse<Void>> endTv(@PathVariable UUID entitlementId,
+                                                   @RequestBody SubscriberTimeDtos.ReasonRequest request) {
+        SubscriberTimeDtos.TvCustomerTime before = tvService.get(entitlementId);
+        tvService.endNow(entitlementId, request.reason());
+        audit("TV Package Ended", "Ended the package of TV " + before.macAddress() + " (" + before.packageName() + ") — "
+                + request.reason(), "/tv-customers/" + entitlementId + "/end");
+        return ResponseFactory.success("Package ended. The TV is signed off within a minute.", null);
+    }
+
+    @PostMapping("/tv-customers/{entitlementId}/correct-dates")
+    @PreAuthorize("hasAnyRole('SYSADMIN','ADMIN','01')")
+    @Operation(summary = "Correct when a TV's access started and ends (administrators)",
+            description = "May shorten; records no payment. An end at or before now ends the access within a minute.")
+    public ResponseEntity<ApiResponse<SubscriberTimeDtos.TvCustomerTime>> correctTvDates(@PathVariable UUID entitlementId,
+                                                                                        @RequestBody SubscriberTimeDtos.CorrectTimesRequest request) {
+        SubscriberTimeDtos.TvCustomerTime before = tvService.get(entitlementId);
+        SubscriberTimeDtos.TvCustomerTime result = tvService.correctDates(entitlementId, request.startsAt(), request.endsAt(),
+                request.reason());
+        audit("TV Dates Corrected", "Corrected TV " + result.macAddress() + " from " + before.startsAt() + ".."
+                + before.expiresAt() + " to " + request.startsAt() + ".." + request.endsAt() + " — " + request.reason(),
+                "/tv-customers/" + entitlementId + "/correct-dates");
+        return ResponseFactory.success("TV dates corrected", result);
+    }
+
     @PostMapping("/pppoe-subscriptions/{subscriptionId}/correct-dates")
     @PreAuthorize("hasAnyRole('SYSADMIN','ADMIN','01')")
     @Operation(summary = "Correct the start and expiry dates of an active PPPoE subscription (administrators)")

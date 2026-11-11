@@ -26,6 +26,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -121,14 +122,29 @@ class NetworkDeviceRetirementTest {
     }
 
     @Test
-    void routerWithPppoeAccountsIsRefusedAndNothingChanges() {
+    void routerWithActivePppoeCustomersIsRefusedAndNothingChanges() {
+        when(pppoeAccountRepository.countByNetworkDeviceIdAndIsActiveTrue(61L)).thenReturn(3L);
         when(pppoeAccountRepository.countByNetworkDeviceId(61L)).thenReturn(3L);
 
-        assertThrows(ApiException.class, () -> service.deleteDevice(61L));
+        ApiException ex = assertThrows(ApiException.class, () -> service.deleteDevice(61L));
 
+        assertTrue(ex.getMessage().contains("3 active PPPoE customer(s)"));
         verify(wireGuardService, never()).removePeer(any());
         verify(deviceRepository, never()).delete(any(NetworkDevice.class));
         assertEquals("Beesmart-Westlands", device.getName());
+    }
+
+    @Test
+    void routerWithOnlyInactivePppoeAccountsIsRetiredNotDeleted() {
+        // owner, 2026-11-11: closed PPPoE accounts are history, like hotspot sessions
+        when(pppoeAccountRepository.countByNetworkDeviceIdAndIsActiveTrue(61L)).thenReturn(0L);
+        when(pppoeAccountRepository.countByNetworkDeviceId(61L)).thenReturn(2L);
+
+        Map<String, Object> result = service.deleteDevice(61L);
+
+        assertEquals(Boolean.TRUE, result.get("retired"));
+        verify(deviceRepository, never()).delete(any(NetworkDevice.class));
+        assertEquals("Beesmart-Westlands-RETIRED", device.getName());
     }
 
     @Test

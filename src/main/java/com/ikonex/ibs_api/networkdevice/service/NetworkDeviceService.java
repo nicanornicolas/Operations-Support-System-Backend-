@@ -284,17 +284,19 @@ public class NetworkDeviceService {
         NetworkDevice device = deviceRepository.findById(id)
                 .orElseThrow(() -> new ApiException("Device not found with id: " + id, HttpStatus.NOT_FOUND));
 
-        long pppoeAccountCount = pppoeAccountRepository.countByNetworkDeviceId(id);
-        if (pppoeAccountCount > 0) {
-            throw new ApiException("Cannot delete device (id=" + id + "): " + pppoeAccountCount
-                    + " PPPoE account(s) are homed on this router. Reassign or delete the accounts first.",
-                    HttpStatus.CONFLICT);
+        // Active PPPoE customers still dial in through this router: it cannot go while they do.
+        // Inactive accounts are history and make the router retire (owner, 2026-11-11).
+        long activePppoe = pppoeAccountRepository.countByNetworkDeviceIdAndIsActiveTrue(id);
+        if (activePppoe > 0) {
+            throw new ApiException(device.getName() + " still serves " + activePppoe + " active PPPoE customer(s). "
+                    + "Move them to another router or deactivate them first.", HttpStatus.CONFLICT);
         }
+        long pppoeAccountCount = pppoeAccountRepository.countByNetworkDeviceId(id);
 
         String name = device.getName();
         String address = device.getIpAddress();
         String tunnelAddress = device.getVpnIp() != null && !device.getVpnIp().isBlank() ? device.getVpnIp() : address;
-        boolean retire = hotspotSessionRepository.countByDeviceId(id) > 0;
+        boolean retire = hotspotSessionRepository.countByDeviceId(id) > 0 || pppoeAccountCount > 0;
 
         String publicKey = device.getWireguardPublicKey();
         if (publicKey != null && !publicKey.isBlank()) {

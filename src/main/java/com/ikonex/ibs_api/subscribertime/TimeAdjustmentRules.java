@@ -101,6 +101,53 @@ public class TimeAdjustmentRules {
         return resumeAt;
     }
 
+    /** A corrected start and end, as East Africa wall-clock times (how the session tables store them). */
+    public record Window(java.time.LocalDateTime start, java.time.LocalDateTime end) {
+    }
+
+    /** The furthest ahead a corrected end may be (as for PPPoE dates). */
+    static final int MAX_CORRECTED_DAYS_AHEAD = 366;
+
+    /**
+     * Checks a corrected start and end for hotspot and TV packages: both given, the start not in
+     * the future (a few minutes' slack for a clock that is a little ahead), the end after the
+     * start and at most {@value #MAX_CORRECTED_DAYS_AHEAD} days ahead. An end in the past is
+     * allowed: it ends the package now.
+     */
+    public Window requireCorrectedWindow(java.time.OffsetDateTime startsAt, java.time.OffsetDateTime endsAt) {
+        if (startsAt == null || endsAt == null) {
+            throw new ApiException("Give both the start and the end.", HttpStatus.BAD_REQUEST);
+        }
+        java.time.LocalDateTime start = startsAt.atZoneSameInstant(com.ikonex.ibs_api.common.util.BusinessTime.EAT_ZONE)
+                .toLocalDateTime().withNano(0);
+        java.time.LocalDateTime end = endsAt.atZoneSameInstant(com.ikonex.ibs_api.common.util.BusinessTime.EAT_ZONE)
+                .toLocalDateTime().withNano(0);
+        java.time.LocalDateTime now = com.ikonex.ibs_api.common.util.BusinessTime.nowEat();
+        if (start.isAfter(now.plusMinutes(5))) {
+            throw new ApiException("The start cannot be in the future.", HttpStatus.BAD_REQUEST);
+        }
+        if (!end.isAfter(start)) {
+            throw new ApiException("The end must be after the start.", HttpStatus.BAD_REQUEST);
+        }
+        if (end.isAfter(now.plusDays(MAX_CORRECTED_DAYS_AHEAD))) {
+            throw new ApiException("The end can be at most " + MAX_CORRECTED_DAYS_AHEAD + " days from now.",
+                    HttpStatus.BAD_REQUEST);
+        }
+        return new Window(start, end);
+    }
+
+    private static final Set<String> MANAGEMENT_ROLES = Set.of("SYSADMIN", "ADMIN", "01", "02");
+
+    /** Deactivate is admin and management only, so only they may activate again. */
+    public static void requireMayActivate(Boolean deactivated) {
+        if (!Boolean.TRUE.equals(deactivated)) return;
+        UserPrincipal user = SecurityUtils.getCurrentUser();
+        if (user == null || user.getRole() == null || !MANAGEMENT_ROLES.contains(user.getRole().replaceFirst("(?i)^ROLE_", "").toUpperCase())) {
+            throw new ApiException("This package was deactivated by an administrator or management; only they can activate it.",
+                    HttpStatus.FORBIDDEN);
+        }
+    }
+
     public static boolean isAdministrator() {
         UserPrincipal user = SecurityUtils.getCurrentUser();
         return user != null && user.getRole() != null && ADMIN_ROLES.contains(user.getRole().toUpperCase());

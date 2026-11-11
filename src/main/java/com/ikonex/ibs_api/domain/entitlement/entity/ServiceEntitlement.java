@@ -90,6 +90,11 @@ public class ServiceEntitlement {
     @Column(name = "paused_remaining_seconds")
     private Long pausedRemainingSeconds;
 
+    /** Paused by staff with Deactivate (not one of the customer's pauses); Activate clears it. */
+    @Builder.Default
+    @Column(name = "deactivated", nullable = false)
+    private Boolean deactivated = false;
+
     @Builder.Default
     @Column(name = "pause_count", nullable = false)
     private Integer pauseCount = 0;

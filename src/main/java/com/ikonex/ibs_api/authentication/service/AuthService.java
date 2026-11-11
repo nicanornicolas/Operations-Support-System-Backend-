@@ -204,11 +204,20 @@ public class AuthService {
      * switched off or not allowed to sign in. A value left empty counts as allowed. Said only
      * after the password was right, so it does not reveal whether an account exists.
      */
-    private static void requireMaySignIn(CustomerUser user) {
+    private void requireMaySignIn(CustomerUser user) {
         if (Boolean.FALSE.equals(user.getIsactive()) || Boolean.FALSE.equals(user.getCanLogin())) {
             throw new ApiException(DEACTIVATED_MESSAGE, HttpStatus.FORBIDDEN);
         }
+        // a retired company's accounts no longer sign in (owner, 2026-11-11)
+        if (user.getCompanyId() != null && !user.getCompanyId().isBlank()
+                && companyRepository.findByCode(user.getCompanyId().trim())
+                        .map(company -> Boolean.FALSE.equals(company.getIsActive())).orElse(false)) {
+            throw new ApiException(COMPANY_CLOSED_MESSAGE, HttpStatus.FORBIDDEN);
+        }
     }
+
+    static final String COMPANY_CLOSED_MESSAGE =
+            "This organisation's account has been closed. Contact your service provider.";
 
     /** Second step for staff when sign-in codes are on. Wrong codes are counted, so they are not rolled back. */
     @org.springframework.transaction.annotation.Transactional(noRollbackFor = ApiException.class)
