@@ -2257,6 +2257,32 @@ public class HotspotSessionService {
         return sessionRepository.findSessionsExpiringSoon(now);
     }
 
+    /**
+     * The expiry job's end for one purchase. A purchase still waiting for its first sign-in whose
+     * device did sign in after payment ({@code signedInAt}, read from RADIUS by the job for every
+     * company) starts its package at that sign-in instead of ending at the sign-in deadline. The
+     * accounting ingest normally records the first sign-in, but it reads each RADIUS record under
+     * the router's company and misses a purchase booked to another company; those customers were
+     * cut at 3 hours while online (seen 10-11 Nov 2026).
+     */
+    public void expireOrStartAtSignIn(HotspotSession session, LocalDateTime now, LocalDateTime signedInAt) {
+        if (Boolean.TRUE.equals(session.getAwaitsFirstSignIn()) && signedInAt != null) {
+            LocalDateTime end = signedInAt.plusSeconds(packageSeconds(session));
+            session.setAwaitsFirstSignIn(false);
+            session.setFirstSignInAt(signedInAt);
+            session.setStartedAt(signedInAt);
+            session.setExpiresAt(end);
+            if (end.isAfter(now)) {
+                sessionRepository.save(session);
+                syncHotspotVoucherToRadius(session);
+                log.warn("[Hotspot] Session {} ({}) signed in at {} but its first sign-in was not recorded; "
+                        + "started from that sign-in, valid until {}", session.getId(), session.getCompanyId(), signedInAt, end);
+                return;
+            }
+        }
+        expireSession(session, now);
+    }
+
     public void expireSession(HotspotSession session, LocalDateTime now) {
         session.setSessionStatus("EXPIRED");
         session.setEndedAt(now);
