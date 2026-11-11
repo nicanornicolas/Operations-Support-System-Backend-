@@ -14,6 +14,7 @@ import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
+import java.util.UUID;
 
 @Slf4j
 @Service
@@ -82,9 +83,17 @@ public class RadAcctIngestService {
                     break;
                 }
                 // each record is applied under the company of the router that reported it
-                RowOutcome outcome = radiusTenantResolver.call(
-                        radiusTenantResolver.forRadacctRow(row.id(), row.username(), row.callingStationId()),
-                        "job:radacct-ingest", () -> processRow(row));
+                UUID routerTenant = radiusTenantResolver.forRadacctRow(row.id(), row.username(), row.callingStationId());
+                RowOutcome outcome = radiusTenantResolver.call(routerTenant, "job:radacct-ingest", () -> processRow(row));
+                if (outcome == RowOutcome.SKIPPED_PERMANENT) {
+                    // a purchase booked to another company than its router's is invisible under the
+                    // router's company: its first sign-in went unrecorded and the package ended at
+                    // the sign-in deadline while the customer was online (10-11 Nov 2026)
+                    UUID purchaseTenant = radiusTenantResolver.forHotspotPurchase(row.username(), row.callingStationId());
+                    if (purchaseTenant != null && !purchaseTenant.equals(routerTenant)) {
+                        outcome = radiusTenantResolver.call(purchaseTenant, "job:radacct-ingest", () -> processRow(row));
+                    }
+                }
                 if (outcome == RowOutcome.SKIPPED_PERMANENT) {
                     consecutiveFailures = 0;
                 } else {

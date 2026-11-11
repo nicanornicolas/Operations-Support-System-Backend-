@@ -138,4 +138,54 @@ class HotspotUsageAndFirstSignInTest {
         assertThat(session.getAwaitsFirstSignIn()).isTrue();
         assertThat(session.getExpiresAt()).isBefore(BusinessTime.nowEat());
     }
+
+    // The expiry job: the ingest misses a purchase booked to another company than its router's,
+    // so a customer online since shortly after paying was cut at the deadline (10-11 Nov 2026).
+
+    private HotspotSession waitingSince(LocalDateTime paidAt) {
+        HotspotSession session = session(86_400);
+        session.setSessionStatus("ACTIVE");
+        session.setAwaitsFirstSignIn(true);
+        session.setStartedAt(paidAt);
+        session.setExpiresAt(paidAt.plusHours(3));
+        return session;
+    }
+
+    @Test
+    void theExpiryJobStartsAPackageFromASignInTheIngestMissed() throws Exception {
+        LocalDateTime now = BusinessTime.nowEat();
+        HotspotSession session = waitingSince(now.minusHours(3).minusMinutes(2));
+        LocalDateTime signedIn = now.minusHours(3).plusMinutes(1);
+
+        service().expireOrStartAtSignIn(session, now, signedIn);
+
+        assertThat(session.getSessionStatus()).isEqualTo("ACTIVE");
+        assertThat(session.getAwaitsFirstSignIn()).isFalse();
+        assertThat(session.getFirstSignInAt()).isEqualTo(signedIn);
+        assertThat(session.getExpiresAt()).isEqualTo(signedIn.plusHours(24));
+        verify(radius).createHotspotUsersBatch(any());
+    }
+
+    @Test
+    void theExpiryJobEndsAWaitingPackageThatNeverSignedIn() throws Exception {
+        LocalDateTime now = BusinessTime.nowEat();
+        HotspotSession session = waitingSince(now.minusHours(3).minusMinutes(2));
+
+        service().expireOrStartAtSignIn(session, now, null);
+
+        assertThat(session.getSessionStatus()).isEqualTo("EXPIRED");
+    }
+
+    @Test
+    void aPackageWhosePackageTimeFromItsSignInHasRunOutStillEnds() throws Exception {
+        LocalDateTime now = BusinessTime.nowEat();
+        HotspotSession session = waitingSince(now.minusHours(30));
+        session.setExpiresAt(now.minusHours(27)); // job was down: found long after the deadline
+        LocalDateTime signedIn = now.minusHours(29);
+
+        service().expireOrStartAtSignIn(session, now, signedIn);
+
+        assertThat(session.getSessionStatus()).isEqualTo("EXPIRED");
+        assertThat(session.getExpiresAt()).isEqualTo(signedIn.plusHours(24));
+    }
 }

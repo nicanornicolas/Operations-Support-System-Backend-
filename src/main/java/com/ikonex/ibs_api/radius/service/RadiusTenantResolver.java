@@ -69,6 +69,16 @@ public class RadiusTenantResolver {
         });
     }
 
+    /**
+     * The company of the hotspot purchase a RADIUS record belongs to (by voucher code, else the
+     * device's active purchase), for a record the router's company does not explain: a purchase
+     * can be booked to another company than its router's (shared paybill, a router that changed
+     * hands), and read under the router's company it cannot be seen.
+     */
+    public UUID forHotspotPurchase(String username, String callingStationId) {
+        return lookup(() -> bySession(username, callingStationId));
+    }
+
     private UUID byRouterAddress(String address) {
         if (address == null || address.isBlank()) {
             return null;
