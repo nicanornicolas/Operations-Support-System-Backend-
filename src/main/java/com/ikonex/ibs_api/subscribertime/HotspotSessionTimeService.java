@@ -75,24 +75,101 @@ public class HotspotSessionTimeService {
         rules.requireReason(reason);
         OffsetDateTime resumeBy = rules.requireResumeAt(resumeAt);
         HotspotSession session = require(sessionId);
-        if (!"ACTIVE".equals(session.getSessionStatus()) || session.getExpiresAt() == null) {
-            throw new ApiException("Only an active session can be paused.", HttpStatus.CONFLICT);
-        }
-        long remaining = Duration.between(BusinessTime.nowEat(), session.getExpiresAt()).getSeconds();
-        if (remaining <= 0) {
-            throw new ApiException("This session has no time left to pause.", HttpStatus.CONFLICT);
-        }
+        requireRunning(session, "paused");
         int used = session.getPauseCount() == null ? 0 : session.getPauseCount();
         rules.requireMayPause(packageHours(session), used);
+        session.setPauseCount(used + 1);
+        suspend(session, resumeBy, false);
+        log.info("[SUBSCRIBER-TIME] paused hotspot session {} with {}s left ({})", sessionId,
+                session.getPausedRemainingSeconds(), session.getCompanyId());
+        return toDto(session);
+    }
 
+    /**
+     * Deactivate (owner, 2026-11-11), like PPPoE's: staff block the customer without losing the
+     * time left, for a package of any length, and Activate (resume) gives it back. It does not
+     * count as one of the customer's pauses and has no resume time. Admin and management only
+     * (controller).
+     */
+    @Transactional
+    public HotspotSessionTime deactivate(Long sessionId, String reason) {
+        rules.requireReason(reason);
+        HotspotSession session = require(sessionId);
+        requireRunning(session, "deactivated");
+        suspend(session, null, true);
+        log.info("[SUBSCRIBER-TIME] deactivated hotspot session {} with {}s left ({})", sessionId,
+                session.getPausedRemainingSeconds(), session.getCompanyId());
+        return toDto(session);
+    }
+
+    private void requireRunning(HotspotSession session, String what) {
+        if (!"ACTIVE".equals(session.getSessionStatus()) || session.getExpiresAt() == null) {
+            throw new ApiException("Only an active session can be " + what + ".", HttpStatus.CONFLICT);
+        }
+    }
+
+    /**
+     * Stops the clock and signs the device off. A purchase still waiting for its first sign-in
+     * keeps its whole package: its expiry is only the sign-in deadline, so counting from it would
+     * give back at most 3 hours of a longer package.
+     */
+    private void suspend(HotspotSession session, OffsetDateTime resumeAt, boolean deactivated) {
+        long remaining;
+        if (Boolean.TRUE.equals(session.getAwaitsFirstSignIn())) {
+            remaining = HotspotSessionService.packageSeconds(session);
+            session.setAwaitsFirstSignIn(false);
+        } else {
+            remaining = Duration.between(BusinessTime.nowEat(), session.getExpiresAt()).getSeconds();
+        }
+        if (remaining <= 0) {
+            throw new ApiException("This session has no time left.", HttpStatus.CONFLICT);
+        }
         session.setSessionStatus("PAUSED");
         session.setPausedAt(OffsetDateTime.now());
         session.setPausedRemainingSeconds(remaining);
-        session.setPauseCount(used + 1);
-        session.setResumeAt(resumeBy);
+        session.setResumeAt(resumeAt);
+        session.setDeactivated(deactivated);
         sessionRepository.save(session);
         sessionService.cutOff(session);
-        log.info("[SUBSCRIBER-TIME] paused hotspot session {} with {}s left ({})", sessionId, remaining, session.getCompanyId());
+    }
+
+    /**
+     * Sets when an active purchase started and ends, for mistakes such as a wrong start or too
+     * much time given (owner, 2026-11-11, like PPPoE's Correct dates). Company and system
+     * administrators only, with a reason. It can shorten as well as lengthen and records no
+     * payment. An end at or before now ends the purchase now, as the expiry job would.
+     */
+    @Transactional
+    public HotspotSessionTime correctDates(Long sessionId, OffsetDateTime startsAt, OffsetDateTime endsAt, String reason) {
+        if (!TimeAdjustmentRules.isAdministrator()) {
+            throw new ApiException("Only a company or system administrator can correct a package's dates.", HttpStatus.FORBIDDEN);
+        }
+        rules.requireReason(reason);
+        TimeAdjustmentRules.Window window = rules.requireCorrectedWindow(startsAt, endsAt);
+        HotspotSession session = require(sessionId);
+        if ("PAUSED".equals(session.getSessionStatus())) {
+            throw new ApiException("This package is paused or deactivated: resume it first, then correct its dates.",
+                    HttpStatus.CONFLICT);
+        }
+        if (!"ACTIVE".equals(session.getSessionStatus())) {
+            throw new ApiException("Only an active package can be corrected. For one that has ended, issue a "
+                    + "compensation voucher.", HttpStatus.CONFLICT);
+        }
+        LocalDateTime fromStart = session.getStartedAt();
+        LocalDateTime fromEnd = session.getExpiresAt();
+        LocalDateTime now = BusinessTime.nowEat();
+        session.setStartedAt(window.start());
+        session.setExpiresAt(window.end());
+        // dates set by hand are the package's dates: no first sign-in moves them any more
+        session.setAwaitsFirstSignIn(false);
+        if (window.end().isAfter(now)) {
+            sessionRepository.save(session);
+            sessionService.resyncRadius(session);
+        } else {
+            sessionService.expireSession(session, now);
+        }
+        log.info("[SUBSCRIBER-TIME] corrected hotspot session {}: {}..{} -> {}..{} ({})", sessionId,
+                fromStart, fromEnd, window.start(), window.end(), session.getCompanyId());
         return toDto(session);
     }
 
@@ -123,7 +200,9 @@ public class HotspotSessionTimeService {
 
     @Transactional
     public HotspotSessionTime resume(Long sessionId) {
-        return resumeNow(require(sessionId));
+        HotspotSession session = require(sessionId);
+        TimeAdjustmentRules.requireMayActivate(session.getDeactivated());
+        return resumeNow(session);
     }
 
     /**
@@ -155,6 +234,7 @@ public class HotspotSessionTimeService {
         session.setPausedAt(null);
         session.setPausedRemainingSeconds(null);
         session.setResumeAt(null);
+        session.setDeactivated(false);
         sessionRepository.save(session);
         // RADIUS rows are back; the device signs in by itself (MAC login) the next time it connects.
         sessionService.resyncRadius(session);
@@ -216,6 +296,8 @@ public class HotspotSessionTimeService {
                 s.getPausedAt() == null ? null : s.getPausedAt().toInstant(),
                 s.getPauseCount() == null ? 0 : s.getPauseCount(),
                 rules.pausesAllowed(packageHours(s)),
-                paused && s.getResumeAt() != null ? s.getResumeAt().toInstant() : null);
+                paused && s.getResumeAt() != null ? s.getResumeAt().toInstant() : null,
+                paused && Boolean.TRUE.equals(s.getDeactivated()),
+                s.getStartedAt() == null ? null : ApiTime.fromEat(s.getStartedAt()));
     }
 }

@@ -45,6 +45,13 @@ public final class SubscriberTimeDtos {
             @Schema(description = "Why; required, kept in the audit log.") String reason) {
     }
 
+    @Schema(description = "Corrected start and end for a hotspot package or a TV; administrators only.")
+    public record CorrectTimesRequest(
+            @Schema(description = "When it started; not in the future.") java.time.OffsetDateTime startsAt,
+            @Schema(description = "When it ends; at or before now ends it now; at most 366 days ahead.") java.time.OffsetDateTime endsAt,
+            @Schema(description = "Why; required, kept in the audit log.") String reason) {
+    }
+
     @Schema(description = "A hotspot session after add time, pause or resume.")
     public record HotspotSessionTime(
             Long sessionId,
@@ -57,7 +64,9 @@ public final class SubscriberTimeDtos {
             Instant pausedAt,
             int pausesUsed,
             int pausesAllowed,
-            @Schema(description = "When a pause ends by itself, UTC; null when a person resumes it.") Instant resumeAt) {
+            @Schema(description = "When a pause ends by itself, UTC; null when a person resumes it.") Instant resumeAt,
+            @Schema(description = "Paused by staff with Deactivate (not a customer pause); Activate (resume) clears it.") boolean deactivated,
+            @Schema(description = "When the package started, UTC.") Instant startedAt) {
     }
 
     @Schema(description = "A TV customer: one TV's paid access, with its time and connection.")
@@ -80,7 +89,9 @@ public final class SubscriberTimeDtos {
             @Schema(description = "Last time the router reported the TV, UTC.") Instant lastSeenAt,
             @Schema(description = "Bytes the TV downloaded in its current or last session.") Long bytesDown,
             @Schema(description = "Bytes the TV uploaded in its current or last session.") Long bytesUp,
-            @Schema(description = "When a pause ends by itself, UTC; null when a person resumes it.") Instant resumeAt) {
+            @Schema(description = "When a pause ends by itself, UTC; null when a person resumes it.") Instant resumeAt,
+            @Schema(description = "Paused by staff with Deactivate (not a customer pause); Activate (resume) clears it.") boolean deactivated,
+            @Schema(description = "When the access started, UTC.") Instant startsAt) {
     }
 
     @Schema(description = "A PPPoE subscription after add time, pause or resume.")

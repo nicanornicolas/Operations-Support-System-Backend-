@@ -51,7 +51,7 @@ public class TvCustomerTimeService {
 
     private static final String SELECT = """
             SELECT e.id, e.mac_address, e.status, e.starts_at, e.expires_at, e.paused_at,
-                   e.paused_remaining_seconds, e.pause_count, e.package_id, e.router_id, e.resume_at,
+                   e.paused_remaining_seconds, e.pause_count, e.package_id, e.router_id, e.resume_at, e.deactivated,
                    np.package_name, nd.name AS router_name,
                    COALESCE(c.phone_number, u.phone_number) AS phone,
                    ra.acctstoptime IS NULL AND ra.radacctid IS NOT NULL AS online,
@@ -140,21 +140,104 @@ public class TvCustomerTimeService {
         rules.requireReason(reason);
         OffsetDateTime resumeBy = rules.requireResumeAt(resumeAt);
         ServiceEntitlement e = require(entitlementId);
-        if (e.getStatus() != EntitlementStatus.ACTIVE) {
-            throw new ApiException("Only a TV whose access is running can be paused.", HttpStatus.CONFLICT);
-        }
-        long remaining = Duration.between(BusinessTime.nowEat(), e.getExpiresAt()).getSeconds();
-        if (remaining <= 0) {
-            throw new ApiException("This TV has no time left to pause.", HttpStatus.CONFLICT);
-        }
+        requireRunning(e, "paused");
         int used = e.getPauseCount() == null ? 0 : e.getPauseCount();
         rules.requireMayPause(packageHours(e), used);
+        e.setPauseCount(used + 1);
+        suspend(e, resumeBy, false);
+        return get(entitlementId);
+    }
 
+    /**
+     * Deactivate (owner, 2026-11-11), like PPPoE's: staff block the TV without losing the time
+     * left, for a package of any length; Activate (resume) gives it back. Not one of the
+     * customer's pauses, no resume time. Admin and management only (controller).
+     */
+    @Transactional
+    public TvCustomerTime deactivate(UUID entitlementId, String reason) {
+        rules.requireReason(reason);
+        ServiceEntitlement e = require(entitlementId);
+        requireRunning(e, "deactivated");
+        suspend(e, null, true);
+        return get(entitlementId);
+    }
+
+    /**
+     * Ends the TV's package now, like the hotspot Disconnect: the time left is lost. The end is set
+     * to now and the expiry sweep (every minute) removes the login and signs the TV off, with its
+     * care for a MAC that another package still uses. Admin and management only (controller).
+     */
+    @Transactional
+    public void endNow(UUID entitlementId, String reason) {
+        rules.requireReason(reason);
+        ServiceEntitlement e = require(entitlementId);
+        if (e.getStatus() == EntitlementStatus.SUSPENDED) {
+            // a paused TV has no login: it ends here, there is nothing to sign off
+            e.setStatus(EntitlementStatus.EXPIRED);
+            e.setPausedAt(null);
+            e.setPausedRemainingSeconds(null);
+            e.setResumeAt(null);
+            e.setDeactivated(false);
+            e.setExpiresAt(BusinessTime.nowEat());
+            entitlementRepository.save(e);
+        } else if (e.getStatus() == EntitlementStatus.ACTIVE) {
+            e.setExpiresAt(BusinessTime.nowEat().minusSeconds(1));
+            entitlementRepository.save(e);
+        } else {
+            throw new ApiException("This TV's access has already ended.", HttpStatus.CONFLICT);
+        }
+        log.info("[SUBSCRIBER-TIME] ended TV {} now ({}): {}", e.getMacAddress(), entitlementId, reason);
+    }
+
+    /**
+     * Sets when the TV's access started and ends, for mistakes (owner, 2026-11-11, like PPPoE's
+     * Correct dates). Company and system administrators only, with a reason; may shorten; records
+     * no payment. An end at or before now ends the access, through the expiry sweep.
+     */
+    @Transactional
+    public TvCustomerTime correctDates(UUID entitlementId, OffsetDateTime startsAt, OffsetDateTime endsAt, String reason) {
+        if (!TimeAdjustmentRules.isAdministrator()) {
+            throw new ApiException("Only a company or system administrator can correct a package's dates.", HttpStatus.FORBIDDEN);
+        }
+        rules.requireReason(reason);
+        TimeAdjustmentRules.Window window = rules.requireCorrectedWindow(startsAt, endsAt);
+        ServiceEntitlement e = require(entitlementId);
+        if (e.getStatus() == EntitlementStatus.SUSPENDED) {
+            throw new ApiException("This TV is paused or deactivated: resume it first, then correct its dates.",
+                    HttpStatus.CONFLICT);
+        }
+        if (e.getStatus() != EntitlementStatus.ACTIVE) {
+            throw new ApiException("Only a TV whose access is running can be corrected.", HttpStatus.CONFLICT);
+        }
+        LocalDateTime fromStart = e.getStartsAt();
+        LocalDateTime fromEnd = e.getExpiresAt();
+        LocalDateTime now = BusinessTime.nowEat();
+        e.setStartsAt(window.start());
+        // the MAC login has no expiry of its own: the entitlement's end is the only one
+        e.setExpiresAt(window.end().isAfter(now) ? window.end() : now.minusSeconds(1));
+        entitlementRepository.save(e);
+        log.info("[SUBSCRIBER-TIME] corrected TV {}: {}..{} -> {}..{} ({})", e.getMacAddress(),
+                fromStart, fromEnd, window.start(), window.end(), entitlementId);
+        return get(entitlementId);
+    }
+
+    private static void requireRunning(ServiceEntitlement e, String what) {
+        if (e.getStatus() != EntitlementStatus.ACTIVE) {
+            throw new ApiException("Only a TV whose access is running can be " + what + ".", HttpStatus.CONFLICT);
+        }
+    }
+
+    /** Stops the clock, removes the TV's login and signs it off. */
+    private void suspend(ServiceEntitlement e, OffsetDateTime resumeAt, boolean deactivated) {
+        long remaining = Duration.between(BusinessTime.nowEat(), e.getExpiresAt()).getSeconds();
+        if (remaining <= 0) {
+            throw new ApiException("This TV has no time left.", HttpStatus.CONFLICT);
+        }
         e.setStatus(EntitlementStatus.SUSPENDED);
         e.setPausedAt(OffsetDateTime.now());
         e.setPausedRemainingSeconds(remaining);
-        e.setPauseCount(used + 1);
-        e.setResumeAt(resumeBy);
+        e.setResumeAt(resumeAt);
+        e.setDeactivated(deactivated);
         entitlementRepository.save(e);
 
         String mac = e.getMacAddress();
@@ -165,13 +248,15 @@ public class TvCustomerTimeService {
         jdbcTemplate.update("DELETE FROM radcheck WHERE username = ?", mac);
         jdbcTemplate.update("DELETE FROM radreply WHERE username = ?", mac);
         afterCommit(() -> disconnect(e.getRouterId(), mac));
-        log.info("[SUBSCRIBER-TIME] paused TV {} with {}s left ({})", mac, remaining, entitlementId);
-        return get(entitlementId);
+        log.info("[SUBSCRIBER-TIME] {} TV {} with {}s left ({})", deactivated ? "deactivated" : "paused",
+                mac, remaining, e.getId());
     }
 
     @Transactional
     public TvCustomerTime resume(UUID entitlementId) {
-        resumeNow(require(entitlementId));
+        ServiceEntitlement e = require(entitlementId);
+        TimeAdjustmentRules.requireMayActivate(e.getDeactivated());
+        resumeNow(e);
         return get(entitlementId);
     }
 
@@ -207,6 +292,7 @@ public class TvCustomerTimeService {
         e.setPausedAt(null);
         e.setPausedRemainingSeconds(null);
         e.setResumeAt(null);
+        e.setDeactivated(false);
         entitlementRepository.save(e);
         tvProvisioningService.restoreMacLogin(device.getCustomerIdxno(), mac, e.getPackageId(), device.getDeviceName());
         afterCommit(() -> hotspotSessionService.retryMacLogin(e.getRouterId(), mac));
@@ -357,7 +443,9 @@ public class TvCustomerTimeService {
                 nullableLong(rs, "bytes_down"),
                 nullableLong(rs, "bytes_up"),
                 paused && rs.getObject("resume_at", OffsetDateTime.class) != null
-                        ? rs.getObject("resume_at", OffsetDateTime.class).toInstant() : null);
+                        ? rs.getObject("resume_at", OffsetDateTime.class).toInstant() : null,
+                paused && rs.getBoolean("deactivated"),
+                instant(rs.getTimestamp("starts_at")));
     }
 
     /** radacct times are stored in East Africa Time, like the rest of the session tables. */

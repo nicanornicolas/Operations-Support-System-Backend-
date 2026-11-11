@@ -2403,7 +2403,8 @@ public class HotspotSessionService {
     }
 
     /** The package length in seconds. */
-    private static long packageSeconds(HotspotSession session) {
+    /** Length of the package the session was bought with, in seconds. */
+    public static long packageSeconds(HotspotSession session) {
         return session.getSessionTimeout() != null && session.getSessionTimeout() > 0
                 ? session.getSessionTimeout()
                 : (long) (session.getDurationHours() != null ? session.getDurationHours() : 1) * 3600L;

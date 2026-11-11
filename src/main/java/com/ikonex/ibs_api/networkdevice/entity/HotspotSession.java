@@ -82,6 +82,10 @@ public class HotspotSession {
     @Column(name = "resume_at")
     private java.time.OffsetDateTime resumeAt;
 
+    /** Paused by staff with Deactivate (not one of the customer's pauses); Activate clears it. */
+    @Column(name = "deactivated", nullable = false)
+    private Boolean deactivated = false;
+
     @Column(name = "concurrent_user_limit")
     private Integer concurrentUserLimit;
 
@@ -164,6 +168,8 @@ public class HotspotSession {
 
     public java.time.OffsetDateTime getResumeAt() { return resumeAt; }
     public void setResumeAt(java.time.OffsetDateTime resumeAt) { this.resumeAt = resumeAt; }
+    public Boolean getDeactivated() { return deactivated; }
+    public void setDeactivated(Boolean deactivated) { this.deactivated = deactivated; }
 
     public Integer getConcurrentUserLimit() { return concurrentUserLimit; }
     public void setConcurrentUserLimit(Integer concurrentUserLimit) { this.concurrentUserLimit = concurrentUserLimit; }
