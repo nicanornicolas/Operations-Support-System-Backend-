@@ -39,6 +39,8 @@ import java.util.List;
 public class CompanyController {
 
     private final CompanyService companyService;
+    private final com.ikonex.ibs_api.domain.company.service.CompanyRemovalService companyRemovalService;
+    private final com.ikonex.ibs_api.systemsetup.service.AuditLogService auditLogService;
 
     @Operation(summary = "List active companies (feeds the tenant-context switcher)",
                security = @SecurityRequirement(name = "bearerAuth"))
@@ -58,6 +60,35 @@ public class CompanyController {
     @PreAuthorize("hasRole('SYSADMIN')")
     public ResponseEntity<ApiResponse<CompanyResponse>> create(@Valid @RequestBody CompanyRequest request) {
         return ResponseFactory.created("Company created successfully", companyService.createCompany(request));
+    }
+
+    @Operation(summary = "Remove a company: deleted when nothing refers to it, retired otherwise (system administrators)",
+               description = "Owner, 2026-11-11. Retired: switched off and left out of company lists, its accounts no longer "
+                       + "sign in, its routers retired (history) or deleted (none); every record is kept. The request must "
+                       + "repeat the company code as `confirm`.",
+               security = @SecurityRequirement(name = "bearerAuth"))
+    @org.springframework.web.bind.annotation.DeleteMapping("/{code}")
+    @PreAuthorize("hasRole('SYSADMIN')")
+    public ResponseEntity<ApiResponse<com.ikonex.ibs_api.domain.company.service.CompanyRemovalService.Outcome>> remove(
+            @PathVariable String code, @org.springframework.web.bind.annotation.RequestParam String confirm) {
+        if (confirm == null || !confirm.trim().equalsIgnoreCase(code)) {
+            throw new com.ikonex.ibs_api.common.exception.ApiException(
+                    "Type the company code to confirm.", org.springframework.http.HttpStatus.BAD_REQUEST);
+        }
+        var outcome = companyRemovalService.remove(code);
+        auditLogService.log(com.ikonex.ibs_api.security.SecurityUtils.getCurrentUsername(),
+                com.ikonex.ibs_api.common.audit.AuditModules.SYSTEM_SETUP,
+                outcome.deleted() ? "Delete Company" : "Retire Company",
+                com.ikonex.ibs_api.common.audit.AuditModules.Action.DELETE,
+                (outcome.deleted() ? "Deleted company " : "Retired company ") + outcome.code() + " (" + outcome.name() + ")"
+                        + (outcome.deleted() ? "" : "; routers retired or deleted: " + outcome.routersRetired()
+                        + (outcome.routersKept().isEmpty() ? "" : "; kept: " + String.join(" | ", outcome.routersKept()))),
+                "/api/v1/companies/" + code, true);
+        String message = outcome.deleted()
+                ? "Company deleted"
+                : "Company retired: it has records, so they are kept and the company is hidden. Its accounts no longer sign in."
+                + (outcome.routersKept().isEmpty() ? "" : " Some routers were kept: " + String.join("; ", outcome.routersKept()));
+        return ResponseFactory.success(message, outcome);
     }
 
     @Operation(summary = "Add a payment account to a company",
