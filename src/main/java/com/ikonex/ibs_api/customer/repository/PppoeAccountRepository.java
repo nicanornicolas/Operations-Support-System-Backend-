@@ -27,6 +27,9 @@ public interface PppoeAccountRepository extends JpaRepository<PppoeAccount, UUID
     boolean existsByCustomerId(UUID customerId);
     long countByNetworkDeviceId(Long networkDeviceId);
 
+    /** Accounts on a router that still sign in (isActive): they block removing the router. */
+    long countByNetworkDeviceIdAndIsActiveTrue(Long networkDeviceId);
+
     List<PppoeAccount> findByStationIdAndCompanyId(Long stationId, String companyId);
     List<PppoeAccount> findByNetworkDeviceIdAndCompanyId(Long networkDeviceId, String companyId);
     List<PppoeAccount> findByStatusAndDisconnectAttemptedAtIsNotNullAndDisconnectConfirmedAtIsNull(PppoeAccountStatus status);
