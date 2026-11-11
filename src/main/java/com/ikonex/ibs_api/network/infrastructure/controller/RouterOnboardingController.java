@@ -6,6 +6,7 @@ import com.ikonex.ibs_api.common.response.ApiResponse;
 import com.ikonex.ibs_api.common.response.ResponseFactory;
 import com.ikonex.ibs_api.network.infrastructure.dto.*;
 import com.ikonex.ibs_api.network.infrastructure.service.CompanyAssignmentCascade;
+import com.ikonex.ibs_api.network.infrastructure.service.EdgeRouterRemovalService;
 import com.ikonex.ibs_api.network.infrastructure.service.InfrastructureService;
 import com.ikonex.ibs_api.network.infrastructure.service.ServicePlaneOrchestrator;
 import com.ikonex.ibs_api.networkdevice.entity.NetworkDevice;
@@ -46,6 +47,7 @@ public class RouterOnboardingController {
     private final ServicePlaneOrchestrator servicePlaneOrchestrator;
     private final CompanyAssignmentCascade companyAssignmentCascade;
     private final com.ikonex.ibs_api.networkdiscovery.service.RouterScopeGuard routerScopeGuard;
+    private final com.ikonex.ibs_api.network.infrastructure.service.EdgeRouterRemovalService edgeRouterRemovalService;
 
     @Operation(summary = "Validate router connectivity and extract hardware info", security = @SecurityRequirement(name = "bearerAuth"))
     @PostMapping("/validate-connectivity")
@@ -121,7 +123,10 @@ public class RouterOnboardingController {
     @GetMapping
     @RequiresPermission(menu = "NETWORK_ROUTERS")
     public ResponseEntity<ApiResponse<List<NetworkRouter>>> getAllRouters() {
-        List<NetworkRouter> routers = routerScopeGuard.visibleRouters();
+        // retired routers are kept for the record but hidden (owner, 2026-10-09)
+        List<NetworkRouter> routers = routerScopeGuard.visibleRouters().stream()
+                .filter(r -> !"RETIRED".equals(r.getNodeStatus()))
+                .toList();
 
         auditLogService.log("anonymous", AuditModules.SYSTEM_SETUP, "Get All Routers",
                 AuditModules.Action.GET, "Retrieved router inventory (" + routers.size() + " routers)",
@@ -149,31 +154,23 @@ public class RouterOnboardingController {
         return ResponseFactory.success("AAA Service Plane provisioned successfully. Router is now a PPPoE/Hotspot NAS.", null);
     }
 
-    @Operation(summary = "Delete edge router and deactivate its monitoring device", security = @SecurityRequirement(name = "bearerAuth"))
+    @Operation(summary = "Remove an edge router: retired when it has history, deleted when it has none",
+            description = "Owner's rule (2026-10-09, kept 2026-11-11). Its MikroTik record goes through the same rule. "
+                    + "A retired router is hidden from this list and its name and tunnel address are free again.",
+            security = @SecurityRequirement(name = "bearerAuth"))
     @DeleteMapping("/{idxno}")
     @RequiresPermission(menu = "NETWORK_ROUTERS")
-    @Transactional
     public ResponseEntity<ApiResponse<Void>> deleteRouter(@PathVariable Long idxno) {
-        log.info("Deleting edge router with idxno: {}", idxno);
-
-        // a router of another company is "not found" and can never be deleted
+        // a router of another company is "not found" and can never be removed
         NetworkRouter router = routerScopeGuard.require(idxno);
+        EdgeRouterRemovalService.Outcome outcome = edgeRouterRemovalService.remove(router);
 
-        // Deactivate the parallel monitoring row so discovery does not re-create this router.
-        networkDeviceRepository.findByIpAddress(router.getIpAddress())
-                .ifPresent(device -> {
-                    device.setActive(false);
-                    device.setOnline(false);
-                    networkDeviceRepository.save(device);
-                });
-
-        networkRouterRepository.delete(router);
-
-        auditLogService.log(SecurityUtils.getCurrentUsername(), AuditModules.SYSTEM_SETUP, "Delete Edge Router",
-                AuditModules.Action.DELETE, "Deleted edge router " + router.getName()
-                        + " (idxno " + idxno + ") and deactivated its monitoring device",
+        auditLogService.log(SecurityUtils.getCurrentUsername(), AuditModules.SYSTEM_SETUP,
+                outcome.retired() ? "Retire Edge Router" : "Delete Edge Router", AuditModules.Action.DELETE,
+                (outcome.retired() ? "Retired edge router " : "Deleted edge router ") + outcome.name() + " (idxno " + idxno + ")",
                 "/api/v1/network/routers/" + idxno, true);
-
-        return ResponseFactory.success("Edge router deleted successfully", null);
+        return ResponseFactory.success(outcome.retired()
+                ? "Router retired: it has history, so its record is kept and hidden. Its name and tunnel address are free again."
+                : "Router deleted", null);
     }
 }
