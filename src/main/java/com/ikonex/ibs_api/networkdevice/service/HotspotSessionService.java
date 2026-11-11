@@ -619,7 +619,7 @@ public class HotspotSessionService {
             // at most firstSignInWindowMinutes; until then expires_at is that last moment.
             long waitSeconds = Math.min(durationSeconds, firstSignInWindowMinutes * 60L);
             session.setAwaitsFirstSignIn(true);
-            session.setExpiresAt(paidAt.plusSeconds(waitSeconds));
+            session.setExpiresAt(waitStartFor(session, paidAt).plusSeconds(waitSeconds));
         } else {
             session.setExpiresAt(paidAt.plusSeconds(durationSeconds));
         }
@@ -675,6 +675,27 @@ public class HotspotSessionService {
         } else {
             queueVoucherLogin(session);
         }
+    }
+
+    /**
+     * When a new purchase's wait for its first sign-in starts. Normally at payment. A device still
+     * running another purchase stays signed in on that purchase's login, so the new one cannot
+     * see a first sign-in until that one ends and the device signs back in by MAC: it waits from
+     * then. Without this, a customer who paid again while online (a top-up, or a second payment
+     * because the first looked slow) lost the new package at its deadline while still connected
+     * (production, 10-11 Nov 2026: 21 purchases).
+     */
+    private LocalDateTime waitStartFor(HotspotSession session, LocalDateTime paidAt) {
+        String mac = session.getMacAddress();
+        if (mac == null || mac.isBlank() || mac.equals(session.getVoucherCode())) {
+            return paidAt; // not tied to a device yet
+        }
+        return sessionRepository.findActiveSessionsByMacAddress(mac).stream()
+                .filter(other -> !other.getId().equals(session.getId()))
+                .map(HotspotSessionService::radiusEndOf)
+                .filter(end -> end != null && end.isAfter(paidAt))
+                .max(LocalDateTime::compareTo)
+                .orElse(paidAt);
     }
 
     private static final java.time.format.DateTimeFormatter SMS_EXPIRY =
@@ -2428,7 +2449,6 @@ public class HotspotSessionService {
         log.info("[Hotspot] Session {} first signed in: valid until {}", session.getId(), session.getExpiresAt());
     }
 
-    /** The package length in seconds. */
     /** Length of the package the session was bought with, in seconds. */
     public static long packageSeconds(HotspotSession session) {
         return session.getSessionTimeout() != null && session.getSessionTimeout() > 0
@@ -3272,9 +3292,16 @@ public class HotspotSessionService {
                 identifier = phone;
             }
         }
-        return sessionRepository.findSessionsByAccountingIdentifier(identifier, cleanMac)
-                .stream()
-                .findFirst();
+        List<HotspotSession> candidates = sessionRepository.findSessionsByAccountingIdentifier(identifier, cleanMac);
+        // A MAC (or phone) login can belong to two running purchases: one running and a newer one
+        // queued behind it. Its records belong to the running one until it ends; otherwise the
+        // queued one would start while the first still covers the device.
+        LocalDateTime now = BusinessTime.nowEat();
+        return candidates.stream()
+                .filter(c -> "ACTIVE".equals(c.getSessionStatus()) && !Boolean.TRUE.equals(c.getAwaitsFirstSignIn())
+                        && c.getExpiresAt() != null && c.getExpiresAt().isAfter(now))
+                .findFirst()
+                .or(() -> candidates.stream().findFirst());
     }
 
     /**

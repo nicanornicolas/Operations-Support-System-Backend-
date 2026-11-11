@@ -41,8 +41,9 @@ public class SessionExpiryScheduler {
     }
 
     /**
-     * For each purchase still waiting for its first sign-in: when its device was first online after
-     * payment and before the deadline, by voucher code or MAC. Missing: never signed in.
+     * For each purchase still waiting for its first sign-in: when it was first signed in after
+     * payment and before the deadline, on its own logins (voucher code, MAC or phone). A device
+     * online on another purchase's code is that purchase's use, not this one's. Missing: never.
      */
     java.util.Map<Long, LocalDateTime> firstSignInsAfterPayment(java.util.List<HotspotSession> due) {
         java.util.Map<Long, LocalDateTime> result = new java.util.HashMap<>();
@@ -57,10 +58,10 @@ public class SessionExpiryScheduler {
                         SELECT min(GREATEST(acctstarttime, ?)) FROM radacct
                         WHERE acctstarttime <= ?
                           AND COALESCE(acctstoptime, acctupdatetime, acctstarttime) >= ?
-                          AND (username = ? OR upper(callingstationid) = upper(?) OR upper(username) = upper(?))
+                          AND (username = ? OR upper(username) = upper(?) OR username = ?)
                         """, rs -> rs.next() ? rs.getObject(1, LocalDateTime.class) : null,
                         session.getStartedAt(), session.getExpiresAt(), session.getStartedAt(),
-                        session.getVoucherCode(), mac, mac);
+                        session.getVoucherCode(), mac, session.getClientPhone() == null ? "" : session.getClientPhone());
                 if (at != null) {
                     result.put(session.getId(), at);
                 }

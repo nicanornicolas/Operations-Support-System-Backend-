@@ -188,4 +188,73 @@ class HotspotUsageAndFirstSignInTest {
         assertThat(session.getSessionStatus()).isEqualTo("EXPIRED");
         assertThat(session.getExpiresAt()).isEqualTo(signedIn.plusHours(24));
     }
+
+    // Paid again while online on another purchase (production, 10-11 Nov 2026: the device stayed
+    // on the earlier purchase's code, the new one never saw a first sign-in and ended at its deadline).
+
+    private HotspotSession runningOnTheSameDevice(LocalDateTime endsAt) {
+        HotspotSession running = new HotspotSession();
+        running.setId(32500L);
+        running.setVoucherCode("7FF835B8");
+        running.setMacAddress("D6:A7:59:80:E4:72");
+        running.setSessionStatus("ACTIVE");
+        running.setAwaitsFirstSignIn(false);
+        running.setExpiresAt(endsAt);
+        return running;
+    }
+
+    @Test
+    void aPurchaseMadeWhileTheDeviceRunsAnotherWaitsFromWhenThatOneEnds() throws Exception {
+        LocalDateTime runningEnds = BusinessTime.nowEat().plusHours(20);
+        when(sessions.findActiveSessionsByMacAddress("D6:A7:59:80:E4:72"))
+                .thenReturn(List.of(runningOnTheSameDevice(runningEnds)));
+
+        HotspotSession session = paid(86_400);
+
+        assertThat(session.getAwaitsFirstSignIn()).isTrue();
+        assertThat(session.getExpiresAt()).isEqualTo(runningEnds.plusHours(3));
+    }
+
+    @Test
+    void aDevicesMacLoginCountsForTheRunningPurchaseNotTheOneQueuedBehindIt() throws Exception {
+        HotspotSession running = runningOnTheSameDevice(BusinessTime.nowEat().plusHours(5));
+        HotspotSession queued = session(86_400);
+        queued.setSessionStatus("ACTIVE");
+        queued.setAwaitsFirstSignIn(true);
+        queued.setExpiresAt(BusinessTime.nowEat().plusHours(8));
+        // newest first, as the repository orders them
+        when(sessions.findSessionsByAccountingIdentifier(any(), any())).thenReturn(List.of(queued, running));
+        HotspotAccountingRequest request = new HotspotAccountingRequest();
+        request.setUsername("D6:A7:59:80:E4:72");
+        request.setCallingStationId("D6:A7:59:80:E4:72");
+        request.setAcctStatusType("Interim-Update");
+        request.setAcctSessionId("80c00545");
+        request.setAcctOutputOctets(5_000L);
+
+        service().handleRadiusAccounting(request);
+
+        assertThat(running.getDataDownloadedBytes()).isEqualTo(5_000);
+        assertThat(queued.getAwaitsFirstSignIn()).isTrue();
+    }
+
+    @Test
+    void onceTheRunningPurchaseHasEndedTheQueuedOneStartsAtTheNextRecord() throws Exception {
+        HotspotSession ended = runningOnTheSameDevice(BusinessTime.nowEat().minusMinutes(2));
+        ended.setSessionStatus("EXPIRED");
+        HotspotSession queued = session(86_400);
+        queued.setSessionStatus("ACTIVE");
+        queued.setAwaitsFirstSignIn(true);
+        queued.setExpiresAt(BusinessTime.nowEat().plusHours(3));
+        when(sessions.findSessionsByAccountingIdentifier(any(), any())).thenReturn(List.of(queued, ended));
+        HotspotAccountingRequest request = new HotspotAccountingRequest();
+        request.setUsername("D6:A7:59:80:E4:72");
+        request.setAcctStatusType("Start");
+        request.setAcctSessionId("80c00600");
+
+        service().handleRadiusAccounting(request);
+
+        assertThat(queued.getAwaitsFirstSignIn()).isFalse();
+        assertThat(queued.getExpiresAt()).isCloseTo(BusinessTime.nowEat().plusHours(24),
+                within(5, java.time.temporal.ChronoUnit.SECONDS));
+    }
 }
