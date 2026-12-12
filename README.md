@@ -1,643 +1,474 @@
-# Internet Billing System (IBS)
+# Internet Billing System: Backend API (IBS API)
 
-[![Java](https://img.shields.io/badge/Java-17-blue.svg)](https://www.oracle.com/java/)
-[![Spring Boot](https://img.shields.io/badge/Spring%20Boot-3.5.11-green.svg)](https://spring.io/projects/spring-boot)
-[![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-blue.svg)](https://www.postgresql.org/)
-[![Docker](https://img.shields.io/badge/Docker-Ready-blue.svg)](https://www.docker.com/)
+[![Java](https://img.shields.io/badge/Java-17-blue.svg)](https://adoptium.net/)
+[![Spring Boot](https://img.shields.io/badge/Spring%20Boot-3.5.11-6db33f.svg)](https://spring.io/projects/spring-boot)
+[![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-336791.svg)](https://www.postgresql.org/)
+[![FreeRADIUS](https://img.shields.io/badge/FreeRADIUS-3-orange.svg)](https://freeradius.org/)
+[![Docker](https://img.shields.io/badge/Docker-ready-2496ed.svg)](https://www.docker.com/)
 [![License](https://img.shields.io/badge/License-Proprietary-red.svg)]()
 
-A full-featured ISP billing and network management platform with RADIUS AAA, WireGuard VPN, M-Pesa integration, and comprehensive device monitoring.
+The Spring Boot back end of **IBS (Internet Billing System)**, a multi-tenant billing, network
+operations and customer-care platform for internet service providers. It runs in production at
+**beesmartbedak.com** and serves several ISP companies from one deployment.
 
-> **NOC / user-story regression analysis (2026-09-04):** see
-> **[`NOC_USER_STORY_REGRESSION_ANALYSIS.md`](./NOC_USER_STORY_REGRESSION_ANALYSIS.md)** for the consolidated
-> role-routing matrix, end-to-end user-story verification, and flagged gaps (hotspot public-exposure C,
-> captive-portal polling gap D, superseded `payments/status/{checkoutRequestId}` D2, and frontend contract
-> gaps R-06..R-19).
+In one service, IBS:
 
----
+- **bills subscribers** on PPPoE (home/fibre), hotspot (Wi-Fi vouchers and pay-as-you-go) and TV
+  packages, with M-Pesa (Safaricom Daraja) payments, invoices, a double-entry ledger and
+  reconciliation;
+- **controls network access** through FreeRADIUS (authentication, authorisation, accounting and
+  Change-of-Authorisation) and drives **MikroTik RouterOS** routers over their API, reached via a
+  **WireGuard** VPN;
+- **operates the network**: router onboarding and zero-touch provisioning, health and outage
+  monitoring, SNMP/RouterOS telemetry streamed to the NOC, IP address management, customer-LAN
+  watch and remote WinBox/WebFig access;
+- **runs the business around it**: tickets with SLAs, SMS/email campaigns and alerts, investor
+  revenue sharing, platform fees charged to tenant companies, analytics and audit.
 
-##  Table of Contents
+The companion **Next.js frontend** lives in
+[`internet-billing-systemf`](../internet-billing-systemf). It is the back office, investor
+portal, captive portal and PPPoE self-renewal UI, and it consumes this API.
 
-- [Overview](#-overview)
-- [Features](#-features)
-- [Architecture](#-architecture)
-- [Quick Start](#-quick-start)
-- [Deployment Guide](#-deployment-guide)
-- [Configuration](#-configuration)
-- [API Documentation](#-api-documentation)
-- [Troubleshooting](#-troubleshooting)
-- [Documentation](#-documentation)
-- [Contributing](#-contributing)
-- [License](#-license)
-
----
-
-## Overview
-
-The Internet Billing System (IBS) is a comprehensive solution for Internet Service Providers (ISPs) to manage:
-
-- **Customer Billing**: Subscription management, payment processing, invoice generation
-- **Network Access Control**: RADIUS authentication (PPPoE and Hotspot), session management
-- **Device Management**: MikroTik router monitoring, WireGuard VPN tunnels, automated discovery
-- **Payment Integration**: M-Pesa STK Push, automated payment reconciliation
-- **Support System**: Ticket management with SLA tracking
-- **Analytics**: Payment analytics, profit & loss reporting
+> This repository is a snapshot of the production back end and may trail the live deployment.
 
 ---
 
-##  Features
+## Table of contents
 
-###  Authentication & Authorization
-- JWT-based authentication with role-based access control
-- OTP-based password reset
-- Audit logging for all critical actions
-
-###  Customer Management
-- PPPoE account management
-- Hotspot voucher generation
-- Subscription lifecycle management
-- Automated expiry handling
-
-### 🌐 RADIUS AAA
-- FreeRADIUS integration for PPPoE and Hotspot
-- BCrypt password validation via REST API
-- Concurrent session limits
-- Dynamic rate-limiting (MikroTik-Rate-Limit attribute)
-
-### 🔒 Secure VPN Tunnels
-- WireGuard VPN between server and MikroTik routers
-- Automated peer registration
-- Tunnel IP allocation
-- Secure RADIUS communication over VPN
-
-### 💰 Payment Integration
-- M-Pesa STK Push integration
-- Automated payment callbacks
-- Payment reconciliation
-- SMS notifications for payments
-
-### 📊 Analytics & Reporting
-- Payment summary and trends
-- Profit & loss statements
-- Customer analytics
-- Expense tracking
-
-### 🎫 Support Ticket System
-- Ticket creation and assignment
-- SLA tracking and escalation
-- Internal comments
-- Ticket metrics dashboard
+- [Technology stack](#technology-stack)
+- [System architecture](#system-architecture)
+- [Domain modules](#domain-modules)
+- [Key flows](#key-flows)
+- [Multi-tenancy and data isolation](#multi-tenancy-and-data-isolation)
+- [Security model](#security-model)
+- [Database and migrations](#database-and-migrations)
+- [Scheduled jobs](#scheduled-jobs)
+- [Project structure](#project-structure)
+- [Getting started (local development)](#getting-started-local-development)
+- [Configuration](#configuration)
+- [API documentation](#api-documentation)
+- [Testing](#testing)
+- [CI/CD and deployment](#cicd-and-deployment)
+- [Operations scripts](#operations-scripts)
+- [Further documentation](#further-documentation)
+- [License](#license)
 
 ---
 
-## 🏗️ Architecture
+## Technology stack
 
-### System Architecture Diagram
+| Area | Technology |
+|---|---|
+| Language / runtime | **Java 17** (Eclipse Temurin) |
+| Framework | **Spring Boot 3.5.11**: Web MVC, WebFlux `WebClient` (outbound HTTP), Data JPA (Hibernate), Validation, Cache, Mail, Scheduling, Async |
+| Security | **Spring Security 6**, **JJWT 0.11.5** (HS256 access tokens + blacklist), BCrypt, step-up tokens, permission interceptors |
+| Database | **PostgreSQL 16**, row-level security (RLS), separate app/migrator roles |
+| Migrations | **Flyway 10.21** (timestamp-versioned, immutable, CI-guarded) |
+| AAA | **FreeRADIUS 3** (`rlm_sql_postgresql` on the IBS database) plus a REST auth endpoint for PPPoE; RADIUS **CoA/Disconnect** client |
+| Network devices | **MikroTik RouterOS API** (custom client and connection manager), **SNMP4J 3.8** telemetry, **WireGuard** (`wireguard-tools` in the image) |
+| Resilience | **Resilience4j 2.2** (circuit breakers, retries around Daraja and routers) |
+| Payments | **Safaricom M-Pesa Daraja**: STK Push, STK Query, C2B/Paybill callbacks, Pull Transactions API, Transaction Status, Reversal |
+| Messaging | **Africa's Talking** SMS, SMTP email |
+| Documents | **Apache PDFBox 2** (statements/invoices), **Commons CSV** (imports/exports) |
+| Crypto | **Bouncy Castle** (AES encryption of router credentials and secrets) |
+| API docs | **springdoc-openapi 2.8** (Swagger UI behind its own login) |
+| Boilerplate | **Lombok** |
+| Testing | JUnit 5, Mockito, Spring Boot Test, Spring Security Test, H2, **ArchUnit**, **Pact JVM** (provider), **Karate** (smoke) |
+| Build | Maven (wrapper included) |
+| Delivery | Docker multi-stage image, GitHub Container Registry, Docker Compose on an Ubuntu VPS, nginx |
+
+Codebase size: about 950 Java source files (about 100k lines) in 27 top-level modules, about
+465 REST endpoints across about 90 controllers, and 45+ scheduled jobs.
+
+---
+
+## System architecture
 
 ```
-┌─────────────────────────────────────────────────────────────────────┐
-│                         Ubuntu Server (Host)                        │
-│                                                                     │
-│  ┌────────────────────────────────────────────────────────────┐    │
-│  │              WireGuard VPN (Host Network)                  │    │
-│  │              - wg0 interface on host                        │    │
-│  │              - Encrypted tunnel to MikroTik                │    │
-│  └────────────────────────────────────────────────────────────┘    │
-│                                                                     │
-│  ┌────────────────────────────────────────────────────────────┐    │
-│  │              IBS API (Host Network :8381)                  │    │
-│  │              - Spring Boot application                       │    │
-│  │              - Direct wg0 access                           │    │
-│  │              - Connects to DB via localhost:5433           │    │
-│  └────────────────────────────────────────────────────────────┘    │
-│                            │                                      │
-│                            ▼                                      │
-│  ┌────────────────────────────────────────────────────────────┐    │
-│  │         Docker Bridge Network (172.17.0.0/16)             │    │
-│  │                                                            │    │
-│  │  ┌──────────────┐  ┌──────────────┐  ┌───────────┐   │    │
-│  │  │     db        │  │    radius     │  │   nginx    │   │    │
-│  │  │  :5432→5433 │  │ :1812/:1813  │  │  :30→80   │   │    │
-│  │  │  PostgreSQL   │  │  FreeRADIUS  │  │  Reverse   │   │    │
-│  │  │               │  │               │  │   Proxy    │   │    │
-│  │  └──────────────┘  └──────────────┘  └───────────┘   │    │
-│  └────────────────────────────────────────────────────────────┘    │
-│                                                                     │
-└─────────────────────────────────────────────────────────────────────┘
-                              │
-                              ▼
-┌─────────────────────────────────────────────────────────────────────┐
-│                    MikroTik Routers (NAS)                          │
-│  - PPPoE Server                                                   │
-│  - Hotspot Gateway                                                │
-│  - RADIUS Client                                                  │
-│  - WireGuard Peer                                                 │
-└─────────────────────────────────────────────────────────────────────┘
+                 Staff / investors           Subscribers (phones, laptops, TV boxes)
+                        │                                   │
+                        ▼                                   ▼
+             ┌─────────────────────┐            ┌────────────────────────┐
+             │ Next.js frontend    │            │ MikroTik router (NAS)  │
+             │ (systemf, :3456)    │            │ PPPoE server, hotspot, │
+             └──────────┬──────────┘            │ captive-portal redirect│
+                        │ HTTPS /api/v1         └───┬─────────────┬──────┘
+                        ▼                           │ RADIUS      │ RouterOS API / SNMP
+┌──────────────────────────────────────────────┐    │ 1812/1813   │ over WireGuard (10.8.0.0/16)
+│ Ubuntu VPS                                   │    │ CoA 3799    │
+│                                              │    │             │
+│  nginx (TLS, beesmartbedak.com)  ─────────┐  │    │             │
+│                                           ▼  │    │             │
+│  ibs-api  (Spring Boot, host network :8381) ◄┼────┼─────────────┘
+│    · REST API + SSE      · schedulers        │    │
+│    · RADIUS CoA client   · RouterOS client   │    │
+│    · WireGuard peer mgmt · WinBox/WebFig relay   │
+│              │                               │    │
+│              ▼                               │    │
+│  PostgreSQL 16 (ibs-postgres, :5433) ◄───────┼── FreeRADIUS (reads/writes radcheck,
+│    ibsdb: business schema + RADIUS tables    │    radreply, radacct in the same DB)
+│    RLS per company                           │
+│                                              │
+│  wg0 (WireGuard, host)                       │
+└──────────────────────────────────────────────┘
+         │ HTTPS
+         ▼
+   Safaricom Daraja (M-Pesa) · Africa's Talking (SMS) · SMTP
 ```
 
-### Technology Stack
-
-| Component | Technology | Version |
-|-----------|-------------|---------|
-| **Backend Framework** | Spring Boot | 3.5.11 |
-| **Java Version** | OpenJDK | 17 |
-| **Database** | PostgreSQL | 16-alpine |
-| **ORM** | Spring Data JPA (Hibernate) | - |
-| **Database Migrations** | Flyway | 10.21.0 |
-| **Security** | Spring Security 6, JWT (JJWT) | 0.11.5 |
-| **RADIUS Server** | FreeRADIUS | latest |
-| **VPN** | WireGuard | - |
-| **Payment Gateway** | M-Pesa Daraja API | - |
-| **SMS Gateway** | Africa's Talking | - |
-| **Container Runtime** | Docker + Docker Compose | 3.8 |
-| **Reverse Proxy** | Nginx | alpine |
+- The API runs with `network_mode: host` and `NET_ADMIN` so it can manage the host's `wg0`
+  interface and reach routers on their tunnel addresses.
+- PostgreSQL is shared by the API and FreeRADIUS. The API provisions `radcheck`/`radreply` rows,
+  and FreeRADIUS writes `radacct`, which the API ingests for sessions and usage.
+- nginx terminates TLS and serves both the frontend and the API under one domain
+  (`deploy/nginx/beesmartbedak.com.conf`). It also multiplexes WebFig sessions by host name.
 
 ---
 
-##  Quick Start
+## Domain modules
+
+All code lives under `src/main/java/com/ikonex/ibs_api/`.
+
+| Module | Responsibility |
+|---|---|
+| `authentication` | Login, OTP/sign-in codes, password reset, account recovery, sysadmin recovery |
+| `security` | JWT filter and blacklist, `@RequiresPermission` RBAC (OFF / SHADOW / ENFORCE), `@RequireStepUp`, tenant security context |
+| `platform` | **Tenancy** (tenant context, binding resolver, tenant-aware DataSource, RLS startup report, company assignment), **identity/branding**, **end-of-day** job |
+| `domain/company` | Tenant companies, login domains, branding, M-Pesa payment accounts and short-code directory, company removal |
+| `customer` | Customers, PPPoE accounts and packages, subscriptions, hotspot RADIUS users, customer devices (MAC auth), SMS queue, accounting ingest, compensation, analytics, CSV client import |
+| `subscriber`, `subscribertime` | Subscriber hub (search, 360 view) and time adjustments: add minutes, pause/resume, scheduled resume for PPPoE, hotspot and TV |
+| `domain/entitlement` | Service entitlements and expiry calculation |
+| `domain/reconciliation` | Payment intents, service orders, gateway events, `PaymentSettledEvent`, and the commercial reconciliation engine that turns money into service |
+| `domain/session` | Session accounting policy, network outages, service credits, three-way reconciliation (payments ↔ sessions ↔ RADIUS) |
+| `paymentintegration` | M-Pesa: STK push, unified callback gateway, Paybill/C2B register and prompt matcher, Daraja Pull registration and reconciliation, auto-heal, readiness checks, confirmation SMS |
+| `finance` | Chart of accounts and postings, invoices (scheduled generation), payments received and manual payments, refunds, write-offs, expenses, voucher batches, statements, P&L / balance sheet / cash flow reports, revenue, reconciliation |
+| `domain/investor` | Investors, agreements, revenue-share rules, router ownership history, billing snapshots, portfolios |
+| `domain/platformfee` | Fees the platform charges tenant companies: ledger, reminders, collection, suspension guard |
+| `networkdevice` | MikroTik devices: RouterOS client, provisioning scripts (template engine), hotspot sessions and vouchers, hotspot payment orchestration, captive-portal router signing, WireGuard peers, remote-access tunnels, SNMP telemetry, maintenance actions |
+| `network` | Infrastructure hierarchy (regions → locations → stations → routers), onboarding and **ZTP**, monitoring (health snapshots, outages, live SSE telemetry), IPAM, **LAN watch** (rogue DHCP, wrong addressing, access points), uplink/ISP probes, RADIUS password rotation |
+| `networkdiscovery` | Router discovery and CPE correlation/naming |
+| `radius` | RADIUS configuration, CoA/Disconnect client, max-octets watcher, company shadow checks |
+| `provisioning` | NAS (router) registration for RADIUS |
+| `session` | Live session views, KPIs and retention |
+| `hotspotaccount` | Prepaid hotspot accounts topped up by payment |
+| `tv` | TV captive-portal purchases: device verification, eligible packages, payment initiation and status, signed portal tokens, voucher provisioning |
+| `equipment` | Equipment register (CPEs/ONTs/APs) with audit and data-quality checks |
+| `tickets` | Support tickets with SLA escalation |
+| `notification` | SMS/email providers, campaigns and promotions, audiences, staff alerts (router, ticket) |
+| `bulkalerts` | Generic alert engine: event/watcher/scan triggers, per-tenant templates, recipient resolution, idempotent multi-channel delivery (Africa's Talking SMS, SMTP, realtime) |
+| `analytics` | Dashboards, operations cockpit, configurable reports with CSV export |
+| `systemsetup`, `settings` | System users, roles, role → menu permissions, packages and package ↔ router links, system parameters, audit log, settings catalogue |
+| `common` | Error envelope, idempotency cache, omni-search, phone normalisation, audit helpers |
+| `config`, `docs` | Security, CORS, async/scheduling, time zone (Africa/Nairobi), startup validators, Swagger login |
+
+---
+
+## Key flows
+
+### Hotspot purchase (captive portal)
+1. A device joins the hotspot. MikroTik redirects it to the portal with a **signed router
+   identifier** (`networkdevice/portal`: `RouterIdSigner`, `PortalRouterFilter`).
+2. The portal fetches the tenant's branding and the router's sellable packages, then calls
+   `/api/v1/hotspot` to start an **STK push** to the customer's phone.
+3. Daraja calls back to the **unified callback gateway** (with IP allow-list and token check).
+   STK Query and Pull reconciliation cover callbacks that never arrive.
+4. A `PaymentSettledEvent` triggers provisioning: a RADIUS user bound to the device MAC with the
+   package's rate limit and time/data quota. The device is signed in on the router immediately,
+   and an SMS confirmation is queued.
+5. FreeRADIUS accounting (`radacct`) is ingested to track usage, first sign-in and expiry. A
+   purchase made while another package is running queues behind it.
+
+### PPPoE subscription
+Staff create a customer and PPPoE account. Account numbers double as M-Pesa Paybill account
+references. Payments by STK push, Paybill or the public `/api/v1/public/pppoe-renew` endpoint
+extend the subscription. Expiry, disconnect and reminder schedulers manage the lifecycle, and RADIUS
+CoA/Disconnect applies changes to live sessions.
+
+### Router onboarding and ZTP
+A router is registered against a station. IBS allocates a WireGuard tunnel IP and peer and
+generates a RouterOS bootstrap script (`ScriptTemplateEngine`). The router fetches it with a
+short-lived token, configuring the tunnel, RADIUS client, hotspot/PPPoE, walled garden and NTP.
+Health, uplink and LAN-watch schedulers then monitor it, and outages are recorded and can
+credit affected customers.
+
+### Money to ledger
+Every settled payment posts to the chart of accounts through `AccountingService`, so finance
+reports, statements, investor revenue-share snapshots and platform-fee balances come from the
+same ledger. Reconciliation jobs compare M-Pesa records, internal payments and ledger postings.
+
+---
+
+## Multi-tenancy and data isolation
+
+IBS hosts several ISP companies in one database. Isolation has several layers:
+
+1. **Tenant context**: `CompanyContextFilter` binds each request to a company from the JWT. A
+   platform admin may switch companies with an `X-Company-Context` header, which is validated
+   and logged. Background jobs bind tenants explicitly (`TenantRunner`, `TenantTaskDecorator`).
+2. **Binding modes**: `TENANCY_STRICT_BINDING` (`OFF | LOG | ENFORCE`) and
+   `TENANCY_COMPANY_REQUIRED_WRITES` control how strictly unbound work is treated. This allows a
+   staged rollout.
+3. **PostgreSQL row-level security**: the application connects as a restricted `ibs_app` role.
+   A `TenantAwareDataSource` sets the company on each connection, and RLS policies (rolled out in
+   waves, see `scripts/db/rls/`) filter rows. Migrations run as a separate `ibs_migrator` role.
+4. **Scope guards**: router, station and package guards stop cross-tenant references.
+
+---
+
+## Security model
+
+- **JWT (HS256)** access tokens with configurable expiry (`JWT_EXPIRATION_MS`, default 8 h) and a
+  persistent blacklist for logout. The frontend verifies the same tokens with a shared secret.
+- **Roles** (role-key registry): `SYSADMIN` (platform), and company roles `COMPANY_ADMIN`,
+  `MANAGEMENT`, `FINANCE_MANAGER`, `CUSTOMER_SERVICE`, `INVESTOR` and `CUSTOMER`. Who may assign
+  which role is itself stored in the database. Each role maps to menu routes with
+  view/create/edit/delete flags and to API permission keys.
+- **RBAC enforcement**: `@RequiresPermission` on controllers is checked by an interceptor.
+  `RBAC_ENFORCEMENT=OFF | SHADOW | ENFORCE` (SHADOW logs would-be denials without blocking), and
+  it can be enforced per module (`RBAC_ENFORCE_MODULES`). An ArchUnit test fails the build if a
+  controller is neither gated nor marked `@PublicEndpoint`.
+- **Step-up authentication**: `@RequireStepUp` endpoints (revealing secrets, changing payment
+  accounts, …) need a short-lived token obtained by re-entering the password.
+- **Public surfaces** (captive portal, TV portal, PPPoE renewal, M-Pesa callbacks, RADIUS auth)
+  are protected by signed router IDs, portal tokens, rate limiters, idempotency keys, callback IP
+  allow-lists and tokens, and RADIUS API keys/basic auth.
+- **Secrets at rest**: router API credentials and other secrets are AES-encrypted
+  (`ENCRYPTION_SECRET_KEY`, `MIKROTIK_ENCRYPTION_KEY`). `SecuritySecretStartupValidator` refuses
+  to start in production with weak or default secrets.
+- **Audit log** of administrative actions. Swagger UI sits behind a separate login with lockout.
+
+---
+
+## Database and migrations
+
+- Schema is managed by **Flyway** in `src/main/resources/db/migration`. Versions are timestamps
+  (`VyyyyMMddNN__description.sql`), starting from a production baseline
+  `V2026092900__baseline_production_schema.sql`. Older migrations are kept in
+  `db/migration-archive` for reference.
+- `spring.flyway.out-of-order=true` and `validate-on-migrate=true`. **Applied migrations are
+  immutable**: CI rejects edits, duplicate versions and badly ordered new files
+  (`.github/scripts/check-*.sh`, exceptions listed in `.github/migration-guard-exceptions.txt`).
+- `db/audit/pre_deploy_audit.sql` is a pre-deploy sanity audit.
+- Ad hoc and one-off SQL (backfills, RLS waves, payment audits, role creation) lives under
+  `scripts/`. None of it runs automatically.
+
+---
+
+## Scheduled jobs
+
+Spring `@Scheduled` jobs (all tenant-aware) include:
+
+| Area | Jobs |
+|---|---|
+| Subscriptions | `ExpiryScheduler`, `DisconnectScheduler`, `EntitlementExpiryScheduler`, `SessionExpiryScheduler`, `ScheduledResumeJob` |
+| Payments | `PppoePaymentSweepScheduler`, `MpesaReconciliationScheduler`, `PaymentReconciliationScheduler`, `PaybillPromptMatcher`, `HotspotReconciliationService`, `TvOrphanCallbackMatcher` |
+| RADIUS / sessions | `RadAcctIngestService`, `MaxOctetsWatcher`, `RadiusCompanyShadowCheck`, `SessionRecordRetention` |
+| Network | `RouterHealthScheduler`, `DeviceHealthScheduler`, `RouterDiscoveryScheduler`, `CustomerDeviceSyncScheduler`, `LanWatchScanner`, `OutageResponseService`, `RouterTelemetryBroker`, `RemoteAccessTunnelService`, `RouterHealthSnapshotRetention` |
+| Finance | `InvoiceGenerationScheduler`, `InvestorBillingScheduler`, `PlatformFeeService` / reminders / collection, `EndOfDayJob` |
+| Messaging | `SmsScheduler`, `SmsDispatcher`, `CampaignScheduler`, `EmailCampaignDispatcher`, `DeliveryWorker`, `StaffAlertDispatcher`, `IbsExpiryScanner`, `IbsAlertWatchers` |
+| Support | `SlaEscalationScheduler` |
+
+---
+
+## Project structure
+
+```
+.
+├── src/main/java/com/ikonex/ibs_api/   # application code (modules above)
+├── src/main/resources/
+│   ├── application.properties / .yml   # base config, everything overridable by env vars
+│   ├── application-{prod,uat,prodcopy}.*  # profile overrides (application-dev.yml is local-only)
+│   ├── db/migration/                   # Flyway migrations (immutable once applied)
+│   ├── db/migration-archive/           # pre-baseline history
+│   ├── db/audit/                       # pre-deploy audit SQL
+│   ├── hotspot/branding/, brand/       # default portal branding assets
+│   └── logback-spring.xml              # file logging in prod (./logs volume)
+├── src/test/                           # unit, slice, architecture, contract and smoke tests
+├── radius/                             # FreeRADIUS config (clients.conf, mods-enabled/sql, mschap)
+├── nginx/nginx.conf                    # container reverse proxy (port 30 → API)
+├── deploy/nginx/                       # host nginx site for the production domain
+├── scripts/
+│   ├── db/                             # RLS waves, tenancy, payment audits, role setup, verification
+│   ├── ops/                            # deploy, recovery, RADIUS password rotation
+│   └── dev/run-prodcopy.sh             # run against a copy of production data
+├── docs/                               # design docs, runbooks, network guides
+├── hotspot_proposed_fixes/             # hotspot forensic audits
+├── .github/workflows/                  # CI gates and production deploy
+├── docker-compose.yml                  # production stack (db, ibs-api, nginx; radius/wireguard under the "local" profile)
+├── docker-compose.override.yml, docker-compose.prodcopy.yml
+├── Dockerfile                          # Maven build → Temurin 17 JRE (alpine) + wireguard-tools
+└── .env.example                        # every supported environment variable
+```
+
+---
+
+## Getting started (local development)
 
 ### Prerequisites
 
-- Ubuntu Server 20.04+ (or any Linux distribution)
-- Docker 24.0+
-- Docker Compose 2.20+
-- WireGuard kernel module (`sudo modprobe wireguard`)
-- IP forwarding enabled (`net.ipv4.ip_forward=1`)
+- JDK **17**, Maven 3.9+ (or use `./mvnw`)
+- Docker and Docker Compose v2
+- Optional: WireGuard tools, plus a MikroTik router or CHR for end-to-end network testing
 
-### 1. Clone the Repository
-
-```bash
-git clone https://github.com/your-org/internet-billing-system.git
-cd internet-billing-system
-```
-
-### 2. Configure Environment Variables
+### 1. Configure the environment
 
 ```bash
 cp .env.example .env
-nano .env  # Edit with your values
+# Set at least: DB_USERNAME, DB_PASSWORD, JWT_SECRET (≥ 32 chars, shared with the frontend's
+# AUTH_JWT_SECRET), ENCRYPTION_SECRET_KEY (16 chars), MIKROTIK_ENCRYPTION_KEY (32 chars),
+# RADIUS_SHARED_SECRET. Use WIREGUARD_MOCK=true when you don't have a tunnel.
 ```
 
-**Critical variables to configure**:
-- `DB_PASSWORD` - Strong PostgreSQL password
-- `JWT_SECRET` - Strong JWT secret (min 32 chars)
-- `ENCRYPTION_SECRET_KEY` - 16-character AES key
-- `WIREGUARD_SERVER_PUBLIC_IP` - Your server's public IP
-- `WIREGUARD_SERVER_PUBLIC_KEY` - Generate with `wg genkey`
-- `MPESA_CONSUMER_KEY` - M-Pesa Daraja API key
-- `MPESA_CONSUMER_SECRET` - M-Pesa Daraja API secret
-- `MIKROTIK_ENCRYPTION_KEY` - 32-character key for MikroTik credentials
+`DotEnvEnvironmentPostProcessor` loads `.env` automatically when you run the app from Maven or an
+IDE.
 
-### 3. Initialize WireGuard
+### 2. Start PostgreSQL (and optionally FreeRADIUS/WireGuard)
 
 ```bash
-cd wireguard/config
-wg genkey | tee server_private_key | wg pubkey > server_public_key
+docker compose up -d db                       # PostgreSQL on localhost:5433
+docker compose --profile local up -d radius   # optional FreeRADIUS on 1812/1813 udp
 ```
 
-### 4. Deploy with Docker Compose
+Create the application and migrator roles once with `scripts/db/r0_create_roles.sql` if you want
+to mirror production. Otherwise both fall back to `DB_USERNAME`.
+
+### 3. Run the API
 
 ```bash
-docker-compose up -d --build
+./mvnw spring-boot:run                         # http://localhost:8381
+# or
+./mvnw clean package -DskipTests && java -jar target/ibs-api-0.0.1-SNAPSHOT.jar
 ```
 
-### 5. Verify Deployment
+Flyway applies migrations on startup. The first platform admin can be bootstrapped with
+`APP_BOOTSTRAP_USERNAME`, `APP_BOOTSTRAP_EMAIL` and `APP_BOOTSTRAP_TOKEN`.
+
+### 4. Run the frontend
+
+See the frontend README. It expects the API at `http://localhost:8381/api/v1/`.
+
+---
+
+## Configuration
+
+Everything is configured through environment variables (see `.env.example` for the full,
+commented list). The main groups:
+
+| Group | Variables |
+|---|---|
+| Database | `SPRING_DATASOURCE_URL`, `DB_USERNAME`/`DB_PASSWORD`, `DB_APP_USERNAME`/`DB_APP_PASSWORD`, `DB_MIGRATOR_USERNAME`/`DB_MIGRATOR_PASSWORD`, `SPRING_DATASOURCE_POOL_SIZE` |
+| Auth | `JWT_SECRET`, `JWT_EXPIRATION_MS`, `APP_BOOTSTRAP_*`, `SWAGGER_USERNAME`/`SWAGGER_PASSWORD` |
+| Encryption | `ENCRYPTION_SECRET_KEY`, `MIKROTIK_ENCRYPTION_KEY` |
+| M-Pesa | `MPESA_CONSUMER_KEY`/`SECRET`, `MPESA_PASSKEY`, `MPESA_SHORTCODE`, `MPESA_*_URL`, `MPESA_CALLBACK_URL`, `MPESA_CALLBACK_AUTH_TOKEN`, `MPESA_CALLBACK_ALLOWED_IPS`, `MPESA_PULL_*`, plus per-company `MPESA_<COMPANY>_*` (company accounts can also be stored in the database) |
+| RADIUS | `RADIUS_SHARED_SECRET` (→ `RADIUS_NAS_SECRET`), `RADIUS_API_KEY`, `RADIUS_BASIC_AUTH_*`, `RADIUS_COA_*`, `RADIUS_ACCT_INTERIM_INTERVAL_SECONDS`, `HOTSPOT_RADIUS_ONLY` |
+| WireGuard / routers | `WIREGUARD_*`, `MIKROTIK_CONNECTION_TIMEOUT`, `MIKROTIK_WALLED_GARDEN_*`, `SNMP_TIMEOUT_MS`, `ZTP_*` |
+| Hotspot portal | `HOTSPOT_PORTAL_BASE_URL`, `HOTSPOT_BRANDING_BASE_URL`, `HOTSPOT_ROUTER_SIGNING_KEY` (+ previous, for rotation), `HOTSPOT_ROUTER_ID_MODE`, `HOTSPOT_ROUTER_HOST_CHECK` |
+| Remote access | `APP_PUBLIC_IP`, `TUNNEL_*` (WinBox port range, WebFig host suffix, lease and idle limits) |
+| TV | `TV_PORTAL_TOKEN_SECRET`, `TV_PORTAL_TOKEN_TTL_MINUTES`, `TV_RADIUS_*` |
+| SMS / alerts | `SMS_ENABLED`, `AFRICASTALKING_*`, `SMS_DAILY_LIMIT_PER_COMPANY`, `SMS_PPPOE_REMINDERS_ENABLED` |
+| Operations features | `OUTAGE_DETECTION_ENABLED`, `OUTAGE_CREDIT_ENABLED`, `OUTAGE_SMS_*`, `LAN_WATCH_*`, `SUBSCRIBER_TIME_STAFF_MAX_MINUTES` |
+| Access control rollout | `RBAC_ENFORCEMENT`, `RBAC_ENFORCE_MODULES`, `TENANCY_STRICT_BINDING`, `TENANCY_COMPANY_REQUIRED_WRITES`, `TENANCY_RLS_FAIL_ON_GAPS`, `PLATFORM_FEES_SUSPENSION_ENFORCED` |
+| Web | `SERVER_PORT` (8381), `CORS_ALLOWED_ORIGINS`, `SPRING_PROFILES_ACTIVE` |
+
+Profiles: `prod` (production defaults, strict secret validation, file logging), `uat`,
+`prodcopy` (run against a restored production copy), and `dev` (local file, not committed).
+The JVM time zone is fixed to **Africa/Nairobi**.
+
+---
+
+## API documentation
+
+- Base path: `/api/v1/**`. Main groups include `auth`, `customers`, `subscribers`, `pppoe`,
+  `hotspot`, `tv`, `payments` (`mpesa`, `paybill`, `pull`), `payment-intents`, `finance/*`,
+  `investors`, `platform-fees`, `network/*`, `network-devices`, `sessions`, `radius/accounting`,
+  `analytics`, `dashboard`, `tickets`, `communications`, `bulk-alerts`, `companies`,
+  `system-setup`, `settings`, `search`, `eod`, and the unauthenticated `public/*`.
+- Errors use a uniform JSON envelope (`common/response`, `common/exception`).
+- **Swagger UI** is at `/swagger-ui.html` and the OpenAPI spec at `/v3/api-docs`, both behind
+  the Swagger login (`SWAGGER_USERNAME` / `SWAGGER_PASSWORD`). An exported snapshot is in
+  `api-docs.json`, with a narrative reference in `BACKEND_API_REFERENCE_FOR_NEXTJS.md`.
+
+---
+
+## Testing
 
 ```bash
-# Check all services are running
-docker-compose ps
-
-# Check API health
-curl http://localhost:30/actuator/health
-
-# Check WireGuard interface
-ip addr show wg0
+./mvnw test                                   # full suite (uses src/test/resources/application-test.yml + H2)
+./mvnw -Dtest=SecurityConfigTest test         # a single class
 ```
+
+The suite includes:
+
+- **Unit and service tests**: payments, Daraja reconciliation, RADIUS, hotspot lifecycle,
+  entitlements, accounting, SMS, step-up and more.
+- **Architecture tests** (ArchUnit): every controller must be RBAC-gated or explicitly public.
+- **Security and auth matrix**: `auth-matrix.csv` freezes which paths need which authentication.
+- **Contract tests**: `PactProviderVerificationTest` verifies the frontend's committed pact
+  (`@PactFolder`).
+- **Karate smoke tests** run against a deployed environment after deploys.
+- **RLS rehearsal tooling** (`scripts/db/rls/rehearsal/`) compares API reads before and after
+  each RLS wave using minted test tokens.
 
 ---
 
-## 📦 Deployment Guide
+## CI/CD and deployment
 
-### Production Deployment Checklist
+| Workflow | Trigger | Purpose |
+|---|---|---|
+| `migration-guard.yml` | PRs and pushes | Applied migrations unchanged, versions unique, new files ordered |
+| `rbac-gate.yml` | PRs and pushes to `dev`, `main` | Compiles tests and runs the RBAC/architecture tests |
+| `contract-gate.yml` | PRs and pushes to `main` | Pact provider verification and contract tests |
+| `deploy-prod.yml` | Push to `prod` / `dev` | Checks migration versions, builds the JAR, builds and pushes `ghcr.io/<owner>/internet-billing-systemb:prod`, then SSHes to the VPS for `docker compose pull && up -d` (no `down`) and image prune |
+| `deploy-gate.yml` | Deployment status | Pact `can-i-deploy` check |
+| `post-deploy-smoke.yml` | Deployment status | Karate smoke tests against the deployed API |
 
-#### Pre-Deployment
-- [ ] Configure `.env` with production values
-- [ ] Generate strong JWT secret and encryption keys
-- [ ] Create Flyway migration for RADIUS tables (see [RADIUS_SETUP_AND_ARCHITECTURE.md](RADIUS_SETUP_AND_ARCHITECTURE.md))
-- [ ] Add database indexes (see [SYSTEM_AUDIT_REPORT.md](SYSTEM_AUDIT_REPORT.md))
-- [ ] Configure SSL certificates for Nginx
-- [ ] Set up automated backups for PostgreSQL
-- [ ] Configure log rotation
+**Production layout** (`docker-compose.yml`):
 
-#### Deployment Steps
+- `db`: `postgres:16-alpine` on `5433`, data in `./postgres/data`, health-checked
+- `ibs-api`: GHCR image, host network, `NET_ADMIN`, logs in `./logs`, `/etc/wireguard` mounted
+- `nginx`: `nginx:alpine` on port `30` in front of the API
+- `radius` and `wireguard`: only under the `local` profile, because production runs them on the host
 
-1. **Backup existing data** (if upgrading):
-   ```bash
-   docker exec ibs-postgres pg_dump -U ibsuser ibsdb > backup_$(date +%Y%m%d).sql
-   ```
-
-2. **Stop existing containers**:
-   ```bash
-   docker-compose down
-   ```
-
-3. **Build and deploy**:
-   ```bash
-   docker-compose up -d --build
-   ```
-
-4. **Run database migrations**:
-   ```bash
-   docker exec ibs-api java -jar app.jar --spring.flyway.enabled=true
-   ```
-
-5. **Verify services**:
-   ```bash
-   docker-compose ps
-   docker-compose logs -f ibs-api
-   ```
-
-#### Post-Deployment
-- [ ] Monitor logs for errors
-- [ ] Test WireGuard tunnel establishment
-- [ ] Test RADIUS authentication (hotspot and PPPoE)
-- [ ] Test M-Pesa STK Push
-- [ ] Verify scheduler execution
-- [ ] Configure monitoring alerts
-
-### Scaling Considerations
-
-For high-load deployments (>1000 concurrent users):
-
-1. **Database**:
-   - Increase connection pool size (`spring.datasource.hikari.maximum-pool-size`)
-   - Enable PostgreSQL connection pooling (PgBouncer)
-   - Implement database read replicas
-
-2. **Application**:
-   - Run multiple API instances behind Nginx load balancer
-   - Enable Spring Cache for frequently accessed data
-   - Implement Redis for session caching
-
-3. **RADIUS**:
-   - Deploy multiple FreeRADIUS servers
-   - Enable FreeRADIUS connection pooling
-   - Consider RadSec (TLS-encrypted RADIUS)
+Required GitHub secrets for deploys: `PROD_SSH_HOST`, `PROD_SSH_USER`, `PROD_SSH_PRIVATE_KEY`
+(the image push uses the built-in `GITHUB_TOKEN`).
 
 ---
 
-## ⚙️ Configuration
+## Operations scripts
 
-### Environment Variables
-
-See [.env](.env) file for complete list of environment variables.
-
-**Critical Configurations**:
-
-| Variable | Description | Default |
-|----------|-------------|---------|
-| `SPRING_PROFILES_ACTIVE` | Spring profile | `prod` |
-| `DB_USERNAME` | PostgreSQL username | `ibsuser` |
-| `DB_PASSWORD` | PostgreSQL password | `ibspass` |
-| `JWT_SECRET` | JWT signing secret | (required) |
-| `JWT_EXPIRATION_MS` | Access-token TTL in ms (8 hours) | `28800000` |
-| `WIREGUARD_MOCK` | Enable WireGuard mock mode | `false` |
-| `MPESA_CONSUMER_KEY` | M-Pesa API key | (required) |
-| `RADIUS_SHARED_SECRET` | RADIUS shared secret (FreeRADIUS and the API, via `RADIUS_NAS_SECRET`) | (required, generate with `openssl rand -hex 24`) |
-
-### Application Properties
-
-Key configurations in `src/main/resources/application.properties`:
-
-```properties
-# Database
-spring.datasource.url=jdbc:postgresql://localhost:5433/ibsdb
-
-# JWT
-# Authoritative value comes from the JWT_EXPIRATION_MS env var (docker-compose/.env).
-# The 8h default applies only to a bare `mvn spring-boot:run` with no env set.
-jwt.expiration-ms=${JWT_EXPIRATION_MS:28800000}
-
-# WireGuard
-wireguard.mock=${WIREGUARD_MOCK:false}
-wireguard.tunnel.base-ip=${WIREGUARD_TUNNEL_BASE_IP:10.8.0.0/16}
-
-# RADIUS
-hotspot.radius.only=true
-
-# MikroTik
-mikrotik.connection.timeout=10000  # 10 seconds
-```
-
-### RADIUS Configuration
-
-Configure FreeRADIUS in `radius/clients.conf`:
-
-```
-client mikrotik_vpn {
-    ipaddr = 10.8.0.0/16  # WireGuard subnet
-    secret = ${env:RADIUS_CLIENT_SECRET}
-}
-```
-
-### Nginx Configuration
-
-Reverse proxy configuration in `nginx/nginx.conf`:
-
-```nginx
-server {
-    listen 80 default_server;
-    server_name _;
-
-    location / {
-        proxy_pass http://172.17.0.1:8381;  # Docker bridge gateway
-        proxy_set_header Host $host;
-        proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-    }
-}
-```
+| Path | Purpose |
+|---|---|
+| `scripts/ops/deploy.sh`, `compose_recover.sh`, `d3_recover.sh` | Manual deploy and recovery |
+| `scripts/ops/radius_*` + `RADIUS_PASSWORD_ROTATION.md` | Staged rotation of the RADIUS database password |
+| `scripts/db/r0_*`, `verify_r0.sql`, `verify_r1.sql`, `d3_transfer_ownership.sql` | Database role separation (app vs migrator) and verification |
+| `scripts/db/rls/wave*.sql`, `check_wave.sql`, `rehearsal/` | Row-level security rollout by table group, with rehearsal tooling |
+| `scripts/db/tenancy/` | Enable and verify RLS |
+| `scripts/db/payment_audit/` | Numbered read-only audit queries for payments, ledger, callbacks and fees |
+| `scripts/*.sql` | One-off backfills and repairs (company IDs, RADIUS duplicates, payment accounts) |
+| `scripts/edge-routing-smoke.sh`, `verify-pppoe.sh` | Network smoke checks |
+| `scripts/dev/run-prodcopy.sh` | Run the API against a production copy |
 
 ---
 
-## 📚 API Documentation
+## Further documentation
 
-### Authentication
-
-All API endpoints (except public ones) require JWT authentication.
-
-**Login**:
-```bash
-POST /api/v1/auth/userlogin
-Content-Type: application/json
-
-{
-  "username": "admin",
-  "password": "password"
-}
-```
-
-**Response**:
-```json
-{
-  "token": "eyJhbGciOiJIUzI1NiJ9...",
-  "username": "admin",
-  "role": "SYSADMIN"
-}
-```
-
-### Key API Endpoints
-
-#### Authentication (`/api/v1/auth`)
-- `POST /userlogin` - User login
-- `POST /forgot-password` - Request OTP
-- `POST /reset-password` - Reset password with OTP
-
-#### Customer Management (`/api/v1/customers`)
-- `POST /` - Create PPPoE customer
-- `GET /` - Get all customers (paginated)
-- `PATCH /{idxno}/renew` - Renew subscription
-- `PATCH /{idxno}/change-password` - Change PPPoE password
-
-#### PPPoE Management (`/api/v1/pppoe`)
-- `POST /packages` - Create PPPoE package
-- `POST /accounts` - Create PPPoE account
-- `POST /subscriptions/activate` - Activate subscription
-- `POST /payments/stk-push` - Initiate M-Pesa payment
-- `POST /radius/auth` - RADIUS authentication endpoint
-
-#### Hotspot Management (`/api/v1/hotspot`)
-- `POST /initiate` - Initiate hotspot payment
-- `POST /vouchers/create` - Create hotspot vouchers
-- `GET /sessions/active` - Get active sessions
-- `POST /sessions/{sessionId}/disconnect` - Disconnect session
-
-#### Network Devices (`/api/v1/network-devices`)
-- `POST /` - Add network device
-- `GET /health-summary` - Device health dashboard
-- `POST /wireguard/register` - Register WireGuard peer
-
-#### Analytics (`/api/v1/analytics`)
-- `GET /payments/summary` - Payment summary
-- `GET /profit-and-loss` - Profit & loss statement
-
-### Swagger UI
-
-Access interactive API documentation at:
-```
-http://your-server:30/swagger-ui.html
-```
+| Document | Topic |
+|---|---|
+| `docs/multitenancy/*` | Multi-tenancy roadmap, RBAC report, production database plan, tier-2 ops guide, CPE management |
+| `docs/network/*` | Router provisioning, ZTP uplink types, TR-069, Tenda DHCP cascade, power-outage session pause, incident reports |
+| `docs/hotspot/*`, `docs/hotspot-nextjs-integration.md`, `NEXTJS_HOTSPOT_INTEGRATION.md` | Captive portal and instant connection after payment |
+| `docs/ops/server-performance-runbook.md` | Server performance runbook |
+| `docs/FINANCE_SUBSYSTEM_GUIDE.md`, `FINANCES.md`, `FINANCE-FLOW.md`, `FINANCE_MODULE_OVERVIEW_AND_SPRINT2_PLAN.md` | Finance design |
+| `docs/investors/guide.md` | Investor revenue sharing |
+| `docs/pppoe/customer-account-numbers.md` | PPPoE account-number scheme |
+| `RADIUS_SETUP_AND_ARCHITECTURE.md`, `radius-vpn-config.md`, `RADIUS_FIXES_REPORT.md` | RADIUS and VPN |
+| `mikrotik-full-configuration.md`, `mikrotik-hotspot.md` | MikroTik configuration |
+| `IBS_MULTITENANCY_BLUEPRINT.md`, `MULTITENANCY*.MD`, `multitenancy1.5review.md` | Multi-tenancy design history |
+| `SYSTEM_AUDIT_REPORT*.md`, `*_REGRESSION_ANALYSIS*.md`, `hotspot_proposed_fixes/` | Audits and regression analyses |
+| `guide.md`, `plan.md`, `plan2.md`, `backlog.md` | Development guide, plans and backlog |
 
 ---
 
-## 🔧 Troubleshooting
+## License
 
-### Common Issues
-
-#### 1. WireGuard Tunnel Not Establishing
-
-**Symptoms**:
-- MikroTik cannot connect to server
-- `ip addr show wg0` shows no interface
-
-**Solution**:
-```bash
-# Check WireGuard container logs
-docker logs ibs-wireguard
-
-# Verify kernel module
-lsmod | grep wireguard
-
-# Check firewall rules
-sudo ufw status
-sudo ufw allow 51820/udp
-```
-
-#### 2. RADIUS Authentication Failing
-
-**Symptoms**:
-- PPPoE users cannot connect
-- Hotspot vouchers not working
-
-**Solution**:
-```bash
-# Check FreeRADIUS logs
-docker logs ibs-radius
-
-# Test RADIUS authentication manually
-docker exec ibs-api radtest username password localhost:1812 0 ibsradius2024secret
-
-# Verify database connectivity
-docker exec ibs-postgres psql -U ibsuser -d ibsdb -c "SELECT * FROM radcheck;"
-```
-
-#### 3. Database Connection Failed
-
-**Symptoms**:
-- API fails to start
-- `Connection refused` errors in logs
-
-**Solution**:
-```bash
-# Check if PostgreSQL is running
-docker ps | grep postgres
-
-# Verify port mapping
-docker exec ibs-api nc -zv localhost 5433
-
-# Check database logs
-docker logs ibs-postgres
-```
-
-#### 4. Nginx 502 Bad Gateway
-
-**Symptoms**:
-- API requests through Nginx fail
-- `502 Bad Gateway` error
-
-**Solution**:
-```bash
-# Check if API is running
-curl http://localhost:8381/actuator/health
-
-# Verify Nginx configuration
-docker exec ibs-nginx nginx -t
-
-# Check Nginx logs
-docker logs ibs-nginx
-```
-
-#### 5. M-Pesa Payment Not Working
-
-**Symptoms**:
-- STK Push not sent
-- Payment callback not received
-
-**Solution**:
-```bash
-# Check M-Pesa credentials
-echo $MPESA_CONSUMER_KEY
-
-# Verify callback URL is accessible
-curl https://your-domain.com/api/v1/pppoe/payments/callback
-
-# Check application logs
-docker logs ibs-api | grep Mpesa
-```
-
-### Log Locations
-
-| Service | Log Command |
-|---------|--------------|
-| API | `docker logs ibs-api -f` |
-| PostgreSQL | `docker logs ibs-postgres -f` |
-| FreeRADIUS | `docker logs ibs-radius -f` |
-| WireGuard | `docker logs ibs-wireguard -f` |
-| Nginx | `docker logs ibs-nginx -f` |
-
-### Debug Mode
-
-Enable debug logging by setting in `application.properties`:
-```properties
-logging.level.com.ikonex.ibs_api=DEBUG
-```
-
----
-
-## 📖 Documentation
-
-### Additional Documentation
-
-- [RADIUS Setup and Architecture](RADIUS_SETUP_AND_ARCHITECTURE.md) - Comprehensive guide for RADIUS integration
-- [System Audit Report](SYSTEM_AUDIT_REPORT.md) - Complete system analysis and recommendations
-- [MikroTik Hotspot Guide](src/main/resources/commands-mikrotik/mikrotik_hotspot_guide.md) - MikroTik configuration guide
-
-### API Documentation
-
-- **Swagger UI**: `http://your-server:30/swagger-ui.html`
-- **OpenAPI Spec**: `http://your-server:30/v3/api-docs`
-
----
-
-## 🤝 Contributing
-
-### Development Setup
-
-1. **Prerequisites**:
-   - Java 17
-   - Maven 3.9+
-   - PostgreSQL 16+
-   - Docker (for running dependencies)
-
-2. **Local Development**:
-   ```bash
-   # Clone repository
-   git clone https://github.com/your-org/internet-billing-system.git
-   cd internet-billing-system
-   
-   # Install dependencies
-   mvn clean install
-   
-   # Run application
-   mvn spring-boot:run
-   ```
-
-3. **Running Tests**:
-   ```bash
-   mvn test
-   ```
-
-### Code Style
-
-- Follow Google Java Style Guide
-- Use Lombok to reduce boilerplate
-- Write unit tests for all new features
-- Document all public APIs with Javadoc
-
-### Pull Request Process
-
-1. Create feature branch (`git checkout -b feature/AmazingFeature`)
-2. Commit changes (`git commit -m 'Add some AmazingFeature'`)
-3. Push to branch (`git push origin feature/AmazingFeature`)
-4. Open Pull Request
-
----
-
-## 📄 License
-
-This project is proprietary software. All rights reserved.
-
----
-
-## 📞 Support
-
-### Contact Information
-
-- **Email**: support@your-isp.com
-- **Issue Tracker**: https://github.com/your-org/internet-billing-system/issues
-
-### Frequently Asked Questions (FAQ)
-
-**Q: Can I use this system without WireGuard?**
-A: Yes, but RADIUS communication will be unencrypted. Set `wireguard.mock=true` for development.
-
-**Q: How do I add support for other payment providers?**
-A: Implement the `PaymentService` interface and configure in `application.properties`.
-
-**Q: Can I run multiple instances of the API for high availability?**
-A: Yes, but ensure database connections are properly pooled and schedulers are configured to run on only one instance.
-
----
-
-## 🙏 Acknowledgments
-
-- Spring Boot team for the excellent framework
-- FreeRADIUS project for the RADIUS server
-- WireGuard project for the secure VPN solution
-- MikroTik for the RouterOS API
-
----
-
-**Last Updated**: July 16, 2026  
-**Version**: 1.0.0  
-**Maintainers**: IBS Development Team
+Proprietary. All rights reserved. Developed by Ikonex Systems for IBS deployments.

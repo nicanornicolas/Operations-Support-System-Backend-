@@ -1,0 +1,13 @@
+/investors
+/investors/090ec42a-322f-4957-b97a-ab2187937f22
+/investors/router-assignments
+/investors/parties
+/platform-fees/balances
+/platform-fees/company-status
+/platform-fees/agreements/d77e20cc-1481-42fa-9486-1436a309e02b/entries
+/investor/revenue?period=2026-09
+/investor/agreements?investorId=090ec42a-322f-4957-b97a-ab2187937f22
+/investor/billing-snapshots?investorId=090ec42a-322f-4957-b97a-ab2187937f22
+/finance/coa/postings
+/finance/payments/received
+/dashboard/admin

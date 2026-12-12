@@ -1,0 +1,4 @@
+# Migrations the immutable-migration guard lets change or disappear, because they were merged
+# but never ran on any database. One path per line, then the reason. Confirm first that the
+# version is absent from flyway_schema_history on every server.
+src/main/resources/db/migration/V2026101101__radius_row_security_preparation.sql  # duplicate of version 2026101101 (device_router_link), Flyway refused to start; renumbered to V2026101201 in f7f3adc

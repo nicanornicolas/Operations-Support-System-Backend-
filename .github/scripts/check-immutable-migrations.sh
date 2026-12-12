@@ -6,6 +6,10 @@
 # gitignored and force-added, so git ls-tree / rev-parse operate on the tracked
 # blobs — the guard sees exactly what deploys. No database access.
 #
+# "Applied" here means "present in the base commit". A migration that was merged but never
+# ran anywhere (for example one renumbered because its version was already taken) is listed
+# in .github/migration-guard-exceptions.txt, one path per line, with the reason beside it.
+#
 # Usage: check-immutable-migrations.sh <base-ref>
 set -euo pipefail
 
@@ -22,16 +26,21 @@ if ! git rev-parse --verify --quiet "$base^{commit}" >/dev/null; then
 fi
 
 status=0
+exceptions="$(dirname "$0")/../migration-guard-exceptions.txt"
 
 while IFS= read -r path; do
   [ -n "$path" ] || continue
-  base_hash="$(git rev-parse "${base}:${path}" 2>/dev/null || true)"
-  head_hash="$(git rev-parse "HEAD:${path}" 2>/dev/null || true)"
+  base_hash="$(git rev-parse --verify --quiet "${base}:${path}" || true)"
+  head_hash="$(git rev-parse --verify --quiet "HEAD:${path}" || true)"
 
   if [ -z "$base_hash" ]; then
     continue
   fi
   if [ "$base_hash" != "$head_hash" ]; then
+    if [ -f "$exceptions" ] && grep -v '^#' "$exceptions" | awk '{print $1}' | grep -qxF "$path"; then
+      echo "EXCEPTION (listed as never applied): $path"
+      continue
+    fi
     if [ -z "$head_hash" ]; then
       echo "FAIL: applied migration deleted: $path"
     else

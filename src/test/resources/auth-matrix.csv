@@ -1,0 +1,67 @@
+# IBS API authoritative auth matrix
+# Frozen baseline derived from SecurityConfig on 2026-08-29.
+# Format: PATH_PREFIX,HTTP_METHOD,AUTH_LEVEL
+# AUTH_LEVEL is one of: PERMIT_ALL, IP_FILTERED, RADIUS_AUTH, AUTHENTICATED
+# Sub-paths inherit the most specific matching prefix.
+# Any new @RequestMapping MUST be appended below in the same PR that adds it.
+/api/v1/hotspot/packages,GET,PERMIT_ALL
+/api/v1/hotspot/**,GET,PERMIT_ALL
+/api/v1/public/branding,GET,PERMIT_ALL
+/api/v1/hotspot/initiate,POST,PERMIT_ALL
+/api/v1/hotspot/reconnect,POST,PERMIT_ALL
+/hotspot/**,ALL,PERMIT_ALL
+/api/hotspot/**,ALL,PERMIT_ALL
+/api/v1/payments/trigger,POST,PERMIT_ALL
+/api/v1/payments/mpesa/callback,POST,IP_FILTERED
+/api/v1/payments/callback,POST,IP_FILTERED
+/api/payments/mpesa/callback,POST,IP_FILTERED
+/api/payments/**,ALL,IP_FILTERED
+/api/v1/pppoe/payments/callback,POST,IP_FILTERED
+/api/v1/pppoe/payments/stk-push,POST,AUTHENTICATED
+/api/v1/hotspot/payment/callback,POST,IP_FILTERED
+/api/v1/payments/mpesa/pull/**,ALL,AUTHENTICATED
+/api/v1/payments/mpesa/reconciliation,GET,AUTHENTICATED
+/api/v1/payments/mpesa/reconciliation/trigger,POST,AUTHENTICATED
+/api/v1/payments/mpesa/status,POST,AUTHENTICATED
+/api/v1/payments/**,ALL,AUTHENTICATED
+/api/pppoe/**,ALL,PERMIT_ALL
+/api/v1/auth/**,ALL,PERMIT_ALL
+/api/v1/auth/sysadmins,POST,AUTHENTICATED
+/api/v1/provision/bootstrap,GET,PERMIT_ALL
+/api/v1/system/packages/active,GET,PERMIT_ALL
+/swagger-ui/**,ALL,PERMIT_ALL
+/v3/api-docs/**,ALL,PERMIT_ALL
+/swagger-ui.html,ALL,PERMIT_ALL
+/actuator/**,ALL,PERMIT_ALL
+/api/v1/pppoe/radius/auth,POST,RADIUS_AUTH
+/api/v1/pppoe/**,ALL,AUTHENTICATED
+/api/v1/radius/accounting,POST,RADIUS_AUTH
+/api/v1/network-routers/**,ALL,AUTHENTICATED
+/api/v1/network/**,ALL,AUTHENTICATED
+/api/v1/network-devices/**,ALL,AUTHENTICATED
+/api/v1/system/**,ALL,AUTHENTICATED
+/api/v1/finance/**,ALL,AUTHENTICATED
+/api/v1/expenses/**,ALL,AUTHENTICATED
+/api/v1/statements/**,ALL,AUTHENTICATED
+/api/v1/investor/**,ALL,AUTHENTICATED
+/api/v1/customer-devices/**,ALL,AUTHENTICATED
+/api/v1/customers/**,ALL,AUTHENTICATED
+/api/v1/tickets/**,ALL,AUTHENTICATED
+/api/v1/analytics/**,ALL,AUTHENTICATED
+/api/v1/notification-providers/**,ALL,AUTHENTICATED
+/api/v1/payment-intents/**,ALL,AUTHENTICATED
+/api/v1/payments/mpesa/reconciliation,GET,AUTHENTICATED
+/api/v1/payments/mpesa/reconciliation/trigger,POST,AUTHENTICATED
+/api/v1/payments/mpesa/status,POST,AUTHENTICATED
+/api/v1/provision/bootstrap-tokens,POST,AUTHENTICATED
+/api/v1/system-setup/**,ALL,AUTHENTICATED
+/api/v1/systemsetup/**,ALL,AUTHENTICATED
+/api/v1/companies/**,ALL,AUTHENTICATED
+/api/system/users/**,ALL,AUTHENTICATED
+/api/v1/clients/**,ALL,AUTHENTICATED
+/api/v1/search,GET,AUTHENTICATED
+/api/v1/settings/**,ALL,AUTHENTICATED
+/api/v1/dashboard/**,ALL,AUTHENTICATED
+/api/v1/companies/*/payment-accounts,GET,AUTHENTICATED
+/api/v1/companies/*/payment-accounts/test,POST,AUTHENTICATED
+/api/v1/companies/*/branding,PUT,AUTHENTICATED

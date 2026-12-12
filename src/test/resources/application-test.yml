@@ -1,0 +1,52 @@
+spring:
+  datasource:
+    url: jdbc:h2:mem:ibs-test;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;CASE_INSENSITIVE_IDENTIFIERS=TRUE;DB_CLOSE_DELAY=-1
+    driver-class-name: org.h2.Driver
+    username: sa
+    password: ""
+
+  jpa:
+    database-platform: org.hibernate.dialect.H2Dialect
+    hibernate:
+      ddl-auto: none
+    show-sql: false
+    properties:
+      hibernate.hbm2ddl.auto: none
+      hibernate.boot.allow_jdbc_metadata_access: false
+
+  flyway:
+    enabled: false
+
+  autoconfigure:
+    exclude:
+      - org.springframework.boot.autoconfigure.flyway.FlywayAutoConfiguration
+
+# Test-only defaults for environment variables that have no defaults in production.
+# These are intentionally weak — they only exist to satisfy the Spring placeholder
+# resolver at context startup. The SecuritySecretStartupValidator only enforces
+# strict values when the 'prod' profile is active, so this test profile is safe.
+encryption:
+  secret-key: test-encryption-secret-16-chars
+
+jwt:
+  secret: test-jwt-secret-must-be-at-least-32-characters-long-for-hs256
+
+mpesa:
+  consumer-key: test-consumer-key
+  consumer-secret: test-consumer-secret
+  shortcode: "174379"
+  passkey: test-passkey
+  callback-auth-token: test-callback-token
+  seed-companies-on-startup: false
+
+mikrotik:
+  encryption:
+    key: test-mikrotik-encryption-key
+
+radius:
+  coa:
+    default-secret: test-radius-coa-secret
+
+wireguard:
+  server:
+    public-key: test-wireguard-server-public-key

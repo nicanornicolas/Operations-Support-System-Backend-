@@ -54,4 +54,76 @@ class AuthServiceLoginTest {
         verify(userRepo, never()).save(any(CustomerUser.class));
         verify(roleRepo, never()).save(any());
     }
+
+    private AuthService serviceWith(CustomerUserRepository userRepo, PasswordEncoder encoder, JwtUtil jwtUtil) {
+        return new AuthService(userRepo, mock(ApiUserRepository.class), mock(RoleRepository.class), encoder, jwtUtil,
+                mock(CustomerRepository.class), mock(CompanyRepository.class),
+                mock(CompanyAssignment.class), mock(com.ikonex.ibs_api.systemsetup.repository.RoleAssignableRepository.class),
+                mock(com.ikonex.ibs_api.domain.investor.repository.InvestorAgreementRepository.class),
+                mock(com.ikonex.ibs_api.domain.investor.repository.RouterOwnershipHistoryRepository.class),
+                mock(SignInCodeService.class));
+    }
+
+    private static LoginRequest request(String user) {
+        LoginRequest request = new LoginRequest();
+        request.setUsername(user);
+        request.setPassword("pass@word1");
+        return request;
+    }
+
+    private static CustomerUser account(Boolean isActive, Boolean canLogin) {
+        CustomerUser user = new CustomerUser();
+        user.setUsername("jane");
+        user.setPassword("hash");
+        user.setRole("05");
+        user.setIsactive(isActive);
+        user.setCanLogin(canLogin);
+        return user;
+    }
+
+    @Test
+    void aDeactivatedAccountIsToldSoAfterTheRightPassword() {
+        CustomerUserRepository userRepo = mock(CustomerUserRepository.class);
+        PasswordEncoder encoder = mock(PasswordEncoder.class);
+        when(encoder.matches("pass@word1", "hash")).thenReturn(true);
+        when(userRepo.findByUsername("jane")).thenReturn(Optional.of(account(false, false)));
+
+        ApiException ex = assertThrows(ApiException.class, () -> serviceWith(userRepo, encoder, mock(JwtUtil.class)).login(request("jane")));
+        assertEquals(HttpStatus.FORBIDDEN, ex.getStatus());
+        assertEquals(AuthService.DEACTIVATED_MESSAGE, ex.getMessage());
+    }
+
+    @Test
+    void anAccountNotAllowedToSignInIsRefusedEvenWhenActive() {
+        CustomerUserRepository userRepo = mock(CustomerUserRepository.class);
+        PasswordEncoder encoder = mock(PasswordEncoder.class);
+        when(encoder.matches("pass@word1", "hash")).thenReturn(true);
+        when(userRepo.findByUsername("jane")).thenReturn(Optional.of(account(true, false)));
+
+        ApiException ex = assertThrows(ApiException.class, () -> serviceWith(userRepo, encoder, mock(JwtUtil.class)).login(request("jane")));
+        assertEquals(AuthService.DEACTIVATED_MESSAGE, ex.getMessage());
+    }
+
+    @Test
+    void aWrongPasswordNeverRevealsTheAccountIsDeactivated() {
+        CustomerUserRepository userRepo = mock(CustomerUserRepository.class);
+        PasswordEncoder encoder = mock(PasswordEncoder.class);
+        when(encoder.matches("pass@word1", "hash")).thenReturn(false);
+        when(userRepo.findByUsername("jane")).thenReturn(Optional.of(account(false, false)));
+
+        ApiException ex = assertThrows(ApiException.class, () -> serviceWith(userRepo, encoder, mock(JwtUtil.class)).login(request("jane")));
+        assertEquals(HttpStatus.UNAUTHORIZED, ex.getStatus());
+    }
+
+    @Test
+    void aMissingActiveFlagCountsAsAllowedLikeTheLookup() {
+        CustomerUserRepository userRepo = mock(CustomerUserRepository.class);
+        PasswordEncoder encoder = mock(PasswordEncoder.class);
+        JwtUtil jwt = mock(JwtUtil.class);
+        when(encoder.matches("pass@word1", "hash")).thenReturn(true);
+        when(jwt.generateToken(any())).thenReturn("t");
+        when(userRepo.findByUsername("jane")).thenReturn(Optional.of(account(null, null)));
+
+        assertEquals("t", serviceWith(userRepo, encoder, jwt).login(request("jane")).getToken());
+    }
 }

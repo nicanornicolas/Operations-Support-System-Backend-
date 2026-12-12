@@ -1,0 +1,16 @@
+/network/regions
+/network/locations/region/1
+/network/stations/location/1
+/network/stations/location/3
+/network/routers
+/network-devices
+/network/outages
+/provisioning/nas-routers
+/equipment
+/sessions/live
+/hotspot/sessions/active
+/dashboard/admin
+/analytics/unified
+/investors
+/investors/router-assignments
+/finance/payments/received
