@@ -5,7 +5,7 @@
 [![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-336791.svg)](https://www.postgresql.org/)
 [![FreeRADIUS](https://img.shields.io/badge/FreeRADIUS-3-orange.svg)](https://freeradius.org/)
 [![Docker](https://img.shields.io/badge/Docker-ready-2496ed.svg)](https://www.docker.com/)
-[![License](https://img.shields.io/badge/License-Proprietary-red.svg)]()
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
 The Spring Boot back end of **IBS (Internet Billing System)**, a multi-tenant billing, network
 operations and customer-care platform for internet service providers. It runs in production at
@@ -471,4 +471,4 @@ Required GitHub secrets for deploys: `PROD_SSH_HOST`, `PROD_SSH_USER`, `PROD_SSH
 
 ## License
 
-Proprietary. All rights reserved. Developed by Ikonex Systems for IBS deployments.
+Released under the [MIT License](LICENSE). Copyright (c) 2026 Nicanor Nicolas.
